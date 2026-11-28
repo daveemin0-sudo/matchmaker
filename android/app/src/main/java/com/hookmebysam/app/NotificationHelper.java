@@ -117,7 +117,10 @@ public final class NotificationHelper {
 
     /** A ringing call: full-screen over the lock screen, heads-up with Answer/Decline otherwise. */
     static void showIncomingCall(Context ctx, Map<String, String> data) {
-        if (!canNotify(ctx)) return;
+        if (!canNotify(ctx)) {
+            PushLog.add(ctx, "  call NOT shown: notifications are not allowed for the app");
+            return;
+        }
         ensureChannels(ctx);
         String callId = nonEmpty(data.get("callId"), "call");
         String callerName = nonEmpty(data.get("callerName"), "Someone");
@@ -155,6 +158,9 @@ public final class NotificationHelper {
 
         RINGING.put(callId, new HashMap<>(data));
         post(ctx, "call:" + callId, CALL_NOTIFICATION_ID, n);
+        PushLog.add(ctx, "  call ringing: fullScreenAllowed=" + canUseFullScreen(ctx)
+                + " callsChannel=" + channelState(ctx, CH_CALLS) + " screenOn=" + screenOn(ctx)
+                + " locked=" + locked(ctx));
     }
 
     /** Stops a ringing call. missed=true (the caller hung up) leaves a "Missed call" notification. */
@@ -179,7 +185,10 @@ public final class NotificationHelper {
 
     /** Messages, matches, likes and notices. One notification per chat, replaced by newer ones. */
     static void showMessage(Context ctx, Map<String, String> data, String title, String body) {
-        if (!canNotify(ctx)) return;
+        if (!canNotify(ctx)) {
+            PushLog.add(ctx, "  notification NOT shown: notifications are not allowed for the app");
+            return;
+        }
         ensureChannels(ctx);
         String type = nonEmpty(data.get("type"), "notice");
         boolean isChat = "new_message".equals(type) || "missed_call".equals(type);
@@ -212,6 +221,7 @@ public final class NotificationHelper {
                 .setDefaults(NotificationCompat.DEFAULT_ALL)
                 .build();
         post(ctx, tag, MESSAGE_NOTIFICATION_ID, n);
+        PushLog.add(ctx, "  notification shown (" + type + ")");
     }
 
     static void cancelChat(Context ctx, String chatKey) {
@@ -220,6 +230,34 @@ public final class NotificationHelper {
         if (nm != null) nm.cancel("chat:" + chatKey, MESSAGE_NOTIFICATION_ID);
     }
 
+
+    static boolean canUseFullScreen(Context ctx) {
+        if (Build.VERSION.SDK_INT < 34) return true;
+        NotificationManager nm = ctx.getSystemService(NotificationManager.class);
+        return nm == null || nm.canUseFullScreenIntent();
+    }
+
+    /** "on", "silent", "off" or "missing" for one of the app's notification channels. */
+    static String channelState(Context ctx, String id) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return "n/a";
+        NotificationManager nm = ctx.getSystemService(NotificationManager.class);
+        NotificationChannel c = nm == null ? null : nm.getNotificationChannel(id);
+        if (c == null) return "missing";
+        int imp = c.getImportance();
+        if (imp == NotificationManager.IMPORTANCE_NONE) return "off";
+        if (imp < NotificationManager.IMPORTANCE_HIGH) return "no-popup(" + imp + ")";
+        return c.getSound() == null ? "silent" : "on";
+    }
+
+    static boolean screenOn(Context ctx) {
+        android.os.PowerManager pm = (android.os.PowerManager) ctx.getSystemService(Context.POWER_SERVICE);
+        return pm != null && pm.isInteractive();
+    }
+
+    static boolean locked(Context ctx) {
+        android.app.KeyguardManager km = (android.app.KeyguardManager) ctx.getSystemService(Context.KEYGUARD_SERVICE);
+        return km != null && km.isKeyguardLocked();
+    }
 
     static String nonEmpty(String v, String fallback) {
         return v == null || v.trim().isEmpty() ? fallback : v;

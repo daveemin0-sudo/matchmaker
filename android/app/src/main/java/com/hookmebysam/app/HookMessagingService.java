@@ -16,10 +16,20 @@ public class HookMessagingService extends FirebaseMessagingService {
 
     @Override
     public void onMessageReceived(@NonNull RemoteMessage message) {
+        try {
+            handle(message);
+        } catch (Throwable t) {
+            PushLog.add(this, "ERROR handling push: " + t.getClass().getSimpleName() + ": " + t.getMessage());
+        }
+    }
+
+    private void handle(RemoteMessage message) {
         Map<String, String> data = message.getData();
         String type = data.get("type");
         if (type == null && message.getNotification() != null) type = "notice";
         if (type == null) return;
+        PushLog.add(this, "received " + type + ("1".equals(data.get("test")) ? " (test)" : "")
+                + " priority=" + priorityName(message) + " appOnScreen=" + MainActivity.visible);
 
         if ("call_ended".equals(type)) {
             NotificationHelper.cancelCall(this, data.get("callId"), true);
@@ -31,6 +41,7 @@ public class HookMessagingService extends FirebaseMessagingService {
         boolean isRealCall = "incoming_call".equals(type) && !"1".equals(data.get("test"));
         if (MainActivity.visible && (isRealCall || "new_message".equals(type))) {
             HookPushPlugin.deliverPush(data);
+            PushLog.add(this, "  app on screen: shown in the app, no system notification");
             return;
         }
 
@@ -48,8 +59,16 @@ public class HookMessagingService extends FirebaseMessagingService {
         HookPushPlugin.deliverPush(data);
     }
 
+    private static String priorityName(RemoteMessage m) {
+        int p = m.getPriority();
+        int o = m.getOriginalPriority();
+        String n = p == RemoteMessage.PRIORITY_HIGH ? "high" : p == RemoteMessage.PRIORITY_NORMAL ? "normal" : "unknown";
+        return o != p ? n + " (sent " + (o == RemoteMessage.PRIORITY_HIGH ? "high" : "normal") + ", lowered by Android)" : n;
+    }
+
     @Override
     public void onNewToken(@NonNull String token) {
+        PushLog.add(this, "push token refreshed");
         HookPushPlugin.onNewToken(token);
     }
 }

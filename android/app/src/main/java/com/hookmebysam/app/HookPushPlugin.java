@@ -158,6 +158,19 @@ public class HookPushPlugin extends Plugin {
         FirebaseMessaging.getInstance().deleteToken().addOnCompleteListener(task -> call.resolve());
     }
 
+    /** What the phone allows, and what happened to recent pushes (Settings shows this). */
+    @PluginMethod
+    public void getDiagnostics(PluginCall call) {
+        JSObject o = status();
+        android.os.PowerManager pm = (android.os.PowerManager) getContext().getSystemService(android.content.Context.POWER_SERVICE);
+        o.put("batteryUnrestricted", pm != null && pm.isIgnoringBatteryOptimizations(getContext().getPackageName()));
+        o.put("callsChannel", NotificationHelper.channelState(getContext(), NotificationHelper.CH_CALLS));
+        o.put("messagesChannel", NotificationHelper.channelState(getContext(), NotificationHelper.CH_MESSAGES));
+        o.put("device", Build.MANUFACTURER + " " + Build.MODEL + ", Android " + Build.VERSION.RELEASE);
+        o.put("log", String.join("\n", PushLog.entries(getContext())));
+        call.resolve(o);
+    }
+
     @PluginMethod
     public void cancelCall(PluginCall call) {
         NotificationHelper.cancelCall(getContext(), call.getString("callId"), false);
@@ -174,6 +187,13 @@ public class HookPushPlugin extends Plugin {
             i = new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:" + pkg));
         }
         startSettings(i, call);
+    }
+
+    /** App info, where Samsung keeps Battery → Unrestricted. */
+    @PluginMethod
+    public void openAppSettings(PluginCall call) {
+        startSettings(new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                Uri.parse("package:" + getContext().getPackageName())), call);
     }
 
     /** Android 14+: "Full screen notifications" switch, so calls take over the screen. */

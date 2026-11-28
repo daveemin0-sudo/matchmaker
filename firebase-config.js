@@ -1563,10 +1563,30 @@ async function initNativePush() {
 // Android 14+ only lets an app take over the screen for calls once the person allows it.
 // Ask once a week at most; without it calls still ring, as a pop-up instead of full screen.
 const FULLSCREEN_ASKED_KEY = 'hmbs_fullscreen_calls_asked';
+const BATTERY_ASKED_KEY = 'hmbs_battery_asked';
 async function maybeAskFullScreenCalls() {
   const plugin = nativePushPlugin();
   const status = await refreshNativeNotifPermission();
-  if (!plugin || !status || status.fullScreen !== false) return;
+  if (!plugin || !status) return;
+  // Samsung and others hold back pushes for apps on "Optimized" battery: calls then only
+  // arrive when the app is opened. Ask once a week until it is Unrestricted.
+  let diag = null;
+  try { diag = await plugin.getDiagnostics(); } catch (_) {}
+  if (diag && diag.batteryUnrestricted === false && typeof confirmDialog === 'function') {
+    let asked = 0;
+    try { asked = Number(localStorage.getItem(BATTERY_ASKED_KEY) || 0); } catch (_) {}
+    if (asked < Date.now() - 7 * 24 * 3600 * 1000) {
+      try { localStorage.setItem(BATTERY_ASKED_KEY, String(Date.now())); } catch (_) {}
+      const go = await confirmDialog({
+        title: 'Let calls reach you',
+        message: 'So calls ring even when Hook Me by Sam is closed:\n1. Tap Open settings\n2. Tap Battery\n3. Choose Unrestricted',
+        confirmLabel: 'Open settings',
+        cancelLabel: 'Not now'
+      });
+      if (go) { plugin.openAppSettings().catch(() => {}); return; }
+    }
+  }
+  if (status.fullScreen !== false) return;
   try {
     if (Number(localStorage.getItem(FULLSCREEN_ASKED_KEY) || 0) > Date.now() - 7 * 24 * 3600 * 1000) return;
     localStorage.setItem(FULLSCREEN_ASKED_KEY, String(Date.now()));
@@ -1580,6 +1600,63 @@ async function maybeAskFullScreenCalls() {
   });
   if (ok) plugin.openFullScreenSettings().catch(() => {});
 }
+
+// Settings → "Calls on this phone": what the phone allows, a button to fix each part, and what
+// happened to the last pushes (recorded by the app). Answers "why didn't it ring?".
+async function openCallCheck() {
+  const plugin = nativePushPlugin();
+  if (!plugin) return;
+  let d = {};
+  try { d = await plugin.getDiagnostics(); } catch (err) { d = { error: err?.message || String(err) }; }
+  setNativeNotifStatus(d);
+  const items = [
+    { ok: d.display === 'granted' && d.enabled !== false, title: 'Notifications allowed', fix: 'openNotificationSettings',
+      sub: 'Needed for calls and messages.' },
+    { ok: d.callsChannel === 'on', title: 'Calls ring out loud', fix: 'openNotificationSettings',
+      sub: d.callsChannel === 'on' ? 'The "Calls" notifications ring and pop up.' : 'Turn on sound and pop-up for "Calls".' },
+    { ok: d.fullScreen !== false, title: 'Full screen calls', fix: 'openFullScreenSettings',
+      sub: 'Calls fill the screen when the phone is locked.' },
+    { ok: d.batteryUnrestricted === true, title: 'Battery: Unrestricted', fix: 'openAppSettings',
+      sub: d.batteryUnrestricted ? 'Calls reach the app while it is closed.' : 'Open Battery and choose Unrestricted, or calls arrive late.' },
+  ];
+  document.getElementById('callCheckSheet')?.remove();
+  const ov = document.createElement('div');
+  ov.id = 'callCheckSheet';
+  ov.className = 'sheet-overlay open';
+  ov.style.display = 'flex';
+  ov.innerHTML = `
+    <div class="sheet" role="dialog" aria-modal="true" aria-labelledby="callCheckTitle">
+      <div class="sheet-body">
+        <h2 class="sheet-title" id="callCheckTitle">Calls on this phone</h2>
+        <ul class="call-check-list"></ul>
+        <pre class="call-check-log"></pre>
+      </div>
+      <div class="sheet-foot"><button type="button" class="btn btn-primary" data-close>Done</button></div>
+    </div>`;
+  const list = ov.querySelector('.call-check-list');
+  for (const it of items) {
+    const li = document.createElement('li');
+    li.innerHTML = `<span aria-hidden="true">${it.ok ? '✅' : '⚠️'}</span><span class="cc-text"><span class="cc-title"></span><br><span class="cc-sub"></span></span>`;
+    li.querySelector('.cc-title').textContent = it.title;
+    li.querySelector('.cc-sub').textContent = it.sub;
+    if (!it.ok) {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'btn btn-secondary btn-sm';
+      b.textContent = 'Fix';
+      b.addEventListener('click', () => { plugin[it.fix]().catch(() => {}); close(); });
+      li.appendChild(b);
+    }
+    list.appendChild(li);
+  }
+  ov.querySelector('.call-check-log').textContent =
+    `${d.device || ''}${d.error ? '\nError: ' + d.error : ''}\nPush registered: ${window._pushStatus?.ok ? 'yes' : 'no'}${d.firebase === false ? ' (no Firebase in this build)' : ''}\n\nRecent activity (newest first):\n${d.log || 'Nothing received yet.'}`;
+  const close = () => { if (typeof dialogClosed === 'function') dialogClosed(ov); ov.remove(); };
+  ov.addEventListener('click', (e) => { if (e.target === ov || e.target.closest('[data-close]')) close(); });
+  document.body.appendChild(ov);
+  if (typeof dialogOpened === 'function') dialogOpened(ov, { close, focus: '[data-close]' });
+}
+window.openCallCheck = openCallCheck;
 
 function waitForSignedInApp(timeoutMs = 25000) {
   return new Promise((resolve) => {
