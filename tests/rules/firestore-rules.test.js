@@ -100,3 +100,8 @@ test('security events and alerts are invisible to every client, admins included'
     await assertFails(updateDoc(doc(as(uid), 'security_alerts/a1'), { status: 'acknowledged' }));
   }
 });
+
+test('device ownership records are server-only', async () => {
+  await assertFails(getDoc(doc(as('alice'), 'fcm_devices/abc')));
+  await assertFails(setDoc(doc(as('alice'), 'fcm_devices/abc'), { uid: 'alice' }));
+});

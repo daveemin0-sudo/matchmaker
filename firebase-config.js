@@ -1498,23 +1498,31 @@ async function initPushNotifications() {
 
     const VAPID_KEY = 'BLp3qjWUxvFZkjtXaP7Xs4o4Oidsgz2segUhkRBeJWCWnYS283ds9P0c2Ao86eqxSjSZvGphASeN5Y6Ty7bC3h8';
 
+    // Always subscribe through the app's own worker (sw.js). If it wasn't ready within 3 s,
+    // the SDK used to register a second worker (firebase-messaging-sw.js) and subscribe
+    // through that one instead, so a device could hold two subscriptions, one of them stale.
     let serviceWorkerRegistration = null;
     if ('serviceWorker' in navigator) {
       try {
-        // Ensure sw.js is registered first if not present
-        if (!navigator.serviceWorker.controller) {
-          await navigator.serviceWorker.register('/sw.js', { updateViaCache: 'none' }).catch(() => {});
-        }
-        // Race ready with a timeout so it never hangs execution
+        await navigator.serviceWorker.register('/sw.js', { updateViaCache: 'none' }).catch(() => {});
         serviceWorkerRegistration = await Promise.race([
           navigator.serviceWorker.ready,
-          new Promise((_, reject) => setTimeout(() => reject(new Error('timeout')), 3000))
+          new Promise((_, reject) => setTimeout(() => reject(new Error('timeout')), 15000))
         ]).catch(() => null);
+        // Remove any leftover subscription made through the second worker.
+        const regs = await navigator.serviceWorker.getRegistrations().catch(() => []);
+        for (const r of regs) {
+          if (r !== serviceWorkerRegistration && /firebase-cloud-messaging-push-scope/.test(r.scope || '')) {
+            await r.unregister().catch(() => {});
+          }
+        }
       } catch (_) {}
     }
+    if (!serviceWorkerRegistration) {
+      return (window._pushStatus = { ok: false, reason: 'service-worker', detail: 'background worker not ready' });
+    }
 
-    const tokenOptions = { vapidKey: VAPID_KEY };
-    if (serviceWorkerRegistration) tokenOptions.serviceWorkerRegistration = serviceWorkerRegistration;
+    const tokenOptions = { vapidKey: VAPID_KEY, serviceWorkerRegistration };
 
     let tokenError = '';
     const token = await _fcmMessaging.getToken(tokenOptions).catch(err => {
@@ -1525,6 +1533,7 @@ async function initPushNotifications() {
     if (!token) return (window._pushStatus = { ok: false, reason: 'token', detail: tokenError || 'no token' });
 
     console.log('📱 FCM token registered:', token.substring(0, 20) + '...');
+    window._fcmToken = token;
     const saved = await saveFcmToken(token);
     window._pushStatus = saved ? { ok: true } : { ok: false, reason: 'save' };
 
@@ -1595,6 +1604,13 @@ async function sha256Hex(value) {
 
 async function saveFcmToken(token) {
   if (!fbAuth?.currentUser || !fbDb) return;
+  // Through the backend: it also removes this device from any account it was registered
+  // to before, so a shared phone or laptop only gets the signed-in account's calls.
+  try {
+    const headers = await getBackendAuthHeaders();
+    const res = await fetch(BACKEND_URL + '/fcm/register', { method: 'POST', headers, body: JSON.stringify({ token }) });
+    if (res.ok) return true;
+  } catch (_) { /* backend unreachable: fall back to writing the token directly */ }
   const uid = fbAuth.currentUser.uid;
   try {
     await fbDb
@@ -1613,6 +1629,38 @@ async function saveFcmToken(token) {
     return false;
   }
 }
+
+// Signing out: stop this device receiving the account's calls and messages. Must run while
+// still signed in. Never throws and never blocks sign-out for more than ~4 s.
+async function unregisterThisDeviceFromPush() {
+  if (!fbAuth?.currentUser) return;
+  const token = window._fcmToken;
+  const work = (async () => {
+    if (token) {
+      try {
+        const headers = await getBackendAuthHeaders();
+        await fetch(BACKEND_URL + '/fcm/unregister', { method: 'POST', headers, body: JSON.stringify({ token }) });
+      } catch (_) {
+        try { await fbDb.collection('fcm_tokens').doc(fbAuth.currentUser.uid).collection('tokens').doc(await sha256Hex(token)).delete(); } catch (_) {}
+      }
+    }
+    try { if (_fcmMessaging) await _fcmMessaging.deleteToken(); } catch (_) {}
+    window._fcmToken = null;
+    window._pushStatus = null;
+  })();
+  await Promise.race([work, new Promise(r => setTimeout(r, 4000))]);
+}
+window.unregisterThisDeviceFromPush = unregisterThisDeviceFromPush;
+
+// The closed-app test: the server rings this account's devices with a test call after a delay.
+async function scheduleClosedAppTestCall() {
+  const headers = await getBackendAuthHeaders();
+  const res = await fetch(BACKEND_URL + '/fcm/test', { method: 'POST', headers, body: JSON.stringify({ mode: 'closed-app', delaySeconds: 20 }) });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || ('HTTP ' + res.status));
+  return data;
+}
+window.scheduleClosedAppTestCall = scheduleClosedAppTestCall;
 
 // Settings → Notifications: register this phone again and ask the server to push to it.
 async function testPushNotifications() {
