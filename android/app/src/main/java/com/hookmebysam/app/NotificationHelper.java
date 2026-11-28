@@ -1,0 +1,228 @@
+package com.hookmebysam.app;
+
+import android.Manifest;
+import android.app.Notification;
+import android.app.NotificationChannel;
+import android.app.NotificationManager;
+import android.app.PendingIntent;
+import android.content.Context;
+import android.content.Intent;
+import android.content.pm.PackageManager;
+import android.media.AudioAttributes;
+import android.media.AudioManager;
+import android.media.RingtoneManager;
+import android.os.Build;
+
+import androidx.core.app.NotificationCompat;
+import androidx.core.content.ContextCompat;
+
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
+
+/** Builds every notification the app shows: ringing calls, missed calls, messages, matches. */
+public final class NotificationHelper {
+
+    static final String CH_CALLS = "hmbs_calls";
+    static final String CH_MESSAGES = "hmbs_messages";
+    static final String CH_GENERAL = "hmbs_general";
+
+    /** "open" (tap a notification), "answer" (answer a call), "incoming" (the call screen). */
+    static final String EXTRA_ACTION = "hmbs_action";
+    static final String[] DATA_KEYS = {"type", "matchId", "callId", "callType", "callerId", "callerName", "test"};
+
+    static final int CALL_NOTIFICATION_ID = 7001;
+    static final int MESSAGE_NOTIFICATION_ID = 7002;
+    static final long RING_TIMEOUT_MS = 45_000L;
+    private static final long[] CALL_VIBRATION = {0, 800, 600, 800, 600, 800, 600};
+
+    /** Calls that are ringing right now, so a cancelled one can become "Missed call". */
+    private static final Map<String, Map<String, String>> RINGING = new ConcurrentHashMap<>();
+
+    private NotificationHelper() {}
+
+    static void ensureChannels(Context ctx) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return;
+        NotificationManager nm = ctx.getSystemService(NotificationManager.class);
+        if (nm == null) return;
+        List<NotificationChannel> channels = new ArrayList<>();
+
+        NotificationChannel calls = new NotificationChannel(CH_CALLS, "Calls", NotificationManager.IMPORTANCE_HIGH);
+        calls.setDescription("Incoming voice and video calls. Rings like a phone call.");
+        calls.setSound(RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE), new AudioAttributes.Builder()
+                .setUsage(AudioAttributes.USAGE_NOTIFICATION_RINGTONE)
+                .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                .build());
+        calls.enableVibration(true);
+        calls.setVibrationPattern(CALL_VIBRATION);
+        calls.setLockscreenVisibility(Notification.VISIBILITY_PUBLIC);
+        calls.setShowBadge(false);
+        channels.add(calls);
+
+        NotificationChannel messages = new NotificationChannel(CH_MESSAGES, "Messages", NotificationManager.IMPORTANCE_HIGH);
+        messages.setDescription("New messages and missed calls from your matches.");
+        messages.enableVibration(true);
+        messages.setLockscreenVisibility(Notification.VISIBILITY_PRIVATE);
+        channels.add(messages);
+
+        NotificationChannel general = new NotificationChannel(CH_GENERAL, "Matches and likes", NotificationManager.IMPORTANCE_DEFAULT);
+        general.setDescription("New matches, likes and account notices.");
+        general.setLockscreenVisibility(Notification.VISIBILITY_PRIVATE);
+        channels.add(general);
+
+        nm.createNotificationChannels(channels);
+    }
+
+    static Map<String, String> extrasToMap(Intent intent) {
+        Map<String, String> map = new HashMap<>();
+        if (intent == null) return map;
+        for (String key : DATA_KEYS) {
+            String v = intent.getStringExtra(key);
+            if (v != null) map.put(key, v);
+        }
+        return map;
+    }
+
+    /** Opens the app (MainActivity) and tells the web app what was tapped. */
+    static Intent appIntent(Context ctx, Map<String, String> data, String action) {
+        Intent i = new Intent(ctx, MainActivity.class);
+        i.setFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_SINGLE_TOP | Intent.FLAG_ACTIVITY_CLEAR_TOP);
+        i.putExtra(EXTRA_ACTION, action);
+        for (String key : DATA_KEYS) {
+            String v = data.get(key);
+            if (v != null) i.putExtra(key, v);
+        }
+        return i;
+    }
+
+    private static int piFlags() {
+        return PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE;
+    }
+
+    private static boolean canNotify(Context ctx) {
+        return Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU
+                || ContextCompat.checkSelfPermission(ctx, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED;
+    }
+
+    private static void post(Context ctx, String tag, int id, Notification n) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
+                && ContextCompat.checkSelfPermission(ctx, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+            return;
+        }
+        NotificationManager nm = (NotificationManager) ctx.getSystemService(Context.NOTIFICATION_SERVICE);
+        if (nm != null) nm.notify(tag, id, n);
+    }
+
+    /** A ringing call: full-screen over the lock screen, heads-up with Answer/Decline otherwise. */
+    static void showIncomingCall(Context ctx, Map<String, String> data) {
+        if (!canNotify(ctx)) return;
+        ensureChannels(ctx);
+        String callId = nonEmpty(data.get("callId"), "call");
+        String callerName = nonEmpty(data.get("callerName"), "Someone");
+        boolean isVideo = "video".equals(data.get("callType"));
+        int req = callId.hashCode();
+
+        Intent full = new Intent(ctx, IncomingCallActivity.class);
+        full.setFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_NO_USER_ACTION);
+        for (Map.Entry<String, String> e : data.entrySet()) full.putExtra(e.getKey(), e.getValue());
+        PendingIntent fullPi = PendingIntent.getActivity(ctx, req, full, piFlags());
+        PendingIntent answerPi = PendingIntent.getActivity(ctx, req + 1, appIntent(ctx, data, "answer"), piFlags());
+        Intent decline = new Intent(ctx, CallActionReceiver.class).setAction(CallActionReceiver.ACTION_DECLINE).putExtra("callId", callId);
+        PendingIntent declinePi = PendingIntent.getBroadcast(ctx, req + 2, decline, piFlags());
+
+        NotificationCompat.Builder b = new NotificationCompat.Builder(ctx, CH_CALLS)
+                .setSmallIcon(R.drawable.ic_stat_notify)
+                .setColor(ContextCompat.getColor(ctx, R.color.brand_crimson))
+                .setContentTitle(callerName)
+                .setContentText(isVideo ? "Incoming video call" : "Incoming voice call")
+                .setCategory(NotificationCompat.CATEGORY_CALL)
+                .setPriority(NotificationCompat.PRIORITY_MAX)
+                .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+                .setOngoing(true)
+                .setAutoCancel(false)
+                .setTimeoutAfter(RING_TIMEOUT_MS)
+                .setContentIntent(fullPi)
+                .setFullScreenIntent(fullPi, true)
+                .addAction(R.drawable.ic_call_end, "Decline", declinePi)
+                .addAction(R.drawable.ic_call, "Answer", answerPi)
+                // Android 7 (no channels): ring and vibrate from the notification itself.
+                .setSound(RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE), AudioManager.STREAM_RING)
+                .setVibrate(CALL_VIBRATION);
+        Notification n = b.build();
+        n.flags |= Notification.FLAG_INSISTENT; // keep ringing until answered, declined or cancelled
+
+        RINGING.put(callId, new HashMap<>(data));
+        post(ctx, "call:" + callId, CALL_NOTIFICATION_ID, n);
+    }
+
+    /** Stops a ringing call. missed=true (the caller hung up) leaves a "Missed call" notification. */
+    static void cancelCall(Context ctx, String callId, boolean missed) {
+        NotificationManager nm = (NotificationManager) ctx.getSystemService(Context.NOTIFICATION_SERVICE);
+        if (callId == null || callId.isEmpty()) {
+            for (String id : new ArrayList<>(RINGING.keySet())) cancelCall(ctx, id, missed);
+            IncomingCallActivity.finishFor(null);
+            return;
+        }
+        Map<String, String> data = RINGING.remove(callId);
+        if (nm != null) nm.cancel("call:" + callId, CALL_NOTIFICATION_ID);
+        IncomingCallActivity.finishFor(callId);
+        if (missed && data != null && !"1".equals(data.get("test"))) {
+            String name = nonEmpty(data.get("callerName"), "Someone");
+            boolean isVideo = "video".equals(data.get("callType"));
+            Map<String, String> chat = new HashMap<>(data);
+            chat.put("type", "missed_call");
+            showMessage(ctx, chat, "Missed " + (isVideo ? "video" : "voice") + " call", name + " tried to call you.");
+        }
+    }
+
+    /** Messages, matches, likes and notices. One notification per chat, replaced by newer ones. */
+    static void showMessage(Context ctx, Map<String, String> data, String title, String body) {
+        if (!canNotify(ctx)) return;
+        ensureChannels(ctx);
+        String type = nonEmpty(data.get("type"), "notice");
+        boolean isChat = "new_message".equals(type) || "missed_call".equals(type);
+        String matchId = data.get("matchId");
+        String chatKey = data.get("callerId") != null ? data.get("callerId") : matchId;
+        String tag = chatKey != null ? "chat:" + chatKey : "notice:" + type;
+        String text = nonEmpty(body, "");
+        PendingIntent open = PendingIntent.getActivity(ctx, tag.hashCode(), appIntent(ctx, data, "open"), piFlags());
+
+        // Lock screen shows only that something arrived, not who or what (it is a dating app).
+        Notification publicVersion = new NotificationCompat.Builder(ctx, isChat ? CH_MESSAGES : CH_GENERAL)
+                .setSmallIcon(R.drawable.ic_stat_notify)
+                .setColor(ContextCompat.getColor(ctx, R.color.brand_crimson))
+                .setContentTitle("Hook Me by Sam")
+                .setContentText(isChat ? "New activity in your chats" : "You have a new notification")
+                .build();
+
+        Notification n = new NotificationCompat.Builder(ctx, isChat ? CH_MESSAGES : CH_GENERAL)
+                .setSmallIcon(R.drawable.ic_stat_notify)
+                .setColor(ContextCompat.getColor(ctx, R.color.brand_crimson))
+                .setContentTitle(nonEmpty(title, "Hook Me by Sam"))
+                .setContentText(text)
+                .setStyle(new NotificationCompat.BigTextStyle().bigText(text))
+                .setCategory(isChat ? NotificationCompat.CATEGORY_MESSAGE : NotificationCompat.CATEGORY_SOCIAL)
+                .setPriority(isChat ? NotificationCompat.PRIORITY_HIGH : NotificationCompat.PRIORITY_DEFAULT)
+                .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
+                .setPublicVersion(publicVersion)
+                .setAutoCancel(true)
+                .setContentIntent(open)
+                .setDefaults(NotificationCompat.DEFAULT_ALL)
+                .build();
+        post(ctx, tag, MESSAGE_NOTIFICATION_ID, n);
+    }
+
+    static void cancelChat(Context ctx, String chatKey) {
+        if (chatKey == null) return;
+        NotificationManager nm = (NotificationManager) ctx.getSystemService(Context.NOTIFICATION_SERVICE);
+        if (nm != null) nm.cancel("chat:" + chatKey, MESSAGE_NOTIFICATION_ID);
+    }
+
+
+    static String nonEmpty(String v, String fallback) {
+        return v == null || v.trim().isEmpty() ? fallback : v;
+    }
+
+}

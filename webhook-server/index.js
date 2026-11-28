@@ -1530,7 +1530,7 @@ async function assertActiveMatchAccess(uid, partnerId, matchId) {
 async function sendPushToUser(userId, { title, body, data = {} }) {
   const snap = await db.collection('fcm_tokens').doc(userId).collection('tokens').get();
   const tokenEntries = snap.docs
-    .map(d => ({ docId: d.id, token: d.data().token }))
+    .map(d => ({ docId: d.id, token: d.data().token, platform: d.data().platform === 'android' ? 'android' : 'web' }))
     .filter(item => item.token);
   if (!tokenEntries.length) {
     console.warn(`[push] ${data?.type || 'message'} to ${userId}: no registered devices (notifications never enabled on any device)`);
@@ -1540,8 +1540,12 @@ async function sendPushToUser(userId, { title, body, data = {} }) {
   const isIncomingCall = data?.type === 'incoming_call';
   const isCallEnded = data?.type === 'call_ended';
 
+  const webEntries = tokenEntries.filter(item => item.platform === 'web');
+  const androidEntries = tokenEntries.filter(item => item.platform === 'android');
+  const stringData = Object.fromEntries(Object.entries(data || {}).map(([k, v]) => [String(k), String(v)]));
+
   const payload = {
-    tokens: tokenEntries.map(item => item.token),
+    tokens: webEntries.map(item => item.token),
     data: Object.fromEntries(Object.entries(data || {}).map(([k, v]) => [String(k), String(v)])),
     webpush: {
       headers: {
@@ -1588,7 +1592,34 @@ async function sendPushToUser(userId, { title, body, data = {} }) {
     };
   }
 
-  const response = await admin.messaging().sendEachForMulticast(payload);
+  // The Android app: data-only and high priority, so its own service runs at once even when
+  // the app is closed and builds the notification itself (a ringing full-screen call, or a
+  // message). A notification payload would instead be shown silently by the system.
+  const androidPayload = {
+    tokens: androidEntries.map(item => item.token),
+    data: {
+      ...stringData,
+      ...(title && !isCallEnded ? { title: String(title).slice(0, 120) } : {}),
+      ...(body && !isCallEnded ? { body: String(body).slice(0, 500) } : {})
+    },
+    android: {
+      priority: 'high',
+      ...(isIncomingCall ? { ttl: 60 * 1000 } : {}),
+      ...(isIncomingCall || isCallEnded ? {} : { collapseKey: String(data?.matchId || data?.type || 'hmbs') })
+    }
+  };
+
+  const empty = { responses: [], successCount: 0, failureCount: 0 };
+  const [webResponse, androidResponse] = await Promise.all([
+    webEntries.length ? admin.messaging().sendEachForMulticast(payload) : empty,
+    androidEntries.length ? admin.messaging().sendEachForMulticast(androidPayload) : empty
+  ]);
+  const orderedEntries = [...webEntries, ...androidEntries];
+  const response = {
+    responses: [...webResponse.responses, ...androidResponse.responses],
+    successCount: webResponse.successCount + androidResponse.successCount,
+    failureCount: webResponse.failureCount + androidResponse.failureCount
+  };
 
   const errors = [];
   for (let i = 0; i < response.responses.length; i++) {
@@ -1596,12 +1627,12 @@ async function sendPushToUser(userId, { title, body, data = {} }) {
     if (err) errors.push(String(err.code || err.message || 'unknown'));
     if (err?.code === 'messaging/registration-token-not-registered' ||
         err?.code === 'messaging/invalid-registration-token') {
-      await db.collection('fcm_tokens').doc(userId).collection('tokens').doc(tokenEntries[i].docId).delete().catch(() => {});
-      await db.collection('fcm_devices').doc(tokenEntries[i].docId).delete().catch(() => {});
+      await db.collection('fcm_tokens').doc(userId).collection('tokens').doc(orderedEntries[i].docId).delete().catch(() => {});
+      await db.collection('fcm_devices').doc(orderedEntries[i].docId).delete().catch(() => {});
     }
   }
   // One line per push so delivery problems are visible in the Render log (no tokens printed).
-  const line = `[push] ${data?.type || 'message'} to ${userId}: devices=${tokenEntries.length} sent=${response.successCount} failed=${response.failureCount}` + (errors.length ? ` errors=${[...new Set(errors)].join(',')}` : '');
+  const line = `[push] ${data?.type || 'message'} to ${userId}: devices=${tokenEntries.length}` + (androidEntries.length ? ` (android=${androidEntries.length})` : '') + ` sent=${response.successCount} failed=${response.failureCount}` + (errors.length ? ` errors=${[...new Set(errors)].join(',')}` : '');
   (response.failureCount ? console.warn : console.log)(line);
   return { devices: tokenEntries.length, sent: response.successCount, failed: response.failureCount, errors: [...new Set(errors)] };
 }
@@ -1661,6 +1692,7 @@ app.post('/fcm/register', requireAuth, async (req, res) => {
   const uid = req.user.uid;
   const token = String(req.body?.token || '');
   if (!FCM_TOKEN_PATTERN.test(token)) return res.status(400).json({ success: false, error: 'Invalid token.' });
+  const platform = req.body?.platform === 'android' ? 'android' : 'web';
   if (!rateLimit(`fcm-register:${uid}`, 30, 10 * 60 * 1000)) {
     return res.status(429).json({ success: false, error: 'Too many requests.' });
   }
@@ -1674,7 +1706,7 @@ app.post('/fcm/register', requireAuth, async (req, res) => {
       console.log(`[push] device moved from ${previousOwner} to ${uid}`);
     }
     const now = admin.firestore.FieldValue.serverTimestamp();
-    await db.collection('fcm_tokens').doc(uid).collection('tokens').doc(id).set({ token, platform: 'web', updatedAt: now }, { merge: true });
+    await db.collection('fcm_tokens').doc(uid).collection('tokens').doc(id).set({ token, platform, updatedAt: now }, { merge: true });
     await deviceRef.set({ uid, updatedAt: now });
     return res.json({ success: true, movedFromAnotherAccount: Boolean(previousOwner && previousOwner !== uid) });
   } catch (err) {

@@ -22,3 +22,6 @@ firebase.json
 firebase.indexes.json
 cors.json
 capacitor.config.json
+
+# Android app source (built separately; see .github/workflows/android.yml)
+android/

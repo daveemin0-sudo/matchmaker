@@ -1470,6 +1470,195 @@ window.addEventListener("load", () => {
 });
 
 /* ==========================================================
+   ANDROID APP (Capacitor): native push, calls and notification taps
+   In the Android app this site runs inside the app. Pushes go to the app's own Firebase
+   service instead of the browser's (WebView has no web push), so calls ring full screen and
+   messages arrive with the app closed. The bridge is the HookPush plugin in android/.
+   ========================================================== */
+
+function isNativeApp() {
+  try { return !!(window.Capacitor && window.Capacitor.isNativePlatform && window.Capacitor.isNativePlatform()); } catch (_) { return false; }
+}
+window.isNativeApp = isNativeApp;
+
+let _hookPush = null;
+function nativePushPlugin() {
+  if (!isNativeApp()) return null;
+  if (_hookPush) return _hookPush;
+  const cap = window.Capacitor;
+  _hookPush = (cap.Plugins && cap.Plugins.HookPush) || (typeof cap.registerPlugin === 'function' ? cap.registerPlugin('HookPush') : null);
+  return _hookPush;
+}
+
+window._nativeNotifPermission = 'default';
+function setNativeNotifStatus(s) {
+  if (!s) return;
+  window._nativeNotifStatus = s;
+  window._nativeNotifPermission = s.display === 'prompt' ? 'default' : s.display;
+}
+
+async function refreshNativeNotifPermission() {
+  const plugin = nativePushPlugin();
+  if (!plugin) return null;
+  try { setNativeNotifStatus(await plugin.checkPermission()); } catch (_) {}
+  return window._nativeNotifStatus || null;
+}
+window.refreshNativeNotifPermission = refreshNativeNotifPermission;
+
+// Same values as the browser's Notification.permission, in the app and on the web:
+// 'default' | 'granted' | 'denied', or 'unsupported'.
+function notifPermission() {
+  if (nativePushPlugin()) return window._nativeNotifPermission;
+  if (!('Notification' in window)) return 'unsupported';
+  return Notification.permission;
+}
+window.notifPermission = notifPermission;
+
+async function requestNotifPermission() {
+  const plugin = nativePushPlugin();
+  if (plugin) {
+    try { setNativeNotifStatus(await plugin.requestPermission()); } catch (_) {}
+    return window._nativeNotifPermission;
+  }
+  if (!('Notification' in window)) return 'unsupported';
+  try { return await Notification.requestPermission(); } catch (_) { return Notification.permission; }
+}
+window.requestNotifPermission = requestNotifPermission;
+
+// Blocked in the app: open the phone's notification settings for it. Returns false on the web.
+function openAppNotificationSettings() {
+  const plugin = nativePushPlugin();
+  if (!plugin) return false;
+  plugin.openNotificationSettings().catch(() => {});
+  return true;
+}
+window.openAppNotificationSettings = openAppNotificationSettings;
+
+// The app stops ringing when a call is answered or declined in the app itself.
+function cancelNativeCallRinging(callId) {
+  const plugin = nativePushPlugin();
+  if (plugin) plugin.cancelCall(callId ? { callId: String(callId) } : {}).catch(() => {});
+}
+window.cancelNativeCallRinging = cancelNativeCallRinging;
+
+async function initNativePush() {
+  const plugin = nativePushPlugin();
+  const permission = await requestNotifPermission();
+  if (permission !== 'granted') return (window._pushStatus = { ok: false, reason: 'permission-' + permission });
+  let token = null;
+  let tokenError = '';
+  try {
+    token = (await plugin.getToken())?.token || null;
+  } catch (err) {
+    tokenError = err?.code || err?.message || 'unknown';
+  }
+  if (!token) return (window._pushStatus = { ok: false, reason: 'token', detail: tokenError || 'no token' });
+  window._fcmToken = token;
+  const saved = await saveFcmToken(token, 'android');
+  window._pushStatus = saved ? { ok: true, native: true } : { ok: false, reason: 'save' };
+  if (saved) setTimeout(maybeAskFullScreenCalls, 1500);
+  return window._pushStatus;
+}
+
+// Android 14+ only lets an app take over the screen for calls once the person allows it.
+// Ask once a week at most; without it calls still ring, as a pop-up instead of full screen.
+const FULLSCREEN_ASKED_KEY = 'hmbs_fullscreen_calls_asked';
+async function maybeAskFullScreenCalls() {
+  const plugin = nativePushPlugin();
+  const status = await refreshNativeNotifPermission();
+  if (!plugin || !status || status.fullScreen !== false) return;
+  try {
+    if (Number(localStorage.getItem(FULLSCREEN_ASKED_KEY) || 0) > Date.now() - 7 * 24 * 3600 * 1000) return;
+    localStorage.setItem(FULLSCREEN_ASKED_KEY, String(Date.now()));
+  } catch (_) {}
+  if (typeof confirmDialog !== 'function') return;
+  const ok = await confirmDialog({
+    title: 'Show calls full screen?',
+    message: 'Turn on "Full screen notifications" for Hook Me by Sam so calls fill the screen like a normal phone call, even when your phone is locked.',
+    confirmLabel: 'Open settings',
+    cancelLabel: 'Not now'
+  });
+  if (ok) plugin.openFullScreenSettings().catch(() => {});
+}
+
+function waitForSignedInApp(timeoutMs = 25000) {
+  return new Promise((resolve) => {
+    const started = Date.now();
+    (function check() {
+      if (fbAuth?.currentUser && fbDb && typeof openChat === 'function') return setTimeout(() => resolve(true), 600);
+      if (Date.now() - started > timeoutMs) return resolve(false);
+      setTimeout(check, 250);
+    })();
+  });
+}
+
+// A notification was tapped, or a call answered from the lock screen / call screen.
+async function handleNativeNotificationAction(a) {
+  if (!a || a.test === '1') return; // test notifications just open the app
+  if (!(await waitForSignedInApp())) return;
+  const chatTarget = a.callerId || a.matchId;
+  if (a.type === 'incoming_call' && a.callId && a.matchId) {
+    if (typeof openChat === 'function' && chatTarget) openChat(chatTarget);
+    try {
+      const snap = await fbDb.collection('matches').doc(a.matchId).collection('calls').doc(a.callId).get();
+      if (snap.exists && snap.data()?.status === 'ringing') {
+        const callData = { ...snap.data(), matchId: a.matchId };
+        if (a.action === 'answer' && typeof acceptIncomingCall === 'function') {
+          pendingIncomingCall = { callId: a.callId, ...callData };
+          acceptIncomingCall();
+        } else if (typeof showIncomingCallPrompt === 'function') {
+          showIncomingCallPrompt(a.callId, callData);
+        }
+      } else if (typeof showToast === 'function') {
+        showToast('That call has already ended.', 'info');
+      }
+    } catch (err) {
+      console.warn('Could not open the call from the notification:', err?.message);
+    }
+    return;
+  }
+  if (chatTarget && typeof openChat === 'function') openChat(chatTarget);
+}
+
+// A push that arrived while the app is open on screen (the app shows no system notification
+// for calls and messages then): same handling as the browser's foreground messages.
+function handleNativeForegroundPush(data) {
+  if (!data || !fbAuth?.currentUser) return;
+  if (data.type === 'incoming_call' && data.test !== '1') {
+    if (typeof showIncomingCallPrompt === 'function' && data.callId && data.matchId && fbDb) {
+      fbDb.collection('matches').doc(data.matchId).collection('calls').doc(data.callId).get().then(snap => {
+        if (snap.exists && snap.data()?.status === 'ringing') showIncomingCallPrompt(data.callId, { ...snap.data(), matchId: data.matchId });
+      }).catch(err => console.warn('Could not load incoming call:', err.message));
+    }
+  } else if (data.type === 'new_message' && (data.body || data.title) && typeof showToast === 'function') {
+    showToast(`🔔 ${data.body || data.title}`, 'info');
+  }
+}
+
+function setupNativeApp() {
+  const plugin = nativePushPlugin();
+  if (!plugin || window._nativeAppSetup) return;
+  window._nativeAppSetup = true;
+  document.documentElement.classList.add('is-native-app');
+  plugin.addListener('notificationAction', (a) => { handleNativeNotificationAction(a); });
+  plugin.addListener('pushReceived', (d) => { handleNativeForegroundPush(d); });
+  plugin.addListener('tokenRefreshed', (e) => {
+    if (e?.token && fbAuth?.currentUser) { window._fcmToken = e.token; saveFcmToken(e.token, 'android'); }
+  });
+  refreshNativeNotifPermission();
+  // Back from the phone's settings: pick up a permission that was just turned on.
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible') {
+      refreshNativeNotifPermission().then(() => { if (typeof renderNotifRow === 'function') renderNotifRow(); });
+    }
+  });
+}
+setupNativeApp();
+// The app's bridge script can land after this file on older Android WebViews.
+document.addEventListener('DOMContentLoaded', setupNativeApp);
+window.addEventListener('load', setupNativeApp);
+
+/* ==========================================================
    PUSH NOTIFICATIONS — Firebase Cloud Messaging (FCM)
    ========================================================== */
 
@@ -1478,6 +1667,7 @@ let _fcmMessaging = null;
 // Call this once after login to register the device for push
 // Returns { ok, reason } so Settings can say exactly why this phone isn't getting pushes.
 async function initPushNotifications() {
+  if (nativePushPlugin()) return initNativePush();
   if (!fbApp || typeof firebase === 'undefined' || !firebase.messaging || typeof Notification === 'undefined') {
     return (window._pushStatus = { ok: false, reason: 'unsupported' });
   }
@@ -1602,13 +1792,13 @@ async function sha256Hex(value) {
   return Array.from(new Uint8Array(digest)).map(b => b.toString(16).padStart(2, '0')).join('');
 }
 
-async function saveFcmToken(token) {
+async function saveFcmToken(token, platform = 'web') {
   if (!fbAuth?.currentUser || !fbDb) return;
   // Through the backend: it also removes this device from any account it was registered
   // to before, so a shared phone or laptop only gets the signed-in account's calls.
   try {
     const headers = await getBackendAuthHeaders();
-    const res = await fetch(BACKEND_URL + '/fcm/register', { method: 'POST', headers, body: JSON.stringify({ token }) });
+    const res = await fetch(BACKEND_URL + '/fcm/register', { method: 'POST', headers, body: JSON.stringify({ token, platform }) });
     if (res.ok) return true;
   } catch (_) { /* backend unreachable: fall back to writing the token directly */ }
   const uid = fbAuth.currentUser.uid;
@@ -1620,7 +1810,7 @@ async function saveFcmToken(token) {
       .doc(await sha256Hex(token))
       .set({
         token,
-        platform: 'web',
+        platform,
         createdAt: firebase.firestore.FieldValue.serverTimestamp()
       });
     return true;
@@ -1645,6 +1835,7 @@ async function unregisterThisDeviceFromPush() {
       }
     }
     try { if (_fcmMessaging) await _fcmMessaging.deleteToken(); } catch (_) {}
+    try { const plugin = nativePushPlugin(); if (plugin) await plugin.deleteToken(); } catch (_) {}
     window._fcmToken = null;
     window._pushStatus = null;
   })();

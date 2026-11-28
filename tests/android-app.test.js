@@ -1,0 +1,223 @@
+/* The Android app (Capacitor): native push for calls and messages.
+   Server: Android devices get data-only, high-priority pushes. Client: the web app uses the
+   HookPush plugin instead of web push when it runs inside the app. Native code: checked
+   statically here; it is compiled by .github/workflows/android.yml. */
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const crypto = require('node:crypto');
+const fs = require('node:fs');
+const path = require('node:path');
+const vm = require('node:vm');
+const { createHarness } = require('./helpers/backend-harness');
+
+const h = createHarness({ port: 3207 });
+const { store, state } = h;
+const read = (f) => fs.readFileSync(path.join(__dirname, '..', f), 'utf8');
+const id = (t) => crypto.createHash('sha256').update(t).digest('hex');
+const PHONE = 'nativeAndroidToken_' + 'a'.repeat(140);
+const LAPTOP = 'webBrowserToken_' + 'b'.repeat(140);
+
+function asUser(uid) {
+  state.idTokens['tok_' + uid] = { uid, email: `${uid}@example.com` };
+  state.authUsers[uid] = { uid, email: `${uid}@example.com`, disabled: false };
+  return { Authorization: 'Bearer tok_' + uid };
+}
+const register = (uid, token, platform) => h.request('POST', '/fcm/register', { token, ...(platform ? { platform } : {}) }, asUser(uid));
+function matched() {
+  store.set('matches/ada_bob', { users: ['ada', 'bob'] });
+  store.set('users/ada', { name: 'Ada' });
+  store.set('users/bob', { name: 'Bob' });
+}
+
+test.before(() => h.start());
+test.beforeEach(() => h.reset());
+test.after(() => h.stop());
+
+test('the app registers its token as an Android device; anything else is web', async () => {
+  assert.equal((await register('bob', PHONE, 'android')).status, 200);
+  assert.equal(store.get(`fcm_tokens/bob/tokens/${id(PHONE)}`).platform, 'android');
+  await register('bob', LAPTOP, 'ios-or-anything');
+  assert.equal(store.get(`fcm_tokens/bob/tokens/${id(LAPTOP)}`).platform, 'web');
+});
+
+test('a call rings the Android app with a data-only, high-priority push that expires in a minute', async () => {
+  matched();
+  await register('bob', PHONE, 'android');
+  await register('bob', LAPTOP);
+  const r = await h.request('POST', '/fcm/incoming-call', { toUserId: 'bob', matchId: 'ada_bob', callId: 'c1', callType: 'video' }, asUser('ada'));
+  assert.equal(r.json.devices, 2);
+  assert.equal(r.json.delivered, true);
+
+  const native = state.pushes.find(p => p.tokens.includes(PHONE));
+  const web = state.pushes.find(p => p.tokens.includes(LAPTOP));
+  assert.deepEqual(native.tokens, [PHONE]);
+  assert.deepEqual(web.tokens, [LAPTOP], 'the browser still gets the web push');
+  assert.equal(native.notification, undefined, 'no notification payload: the app builds the ringing call itself');
+  assert.equal(native.webpush, undefined);
+  assert.equal(native.android.priority, 'high');
+  assert.equal(native.android.ttl, 60000);
+  assert.equal(native.android.notification, undefined);
+  assert.equal(native.data.type, 'incoming_call');
+  assert.equal(native.data.callId, 'c1');
+  assert.equal(native.data.callType, 'video');
+  assert.equal(native.data.callerName, 'Ada');
+  assert.match(native.data.title, /Video Call/);
+  for (const v of Object.values(native.data)) assert.equal(typeof v, 'string', 'FCM data values must be strings');
+});
+
+test('messages also reach the app at high priority, grouped per chat; a hang-up stops the ringing', async () => {
+  matched();
+  await register('bob', PHONE, 'android');
+  await h.request('POST', '/fcm/new-message', { toUserId: 'bob', matchId: 'ada_bob', messageText: 'hey you' }, asUser('ada'));
+  const msg = state.pushes.at(-1);
+  assert.equal(msg.android.priority, 'high');
+  assert.equal(msg.android.collapseKey, 'ada_bob');
+  assert.equal(msg.android.ttl, undefined, 'messages wait for a phone that is off');
+  assert.equal(msg.data.type, 'new_message');
+  assert.equal(msg.data.body, 'hey you');
+  assert.match(msg.data.title, /Ada/);
+
+  await h.request('POST', '/fcm/call-ended', { toUserId: 'bob', callId: 'c1' }, asUser('ada'));
+  const ended = state.pushes.at(-1);
+  assert.equal(ended.data.type, 'call_ended');
+  assert.equal(ended.android.priority, 'high');
+  assert.equal(ended.data.title, undefined, 'nothing to show for a hang-up');
+});
+
+test('a user with only the app gets no web push, and dead tokens of both kinds are removed', async () => {
+  matched();
+  await register('bob', PHONE, 'android');
+  await h.request('POST', '/fcm/new-message', { toUserId: 'bob', matchId: 'ada_bob', messageText: 'x' }, asUser('ada'));
+  assert.equal(state.pushes.length, 1);
+  assert.equal(state.pushes[0].webpush, undefined);
+
+  await register('bob', LAPTOP);
+  state.pushFail = 'messaging/registration-token-not-registered';
+  await h.request('POST', '/fcm/new-message', { toUserId: 'bob', matchId: 'ada_bob', messageText: 'y' }, asUser('ada'));
+  assert.equal(store.has(`fcm_tokens/bob/tokens/${id(PHONE)}`), false);
+  assert.equal(store.has(`fcm_tokens/bob/tokens/${id(LAPTOP)}`), false);
+  assert.equal(store.has(`fcm_devices/${id(PHONE)}`), false);
+});
+
+/* ---------- the web app inside the Android app ---------- */
+
+function nativeSandbox({ permission = 'prompt', fullScreen = true, token = PHONE } = {}) {
+  const cfg = read('firebase-config.js');
+  const block = cfg.slice(cfg.indexOf('function isNativeApp()'), cfg.indexOf('/* ==========================================================\n   PUSH NOTIFICATIONS'));
+  const listeners = {};
+  const calls = [];
+  const plugin = {
+    addListener: (ev, fn) => { listeners[ev] = fn; return Promise.resolve({ remove() {} }); },
+    checkPermission: async () => ({ display: permission, fullScreen }),
+    requestPermission: async () => { calls.push('requestPermission'); permission = 'granted'; return { display: permission, fullScreen }; },
+    getToken: async () => ({ token }),
+    deleteToken: async () => { calls.push('deleteToken'); },
+    cancelCall: async (o) => { calls.push(['cancelCall', o]); },
+    openNotificationSettings: async () => { calls.push('openNotificationSettings'); },
+    openFullScreenSettings: async () => { calls.push('openFullScreenSettings'); },
+  };
+  const saved = [];
+  const ctx = {
+    console, setTimeout: (fn) => { fn(); return 0; }, Promise, Date, Number, String,
+    localStorage: { getItem: () => null, setItem() {} },
+    document: { documentElement: { classList: { add(c) { ctx.htmlClass = c; } } }, addEventListener() {}, visibilityState: 'visible' },
+    window: { Capacitor: { isNativePlatform: () => true, Plugins: { HookPush: plugin } }, addEventListener() {} },
+    fbAuth: { currentUser: { uid: 'bob' } },
+    fbDb: {
+      collection: () => ({ doc: () => ({ collection: () => ({ doc: () => ({ get: async () => ({ exists: true, data: () => ({ status: 'ringing', callerId: 'ada', offer: {} }) }) }) }) }) }),
+    },
+    saveFcmToken: async (t, platform) => { saved.push({ t, platform }); return true; },
+    openChat: (x) => calls.push(['openChat', x]),
+    acceptIncomingCall: () => calls.push(['accept', ctx.pendingIncomingCall.callId, ctx.pendingIncomingCall.matchId]),
+    showIncomingCallPrompt: (cid) => calls.push(['prompt', cid]),
+    showToast: (m) => calls.push(['toast', m]),
+    confirmDialog: async () => true,
+    pendingIncomingCall: null,
+  };
+  ctx.window.window = ctx.window;
+  vm.createContext(ctx);
+  // Top-level functions become properties of the sandbox, like globals in the page.
+  vm.runInContext(block, ctx);
+  return { ctx, listeners, calls, saved, plugin };
+}
+
+test('inside the app, push registration uses the native plugin and registers as Android', async () => {
+  const { ctx, saved, calls } = nativeSandbox({ fullScreen: false });
+  assert.equal(ctx.htmlClass, 'is-native-app');
+  assert.equal(ctx.notifPermission(), 'default');
+  const status = await ctx.initNativePush();
+  assert.equal(status.ok, true);
+  assert.deepEqual(saved, [{ t: PHONE, platform: 'android' }]);
+  assert.ok(calls.includes('requestPermission'));
+  assert.equal(ctx.notifPermission(), 'granted');
+  await new Promise(r => setImmediate(r));
+  assert.ok(calls.includes('openFullScreenSettings'), 'asks for full-screen calls when Android 14+ has not allowed them');
+});
+
+test('a declined notification permission is reported, not registered', async () => {
+  const { ctx, saved, plugin } = nativeSandbox();
+  plugin.requestPermission = async () => ({ display: 'denied' });
+  const status = await ctx.initNativePush();
+  assert.deepEqual({ ok: status.ok, reason: status.reason }, { ok: false, reason: 'permission-denied' });
+  assert.equal(saved.length, 0);
+});
+
+test('"Answer" on the call screen opens the chat and answers that call', async () => {
+  const { ctx, listeners, calls } = nativeSandbox();
+  assert.equal(typeof listeners.notificationAction, 'function');
+  await ctx.handleNativeNotificationAction({ action: 'answer', type: 'incoming_call', matchId: 'ada_bob', callId: 'c9', callerId: 'ada' });
+  assert.deepEqual(calls.filter(c => Array.isArray(c)), [['openChat', 'ada'], ['accept', 'c9', 'ada_bob']]);
+});
+
+test('tapping a message opens that chat; tapping a test notification only opens the app', async () => {
+  const { ctx, calls } = nativeSandbox();
+  await ctx.handleNativeNotificationAction({ action: 'open', type: 'new_message', matchId: 'ada_bob' });
+  await ctx.handleNativeNotificationAction({ action: 'open', type: 'incoming_call', test: '1', callId: 'test_1' });
+  assert.deepEqual(calls, [['openChat', 'ada_bob']]);
+});
+
+test('Android app wiring: manifest, push service, call screen and config', () => {
+  const manifest = read('android/app/src/main/AndroidManifest.xml');
+  for (const p of ['POST_NOTIFICATIONS', 'USE_FULL_SCREEN_INTENT', 'RECORD_AUDIO', 'CAMERA', 'INTERNET']) {
+    assert.match(manifest, new RegExp(`android.permission.${p}"`), p);
+  }
+  assert.match(manifest, /\.HookMessagingService[\s\S]*com\.google\.firebase\.MESSAGING_EVENT/);
+  assert.match(manifest, /\.IncomingCallActivity[\s\S]*android:showWhenLocked="true"[\s\S]*android:turnScreenOn="true"/);
+
+  const dir = 'android/app/src/main/java/com/hookmebysam/app/';
+  const service = read(dir + 'HookMessagingService.java');
+  assert.match(service, /"call_ended"[\s\S]*cancelCall\(this, data\.get\("callId"\), true\)/);
+  assert.match(service, /"incoming_call"\.equals\(type\)\)\s*\{\s*NotificationHelper\.showIncomingCall/);
+  const helper = read(dir + 'NotificationHelper.java');
+  assert.match(helper, /setFullScreenIntent\(fullPi, true\)/);
+  assert.match(helper, /CATEGORY_CALL/);
+  assert.match(helper, /FLAG_INSISTENT/, 'keeps ringing until answered');
+  assert.match(helper, /TYPE_RINGTONE/);
+  assert.match(helper, /USAGE_NOTIFICATION_RINGTONE/);
+  assert.match(helper, /setPublicVersion/, 'message content hidden on the lock screen');
+  assert.match(read(dir + 'MainActivity.java'), /registerPlugin\(HookPushPlugin\.class\)/);
+
+  const cap = JSON.parse(read('capacitor.config.json'));
+  assert.equal(cap.appId, 'com.hookmebysam.app');
+  assert.equal(cap.appName, 'Hook Me by Sam');
+  assert.equal(cap.server.url, 'https://hookmebysam.com');
+  assert.equal(cap.webDir, 'native-shell', 'only the small offline shell is bundled, not the repository');
+  assert.ok(fs.existsSync(path.join(__dirname, '..', 'native-shell', 'offline.html')));
+  assert.match(read('android/variables.gradle'), /firebaseMessagingVersion/);
+  assert.match(read('android/app/build.gradle'), /firebase-messaging/);
+});
+
+test('the web app: native branch, platform on registration, sign-out, Google hidden in the app', () => {
+  const cfg = read('firebase-config.js');
+  assert.match(cfg, /async function initPushNotifications\(\) \{\s*if \(nativePushPlugin\(\)\) return initNativePush\(\);/);
+  assert.match(cfg, /body: JSON\.stringify\(\{ token, platform \}\)/);
+  assert.match(cfg, /const plugin = nativePushPlugin\(\); if \(plugin\) await plugin\.deleteToken\(\);/);
+  const app = read('script.js');
+  for (const fn of ['acceptIncomingCall', 'declineIncomingCall']) {
+    const body = app.slice(app.indexOf(`async function ${fn}(`), app.indexOf(`async function ${fn}(`) + 400);
+    assert.match(body, /cancelNativeCallRinging\(incoming\?\.callId\)/, fn);
+  }
+  assert.doesNotMatch(app.slice(app.indexOf('function renderNotifRow'), app.indexOf('window.handleNotifRowClick')), /Notification\.permission/);
+  const css = read('css/auth.css');
+  assert.match(css, /\.is-native-app \.auth-divider, \.is-native-app \.auth-alt \{ display: none; \}/);
+});

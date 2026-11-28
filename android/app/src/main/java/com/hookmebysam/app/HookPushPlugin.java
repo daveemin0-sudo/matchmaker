@@ -1,0 +1,205 @@
+package com.hookmebysam.app;
+
+import android.Manifest;
+import android.app.NotificationManager;
+import android.content.Intent;
+import android.net.Uri;
+import android.os.Build;
+import android.provider.Settings;
+
+import androidx.core.app.NotificationManagerCompat;
+
+import com.getcapacitor.JSObject;
+import com.getcapacitor.PermissionState;
+import com.getcapacitor.Plugin;
+import com.getcapacitor.PluginCall;
+import com.getcapacitor.PluginMethod;
+import com.getcapacitor.annotation.CapacitorPlugin;
+import com.getcapacitor.annotation.Permission;
+import com.getcapacitor.annotation.PermissionCallback;
+import com.google.firebase.FirebaseApp;
+import com.google.firebase.messaging.FirebaseMessaging;
+
+import java.util.Map;
+
+/**
+ * Bridge between the web app and native push:
+ *  - permission, token and settings methods the web app calls;
+ *  - "notificationAction" when a notification is tapped or a call answered (kept until the
+ *    web app listens, so a tap that cold-starts the app is not lost);
+ *  - "pushReceived" for pushes that arrive while the app is open.
+ */
+@CapacitorPlugin(
+        name = "HookPush",
+        permissions = {@Permission(strings = {Manifest.permission.POST_NOTIFICATIONS}, alias = "notifications")}
+)
+public class HookPushPlugin extends Plugin {
+
+    private static volatile HookPushPlugin instance;
+
+    @Override
+    public void load() {
+        instance = this;
+        NotificationHelper.ensureChannels(getContext());
+        if (getActivity() != null) emitAction(getActivity().getIntent());
+    }
+
+    @Override
+    protected void handleOnNewIntent(Intent intent) {
+        super.handleOnNewIntent(intent);
+        emitAction(intent);
+    }
+
+    private void emitAction(Intent intent) {
+        if (intent == null) return;
+        String action = intent.getStringExtra(NotificationHelper.EXTRA_ACTION);
+        if (action == null) return;
+        JSObject o = new JSObject();
+        o.put("action", action);
+        for (Map.Entry<String, String> e : NotificationHelper.extrasToMap(intent).entrySet()) o.put(e.getKey(), e.getValue());
+        intent.removeExtra(NotificationHelper.EXTRA_ACTION); // a reload must not repeat it
+        NotificationHelper.cancelChat(getContext(), o.getString("callerId", o.getString("matchId")));
+        notifyListeners("notificationAction", o, true);
+    }
+
+    static void deliverPush(Map<String, String> data) {
+        HookPushPlugin p = instance;
+        if (p == null || p.getBridge() == null) return;
+        JSObject o = new JSObject();
+        for (Map.Entry<String, String> e : data.entrySet()) o.put(e.getKey(), e.getValue());
+        p.getBridge().executeOnMainThread(() -> p.notifyListeners("pushReceived", o));
+    }
+
+    static void onNewToken(String token) {
+        HookPushPlugin p = instance;
+        if (p == null || p.getBridge() == null) return;
+        JSObject o = new JSObject();
+        o.put("token", token);
+        p.getBridge().executeOnMainThread(() -> p.notifyListeners("tokenRefreshed", o));
+    }
+
+    private boolean firebaseReady() {
+        try {
+            return !FirebaseApp.getApps(getContext()).isEmpty();
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
+    private boolean canUseFullScreen() {
+        if (Build.VERSION.SDK_INT < 34) return true;
+        NotificationManager nm = getContext().getSystemService(NotificationManager.class);
+        return nm == null || nm.canUseFullScreenIntent();
+    }
+
+    private JSObject status() {
+        boolean enabled = NotificationManagerCompat.from(getContext()).areNotificationsEnabled();
+        String display;
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            PermissionState s = getPermissionState("notifications");
+            display = s == PermissionState.GRANTED ? "granted" : s == PermissionState.DENIED ? "denied" : "prompt";
+            if ("granted".equals(display) && !enabled) display = "denied";
+        } else {
+            display = enabled ? "granted" : "denied";
+        }
+        JSObject o = new JSObject();
+        o.put("display", display);
+        o.put("enabled", enabled);
+        o.put("fullScreen", canUseFullScreen());
+        o.put("firebase", firebaseReady());
+        o.put("sdk", Build.VERSION.SDK_INT);
+        return o;
+    }
+
+    @PluginMethod
+    public void checkPermission(PluginCall call) {
+        call.resolve(status());
+    }
+
+    @PluginMethod
+    public void requestPermission(PluginCall call) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
+                && getPermissionState("notifications") != PermissionState.GRANTED) {
+            requestPermissionForAlias("notifications", call, "permissionCallback");
+        } else {
+            call.resolve(status());
+        }
+    }
+
+    @PermissionCallback
+    private void permissionCallback(PluginCall call) {
+        call.resolve(status());
+    }
+
+    @PluginMethod
+    public void getToken(PluginCall call) {
+        if (!firebaseReady()) {
+            call.reject("This build has no Firebase configuration (google-services.json).", "no-firebase");
+            return;
+        }
+        FirebaseMessaging.getInstance().getToken().addOnCompleteListener(task -> {
+            if (task.isSuccessful() && task.getResult() != null) {
+                JSObject r = new JSObject();
+                r.put("token", task.getResult());
+                call.resolve(r);
+            } else {
+                Exception e = task.getException();
+                call.reject(e != null && e.getMessage() != null ? e.getMessage() : "Could not get a push token.", "token");
+            }
+        });
+    }
+
+    @PluginMethod
+    public void deleteToken(PluginCall call) {
+        if (!firebaseReady()) {
+            call.resolve();
+            return;
+        }
+        FirebaseMessaging.getInstance().deleteToken().addOnCompleteListener(task -> call.resolve());
+    }
+
+    @PluginMethod
+    public void cancelCall(PluginCall call) {
+        NotificationHelper.cancelCall(getContext(), call.getString("callId"), false);
+        call.resolve();
+    }
+
+    @PluginMethod
+    public void openNotificationSettings(PluginCall call) {
+        String pkg = getContext().getPackageName();
+        Intent i;
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            i = new Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, pkg);
+        } else {
+            i = new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:" + pkg));
+        }
+        startSettings(i, call);
+    }
+
+    /** Android 14+: "Full screen notifications" switch, so calls take over the screen. */
+    @PluginMethod
+    public void openFullScreenSettings(PluginCall call) {
+        if (Build.VERSION.SDK_INT >= 34) {
+            startSettings(new Intent(Settings.ACTION_MANAGE_APP_USE_FULL_SCREEN_INTENT,
+                    Uri.parse("package:" + getContext().getPackageName())), call);
+        } else {
+            openNotificationSettings(call);
+        }
+    }
+
+    private void startSettings(Intent i, PluginCall call) {
+        i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+        try {
+            getContext().startActivity(i);
+        } catch (Exception e) {
+            Intent fallback = new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                    Uri.parse("package:" + getContext().getPackageName())).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            try {
+                getContext().startActivity(fallback);
+            } catch (Exception ignored) {
+                // nothing else to open
+            }
+        }
+        call.resolve();
+    }
+}

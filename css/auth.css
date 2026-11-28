@@ -41,6 +41,10 @@
 .auth-divider { display: flex; align-items: center; gap: var(--s-3); color: var(--text-3); font-size: var(--fs-sm); }
 .auth-divider::before, .auth-divider::after { content: ""; flex: 1; height: 1px; background: var(--border); }
 .auth-alt { display: flex; flex-direction: column; gap: var(--s-2); }
+.auth-native-note { display: none; margin: 0; font-size: var(--fs-sm); color: var(--text-2); text-align: center; line-height: 1.45; }
+/* Android app: Google blocks its sign-in page inside apps, so email and phone sign-in only. */
+.is-native-app .auth-divider, .is-native-app .auth-alt { display: none; }
+.is-native-app .auth-native-note { display: block; }
 .google-g { flex: none; }
 
 .auth-switch { margin: 0; text-align: center; color: var(--text-2); font-size: var(--fs-base); }
