@@ -11306,6 +11306,9 @@ async function runNotificationTest() {
       showToast('Notifications are blocked for this app. Allow them in your phone settings, then try again.', 'warning', 7000);
     } else if (r.stage === 'register') {
       showToast("This phone couldn't register for notifications (" + (r.detail || r.reason) + '). Open the app in Chrome, allow notifications, and try again.', 'error', 9000);
+    } else if (r.stage === 'send' && r.reason && r.devices === undefined) {
+      // The server refused or could not be reached (e.g. too many tests in 10 minutes).
+      showToast(String(r.reason), 'warning', 8000);
     } else if (r.devices === 0) {
       showToast("The server has no record of this phone. Close and reopen the app, then try again.", 'error', 8000);
     } else {
