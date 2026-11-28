@@ -188,6 +188,24 @@ public class CallNotificationTest {
         assertTrue(!MainActivity.callActive);
     }
 
+    @Test
+    public void answeringShowsTheConnectingScreenAtOnceWithTheCallersName() {
+        Intent i = NotificationHelper.appIntent(ctx, call("c6"), "answer");
+        try (ActivityScenario<MainActivity> s = ActivityScenario.launch(i)) {
+            s.onActivity(a -> {
+                TextView name = a.findViewById(R.id.connecting_name);
+                assertNotNull("Connecting screen is up immediately", name);
+                assertEquals("Ada", name.getText().toString());
+                assertTrue(MainActivity.callActive);
+            });
+            MainActivity.hideConnectingScreen();
+            SystemClock.sleep(300);
+            s.onActivity(a -> assertNull("removed once the app's call screen is up", a.findViewById(R.id.connecting_name)));
+            MainActivity.callEnded();
+        }
+        assertTrue(!MainActivity.callActive);
+    }
+
     private void deliver_unchecked(Map<String, String> d) {
         try {
             deliver(d);

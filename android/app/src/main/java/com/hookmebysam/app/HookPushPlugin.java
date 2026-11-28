@@ -71,6 +71,19 @@ public class HookPushPlugin extends Plugin {
         notifyListeners("notificationAction", o, true);
     }
 
+    /** A native action (e.g. "hangup" on the Connecting screen) for the web app. */
+    static void deliverAction(Map<String, String> data, String action) {
+        JSObject o = new JSObject();
+        for (Map.Entry<String, String> e : data.entrySet()) o.put(e.getKey(), e.getValue());
+        o.put("action", action);
+        synchronized (HookPushPlugin.class) {
+            pendingAction = o;
+            pendingActionAt = System.currentTimeMillis();
+        }
+        HookPushPlugin p = instance;
+        if (p != null && p.getBridge() != null) p.getBridge().executeOnMainThread(() -> p.notifyListeners("notificationAction", o, true));
+    }
+
     static void deliverPush(Map<String, String> data) {
         HookPushPlugin p = instance;
         if (p == null || p.getBridge() == null) return;
@@ -191,6 +204,13 @@ public class HookPushPlugin extends Plugin {
         JSObject r = new JSObject();
         if (a != null) r.put("action", a);
         call.resolve(r);
+    }
+
+    /** The web app's call screen is up: remove the native "Connecting…" cover. */
+    @PluginMethod
+    public void hideConnecting(PluginCall call) {
+        MainActivity.hideConnectingScreen();
+        call.resolve();
     }
 
     /** The web app reports a call has ended: hide the app behind the lock screen again. */

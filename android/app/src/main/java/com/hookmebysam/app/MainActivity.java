@@ -3,10 +3,17 @@ package com.hookmebysam.app;
 import android.content.Intent;
 import android.os.Build;
 import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
+import android.view.LayoutInflater;
+import android.view.View;
+import android.view.ViewGroup;
+import android.widget.TextView;
 
 import com.getcapacitor.BridgeActivity;
 
 import java.lang.ref.WeakReference;
+import java.util.Map;
 
 public class MainActivity extends BridgeActivity {
 
@@ -35,12 +42,58 @@ public class MainActivity extends BridgeActivity {
     static void callEnded() {
         callActive = false;
         MainActivity a = current.get();
-        if (a != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
-            a.runOnUiThread(() -> {
+        if (a == null) return;
+        a.runOnUiThread(() -> {
+            a.hideConnecting();
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
                 a.setShowWhenLocked(false);
                 a.setTurnScreenOn(false);
-            });
+            }
+        });
+    }
+
+    /** The web app's own call screen is up: remove the "Connecting…" cover. */
+    static void hideConnectingScreen() {
+        MainActivity a = current.get();
+        if (a != null) a.runOnUiThread(a::hideConnecting);
+    }
+
+    private static final long CONNECTING_MAX_MS = 30_000L;
+    private final Handler ui = new Handler(Looper.getMainLooper());
+    private View connectingView;
+    private Map<String, String> pendingConnecting;
+
+    /**
+     * The instant a call is answered: a call screen with the caller's name and "Connecting…",
+     * over the app while it loads, signs in and connects (a few seconds from a closed app).
+     */
+    private void showConnecting(Map<String, String> data) {
+        if (getWindow() == null) return;
+        if (connectingView == null) {
+            connectingView = LayoutInflater.from(this).inflate(R.layout.call_connecting, null, false);
+            addContentView(connectingView, new ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
         }
+        connectingView.setVisibility(View.VISIBLE);
+        connectingView.bringToFront();
+        ((TextView) connectingView.findViewById(R.id.connecting_name)).setText(NotificationHelper.nonEmpty(data.get("callerName"), "Your match"));
+        boolean isVideo = "video".equals(data.get("callType"));
+        ((TextView) connectingView.findViewById(R.id.connecting_kind)).setText(isVideo ? "Connecting video call…" : "Connecting…");
+        connectingView.findViewById(R.id.connecting_end).setOnClickListener(v -> {
+            PushLog.add(this, "  ended on the Connecting screen");
+            HookPushPlugin.deliverAction(data, "hangup");
+            callEnded();
+        });
+        ui.removeCallbacksAndMessages(null);
+        ui.postDelayed(this::hideConnecting, CONNECTING_MAX_MS);
+        PushLog.add(this, "  connecting screen shown");
+    }
+
+    void hideConnecting() {
+        ui.removeCallbacksAndMessages(null);
+        if (connectingView != null && connectingView.getParent() instanceof ViewGroup) {
+            ((ViewGroup) connectingView.getParent()).removeView(connectingView);
+        }
+        connectingView = null;
     }
 
     @Override
@@ -51,6 +104,10 @@ public class MainActivity extends BridgeActivity {
         handleCallIntent(getIntent());
         super.onCreate(savedInstanceState);
         NotificationHelper.ensureChannels(this);
+        if (pendingConnecting != null) {
+            showConnecting(pendingConnecting);
+            pendingConnecting = null;
+        }
     }
 
     @Override
@@ -66,6 +123,9 @@ public class MainActivity extends BridgeActivity {
         if (!"answer".equals(action)) return;
         callActive = true;
         NotificationHelper.cancelCall(this, intent.getStringExtra("callId"), false);
+        Map<String, String> data = NotificationHelper.extrasToMap(intent);
+        if (bridge != null && getWindow() != null && getWindow().peekDecorView() != null) showConnecting(data);
+        else pendingConnecting = data;
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
             setShowWhenLocked(true);
             setTurnScreenOn(true);
@@ -74,6 +134,13 @@ public class MainActivity extends BridgeActivity {
 
     // "On screen" means resumed: locking the phone pauses the app at once, but some phones
     // delay onStop, which made a call to a locked phone look like it was to an open app.
+    @Override
+    public void onDestroy() {
+        ui.removeCallbacksAndMessages(null);
+        if (current.get() == this) current = new WeakReference<>(null);
+        super.onDestroy();
+    }
+
     @Override
     public void onResume() {
         super.onResume();
