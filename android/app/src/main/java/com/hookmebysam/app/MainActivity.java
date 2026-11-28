@@ -120,6 +120,7 @@ public class MainActivity extends BridgeActivity {
     private void handleCallIntent(Intent intent) {
         if (intent == null) return;
         String action = intent.getStringExtra(NotificationHelper.EXTRA_ACTION);
+        if (action != null) PushLog.add(this, "  app received: " + action);
         if (!"answer".equals(action)) return;
         callActive = true;
         NotificationHelper.cancelCall(this, intent.getStringExtra("callId"), false);
@@ -129,6 +130,14 @@ public class MainActivity extends BridgeActivity {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
             setShowWhenLocked(true);
             setTurnScreenOn(true);
+        }
+        // Without microphone permission the call cannot start, and Android's permission
+        // request cannot show over the lock screen: ask to unlock so it can be seen.
+        if (androidx.core.content.ContextCompat.checkSelfPermission(this, android.Manifest.permission.RECORD_AUDIO)
+                != android.content.pm.PackageManager.PERMISSION_GRANTED && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            PushLog.add(this, "  microphone not allowed yet: asking to unlock");
+            android.app.KeyguardManager km = (android.app.KeyguardManager) getSystemService(KEYGUARD_SERVICE);
+            if (km != null && km.isKeyguardLocked()) km.requestDismissKeyguard(this, null);
         }
     }
 

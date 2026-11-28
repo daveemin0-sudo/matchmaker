@@ -1129,8 +1129,16 @@ function refreshPartnerProfile(partnerId) {
   if (!partnerId || typeof resolvePartnerProfile !== 'function') return Promise.resolve(null);
   if (_partnerRefreshes.has(partnerId)) return _partnerRefreshes.get(partnerId);
   const job = (async () => {
-    const profile = await resolvePartnerProfile(partnerId).catch(() => null);
-    if (!profile) return null;
+    // Before sign-in the lookup cannot work: wait for it (startup from a call or a tap).
+    for (let i = 0; i < 80 && !(typeof fbAuth !== 'undefined' && fbAuth?.currentUser && typeof fbDb !== 'undefined' && fbDb); i++) {
+      await new Promise(r => setTimeout(r, 250));
+    }
+    let profile = null;
+    for (let attempt = 0; attempt < 3 && !profile; attempt++) {
+      if (attempt) await new Promise(r => setTimeout(r, 1500 * attempt));
+      profile = await resolvePartnerProfile(partnerId).catch(() => null);
+    }
+    if (!profile) { _partnerRefreshes.delete(partnerId); return null; }
     const STOCK = 'photo-1534528741775';
     const name = profile.displayName || profile.name;
     const image = profile.image && !String(profile.image).includes(STOCK) ? profile.image : '';
@@ -8403,6 +8411,16 @@ window.getVideoCallConstraints = getVideoCallConstraints;
 
 async function wireCallPeerConnection(type, pc, callRef) {
   let stream = null;
+  // A microphone/camera request that is never answered (e.g. hidden behind the lock screen)
+  // must not leave the call on "Connecting…" forever.
+  const gum = (constraints) => Promise.race([
+    navigator.mediaDevices.getUserMedia(constraints),
+    new Promise((_, reject) => setTimeout(() => {
+      const e = new Error('The microphone did not start. Allow the microphone for Hook Me by Sam and try again.');
+      e.name = 'MediaTimeout';
+      reject(e);
+    }, 15000))
+  ]);
   if (type === 'video') {
     const videoCons = getVideoCallConstraints(currentFacingMode || 'user');
     const audioCons = {
@@ -8411,20 +8429,20 @@ async function wireCallPeerConnection(type, pc, callRef) {
       autoGainControl: true
     };
     try {
-      stream = await navigator.mediaDevices.getUserMedia({ video: videoCons, audio: audioCons });
+      stream = await gum({ video: videoCons, audio: audioCons });
     } catch (err1) {
       console.warn('High quality video stream failed, falling back to 720p/default:', err1);
       try {
-        stream = await navigator.mediaDevices.getUserMedia({
+        stream = await gum({
           video: { facingMode: currentFacingMode || 'user', width: { ideal: 1280 }, height: { ideal: 720 } },
           audio: true
         });
       } catch (err2) {
-        stream = await navigator.mediaDevices.getUserMedia({ video: true, audio: true });
+        stream = await gum({ video: true, audio: true });
       }
     }
   } else {
-    stream = await navigator.mediaDevices.getUserMedia({
+    stream = await gum({
       audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true }
     });
   }
@@ -8802,7 +8820,11 @@ async function acceptIncomingCall(incomingOverride) {
     startCallTimer(type);
   } catch (err) {
     console.warn('Accept call failed:', err);
-    showToast('Could not accept the call. Please try again.', 'error');
+    const micProblem = err && (err.name === 'MediaTimeout' || err.name === 'NotAllowedError' || err.name === 'NotReadableError');
+    showToast(micProblem
+      ? 'Could not start your microphone. Allow the microphone for Hook Me by Sam, then try again.'
+      : 'Could not accept the call. Please try again.', 'error', 7000);
+    if (typeof nativeLog === 'function') nativeLog('call failed: ' + (err?.name || 'error') + ' ' + String(err?.message || '').slice(0, 80));
     endCall(false);
   }
 }

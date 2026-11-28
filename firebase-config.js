@@ -642,7 +642,7 @@ async function resolvePartnerProfile(partnerId) {
   // Check memory
   if (typeof matchedUsers !== 'undefined' && Array.isArray(matchedUsers)) {
     const existing = matchedUsers.find(u => u.id === partnerId);
-    if (existing && existing.name && existing.image) {
+    if (existing && existing.name && existing.image && !existing.placeholder) {
       _publicProfilesCache.set(partnerId, existing);
       return existing;
     }
@@ -1554,6 +1554,11 @@ async function initNativePush() {
   }
   if (!token) return (window._pushStatus = { ok: false, reason: 'token', detail: tokenError || 'no token' });
   window._fcmToken = token;
+  // Calls need the microphone (and camera for video). Ask now, while the phone is in use:
+  // asked during a call answered on the lock screen, the request is hidden behind it.
+  if (typeof plugin.requestCallPermissions === 'function') {
+    try { await plugin.requestCallPermissions(); } catch (_) {}
+  }
   const saved = await saveFcmToken(token, 'android');
   window._pushStatus = saved ? { ok: true, native: true } : { ok: false, reason: 'save' };
   if (saved) setTimeout(maybeAskFullScreenCalls, 1500);
@@ -1616,6 +1621,8 @@ async function openCallCheck() {
       sub: d.callsChannel === 'on' ? 'The "Calls" notifications ring and pop up.' : 'Turn on sound and pop-up for "Calls".' },
     { ok: d.fullScreen !== false, title: 'Full screen calls', fix: 'openFullScreenSettings',
       sub: 'Calls fill the screen when the phone is locked.' },
+    { ok: d.microphone !== false, title: 'Microphone allowed', fix: 'requestCallPermissions',
+      sub: d.microphone === false ? 'Needed to answer calls. Tap Fix and allow it.' : 'Calls can use your microphone.' },
     { ok: d.batteryUnrestricted === true, title: 'Battery: Unrestricted', fix: 'openAppSettings',
       sub: d.batteryUnrestricted ? 'Calls reach the app while it is closed.' : 'Open Battery and choose Unrestricted, or calls arrive late.' },
   ];
@@ -1644,7 +1651,13 @@ async function openCallCheck() {
       b.type = 'button';
       b.className = 'btn btn-secondary btn-sm';
       b.textContent = 'Fix';
-      b.addEventListener('click', () => { plugin[it.fix]().catch(() => {}); close(); });
+      b.addEventListener('click', () => {
+        Promise.resolve(plugin[it.fix]()).then((r) => {
+          // Microphone refused for good: only the app's settings can turn it back on.
+          if (it.fix === 'requestCallPermissions' && r && r.microphone === false) plugin.openAppSettings().catch(() => {});
+        }).catch(() => {});
+        close();
+      });
       li.appendChild(b);
     }
     list.appendChild(li);
@@ -1662,7 +1675,7 @@ function waitForSignedInApp(timeoutMs = 25000) {
   return new Promise((resolve) => {
     const started = Date.now();
     (function check() {
-      if (fbAuth?.currentUser && fbDb && typeof openChat === 'function') return setTimeout(() => resolve(true), 600);
+      if (fbAuth?.currentUser && fbDb && typeof openChat === 'function') return setTimeout(() => resolve(true), 150);
       if (Date.now() - started > timeoutMs) return resolve(false);
       setTimeout(check, 250);
     })();

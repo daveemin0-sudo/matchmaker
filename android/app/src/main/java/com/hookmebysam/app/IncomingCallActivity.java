@@ -82,13 +82,20 @@ public class IncomingCallActivity extends AppCompatActivity {
         boolean isTest = "1".equals(data.get("test"));
         Intent open = NotificationHelper.appIntent(this, data, isTest ? "open" : "answer");
         if (!isTest) MainActivity.prepareForAnsweredCall();
-        startActivity(open);
+        try {
+            startActivity(open);
+            PushLog.add(this, "  opening the app to connect");
+        } catch (Exception e) {
+            PushLog.add(this, "  ERROR opening the app: " + e.getClass().getSimpleName() + ": " + e.getMessage());
+        }
         finish();
     }
 
     private void decline() {
         PushLog.add(this, "  declined on the call screen");
         NotificationHelper.cancelCall(this, callId, false);
+        // The call screen shares the app's task: go back to whatever was on screen before.
+        moveTaskToBack(true);
         finish();
     }
 

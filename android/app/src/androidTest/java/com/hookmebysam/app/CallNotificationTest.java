@@ -182,8 +182,13 @@ public class CallNotificationTest {
         }
         assertTrue("the app is allowed over the lock screen for the call", MainActivity.callActive);
         assertNull("ringing stopped", find("call:c5"));
-        String log = String.join(" | ", PushLog.entries(ctx));
+        String log = "";
+        for (int w = 0; w < 50 && !log.contains("app received: answer"); w++) {
+            SystemClock.sleep(100);
+            log = String.join(" | ", PushLog.entries(ctx));
+        }
         assertTrue(log, log.contains("answered on the call screen"));
+        assertTrue("the answer reached the app: " + log, log.contains("app received: answer"));
         MainActivity.callEnded();
         assertTrue(!MainActivity.callActive);
     }
