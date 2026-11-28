@@ -160,7 +160,7 @@ public class CallNotificationTest {
                 assertEquals("Incoming video call", ((TextView) a.findViewById(R.id.call_kind)).getText().toString());
                 a.findViewById(R.id.call_decline).performClick();
             });
-            for (int i = 0; i < 50 && s.getState() != Lifecycle.State.DESTROYED; i++) SystemClock.sleep(100);
+            for (int w = 0; w < 50 && s.getState() != Lifecycle.State.DESTROYED; w++) SystemClock.sleep(100);
             assertEquals(Lifecycle.State.DESTROYED, s.getState());
         }
         assertNull(find("call:c4"));
