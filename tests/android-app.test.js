@@ -273,3 +273,29 @@ test('Answer like WhatsApp: wiring in the app and the website', () => {
   assert.match(main, /if \(!callActive && Build\.VERSION\.SDK_INT >= Build\.VERSION_CODES\.O_MR1\) setShowWhenLocked\(false\);/);
   assert.match(read(dir + 'HookPushPlugin.java'), /public void callEnded\(PluginCall call\)/);
 });
+
+test('Connecting screen: the website removes it when its call screen is up; End on it ends the call', async () => {
+  const app = read('script.js');
+  const accept = app.slice(app.indexOf('async function acceptIncomingCall('), app.indexOf('async function declineIncomingCall('));
+  assert.match(accept, /overlay\.style\.display = 'flex';\s*updateCallUi\(type, 'Connecting…'\);[\s\S]{0,200}nativeHideConnecting\(\)/);
+  assert.match(read('android/app/src/main/java/com/hookmebysam/app/MainActivity.java'), /showConnecting\(data\)/);
+
+  const { ctx, calls } = nativeSandbox();
+  ctx.activePeerConnection = null;
+  ctx.declineIncomingCall = (inc) => calls.push(['decline', inc.callId]);
+  await ctx.handleNativeNotificationAction({ action: 'hangup', type: 'incoming_call', matchId: 'ada_bob', callId: 'c9', callerId: 'ada' });
+  assert.deepEqual(calls, [['decline', 'c9']]);
+});
+
+test('the caller is never shown as "Match" with a stock photo, and answering never declines for an unloaded list', () => {
+  const app = read('script.js');
+  const sync = app.slice(app.indexOf('function syncMatchedUsersFromConversations'), app.indexOf('const _partnerRefreshes'));
+  assert.doesNotMatch(sync, /knownProfile\?\.image \|\| 'https:/, 'no stock photo for a person');
+  assert.match(sync, /Repair entries saved by older versions/);
+  assert.doesNotMatch(sync, /\|\| 'Match',/);
+  assert.match(sync, /refreshPartnerProfile\(partnerId\)/);
+  assert.match(app, /if \(!partner \|\| partner\.placeholder\) refreshPartnerProfile\(profileId\);/, 'openChat loads the real profile');
+  const accept = app.slice(app.indexOf('async function acceptIncomingCall('), app.indexOf('async function declineIncomingCall('));
+  assert.doesNotMatch(accept, /if \(!partner\) return declineIncomingCall/);
+  assert.match(accept, /incoming\.callerName \|\| 'Your match'/);
+});

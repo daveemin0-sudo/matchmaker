@@ -1693,6 +1693,13 @@ function nativeCallEnded() {
 }
 window.nativeCallEnded = nativeCallEnded;
 
+// The app's call screen is showing: remove the phone's instant "Connecting…" cover.
+function nativeHideConnecting() {
+  const plugin = nativePushPlugin();
+  if (plugin && typeof plugin.hideConnecting === 'function') plugin.hideConnecting().catch(() => {});
+}
+window.nativeHideConnecting = nativeHideConnecting;
+
 // "Answer" on the call screen: the call connects at once. If the in-app "is calling" box is
 // already up for this call, it is answered for the person, never shown as a second step.
 window._nativeAnsweredCallId = null;
@@ -1701,6 +1708,7 @@ window._nativeAnsweredCallId = null;
 async function handleNativeNotificationAction(a) {
   if (!a || a.test === '1') return; // test notifications just open the app
   if (!firstTimeNativeAction(a)) return;
+  if (a.action === 'hangup') return handleNativeHangup(a);
   if (a.action === 'answer' && a.callId) window._nativeAnsweredCallId = String(a.callId);
   if (!(await waitForSignedInApp())) return;
   const chatTarget = a.callerId || a.matchId;
@@ -1714,7 +1722,7 @@ async function handleNativeNotificationAction(a) {
       const snap = await fbDb.collection('matches').doc(a.matchId).collection('calls').doc(a.callId).get();
       if (connectedElsewhere()) return;
       if (snap.exists && snap.data()?.status === 'ringing') {
-        const callData = { ...snap.data(), matchId: a.matchId };
+        const callData = { callerName: a.callerName, ...snap.data(), matchId: a.matchId };
         if (a.action === 'answer' && typeof acceptIncomingCall === 'function') {
           nativeLog('answered: connecting the call');
           window._nativeAnsweredCallId = null;
@@ -1735,6 +1743,18 @@ async function handleNativeNotificationAction(a) {
     return;
   }
   if (chatTarget && typeof openChat === 'function') openChat(chatTarget);
+}
+
+// "End" on the phone's Connecting… cover, before the app's call screen was ready.
+async function handleNativeHangup(a) {
+  window._nativeAnsweredCallId = null;
+  if (!(await waitForSignedInApp())) return;
+  if (typeof activePeerConnection !== 'undefined' && activePeerConnection && typeof endCall === 'function') {
+    endCall();
+  } else if (a.callId && a.matchId && typeof declineIncomingCall === 'function') {
+    declineIncomingCall({ callId: a.callId, matchId: a.matchId, callerId: a.callerId });
+  }
+  nativeLog('ended from the Connecting screen');
 }
 
 // A push that arrived while the app is open on screen (the app shows no system notification

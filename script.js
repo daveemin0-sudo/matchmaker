@@ -1084,6 +1084,18 @@ function syncMatchedUsersFromConversations() {
   if (!conversations || typeof conversations !== 'object') return;
   const currentUid = (typeof fbAuth !== 'undefined' && fbAuth?.currentUser) ? fbAuth.currentUser.uid : null;
   if (!currentUid && (typeof isRealUserLoggedIn === 'function' ? isRealUserLoggedIn() : false)) return;
+  // Repair entries saved by older versions as "Match" with a stock photo: load the real person.
+  if (currentUid) {
+    for (const u of matchedUsers) {
+      if (!u || !u.id || DUMMY_USER_IDS.includes(u.id) || (typeof isSampleProfileId === 'function' && isSampleProfileId(u.id))) continue;
+      if (u.name === 'Match' || String(u.image || '').includes('photo-1534528741775')) {
+        if (u.name === 'Match') u.name = 'Loading…';
+        if (String(u.image || '').includes('photo-1534528741775')) u.image = '';
+        u.placeholder = true;
+        refreshPartnerProfile(u.id);
+      }
+    }
+  }
   for (const [partnerId, convo] of Object.entries(conversations)) {
     if (!partnerId || !Array.isArray(convo?.messages) || convo.messages.length === 0) continue;
     if (isContactBlocked(partnerId) || DUMMY_USER_IDS.includes(partnerId)) continue;
@@ -1091,19 +1103,70 @@ function syncMatchedUsersFromConversations() {
     if (!exists) {
       const knownProfile = (typeof PROFILES_DATA !== 'undefined' ? PROFILES_DATA : []).find(p => p.id === partnerId);
       const lastMsg = convo.messages[convo.messages.length - 1];
+      const knownName = convo.partnerName || convo.partner?.name || knownProfile?.name || '';
+      const knownImage = convo.partnerImage || convo.partner?.image || knownProfile?.image || '';
       matchedUsers.push({
         id: partnerId,
-        name: convo.partnerName || convo.partner?.name || knownProfile?.name || 'Match',
-        image: convo.partnerImage || convo.partner?.image || knownProfile?.image || 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?auto=format&fit=crop&w=500&q=80',
+        // Until the real profile loads: never a made-up name or a stock photo.
+        name: knownName || 'Loading…',
+        image: knownImage,
+        placeholder: !knownName || !knownImage,
         age: convo.partner?.age || knownProfile?.age || null,
         bio: convo.partner?.bio || knownProfile?.bio || '',
         lastMessage: lastMsg?.text || (lastMsg?.imageUrl ? '📷 Photo' : (lastMsg?.videoUrl ? '🎥 Video' : (lastMsg?.audioUrl ? '🎵 Voice note' : ''))),
         lastSender: lastMsg?.senderId || lastMsg?.sender || '',
         lastUpdated: lastMsg?.timestamp || Date.now()
       });
+      if (!knownName || !knownImage) refreshPartnerProfile(partnerId);
     }
   }
 }
+
+// Replaces a temporary chat entry with the person's real name and photo, and updates the
+// open chat and call screens if they show this person.
+const _partnerRefreshes = new Map();
+function refreshPartnerProfile(partnerId) {
+  if (!partnerId || typeof resolvePartnerProfile !== 'function') return Promise.resolve(null);
+  if (_partnerRefreshes.has(partnerId)) return _partnerRefreshes.get(partnerId);
+  const job = (async () => {
+    const profile = await resolvePartnerProfile(partnerId).catch(() => null);
+    if (!profile) return null;
+    const STOCK = 'photo-1534528741775';
+    const name = profile.displayName || profile.name;
+    const image = profile.image && !String(profile.image).includes(STOCK) ? profile.image : '';
+    const entry = matchedUsers.find(u => u.id === partnerId);
+    if (entry) {
+      if (name && name !== 'Match') entry.name = name;
+      if (image) entry.image = image;
+      if (profile.age) entry.age = profile.age;
+      if (profile.bio) entry.bio = profile.bio;
+      entry.placeholder = false;
+      try { saveToStorage(); } catch (_) {}
+    }
+    const shown = entry || { id: partnerId, name, image };
+    if (appState.currentChatId === partnerId) {
+      const nameEl = document.getElementById('chatPartnerName');
+      const avatarEl = document.getElementById('chatPartnerAvatar');
+      if (nameEl && shown.name) nameEl.textContent = shown.name;
+      if (avatarEl) avatarEl.innerHTML = shown.image ? `<img src="${escHtml(shown.image)}" alt="">` : escHtml((shown.name || '?').charAt(0).toUpperCase());
+    }
+    if (typeof activeCallPartnerId !== 'undefined' && activeCallPartnerId === partnerId) {
+      for (const id of ['callName', 'videoCallName']) {
+        const el = document.getElementById(id);
+        if (el && shown.name) el.textContent = shown.name;
+      }
+      const callAvatar = document.getElementById('callAvatar');
+      if (callAvatar && shown.image) callAvatar.src = shown.image;
+    }
+    if (typeof renderMatchesView === 'function' && appState.currentScreen === 'matches') {
+      try { renderMatchesView(); } catch (_) {}
+    }
+    return shown;
+  })().finally(() => setTimeout(() => _partnerRefreshes.delete(partnerId), 30000));
+  _partnerRefreshes.set(partnerId, job);
+  return job;
+}
+window.refreshPartnerProfile = refreshPartnerProfile;
 
 async function restoreOfflineDataFromIndexedDB() {
   try {
@@ -5616,6 +5679,7 @@ function openChat(profileId, { fromHistory = false } = {}) {
 
   // Populate WhatsApp-style in-chat header
   const partner = matchedUsers.find(u => u.id === profileId) || PROFILES_DATA.find(u => u.id === profileId);
+  if (!partner || partner.placeholder) refreshPartnerProfile(profileId);
   const nameEl = document.getElementById('chatPartnerName');
   const avatarEl = document.getElementById('chatPartnerAvatar');
   const statusEl = document.getElementById('chatPartnerStatus');
@@ -8670,19 +8734,27 @@ async function acceptIncomingCall(incomingOverride) {
     try {
       const snap = await fbDb.collection('matches').doc(incoming.matchId).collection('calls').doc(incoming.callId).get();
       if (!snap.exists || snap.data()?.status !== 'ringing') {
+        if (typeof nativeCallEnded === 'function') nativeCallEnded();
         showToast('That call has already ended.', 'info');
         return;
       }
       Object.assign(incoming, snap.data());
     } catch (err) {
       console.warn('Could not load the call to answer it:', err.message);
+      if (typeof nativeCallEnded === 'function') nativeCallEnded();
       showToast('Could not accept the call. Please try again.', 'error');
       return;
     }
   }
-  const partner = matchedUsers.find(u => u.id === incoming.callerId) || PROFILES_DATA.find(u => u.id === incoming.callerId);
   const type = (incoming.type === 'video' || incoming.callType === 'video') ? 'video' : 'audio';
-  if (!partner) return declineIncomingCall(incoming);
+  // The call lives under the match, so the caller is a match even if the list of matches has
+  // not loaded yet (answering from a closed app): show their name from the call and load the
+  // real profile, instead of declining or showing a placeholder.
+  let partner = matchedUsers.find(u => u.id === incoming.callerId) || PROFILES_DATA.find(u => u.id === incoming.callerId);
+  if (!partner || partner.placeholder) {
+    partner = { ...(partner || {}), id: incoming.callerId, name: (partner && !partner.placeholder && partner.name) || incoming.callerName || 'Your match', image: partner?.image || '' };
+    refreshPartnerProfile(incoming.callerId);
+  }
 
   try {
     await refreshTurnCredentials();
@@ -8708,6 +8780,8 @@ async function acceptIncomingCall(incomingOverride) {
     }
     if (overlay) overlay.style.display = 'flex';
     updateCallUi(type, 'Connecting…');
+    // The app's own call screen is up: remove the phone's "Connecting…" cover.
+    if (typeof nativeHideConnecting === 'function') nativeHideConnecting();
 
     await wireCallPeerConnection(type, pc, callRef);
     await pc.setRemoteDescription(new RTCSessionDescription(incoming.offer));
