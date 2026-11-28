@@ -49,13 +49,18 @@ public class IncomingCallActivity extends AppCompatActivity {
             }
         });
         handler.postDelayed(this::finish, NotificationHelper.RING_TIMEOUT_MS);
+        if (getIntent().getBooleanExtra(EXTRA_AUTO_ANSWER, false)) answer();
     }
+
+    /** "Answer" on the ringing notification comes through this (lock-screen safe) screen. */
+    static final String EXTRA_AUTO_ANSWER = "hmbs_auto_answer";
 
     @Override
     protected void onNewIntent(Intent intent) {
         super.onNewIntent(intent);
         setIntent(intent);
         bind(intent);
+        if (intent.getBooleanExtra(EXTRA_AUTO_ANSWER, false)) answer();
     }
 
     private void bind(Intent intent) {
@@ -76,6 +81,7 @@ public class IncomingCallActivity extends AppCompatActivity {
         NotificationHelper.cancelCall(this, callId, false);
         boolean isTest = "1".equals(data.get("test"));
         Intent open = NotificationHelper.appIntent(this, data, isTest ? "open" : "answer");
+        if (!isTest) MainActivity.prepareForAnsweredCall();
         startActivity(open);
         finish();
     }

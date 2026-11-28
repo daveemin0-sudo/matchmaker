@@ -167,6 +167,27 @@ public class CallNotificationTest {
         assertTrue(String.join(" | ", PushLog.entries(ctx)).contains("declined"));
     }
 
+    @Test
+    public void answerOnTheNotificationGoesThroughTheLockScreenSafeCallScreenAndConnects() throws Exception {
+        deliver(call("c5"));
+        StatusBarNotification sbn = find("call:c5");
+        assertNotNull(sbn);
+        Intent answer = new Intent(ctx, IncomingCallActivity.class);
+        for (Map.Entry<String, String> e : call("c5").entrySet()) answer.putExtra(e.getKey(), e.getValue());
+        answer.putExtra(IncomingCallActivity.EXTRA_AUTO_ANSWER, true);
+        MainActivity.callActive = false;
+        try (ActivityScenario<IncomingCallActivity> s = ActivityScenario.launch(answer)) {
+            for (int w = 0; w < 50 && s.getState() != Lifecycle.State.DESTROYED; w++) SystemClock.sleep(100);
+            assertEquals("the call screen closes itself", Lifecycle.State.DESTROYED, s.getState());
+        }
+        assertTrue("the app is allowed over the lock screen for the call", MainActivity.callActive);
+        assertNull("ringing stopped", find("call:c5"));
+        String log = String.join(" | ", PushLog.entries(ctx));
+        assertTrue(log, log.contains("answered on the call screen"));
+        MainActivity.callEnded();
+        assertTrue(!MainActivity.callActive);
+    }
+
     private void deliver_unchecked(Map<String, String> d) {
         try {
             deliver(d);

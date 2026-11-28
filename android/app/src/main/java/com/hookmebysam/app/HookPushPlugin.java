@@ -37,6 +37,10 @@ public class HookPushPlugin extends Plugin {
 
     private static volatile HookPushPlugin instance;
 
+    /** The last tap/answer, kept until the web app takes it (events can be missed on a reload). */
+    private static JSObject pendingAction;
+    private static long pendingActionAt;
+
     @Override
     public void load() {
         instance = this;
@@ -58,6 +62,11 @@ public class HookPushPlugin extends Plugin {
         o.put("action", action);
         for (Map.Entry<String, String> e : NotificationHelper.extrasToMap(intent).entrySet()) o.put(e.getKey(), e.getValue());
         intent.removeExtra(NotificationHelper.EXTRA_ACTION); // a reload must not repeat it
+        synchronized (HookPushPlugin.class) {
+            pendingAction = o;
+            pendingActionAt = System.currentTimeMillis();
+        }
+        PushLog.add(getContext(), "  app opened for: " + action + " " + o.getString("type", ""));
         NotificationHelper.cancelChat(getContext(), o.getString("callerId", o.getString("matchId")));
         notifyListeners("notificationAction", o, true);
     }
@@ -169,6 +178,34 @@ public class HookPushPlugin extends Plugin {
         o.put("device", Build.MANUFACTURER + " " + Build.MODEL + ", Android " + Build.VERSION.RELEASE);
         o.put("log", String.join("\n", PushLog.entries(getContext())));
         call.resolve(o);
+    }
+
+    /** The web app takes the last tap/answer (once; ignored after 60 s). */
+    @PluginMethod
+    public void takePendingAction(PluginCall call) {
+        JSObject a;
+        synchronized (HookPushPlugin.class) {
+            a = pendingAction != null && System.currentTimeMillis() - pendingActionAt < 60_000 ? pendingAction : null;
+            pendingAction = null;
+        }
+        JSObject r = new JSObject();
+        if (a != null) r.put("action", a);
+        call.resolve(r);
+    }
+
+    /** The web app reports a call has ended: hide the app behind the lock screen again. */
+    @PluginMethod
+    public void callEnded(PluginCall call) {
+        MainActivity.callEnded();
+        call.resolve();
+    }
+
+    /** One line from the web app into the on-phone log (shown in Settings). */
+    @PluginMethod
+    public void log(PluginCall call) {
+        String m = call.getString("message", "");
+        if (m != null && !m.isEmpty()) PushLog.add(getContext(), "  " + m.substring(0, Math.min(m.length(), 160)));
+        call.resolve();
     }
 
     @PluginMethod
