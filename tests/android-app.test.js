@@ -239,3 +239,37 @@ test('Settings "Calls on this phone" shows what the phone allows and the recent 
   // Locking the phone pauses the app at once; "on screen" must not wait for onStop.
   assert.match(read(dir + 'MainActivity.java'), /public void onPause\(\) \{\s*visible = false;/);
 });
+
+test('Answer like WhatsApp: one tap connects; a repeated tap or the in-app box never asks again', async () => {
+  const { ctx, calls, plugin } = nativeSandbox();
+  plugin.takePendingAction = async () => ({});
+  const tap = { action: 'answer', type: 'incoming_call', matchId: 'ada_bob', callId: 'c7', callerId: 'ada' };
+  // The app reports the tap as an event and as a stored copy: it must connect once.
+  await Promise.all([ctx.handleNativeNotificationAction({ ...tap }), ctx.handleNativeNotificationAction({ ...tap })]);
+  assert.deepEqual(calls.filter(c => Array.isArray(c) && c[0] === 'accept'), [['accept', 'c7', 'ada_bob']]);
+
+  // The in-app listener connected it first (it clears the answered id): no "already ended" toast.
+  const s2 = nativeSandbox();
+  s2.ctx.fbDb = { collection: () => ({ doc: () => ({ collection: () => ({ doc: () => ({ get: async () => { s2.ctx.window._nativeAnsweredCallId = null; return { exists: true, data: () => ({ status: 'answered' }) }; } }) }) }) }) };
+  await s2.ctx.handleNativeNotificationAction({ ...tap, callId: 'c8' });
+  assert.deepEqual(s2.calls.filter(c => Array.isArray(c) && c[0] !== 'openChat'), []);
+});
+
+test('Answer like WhatsApp: wiring in the app and the website', () => {
+  const app = read('script.js');
+  const prompt = app.slice(app.indexOf('function showIncomingCallPrompt('), app.indexOf('function showIncomingCallPrompt(') + 600);
+  assert.match(prompt, /window\._nativeAnsweredCallId === String\(callId\)[\s\S]*acceptIncomingCall\(\);\s*return;/, 'no second Accept box');
+  assert.match(app, /function endCall\(showToastMessage = true, explicitStatus = null\) \{\s*if \(typeof nativeCallEnded === 'function'\) nativeCallEnded\(\);/);
+  const cfg = read('firebase-config.js');
+  assert.match(cfg, /plugin\.takePendingAction\(\)\.then/);
+
+  const dir = 'android/app/src/main/java/com/hookmebysam/app/';
+  const helper = read(dir + 'NotificationHelper.java');
+  assert.match(helper, /Intent answer = new Intent\(ctx, IncomingCallActivity\.class\)[\s\S]*EXTRA_AUTO_ANSWER, true\)[\s\S]*PendingIntent answerPi = PendingIntent\.getActivity\(ctx, req \+ 1, answer,/,
+    'Answer on the notification goes through the lock-screen-safe call screen');
+  const callScreen = read(dir + 'IncomingCallActivity.java');
+  assert.match(callScreen, /MainActivity\.prepareForAnsweredCall\(\);\s*startActivity\(open\);/, 'the app may show over the lock screen before it is opened');
+  const main = read(dir + 'MainActivity.java');
+  assert.match(main, /if \(!callActive && Build\.VERSION\.SDK_INT >= Build\.VERSION_CODES\.O_MR1\) setShowWhenLocked\(false\);/);
+  assert.match(read(dir + 'HookPushPlugin.java'), /public void callEnded\(PluginCall call\)/);
+});

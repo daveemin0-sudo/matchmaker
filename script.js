@@ -8628,6 +8628,12 @@ async function startPeerCall(type) {
 function showIncomingCallPrompt(callId, data) {
   if (pendingIncomingCall || activePeerConnection) return;
   pendingIncomingCall = { callId, ...data };
+  // Already answered on the phone's call screen (Android app): connect, don't ask again.
+  if (window._nativeAnsweredCallId && window._nativeAnsweredCallId === String(callId)) {
+    window._nativeAnsweredCallId = null;
+    acceptIncomingCall();
+    return;
+  }
   playRingtone();
   const partner = matchedUsers.find(u => u.id === data.callerId) || PROFILES_DATA.find(u => u.id === data.callerId);
   const name = partner?.name || data.callerName || 'Someone';
@@ -8901,6 +8907,7 @@ function expandCall() {
 window.expandCall = expandCall;
 
 function endCall(showToastMessage = true, explicitStatus = null) {
+  if (typeof nativeCallEnded === 'function') nativeCallEnded();
   _isInitiatingCall = false;
   isCallMinimized = false;
   const fcbEl = document.getElementById('floatingCallBar');

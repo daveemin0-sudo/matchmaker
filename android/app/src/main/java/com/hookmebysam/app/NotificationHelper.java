@@ -131,7 +131,13 @@ public final class NotificationHelper {
         full.setFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_NO_USER_ACTION);
         for (Map.Entry<String, String> e : data.entrySet()) full.putExtra(e.getKey(), e.getValue());
         PendingIntent fullPi = PendingIntent.getActivity(ctx, req, full, piFlags());
-        PendingIntent answerPi = PendingIntent.getActivity(ctx, req + 1, appIntent(ctx, data, "answer"), piFlags());
+        // Answer goes through the call screen, which may show over the lock screen; going
+        // straight to the app made Android ask to unlock first.
+        Intent answer = new Intent(ctx, IncomingCallActivity.class);
+        answer.setFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+        for (Map.Entry<String, String> e : data.entrySet()) answer.putExtra(e.getKey(), e.getValue());
+        answer.putExtra(IncomingCallActivity.EXTRA_AUTO_ANSWER, true);
+        PendingIntent answerPi = PendingIntent.getActivity(ctx, req + 1, answer, piFlags());
         Intent decline = new Intent(ctx, CallActionReceiver.class).setAction(CallActionReceiver.ACTION_DECLINE).putExtra("callId", callId);
         PendingIntent declinePi = PendingIntent.getBroadcast(ctx, req + 2, decline, piFlags());
 

@@ -1669,25 +1669,65 @@ function waitForSignedInApp(timeoutMs = 25000) {
   });
 }
 
+// The app reports each tap twice on purpose (an event, and a stored copy taken on start-up,
+// because an event can be lost while the page reloads). Handle each one once.
+const _handledNativeActions = new Map();
+function firstTimeNativeAction(a) {
+  const key = [a.action, a.type, a.callId || '', a.matchId || ''].join('|');
+  const now = Date.now();
+  for (const [k, t] of _handledNativeActions) if (now - t > 120000) _handledNativeActions.delete(k);
+  if (_handledNativeActions.has(key)) return false;
+  _handledNativeActions.set(key, now);
+  return true;
+}
+
+function nativeLog(message) {
+  const plugin = nativePushPlugin();
+  if (plugin && typeof plugin.log === 'function') plugin.log({ message: String(message) }).catch(() => {});
+}
+
+// The call has ended: the app stops showing over the lock screen.
+function nativeCallEnded() {
+  const plugin = nativePushPlugin();
+  if (plugin && typeof plugin.callEnded === 'function') plugin.callEnded().catch(() => {});
+}
+window.nativeCallEnded = nativeCallEnded;
+
+// "Answer" on the call screen: the call connects at once. If the in-app "is calling" box is
+// already up for this call, it is answered for the person, never shown as a second step.
+window._nativeAnsweredCallId = null;
+
 // A notification was tapped, or a call answered from the lock screen / call screen.
 async function handleNativeNotificationAction(a) {
   if (!a || a.test === '1') return; // test notifications just open the app
+  if (!firstTimeNativeAction(a)) return;
+  if (a.action === 'answer' && a.callId) window._nativeAnsweredCallId = String(a.callId);
   if (!(await waitForSignedInApp())) return;
   const chatTarget = a.callerId || a.matchId;
   if (a.type === 'incoming_call' && a.callId && a.matchId) {
     if (typeof openChat === 'function' && chatTarget) openChat(chatTarget);
+    // The in-app call listener may have connected it already (see showIncomingCallPrompt).
+    const connectedElsewhere = () => a.action === 'answer' &&
+      (window._nativeAnsweredCallId !== String(a.callId) || (typeof activePeerConnection !== 'undefined' && activePeerConnection));
     try {
+      if (connectedElsewhere()) return;
       const snap = await fbDb.collection('matches').doc(a.matchId).collection('calls').doc(a.callId).get();
+      if (connectedElsewhere()) return;
       if (snap.exists && snap.data()?.status === 'ringing') {
         const callData = { ...snap.data(), matchId: a.matchId };
         if (a.action === 'answer' && typeof acceptIncomingCall === 'function') {
+          nativeLog('answered: connecting the call');
+          window._nativeAnsweredCallId = null;
           pendingIncomingCall = { callId: a.callId, ...callData };
           acceptIncomingCall();
         } else if (typeof showIncomingCallPrompt === 'function') {
           showIncomingCallPrompt(a.callId, callData);
         }
-      } else if (typeof showToast === 'function') {
-        showToast('That call has already ended.', 'info');
+      } else {
+        nativeLog('answered, but the call had already ended');
+        window._nativeAnsweredCallId = null;
+        if (a.action === 'answer') nativeCallEnded();
+        if (typeof showToast === 'function') showToast('That call has already ended.', 'info');
       }
     } catch (err) {
       console.warn('Could not open the call from the notification:', err?.message);
@@ -1718,6 +1758,9 @@ function setupNativeApp() {
   window._nativeAppSetup = true;
   document.documentElement.classList.add('is-native-app');
   plugin.addListener('notificationAction', (a) => { handleNativeNotificationAction(a); });
+  if (typeof plugin.takePendingAction === 'function') {
+    plugin.takePendingAction().then((r) => { if (r && r.action) handleNativeNotificationAction(r.action); }).catch(() => {});
+  }
   plugin.addListener('pushReceived', (d) => { handleNativeForegroundPush(d); });
   plugin.addListener('tokenRefreshed', (e) => {
     if (e?.token && fbAuth?.currentUser) { window._fcmToken = e.token; saveFcmToken(e.token, 'android'); }
