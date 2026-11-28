@@ -221,3 +221,9 @@ test('the web app: native branch, platform on registration, sign-out, Google hid
   const css = read('css/auth.css');
   assert.match(css, /\.is-native-app \.auth-divider, \.is-native-app \.auth-alt \{ display: none; \}/);
 });
+
+test('the Android build has the Firebase config for this app, so it can receive pushes', () => {
+  const gs = JSON.parse(read('android/app/google-services.json'));
+  assert.equal(gs.project_info.project_id, 'hookmebysam');
+  assert.ok(gs.client.some(c => c.client_info.android_client_info.package_name === 'com.hookmebysam.app'));
+});
