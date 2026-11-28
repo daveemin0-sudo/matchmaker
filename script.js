@@ -8653,6 +8653,7 @@ function showIncomingCallPrompt(callId, data) {
 async function acceptIncomingCall(incomingOverride) {
   const incoming = incomingOverride || pendingIncomingCall;
   stopRingtone();
+  if (typeof cancelNativeCallRinging === 'function') cancelNativeCallRinging(incoming?.callId);
   if (!incoming || !fbAuth?.currentUser || !fbDb) return;
   closeSheetDialog('incomingCallPrompt');
   pendingIncomingCall = null;
@@ -8729,6 +8730,7 @@ async function acceptIncomingCall(incomingOverride) {
 async function declineIncomingCall(incomingOverride) {
   const incoming = incomingOverride || pendingIncomingCall;
   stopRingtone();
+  if (typeof cancelNativeCallRinging === 'function') cancelNativeCallRinging(incoming?.callId);
   closeSheetDialog('incomingCallPrompt');
   pendingIncomingCall = null;
   if (!incoming) return;
@@ -11247,28 +11249,31 @@ function renderSettingsScreen() {
 function renderNotifRow() {
   const sub = document.getElementById('settingsNotifSub');
   if (!sub) return;
-  if (!('Notification' in window)) {
+  const perm = notifPermission();
+  if (perm === 'unsupported') {
     sub.textContent = 'Not supported in this browser';
-  } else if (Notification.permission === 'granted') {
+  } else if (perm === 'granted') {
     sub.textContent = 'On. Tap to send a test notification to this phone.';
-  } else if (Notification.permission === 'denied') {
-    sub.textContent = 'Blocked. Allow notifications in your browser settings.';
+  } else if (perm === 'denied') {
+    sub.textContent = isNativeApp() ? 'Blocked. Tap to allow them in your phone settings.' : 'Blocked. Allow notifications in your browser settings.';
   } else {
     sub.textContent = 'Off. Tap to turn on.';
   }
 }
 
 function handleNotifRowClick() {
-  if (!('Notification' in window)) {
+  const current = notifPermission();
+  if (current === 'unsupported') {
     showToast('This browser does not support notifications.', 'info');
     return;
   }
-  if (Notification.permission === 'granted') {
+  if (current === 'granted') {
     runNotificationTest();
-  } else if (Notification.permission === 'denied') {
+  } else if (current === 'denied') {
+    if (openAppNotificationSettings()) return;
     showToast('Notifications are blocked. Allow them in your browser or phone settings.', 'warning');
   } else {
-    Notification.requestPermission().then(perm => {
+    requestNotifPermission().then(perm => {
       if (perm === 'granted') {
         if (typeof initPushNotifications === 'function') initPushNotifications();
         showToast('Notifications are on.', 'success');
@@ -13424,8 +13429,8 @@ const NOTIF_PROMPT_SNOOZE_KEY = 'hm_notif_prompt_snoozed_until';
 
 function requestNotificationPermission() {
   // Don't show if already granted/denied or if on unsupported browser
-  if (!('Notification' in window)) return;
-  if (Notification.permission === 'granted' || Notification.permission === 'denied') return;
+  const perm = notifPermission();
+  if (perm === 'unsupported' || perm === 'granted' || perm === 'denied') return;
   // Respect "Not now" for a week
   try {
     if (Number(localStorage.getItem(NOTIF_PROMPT_SNOOZE_KEY) || 0) > Date.now()) return;
@@ -13457,8 +13462,8 @@ function requestNotificationPermission() {
 
 function allowNotifications() {
   dismissNotifBanner();
-  if (!('Notification' in window)) return;
-  Notification.requestPermission().then(perm => {
+  if (notifPermission() === 'unsupported') return;
+  requestNotifPermission().then(perm => {
     if (perm === 'granted') {
       showToast('Notifications are on.', 'success');
       if (typeof initPushNotifications === 'function') {
@@ -15141,13 +15146,15 @@ async function refreshDevicePermissionsUI() {
     if (!status || !btn) return;
     status.className = 'perm-status' + (state === 'granted' ? ' is-ok' : state === 'denied' ? ' is-bad' : '');
     if (state === 'granted') { status.textContent = 'Allowed'; btn.hidden = true; }
+    else if (state === 'denied' && key === 'notifications' && isNativeApp()) { status.textContent = 'Blocked. Tap to turn them on in your phone settings.'; btn.hidden = false; }
     else if (state === 'denied') { status.textContent = 'Blocked. Change this in your browser’s site settings.'; btn.hidden = true; }
     else if (state === 'unsupported') { status.textContent = 'Not available on this device'; btn.hidden = true; }
     else { status.textContent = 'Not allowed yet'; btn.hidden = false; }
   };
   for (const p of DEVICE_PERMS) {
     if (p.key === 'notifications') {
-      apply(p.key, !('Notification' in window) ? 'unsupported' : Notification.permission === 'default' ? 'prompt' : Notification.permission);
+      const np = notifPermission();
+      apply(p.key, np === 'default' ? 'prompt' : np);
       continue;
     }
     let state = 'prompt';
@@ -15169,7 +15176,9 @@ async function requestDevicePermission(type) {
     } else if (type === 'location') {
       await new Promise((res, rej) => navigator.geolocation.getCurrentPosition(res, rej, { timeout: 10000 }));
     } else if (type === 'notifications') {
-      if ('Notification' in window) await Notification.requestPermission();
+      if (notifPermission() === 'denied' && openAppNotificationSettings()) return;
+      await requestNotifPermission();
+      if (notifPermission() === 'granted' && typeof initPushNotifications === 'function') initPushNotifications();
     }
   } catch (err) {
     console.warn(`Permission request for ${type} failed:`, err);
@@ -15188,7 +15197,7 @@ async function requestAllDevicePermissions() {
     await new Promise((res, rej) => navigator.geolocation.getCurrentPosition(res, rej, { timeout: 6000 }));
   } catch (_) {}
   try {
-    if ('Notification' in window && Notification.permission === 'default') await Notification.requestPermission();
+    if (notifPermission() === 'default') await requestNotifPermission();
   } catch (_) {}
   refreshDevicePermissionsUI();
 }

@@ -1,13 +1,15 @@
 {
   "appId": "com.hookmebysam.app",
-  "appName": "hookmebysam",
-  "webDir": ".",
-  "bundledWebRuntime": false,
+  "appName": "Hook Me by Sam",
+  "webDir": "native-shell",
   "server": {
-    "androidScheme": "https"
+    "url": "https://hookmebysam.com",
+    "androidScheme": "https",
+    "errorPath": "offline.html"
   },
   "android": {
     "allowMixedContent": false,
+    "captureInput": true,
     "buildOptions": {
       "keystorePath": "hookmebysam.keystore",
       "keystoreAlias": "hookmebysam",
@@ -16,26 +18,13 @@
   },
   "plugins": {
     "SplashScreen": {
-      "launchShowDuration": 2000,
+      "launchShowDuration": 1200,
       "backgroundColor": "#0A0710",
-      "androidSplashResourceName": "splash",
       "showSpinner": false
     },
-    "StatusBar": {
-      "overlaysWebView": false,
-      "style": "DARK",
-      "backgroundColor": "#0A0710"
-    },
-    "NavigationBar": {
-      "color": "#0A0710",
-      "darkButtons": false
-    },
-    "PushNotifications": {
-      "presentationOptions": [
-        "badge",
-        "sound",
-        "alert"
-      ]
+    "SystemBars": {
+      "insetsHandling": "css",
+      "style": "DARK"
     }
   }
 }

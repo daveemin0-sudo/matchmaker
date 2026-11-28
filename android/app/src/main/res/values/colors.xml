@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="colorPrimary">#C42A50</color>
+    <color name="colorPrimaryDark">#0A0710</color>
+    <color name="colorAccent">#E0AC48</color>
+    <color name="brand_crimson">#C42A50</color>
+    <color name="brand_gold">#E0AC48</color>
+    <color name="brand_cream">#FAF6F3</color>
+    <color name="brand_night">#0A0710</color>
+    <color name="call_answer">#1FAA59</color>
+    <color name="call_decline">#E5484D</color>
+</resources>
