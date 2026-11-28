@@ -227,3 +227,15 @@ test('the Android build has the Firebase config for this app, so it can receive 
   assert.equal(gs.project_info.project_id, 'hookmebysam');
   assert.ok(gs.client.some(c => c.client_info.android_client_info.package_name === 'com.hookmebysam.app'));
 });
+
+test('Settings "Calls on this phone" shows what the phone allows and the recent push log', () => {
+  const cfg = read('firebase-config.js');
+  assert.match(cfg, /async function openCallCheck\(\)[\s\S]*getDiagnostics\(\)[\s\S]*batteryUnrestricted[\s\S]*Recent activity/);
+  assert.match(cfg, /diag\.batteryUnrestricted === false/, 'asks for Unrestricted battery on first launch');
+  assert.match(read('index.html'), /id="callCheckRow" onclick="openCallCheck\(\)"/);
+  const dir = 'android/app/src/main/java/com/hookmebysam/app/';
+  assert.match(read(dir + 'HookMessagingService.java'), /PushLog\.add\(this, "received "/);
+  assert.match(read(dir + 'HookPushPlugin.java'), /public void getDiagnostics\(PluginCall call\)/);
+  // Locking the phone pauses the app at once; "on screen" must not wait for onStop.
+  assert.match(read(dir + 'MainActivity.java'), /public void onPause\(\) \{\s*visible = false;/);
+});

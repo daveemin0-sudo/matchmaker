@@ -39,6 +39,8 @@ dependencies {
     testImplementation "junit:junit:$junitVersion"
     androidTestImplementation "androidx.test.ext:junit:$androidxJunitVersion"
     androidTestImplementation "androidx.test.espresso:espresso-core:$androidxEspressoCoreVersion"
+    androidTestImplementation "androidx.test:core:1.6.1"
+    androidTestImplementation "androidx.test:runner:1.6.2"
     implementation project(':capacitor-cordova-android-plugins')
     // Native push: calls ring and messages arrive even when the app is closed.
     implementation "com.google.firebase:firebase-messaging:$firebaseMessagingVersion"

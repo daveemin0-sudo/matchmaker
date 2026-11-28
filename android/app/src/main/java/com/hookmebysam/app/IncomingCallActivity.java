@@ -34,6 +34,7 @@ public class IncomingCallActivity extends AppCompatActivity {
                     | WindowManager.LayoutParams.FLAG_TURN_SCREEN_ON);
         }
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        PushLog.add(this, "  call screen opened");
         setContentView(R.layout.activity_incoming_call);
         current = new WeakReference<>(this);
         bind(getIntent());
@@ -71,6 +72,7 @@ public class IncomingCallActivity extends AppCompatActivity {
     }
 
     private void answer() {
+        PushLog.add(this, "  answered on the call screen");
         NotificationHelper.cancelCall(this, callId, false);
         boolean isTest = "1".equals(data.get("test"));
         Intent open = NotificationHelper.appIntent(this, data, isTest ? "open" : "answer");
@@ -79,6 +81,7 @@ public class IncomingCallActivity extends AppCompatActivity {
     }
 
     private void decline() {
+        PushLog.add(this, "  declined on the call screen");
         NotificationHelper.cancelCall(this, callId, false);
         finish();
     }

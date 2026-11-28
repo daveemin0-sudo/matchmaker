@@ -39,21 +39,21 @@
     <link rel="icon" type="image/png" href="favicon.png">
   <link rel="apple-touch-icon" href="apple-touch-icon.png">
   <link rel="manifest" href="manifest.json">
-  <link rel="stylesheet" href="style.css?v=73.0">
-  <link rel="stylesheet" href="premium.css?v=73.0">
+  <link rel="stylesheet" href="style.css?v=73.1">
+  <link rel="stylesheet" href="premium.css?v=73.1">
   <link rel="preload" href="fonts/plus-jakarta-sans-latin-wght-normal.woff2" as="font" type="font/woff2" crossorigin>
-  <link rel="stylesheet" href="css/tokens.css?v=73.0">
-  <link rel="stylesheet" href="css/base.css?v=73.0">
-  <link rel="stylesheet" href="css/components.css?v=73.0">
-  <link rel="stylesheet" href="css/shell.css?v=73.0">
-  <link rel="stylesheet" href="css/auth.css?v=73.0">
-  <link rel="stylesheet" href="css/discovery.css?v=73.0">
-  <link rel="stylesheet" href="css/matches.css?v=73.0">
-  <link rel="stylesheet" href="css/paywall.css?v=73.0">
-  <link rel="stylesheet" href="css/inbox.css?v=73.0">
-  <link rel="stylesheet" href="css/chat.css?v=73.0">
-  <link rel="stylesheet" href="css/call.css?v=73.0">
-  <link rel="stylesheet" href="css/account.css?v=73.0">
+  <link rel="stylesheet" href="css/tokens.css?v=73.1">
+  <link rel="stylesheet" href="css/base.css?v=73.1">
+  <link rel="stylesheet" href="css/components.css?v=73.1">
+  <link rel="stylesheet" href="css/shell.css?v=73.1">
+  <link rel="stylesheet" href="css/auth.css?v=73.1">
+  <link rel="stylesheet" href="css/discovery.css?v=73.1">
+  <link rel="stylesheet" href="css/matches.css?v=73.1">
+  <link rel="stylesheet" href="css/paywall.css?v=73.1">
+  <link rel="stylesheet" href="css/inbox.css?v=73.1">
+  <link rel="stylesheet" href="css/chat.css?v=73.1">
+  <link rel="stylesheet" href="css/call.css?v=73.1">
+  <link rel="stylesheet" href="css/account.css?v=73.1">
   <meta name="theme-color" content="#0A0710" id="metaThemeColor">
   <script>
     if ('serviceWorker' in navigator) {
@@ -1360,6 +1360,11 @@
                 <span class="row-body"><span class="row-title">Notifications</span><span class="row-sub" id="settingsNotifSub">Checking…</span></span>
                 <svg class="i row-trail" aria-hidden="true"><use href="#i-chevron-right"/></svg>
               </button>
+              <button type="button" class="row native-only" id="callCheckRow" onclick="openCallCheck()">
+                <span class="row-icon"><svg class="i" aria-hidden="true"><use href="#i-phone"/></svg></span>
+                <span class="row-body"><span class="row-title">Calls on this phone</span><span class="row-sub">Check that calls ring when the app is closed</span></span>
+                <svg class="i row-trail" aria-hidden="true"><use href="#i-chevron-right"/></svg>
+              </button>
               <button type="button" class="row" id="devicePermissionsRow" onclick="openDevicePermissionsModal()">
                 <span class="row-icon"><svg class="i" aria-hidden="true"><use href="#i-camera"/></svg></span>
                 <span class="row-body"><span class="row-title">Camera and microphone</span><span class="row-sub" id="devicePermissionsSubtext">Check permissions</span></span>
@@ -1938,10 +1943,10 @@
   <script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-storage-compat.js"></script>
 
   <!-- Firebase & Paystack Adapter Module -->
-  <script src="firebase-config.js?v=73.0"></script>
+  <script src="firebase-config.js?v=73.1"></script>
 
   <!-- Main Application Logic -->
-  <script src="script.js?v=73.0"></script>
+  <script src="script.js?v=73.1"></script>
 
     <!-- =====================================================
          MODAL: PREVIEW AS MATCH (Interactive Discovery Card Preview)

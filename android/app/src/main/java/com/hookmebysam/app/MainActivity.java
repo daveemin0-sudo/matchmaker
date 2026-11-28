@@ -8,7 +8,7 @@ import com.getcapacitor.BridgeActivity;
 
 public class MainActivity extends BridgeActivity {
 
-    /** True while the app is on screen; the web app then handles calls and messages itself. */
+    /** True while the app is on screen and in use; the web app then handles calls and messages itself. */
     static volatile boolean visible = false;
 
     @Override
@@ -38,10 +38,18 @@ public class MainActivity extends BridgeActivity {
         }
     }
 
+    // "On screen" means resumed: locking the phone pauses the app at once, but some phones
+    // delay onStop, which made a call to a locked phone look like it was to an open app.
     @Override
-    public void onStart() {
-        super.onStart();
+    public void onResume() {
+        super.onResume();
         visible = true;
+    }
+
+    @Override
+    public void onPause() {
+        visible = false;
+        super.onPause();
     }
 
     @Override
