@@ -18,6 +18,8 @@ serviceAccountKey*.json
 *.jks
 keystore.properties
 google-services.json
+# The Android app's Firebase config is public (it ships inside every APK), so it is committed.
+!android/app/google-services.json
 
 # Logs
 logs/
