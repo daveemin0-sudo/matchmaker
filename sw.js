@@ -8,7 +8,7 @@
    - Static assets (images/fonts/icons): CACHE-FIRST. These are rarely
      edited, so serving from cache first saves bandwidth and is safe.
    ------------------------------------------------------------------ */
-const SW_VERSION = "v71.0";
+const SW_VERSION = "v72.0";
 const CACHE_NAME = `hmbs-${SW_VERSION}`;
 
 const APP_SHELL = [
@@ -139,6 +139,10 @@ self.addEventListener("notificationclick", (event) => {
   if (event.action === "decline" || event.action === "dismiss") return;
 
   const notifData = event.notification.data || {};
+  if (notifData.test === '1') {
+    event.waitUntil(clients.openWindow ? clients.openWindow(self.location.origin + '/') : Promise.resolve());
+    return;
+  }
   const partnerId = notifData.callerId || notifData.matchId;
   const isAnswer = event.action === "answer";
   const queryParams = isAnswer

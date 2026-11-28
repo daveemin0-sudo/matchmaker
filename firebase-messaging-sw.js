@@ -78,6 +78,10 @@ self.addEventListener('notificationclick', (event) => {
   if (event.action === 'dismiss' || event.action === 'decline') return;
 
   const notifData = event.notification.data || {};
+  if (notifData.test === '1') {
+    event.waitUntil(clients.openWindow ? clients.openWindow(self.location.origin + '/') : Promise.resolve());
+    return;
+  }
   const partnerId = notifData.callerId || notifData.matchId;
   const isAnswer = event.action === 'answer';
   const queryParams = isAnswer

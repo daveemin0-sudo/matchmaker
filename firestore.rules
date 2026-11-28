@@ -226,6 +226,12 @@ service cloud.firestore {
       allow create, update, delete: if false;
     }
 
+    // ── fcm_devices: which account currently owns each device's push token.
+    // Written only by the backend (POST /fcm/register, /fcm/unregister).
+    match /fcm_devices/{tokenId} {
+      allow read, write: if false;
+    }
+
     // ── fcm_tokens ──────────────────────────────────────────────────────────
     match /fcm_tokens/{userId}/tokens/{tokenId} {
       allow read, write: if owner(userId);

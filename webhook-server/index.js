@@ -1545,7 +1545,10 @@ async function sendPushToUser(userId, { title, body, data = {} }) {
     data: Object.fromEntries(Object.entries(data || {}).map(([k, v]) => [String(k), String(v)])),
     webpush: {
       headers: {
-        Urgency: isIncomingCall ? 'high' : 'normal'
+        Urgency: isIncomingCall ? 'high' : 'normal',
+        // A call push that can't be delivered within a minute is useless (the caller has
+        // given up), so it is dropped instead of ringing much later.
+        ...(isIncomingCall ? { TTL: '60' } : {})
       },
       notification: isCallEnded ? undefined : {
         title: String(title).slice(0, 120),
@@ -1594,6 +1597,7 @@ async function sendPushToUser(userId, { title, body, data = {} }) {
     if (err?.code === 'messaging/registration-token-not-registered' ||
         err?.code === 'messaging/invalid-registration-token') {
       await db.collection('fcm_tokens').doc(userId).collection('tokens').doc(tokenEntries[i].docId).delete().catch(() => {});
+      await db.collection('fcm_devices').doc(tokenEntries[i].docId).delete().catch(() => {});
     }
   }
   // One line per push so delivery problems are visible in the Render log (no tokens printed).
@@ -1608,8 +1612,31 @@ app.post('/fcm/test', requireAuth, async (req, res) => {
   if (!rateLimit(`fcm-test:${req.user.uid}`, 5, 10 * 60 * 1000)) {
     return res.status(429).json({ success: false, error: 'Please wait a few minutes before testing again.' });
   }
+  const uid = req.user.uid;
+  // mode "closed-app": answer now with how many devices are registered, then ring them with
+  // a test CALL 20 s later, after the person has closed the app. This is the only way to
+  // see whether calls reach a phone whose app is closed.
+  if (String(req.body?.mode || '') === 'closed-app') {
+    try {
+      const snap = await db.collection('fcm_tokens').doc(uid).collection('tokens').get();
+      const devices = snap.docs.filter(d => d.data()?.token).length;
+      const delayMs = process.env.TEST_CALL_DELAY_MS ? Number(process.env.TEST_CALL_DELAY_MS) // tests only
+        : Math.min(Math.max(Number(req.body?.delaySeconds) || 20, 10), 45) * 1000;
+      setTimeout(() => {
+        sendPushToUser(uid, {
+          title: '📞 Test call',
+          body: 'This is a test call. If you can see this with the app closed, calls will reach you.',
+          data: { type: 'incoming_call', callId: `test_${Date.now()}`, callType: 'audio', callerName: 'Test call', test: '1' }
+        }).catch(err => console.error('Delayed test call push error:', err.message));
+      }, delayMs);
+      return res.json({ success: true, devices, scheduledInSeconds: delayMs / 1000 });
+    } catch (err) {
+      console.error('Test call push error:', err.message);
+      return res.status(500).json({ success: false, error: 'Could not schedule a test call.' });
+    }
+  }
   try {
-    const result = await sendPushToUser(req.user.uid, {
+    const result = await sendPushToUser(uid, {
       title: 'hookmebysam',
       body: 'Test notification: notifications work on this device.',
       data: { type: 'test' }
@@ -1618,6 +1645,59 @@ app.post('/fcm/test', requireAuth, async (req, res) => {
   } catch (err) {
     console.error('Test push error:', err.message);
     return res.status(500).json({ success: false, error: 'Could not send a test notification.' });
+  }
+});
+
+/*
+ * One account per device. A push token identifies a browser on a device, not a person:
+ * when a phone or laptop signs into a different account, the device must stop receiving
+ * the previous account's calls and messages (an old local copy kept ringing for another
+ * account). fcm_devices/{tokenId} records who currently owns each device (server-only).
+ */
+const FCM_TOKEN_PATTERN = /^[A-Za-z0-9_:\-]{20,4096}$/;
+const fcmTokenId = (token) => crypto.createHash('sha256').update(token).digest('hex');
+
+app.post('/fcm/register', requireAuth, async (req, res) => {
+  const uid = req.user.uid;
+  const token = String(req.body?.token || '');
+  if (!FCM_TOKEN_PATTERN.test(token)) return res.status(400).json({ success: false, error: 'Invalid token.' });
+  if (!rateLimit(`fcm-register:${uid}`, 30, 10 * 60 * 1000)) {
+    return res.status(429).json({ success: false, error: 'Too many requests.' });
+  }
+  try {
+    const id = fcmTokenId(token);
+    const deviceRef = db.collection('fcm_devices').doc(id);
+    const device = await deviceRef.get();
+    const previousOwner = device.exists ? (device.data() || {}).uid : null;
+    if (previousOwner && previousOwner !== uid) {
+      await db.collection('fcm_tokens').doc(previousOwner).collection('tokens').doc(id).delete().catch(err => { if (err.code !== 5) throw err; });
+      console.log(`[push] device moved from ${previousOwner} to ${uid}`);
+    }
+    const now = admin.firestore.FieldValue.serverTimestamp();
+    await db.collection('fcm_tokens').doc(uid).collection('tokens').doc(id).set({ token, platform: 'web', updatedAt: now }, { merge: true });
+    await deviceRef.set({ uid, updatedAt: now });
+    return res.json({ success: true, movedFromAnotherAccount: Boolean(previousOwner && previousOwner !== uid) });
+  } catch (err) {
+    console.error('FCM register error:', err.message);
+    return res.status(500).json({ success: false, error: 'Could not register this device.' });
+  }
+});
+
+// Signing out: this device stops receiving the account's calls and messages.
+app.post('/fcm/unregister', requireAuth, async (req, res) => {
+  const uid = req.user.uid;
+  const token = String(req.body?.token || '');
+  if (!FCM_TOKEN_PATTERN.test(token)) return res.status(400).json({ success: false, error: 'Invalid token.' });
+  try {
+    const id = fcmTokenId(token);
+    await db.collection('fcm_tokens').doc(uid).collection('tokens').doc(id).delete().catch(err => { if (err.code !== 5) throw err; });
+    const deviceRef = db.collection('fcm_devices').doc(id);
+    const device = await deviceRef.get();
+    if (device.exists && (device.data() || {}).uid === uid) await deviceRef.delete();
+    return res.json({ success: true });
+  } catch (err) {
+    console.error('FCM unregister error:', err.message);
+    return res.status(500).json({ success: false, error: 'Could not unregister this device.' });
   }
 });
 
@@ -1867,6 +1947,8 @@ app.post('/account/delete', requireAuth, async (req, res) => {
     await deleteQueryDocs(db.collection('blocks').where('blockedUserId', '==', uid));
     await deleteQueryDocs(db.collection('reports').where('reportedBy', '==', uid));
     await deleteQueryDocs(db.collection('reports').where('reportedUserId', '==', uid));
+    const ownTokens = await db.collection('fcm_tokens').doc(uid).collection('tokens').get();
+    await Promise.all(ownTokens.docs.map(d => db.collection('fcm_devices').doc(d.id).delete().catch(() => {})));
     await deleteQueryDocs(db.collection('fcm_tokens').doc(uid).collection('tokens'));
 
     const matches = await db.collection('matches').where('users', 'array-contains', uid).get();

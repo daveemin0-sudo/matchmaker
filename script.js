@@ -11295,7 +11295,8 @@ async function runNotificationTest() {
   try {
     const r = await testPushNotifications();
     if (r.ok) {
-      showToast('Test sent. A notification should appear in a few seconds. Calls and messages will reach this phone even when the app is closed.', 'success', 7000);
+      showToast('Test sent. A notification should appear in a few seconds.', 'success', 5000);
+      offerClosedAppTest();
     } else if (r.stage === 'register' && String(r.reason).startsWith('permission')) {
       showToast('Notifications are blocked for this app. Allow them in your phone settings, then try again.', 'warning', 7000);
     } else if (r.stage === 'register') {
@@ -11311,6 +11312,29 @@ async function runNotificationTest() {
   }
 }
 window.runNotificationTest = runNotificationTest;
+
+// The case that matters for calls: the app fully closed. The server rings this account's
+// devices with a test call 20 s after the person taps Start and closes the app.
+async function offerClosedAppTest() {
+  await new Promise(r => setTimeout(r, 2500));
+  const go = await confirmDialog({
+    title: 'Now test with the app closed?',
+    message: 'We will ring this phone with a test call in 20 seconds. Tap Start, then close the app completely (swipe it away from your recent apps) and wait.',
+    confirmLabel: 'Start'
+  });
+  if (!go) return;
+  try {
+    const r = await scheduleClosedAppTestCall();
+    if (r.devices === 0) {
+      showToast("The server has no record of this phone. Close and reopen the app, then try again.", 'error', 8000);
+      return;
+    }
+    showToast('Close the app now. A test call should ring in about 20 seconds.', 'info', 8000);
+  } catch (err) {
+    showToast(err.message || 'Could not start the test.', 'error');
+  }
+}
+window.offerClosedAppTest = offerClosedAppTest;
 
 async function handleResendEmailVerification() {
   if (typeof fbAuth === 'undefined' || !fbAuth?.currentUser) {
@@ -11984,6 +12008,11 @@ async function handleLogout(skipConfirm) {
       localStorage.setItem('hmbs_profile_cache', JSON.stringify(pCache));
     } catch (_) {}
   }
+
+  // This device stops receiving this account's calls and messages (needs the session).
+  try {
+    if (typeof unregisterThisDeviceFromPush === 'function') await unregisterThisDeviceFromPush();
+  } catch (_) {}
 
   // Purge all user-scoped data, in-memory state, IndexedDB, and listeners
   try {
