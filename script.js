@@ -1510,14 +1510,16 @@ function updateHeader(screenId) {
   setHeaderBtnVisible(filterBtn, screenId === 'discovery');
   setHeaderBtnVisible(searchBtn, screenId === 'discovery' || screenId === 'matches');
   setHeaderBtnVisible(matchBtn, screenId === 'discovery');
-  setHeaderBtnVisible(reportBtn, screenId === 'discovery');
+  // Report lives on each profile (card menu and profile sheet), not in the Discover bar.
+  setHeaderBtnVisible(reportBtn, false);
   setHeaderBtnVisible(upgradeBtn, screenId === 'discovery' || screenId === 'matches');
   // Settings live under Profile (four tabs): a gear in Profile's top bar.
   setHeaderBtnVisible(settingsBtn, screenId === 'profile');
 
   // Demo (guest) mode is always labelled, on every main screen.
   const demoBanner = document.getElementById('demoModeBanner');
-  if (demoBanner) demoBanner.style.display = (appState.isLoggedIn && String(currentUser?.id || '').startsWith('demo_guest_')) ? 'flex' : 'none';
+  // (A conversation keeps its full height: the chat header already shows who you are talking to.)
+  if (demoBanner) demoBanner.style.display = (screenId !== 'chat' && appState.isLoggedIn && String(currentUser?.id || '').startsWith('demo_guest_')) ? 'flex' : 'none';
 
   // Back button visibility:
   // Main bottom navigation tabs (Discovery, Matches, Messages, Profile) DO NOT have back button beside page name.
@@ -2858,7 +2860,7 @@ function handleGuestLogin() {
     shareLocation: true,
   };
   saveToStorage();
-  showToast('Demo mode: you are looking at sample profiles.', 'info');
+  // The demo banner under the top bar already says this; no second notice on top of it.
   showScreen('discovery');
   initMainApp();
 }

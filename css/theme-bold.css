@@ -209,3 +209,103 @@ h1, h2, h3,
 .profile-card .card-name-row .verified-icon { color: #FFD27A !important; }
 .profile-card .card-tags .chip { color: #FFFFFF !important; background: rgba(255, 255, 255, 0.18) !important; border: 0 !important; }
 .rail-brand .brand-word { white-space: nowrap; font-size: 1.125rem; }
+
+/* ==========================================================================
+   Round 2: Discover tidy-up, Messages and Chat
+   ========================================================================== */
+
+/* Discover top bar: never crowd the name into the buttons */
+@media (max-width: 400px) {
+  .main-header-logo .brand-word b { display: none; }          /* "Hook Me" + logo on small phones */
+}
+.main-header-logo { flex: 0 1 auto; overflow: hidden; }
+.action-row .btn-rewind .limit-badge {
+  top: -4px; right: -4px; min-width: 18px; height: 18px; font-size: 11px;
+  background: var(--bg); color: var(--gold-text); border: 2px solid var(--gold);
+}
+#demoModeBanner { margin: 0 var(--s-3) var(--s-2); border-radius: var(--r-pill); padding-left: var(--s-4); }
+#demoModeBanner .btn { min-height: 32px; }
+
+/* ---------- Messages list ---------- */
+.inbox-search .input, .inbox-search input { border-radius: var(--r-pill); background: var(--surface-raised); border-color: transparent; }
+.tile-avatar { border: 2px solid var(--primary); padding: 2px; box-sizing: border-box; }
+.tile-avatar.is-seen { border-color: var(--border-strong); }
+.tile-name { font-weight: 700; }
+.convo-item { border-bottom: 0; }              /* full width: swipe actions sit behind it */
+.convo-item:hover { background: var(--surface); }
+.convo-avatar, .convo-avatar-wrap .avatar { width: 56px; height: 56px; }
+.convo-name { font-family: var(--font-heading); font-size: 1.0625rem; font-weight: 700; letter-spacing: -0.01em; }
+.convo-name-unread { font-weight: 800; }
+.convo-preview { font-size: var(--fs-base); }
+.convo-preview-unread { color: var(--text); font-weight: 700; }
+.convo-time-unread { color: var(--primary-text); }
+.convo-more { opacity: 0.55; }
+.convo-more:hover, .convo-more:focus-visible { opacity: 1; }
+
+/* ---------- Chat header ---------- */
+.chat-partner-bar { border-bottom: 0; background: var(--bg); padding-right: var(--s-3); }
+.chat-partner-avatar { width: 44px; height: 44px; box-shadow: 0 0 0 2px var(--bg), 0 0 0 4px var(--primary); }
+.chat-partner-name { font-family: var(--font-heading); font-size: 1.1875rem; font-weight: 800; letter-spacing: -0.01em; }
+.chat-partner-status { font-size: var(--fs-sm); }
+.chat-actions .chat-icon-btn, .chat-partner-bar .header-btn {
+  width: 44px; height: 44px; border-radius: 50%; background: var(--surface-raised); color: var(--text); margin-left: 6px;
+}
+.chat-actions .chat-icon-btn:hover { background: var(--primary-soft); color: var(--primary-text); }
+
+/* ---------- Thread ---------- */
+.chat-messages-area { padding: var(--s-4) var(--s-4) var(--s-5); gap: 6px; }
+.chat-date-separator > span { background: transparent; color: var(--text-3); font-size: var(--fs-xs); font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; }
+.msg-row { max-width: min(78%, 440px); }
+.msg-bubble { font-size: 1rem; line-height: 1.4; padding: 10px 14px 8px; }
+.msg-bubble.received { background: var(--surface-raised); }
+.msg-time-badge { font-size: 11px; opacity: 0.85; }
+
+/* First message: a warmer start */
+.chat-match-milestone { gap: var(--s-3); }
+.chat-match-milestone .avatar-xl { width: 112px; height: 112px; box-shadow: 0 0 0 3px var(--bg), 0 0 0 6px var(--primary); }
+.chat-match-title { font-size: 1.75rem; line-height: 1.1; }
+.chat-match-sub { color: var(--gold-text); font-weight: 700; }
+.chat-empty-ib-btn { border: 0; border-radius: var(--r-pill); background: var(--surface-raised); padding: 12px 18px; font-weight: 600; text-align: center; }
+.chat-empty-ib-btn:hover { background: var(--primary-soft); color: var(--text); }
+
+/* ---------- Composer ---------- */
+.chat-input-bar { border-top: 0; padding: var(--s-2) var(--s-3) calc(var(--s-3) + var(--safe-bottom)); gap: var(--s-2); align-items: center; }
+.chat-input-pill { min-height: 50px; padding: 0 4px; align-items: center; }
+.chat-field { font-size: 1rem; }
+.chat-send-btn, .chat-mic-btn { width: 50px; height: 50px; }
+.chat-send-btn { background: var(--primary); }
+
+/* Fixes from the second phone check */
+.chat-send-btn, .chat-mic-btn { display: flex !important; align-items: center; justify-content: center; }
+.chat-send-btn[style*="display:none"], .chat-send-btn[style*="display: none"],
+.chat-mic-btn[style*="display:none"], .chat-mic-btn[style*="display: none"] { display: none !important; }
+.app-shell:has(#chatScreen.active) #demoModeBanner { display: none !important; }
+
+/* ==========================================================================
+   Round 3: from the live screenshots
+   ========================================================================== */
+
+/* Discover with nobody left: the empty message owns the screen; no action buttons on top of it */
+#discoveryScreen:has(#stackEmpty:not([style*="none"])) .action-row { display: none !important; }
+/* The crown icon already marks Gold on Discover; the VIP pill would sit on the app name */
+.main-header-logo + .header-vip-badge { display: none !important; }
+
+/* Messages: new-match tiles never cut at the screen edge */
+#chatsNewMatchesRow { padding: 4px var(--s-4) var(--s-2) !important; gap: 14px; scroll-padding-left: var(--s-4); }
+#chatsNewMatchesRow .tile { width: 72px; }
+#chatsNewMatchesRow .tile-name { display: block; width: 72px; text-align: center; }
+
+/* Chat: calls are a slim line in the conversation, not a big card */
+.msg-call-card {
+  min-width: 0; gap: 10px;
+  padding: 6px 14px 6px 6px;
+  border: 0; border-radius: var(--r-pill);
+  background: var(--surface-raised);
+}
+.call-card-icon-circle { width: 32px; height: 32px; }
+.call-card-icon-circle .i { width: 16px; height: 16px; }
+.call-card-body { flex-direction: row; align-items: baseline; gap: 6px; flex-wrap: wrap; }
+.call-card-title { font-size: var(--fs-sm); }
+.call-card-sub { font-size: var(--fs-xs); color: var(--text-3); }
+.call-card-sub::before { content: "·"; margin-right: 6px; }
+.call-card-meta { align-self: center; margin-left: 4px; }

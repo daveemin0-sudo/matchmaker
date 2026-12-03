@@ -56,3 +56,22 @@ test('Discover: actions sit on the photo above the cards, text stays white on ph
   assert.match(css, /#todayTopPickCard \{ display: none !important; \}/);
   assert.match(css, /\.profile-card \.card-info h2,[\s\S]*?color: #FFFFFF !important/);
 });
+
+test('round 2: Discover bar without the report flag, one demo notice, chat keeps its full height', () => {
+  const app = read('script.js');
+  assert.match(app, /setHeaderBtnVisible\(reportBtn, false\);/);
+  assert.doesNotMatch(app, /showToast\('Demo mode: you are looking at sample profiles\.'/);
+  assert.match(app, /demoBanner\.style\.display = \(screenId !== 'chat' &&/);
+  const css = read('css/theme-bold.css');
+  assert.match(css, /\.app-shell:has\(#chatScreen\.active\) #demoModeBanner \{ display: none !important; \}/);
+  assert.match(css, /\.chat-send-btn, \.chat-mic-btn \{ display: flex !important; align-items: center; justify-content: center; \}/);
+  assert.match(css, /@media \(max-width: 400px\) \{\s*\.main-header-logo \.brand-word b \{ display: none; \}/);
+});
+
+test('round 3: no action buttons over the empty Discover, VIP pill off the app name, slim call lines', () => {
+  const css = read('css/theme-bold.css');
+  assert.match(css, /#discoveryScreen:has\(#stackEmpty:not\(\[style\*="none"\]\)\) \.action-row \{ display: none !important; \}/);
+  assert.match(css, /\.main-header-logo \+ \.header-vip-badge \{ display: none !important; \}/);
+  assert.match(css, /#chatsNewMatchesRow \{ padding: 4px var\(--s-4\)/);
+  assert.match(css, /\.msg-call-card \{[\s\S]*?border-radius: var\(--r-pill\);/);
+});
