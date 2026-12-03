@@ -1,0 +1,211 @@
+/* ==========================================================================
+   "Lagos Bold" look (style choice C, with A's gold and serif accents).
+   Loads last. Uses only tokens from tokens.css, so the light theme follows.
+   Photo first, big Bricolage headings, pill buttons, crimson + gold.
+   ========================================================================== */
+
+/* ---------- Type: one display face for titles, names and big numbers ---------- */
+h1, h2, h3,
+.screen-header-title,
+.main-header-logo .brand-word,
+.brand-word,
+.auth-title,
+.gate-title,
+.wiz-title,
+.sheet-title,
+.empty-title,
+.sec-title,
+.card-name-row h2,
+.detail-profile-name,
+.acct-name,
+.acct-me-name,
+.match-title,
+.match-card-name,
+.chat-partner-name,
+.chat-match-title,
+.call-name,
+.video-call-name,
+.plan-name,
+.plan-price,
+.completeness-pct {
+  font-family: var(--font-heading);
+  letter-spacing: -0.02em;
+}
+.screen-header-title,
+.main-header-logo .brand-word { font-size: 1.5rem; font-weight: 800; }
+.brand-word { font-weight: 800; color: var(--text); }
+.brand-word b { color: var(--primary-text); font-weight: 800; }
+.sec-title { font-weight: 800; }
+.sheet-title { font-weight: 800; font-size: var(--fs-xl); }
+.empty-title { font-weight: 800; font-size: var(--fs-lg); }
+
+/* ---------- Buttons: pills ---------- */
+.btn { border-radius: var(--r-pill); font-weight: 700; }
+.btn-lg { min-height: 56px; }
+.btn-icon { border-radius: 50%; }
+.header-btn { border-radius: 50%; }
+.header-btn:hover { background: var(--surface-raised); }
+.seg { border-radius: var(--r-pill); }
+.seg > button { border-radius: var(--r-pill); }
+.seg > button.active { background: var(--text); color: var(--bg); box-shadow: none; }
+.chip { border-radius: var(--r-pill); }
+
+/* ---------- Shell: quiet top bar, bold tab bar ---------- */
+.app-header { border-bottom: 0; }
+.main-header-logo .i-logo { color: var(--primary-text); }
+.bottom-nav { border-top: 0; background: var(--bg); padding-top: var(--s-1); }
+.nav-tab { gap: 4px; }
+.nav-tab .nav-icon-wrap {
+  padding: 6px 18px; border-radius: var(--r-pill);
+  transition: background var(--dur-2), color var(--dur-2);
+}
+.nav-tab.active { color: var(--text); }
+.nav-tab.active::before { display: none; }
+.nav-tab.active .nav-icon-wrap { background: var(--text); color: var(--bg); }
+.shell-notices .notice { background: var(--surface); border: 0; }
+#demoModeBanner { padding-top: 6px; padding-bottom: 6px; font-size: var(--fs-sm); }
+
+/* ---------- Empty states: a soft disc behind the icon ---------- */
+.empty > .i {
+  width: 72px; height: 72px; padding: 18px; box-sizing: border-box;
+  border-radius: 50%; background: var(--primary-soft); color: var(--primary-text);
+  stroke-width: 1.75;
+}
+
+/* ---------- Sheets and cards ---------- */
+.sheet { border-radius: 28px 28px 0 0; }
+.notice { border-radius: var(--r-md); }
+
+/* ---------- Sign in / sign up / age gate ---------- */
+.auth-screen { padding-left: 0; padding-right: 0; }
+.auth-wrap { max-width: 440px; padding-top: 0; gap: var(--s-5); }
+.auth-wrap > :not(.auth-hero) { margin-left: var(--s-5); margin-right: var(--s-5); }
+.auth-hero {
+  display: flex; flex-direction: column; gap: var(--s-6);
+  padding: calc(var(--s-6) + var(--safe-top)) var(--s-6) var(--s-8);
+  background: var(--primary); color: var(--on-primary);
+  border-radius: 0 0 var(--r-lg) var(--r-lg);
+}
+.auth-hero .auth-brand { color: var(--on-primary); gap: var(--s-3); }
+.auth-brand-tile {
+  width: 44px; height: 44px; border-radius: 14px; background: #FFFFFF;
+  display: grid; place-items: center; color: #C42A50;
+}
+.auth-hero .auth-brand .i-logo { width: 30px; height: 30px; color: #C42A50; }
+.auth-hero .brand-word { color: var(--on-primary); font-size: var(--fs-lg); }
+.auth-hero .brand-word b { color: var(--on-primary); }
+.auth-hero .auth-title { font-size: 3rem; line-height: 0.98; font-weight: 800; color: var(--on-primary); }
+.auth-hero .auth-title em { color: #FFD27A; font-weight: 600; }
+.auth-hero .auth-lede { color: rgba(255, 255, 255, 0.88); }
+.auth-screen .auth-title { font-weight: 800; }
+@media (min-width: 480px) {
+  .auth-hero { margin-top: var(--s-6); border-radius: var(--r-lg); }
+}
+
+.gate { background: var(--primary); }
+.gate-card { color: var(--on-primary); }
+.gate-logo {
+  width: 72px; height: 72px; padding: 14px; box-sizing: border-box;
+  border-radius: 22px; background: #FFFFFF; color: #C42A50;
+}
+.gate-title { font-size: 2rem; font-weight: 800; line-height: 1.05; }
+.gate-text, .gate-foot { color: rgba(255, 255, 255, 0.9); }
+.gate-text .link-btn, .gate-foot a { color: #FFFFFF; text-decoration: underline; }
+.gate .btn-primary { --btn-bg: #FFFFFF; --btn-fg: #8E1736; }
+.gate .btn-primary:hover:not(:disabled) { --btn-bg: #FFF1F4; }
+.gate .btn-ghost { --btn-fg: #FFFFFF; }
+.gate .btn-ghost:hover:not(:disabled) { --btn-bg: rgba(255, 255, 255, 0.14); }
+
+/* ---------- Discover: the photo is the screen ---------- */
+.discovery-workspace { padding: 0 var(--s-2); }
+#todayTopPickCard { display: none !important; }   /* the card itself says what you share */
+.swipe-counter-badge { justify-content: center; padding: 2px 0 var(--s-2); font-size: var(--fs-xs); }
+.profile-card { border: 0; border-radius: var(--r-lg); box-shadow: none; }
+.card-info { padding: 96px var(--s-5) calc(var(--s-5) + 64px); gap: var(--s-2); }
+.card-name-row h2 { font-size: 2.5rem; font-weight: 800; line-height: 1; letter-spacing: -0.03em; }
+.card-name-row .verified-icon { color: var(--gold); }
+.card-common { color: var(--gold); font-weight: 700; }
+.card-common .i { color: var(--gold); }
+.card-tags .chip { border: 0; background: rgba(255, 255, 255, 0.16); font-weight: 600; }
+.photo-dot { height: 4px; }
+.card-distance-badge, .card-voice-intro-btn { font-weight: 700; }
+
+/* Actions sit on the bottom of the photo card */
+.action-row { position: relative; z-index: 6; margin-top: -88px; padding: 0 var(--s-4) var(--s-5); pointer-events: none; }
+.action-row-inner { gap: var(--s-5); }
+.action-row .circ-btn { pointer-events: auto; border: 0; box-shadow: 0 8px 24px rgba(0, 0, 0, 0.35); }
+.action-row .btn-pass { width: 64px; height: 64px; background: #FFFFFF; color: #0F0F12; }
+.action-row .btn-like { width: 64px; height: 64px; background: var(--primary); color: var(--on-primary); }
+.action-row .btn-rewind { width: 48px; height: 48px; background: var(--gold); color: var(--on-gold); }
+.action-row .btn-pass:hover { background: #F1F1F4; }
+.action-row .btn-like:hover { background: var(--primary-hover); }
+
+/* Profile sheet */
+.detail-profile-name { font-size: 2rem; }
+.detail-common-list .i { color: var(--gold-text); }
+.detail-prompt-card { border: 0; border-radius: var(--r-md); }
+.prompt-answer { font-family: var(--font-heading); font-size: var(--fs-lg); font-weight: 700; }
+.compat-icebreaker-chip { border-radius: var(--r-md); }
+
+/* ---------- Chat ---------- */
+.msg-bubble { border-radius: 22px; padding: 10px 14px; }
+.msg-bubble.received { border: 0; border-bottom-left-radius: 6px; }
+.msg-bubble.sent { border-bottom-right-radius: 6px; }
+.chat-input-pill { border-radius: var(--r-pill); background: var(--surface-raised); border-color: transparent; }
+.chat-mic-btn { background: var(--gold); color: var(--on-gold); border: 0; }
+.chat-mic-btn:hover { color: var(--on-gold); filter: brightness(1.05); }
+.chat-date-separator span, .chat-date-separator { font-weight: 700; }
+.chat-match-title { font-weight: 800; font-size: var(--fs-xl); }
+
+/* ---------- Matches and inbox ---------- */
+.match-card { border-radius: var(--r-md); }
+.match-card-name { font-weight: 800; }
+.convo-name { font-weight: 700; }
+.convo-avatar { border-radius: 50%; }
+
+/* ---------- Profile and settings ---------- */
+.acct-hero { border-bottom: 0; }
+.acct-avatar { width: 128px; height: 128px; border: 3px solid var(--primary); }
+.acct-avatar.vip { border-color: var(--gold); }
+.acct-name { font-size: 2rem; font-weight: 800; }
+.acct-block, .acct-group, .acct-card { border-radius: var(--r-md); }
+.meter, .meter-fill { border-radius: var(--r-pill); }
+.meter-fill { background: var(--gold); }
+.completeness-pct { color: var(--gold-text); font-weight: 800; }
+.acct-gold { border-radius: var(--r-md); background: var(--gold); color: var(--on-gold); border: 0; }
+.acct-gold .acct-gold-icon, .acct-gold .acct-gold-title { color: var(--on-gold); }
+
+/* ---------- Calls ---------- */
+.call-name { font-size: 2rem; font-weight: 800; }
+.call-ctrl-btn { border-radius: 50%; }
+
+/* ---------- Paywall ---------- */
+.plan { border-radius: var(--r-md); }
+.plan.is-selected { border-color: var(--gold); box-shadow: 0 0 0 1px var(--gold); }
+.plan-price { font-weight: 800; }
+
+/* ---------- Fixes from the phone check ---------- */
+.action-row { z-index: 20; }                       /* above the card stack (cards use z-index 10) */
+.main-header-logo .brand-word { white-space: nowrap; font-size: 1.25rem; }
+.acct-gold, .acct-gold .row-sub, .acct-gold .row-trail, .acct-gold .i { color: var(--on-gold); }
+.hk-passion-pill { border-radius: var(--r-pill); }
+.card-info { padding-bottom: calc(var(--s-5) + 84px); }
+
+/* Text on crimson and on photos stays white in both themes (legacy light-theme rules
+   recolour headings and card text, so these win explicitly). */
+.auth-screen .auth-hero .auth-title,
+.auth-screen .auth-hero .brand-word,
+.auth-screen .auth-hero .brand-word b { color: #FFFFFF !important; }
+.auth-screen .auth-hero .auth-title em { color: #FFD27A !important; }
+.auth-screen .auth-hero .auth-lede { color: rgba(255, 255, 255, 0.9) !important; }
+.gate .gate-title, .gate .gate-text { color: #FFFFFF !important; }
+.profile-card .card-info,
+.profile-card .card-info h2,
+.profile-card .card-bio,
+.profile-card .card-info-btn { color: #FFFFFF !important; }
+.profile-card .card-bio { color: rgba(255, 255, 255, 0.88) !important; }
+.profile-card .card-common,
+.profile-card .card-common .i,
+.profile-card .card-name-row .verified-icon { color: #FFD27A !important; }
+.profile-card .card-tags .chip { color: #FFFFFF !important; background: rgba(255, 255, 255, 0.18) !important; border: 0 !important; }
+.rail-brand .brand-word { white-space: nowrap; font-size: 1.125rem; }

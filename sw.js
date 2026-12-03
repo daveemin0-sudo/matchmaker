@@ -8,7 +8,7 @@
    - Static assets (images/fonts/icons): CACHE-FIRST. These are rarely
      edited, so serving from cache first saves bandwidth and is safe.
    ------------------------------------------------------------------ */
-const SW_VERSION = "v73.4";
+const SW_VERSION = "v74.0";
 const CACHE_NAME = `hmbs-${SW_VERSION}`;
 
 const APP_SHELL = [
@@ -28,6 +28,8 @@ const APP_SHELL = [
   "/css/chat.css",
   "/css/call.css",
   "/css/account.css",
+  "/css/theme-bold.css",
+  "/fonts/bricolage-grotesque-latin-wght-normal.woff2",
   "/fonts/plus-jakarta-sans-latin-wght-normal.woff2",
   "/script.js",
   "/manifest.json"
