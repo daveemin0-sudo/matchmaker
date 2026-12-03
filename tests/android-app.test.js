@@ -268,7 +268,7 @@ test('Answer like WhatsApp: wiring in the app and the website', () => {
   assert.match(helper, /Intent answer = new Intent\(ctx, IncomingCallActivity\.class\)[\s\S]*EXTRA_AUTO_ANSWER, true\)[\s\S]*PendingIntent answerPi = PendingIntent\.getActivity\(ctx, req \+ 1, answer,/,
     'Answer on the notification goes through the lock-screen-safe call screen');
   const callScreen = read(dir + 'IncomingCallActivity.java');
-  assert.match(callScreen, /MainActivity\.prepareForAnsweredCall\(\);\s*startActivity\(open\);/, 'the app may show over the lock screen before it is opened');
+  assert.match(callScreen, /MainActivity\.prepareForAnsweredCall\(\);\s*try \{\s*startActivity\(open\);/, 'the app may show over the lock screen before it is opened');
   const main = read(dir + 'MainActivity.java');
   assert.match(main, /if \(!callActive && Build\.VERSION\.SDK_INT >= Build\.VERSION_CODES\.O_MR1\) setShowWhenLocked\(false\);/);
   assert.match(read(dir + 'HookPushPlugin.java'), /public void callEnded\(PluginCall call\)/);
@@ -298,4 +298,34 @@ test('the caller is never shown as "Match" with a stock photo, and answering nev
   const accept = app.slice(app.indexOf('async function acceptIncomingCall('), app.indexOf('async function declineIncomingCall('));
   assert.doesNotMatch(accept, /if \(!partner\) return declineIncomingCall/);
   assert.match(accept, /incoming\.callerName \|\| 'Your match'/);
+});
+
+test('answering never hangs on "Connecting": microphone asked up front, request time-limited, clear message', () => {
+  const app = read('script.js');
+  const wire = app.slice(app.indexOf('async function wireCallPeerConnection('), app.indexOf('activeMediaStream = stream;'));
+  assert.match(wire, /Promise\.race\(\[\s*navigator\.mediaDevices\.getUserMedia\(constraints\)/);
+  assert.doesNotMatch(wire.replace(/navigator\.mediaDevices\.getUserMedia\(constraints\)/, ''), /navigator\.mediaDevices\.getUserMedia\(/, 'every request goes through the time limit');
+  assert.match(app, /Could not start your microphone\. Allow the microphone for Hook Me by Sam/);
+  const cfg = read('firebase-config.js');
+  assert.match(cfg, /plugin\.requestCallPermissions\(\)[\s\S]{0,80}\}[\s\S]{0,40}const saved = await saveFcmToken\(token, 'android'\)/);
+  assert.match(cfg, /title: 'Microphone allowed', fix: 'requestCallPermissions'/);
+  const dir = 'android/app/src/main/java/com/hookmebysam/app/';
+  assert.match(read(dir + 'HookPushPlugin.java'), /Manifest\.permission\.RECORD_AUDIO, Manifest\.permission\.CAMERA\}, alias = "calls"/);
+  assert.match(read(dir + 'MainActivity.java'), /requestDismissKeyguard/);
+});
+
+test('the call screen is part of the app (one task), so Answer always reaches it', () => {
+  const manifest = read('android/app/src/main/AndroidManifest.xml');
+  const callScreen = manifest.slice(manifest.indexOf('.IncomingCallActivity'), manifest.indexOf('/>', manifest.indexOf('.IncomingCallActivity')));
+  assert.doesNotMatch(callScreen, /taskAffinity|excludeFromRecents/);
+  assert.match(read('android/app/src/main/java/com/hookmebysam/app/IncomingCallActivity.java'), /PushLog\.add\(this, "  opening the app to connect"\)/);
+});
+
+test('the caller name lookup waits for sign-in and retries, never sticking on "Loading…"', () => {
+  const app = read('script.js');
+  const fn = app.slice(app.indexOf('function refreshPartnerProfile('), app.indexOf('window.refreshPartnerProfile'));
+  assert.match(fn, /fbAuth\?\.currentUser && typeof fbDb !== 'undefined' && fbDb/);
+  assert.match(fn, /attempt < 3/);
+  assert.match(fn, /if \(!profile\) \{ _partnerRefreshes\.delete\(partnerId\); return null; \}/);
+  assert.match(read('firebase-config.js'), /existing\.name && existing\.image && !existing\.placeholder/);
 });

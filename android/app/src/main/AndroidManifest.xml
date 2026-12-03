@@ -37,8 +37,6 @@
             android:name=".IncomingCallActivity"
             android:theme="@style/AppTheme.IncomingCall"
             android:launchMode="singleTop"
-            android:excludeFromRecents="true"
-            android:taskAffinity="com.hookmebysam.app.call"
             android:showWhenLocked="true"
             android:turnScreenOn="true"
             android:exported="false" />

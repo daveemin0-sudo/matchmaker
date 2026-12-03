@@ -43,3 +43,5 @@ android/app/build/
 android/.gradle/
 *.zip
 scratch/
+# Test-build signing key only (public by design; Play releases use a separate, uncommitted key).
+!android/app/debug-test.p12

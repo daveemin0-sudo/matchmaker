@@ -31,7 +31,10 @@ import java.util.Map;
  */
 @CapacitorPlugin(
         name = "HookPush",
-        permissions = {@Permission(strings = {Manifest.permission.POST_NOTIFICATIONS}, alias = "notifications")}
+        permissions = {
+                @Permission(strings = {Manifest.permission.POST_NOTIFICATIONS}, alias = "notifications"),
+                @Permission(strings = {Manifest.permission.RECORD_AUDIO, Manifest.permission.CAMERA}, alias = "calls")
+        }
 )
 public class HookPushPlugin extends Plugin {
 
@@ -133,6 +136,31 @@ public class HookPushPlugin extends Plugin {
         return o;
     }
 
+    private boolean micGranted() {
+        return androidx.core.content.ContextCompat.checkSelfPermission(getContext(), Manifest.permission.RECORD_AUDIO)
+                == android.content.pm.PackageManager.PERMISSION_GRANTED;
+    }
+
+    /** Microphone and camera for calls, asked up front (not during a lock-screen call). */
+    @PluginMethod
+    public void requestCallPermissions(PluginCall call) {
+        if (micGranted()) {
+            JSObject r = new JSObject();
+            r.put("microphone", true);
+            call.resolve(r);
+            return;
+        }
+        requestPermissionForAlias("calls", call, "callPermissionsCallback");
+    }
+
+    @PermissionCallback
+    private void callPermissionsCallback(PluginCall call) {
+        JSObject r = new JSObject();
+        r.put("microphone", micGranted());
+        PushLog.add(getContext(), "microphone " + (micGranted() ? "allowed" : "NOT allowed"));
+        call.resolve(r);
+    }
+
     @PluginMethod
     public void checkPermission(PluginCall call) {
         call.resolve(status());
@@ -188,6 +216,7 @@ public class HookPushPlugin extends Plugin {
         o.put("batteryUnrestricted", pm != null && pm.isIgnoringBatteryOptimizations(getContext().getPackageName()));
         o.put("callsChannel", NotificationHelper.channelState(getContext(), NotificationHelper.CH_CALLS));
         o.put("messagesChannel", NotificationHelper.channelState(getContext(), NotificationHelper.CH_MESSAGES));
+        o.put("microphone", micGranted());
         o.put("device", Build.MANUFACTURER + " " + Build.MODEL + ", Android " + Build.VERSION.RELEASE);
         o.put("log", String.join("\n", PushLog.entries(getContext())));
         call.resolve(o);
