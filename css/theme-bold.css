@@ -280,3 +280,32 @@ h1, h2, h3,
 .chat-send-btn[style*="display:none"], .chat-send-btn[style*="display: none"],
 .chat-mic-btn[style*="display:none"], .chat-mic-btn[style*="display: none"] { display: none !important; }
 .app-shell:has(#chatScreen.active) #demoModeBanner { display: none !important; }
+
+/* ==========================================================================
+   Round 3: from the live screenshots
+   ========================================================================== */
+
+/* Discover with nobody left: the empty message owns the screen; no action buttons on top of it */
+#discoveryScreen:has(#stackEmpty:not([style*="none"])) .action-row { display: none !important; }
+/* The crown icon already marks Gold on Discover; the VIP pill would sit on the app name */
+.main-header-logo + .header-vip-badge { display: none !important; }
+
+/* Messages: new-match tiles never cut at the screen edge */
+#chatsNewMatchesRow { padding: 4px var(--s-4) var(--s-2) !important; gap: 14px; scroll-padding-left: var(--s-4); }
+#chatsNewMatchesRow .tile { width: 72px; }
+#chatsNewMatchesRow .tile-name { display: block; width: 72px; text-align: center; }
+
+/* Chat: calls are a slim line in the conversation, not a big card */
+.msg-call-card {
+  min-width: 0; gap: 10px;
+  padding: 6px 14px 6px 6px;
+  border: 0; border-radius: var(--r-pill);
+  background: var(--surface-raised);
+}
+.call-card-icon-circle { width: 32px; height: 32px; }
+.call-card-icon-circle .i { width: 16px; height: 16px; }
+.call-card-body { flex-direction: row; align-items: baseline; gap: 6px; flex-wrap: wrap; }
+.call-card-title { font-size: var(--fs-sm); }
+.call-card-sub { font-size: var(--fs-xs); color: var(--text-3); }
+.call-card-sub::before { content: "·"; margin-right: 6px; }
+.call-card-meta { align-self: center; margin-left: 4px; }
