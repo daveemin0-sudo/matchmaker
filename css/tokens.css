@@ -14,6 +14,13 @@
   font-display: swap;
 }
 @font-face {
+  font-family: "Bricolage Grotesque";
+  src: url("../fonts/bricolage-grotesque-latin-wght-normal.woff2") format("woff2");
+  font-weight: 200 800;
+  font-style: normal;
+  font-display: swap;
+}
+@font-face {
   font-family: "Fraunces";
   src: url("../fonts/fraunces-latin-wght-italic.woff2") format("woff2");
   font-weight: 100 900;
@@ -25,28 +32,29 @@
   color-scheme: dark;
 
   /* ---- Colour: dark (default) ---- */
-  --bg:             #0F0C11;
-  --surface:        #17131A;
-  --surface-raised: #211B25;
-  --surface-sunken: #0B090D;
+  /* "Lagos Bold": neutral charcoal so photos and crimson carry the colour. */
+  --bg:             #0F0F12;
+  --surface:        #18181D;
+  --surface-raised: #222229;
+  --surface-sunken: #0A0A0C;
   --border:         rgba(255, 255, 255, 0.10);
   --border-strong:  rgba(255, 255, 255, 0.20);
 
-  --text:   #F6F1EE;
-  --text-2: #C8BEC6;
-  --text-3: #A0959F;
+  --text:   #F7F5F8;
+  --text-2: #C4C3CC;
+  --text-3: #9C9BA7;
 
-  --primary:         #D6335A;   /* fills: buttons, selected states */
-  --primary-hover:   #C92E55;
-  --primary-pressed: #B82A4D;
+  --primary:         #C42A50;   /* brand crimson (logo): buttons, selected states */
+  --primary-hover:   #B3254A;
+  --primary-pressed: #A12143;
   --primary-text:    #FF7090;   /* primary used AS TEXT/ICON on dark surfaces */
-  --primary-soft:    rgba(214, 51, 90, 0.16);
+  --primary-soft:    rgba(196, 42, 80, 0.18);
   --on-primary:      #FFFFFF;
 
-  --gold:      #E0AC48;         /* VIP / premium ONLY */
-  --gold-text: #EDBE62;
-  --gold-soft: rgba(224, 172, 72, 0.14);
-  --on-gold:   #1A1206;
+  --gold:      #FFD27A;         /* highlights: premium, things in common, super like */
+  --gold-text: #FFD27A;
+  --gold-soft: rgba(255, 210, 122, 0.14);
+  --on-gold:   #2A1D05;
 
   --success:      #3DC785;
   --success-soft: rgba(61, 199, 133, 0.14);
@@ -67,6 +75,7 @@
   /* ---- Type ---- */
   --font-ui: "Plus Jakarta Sans", system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
   --font-serif: "Fraunces", Georgia, "Times New Roman", serif;   /* italic accents only */
+  --font-heading: "Bricolage Grotesque", var(--font-ui);          /* titles, names, big numbers */
   --fs-xs: 0.75rem;     /* 12 */
   --fs-sm: 0.8125rem;   /* 13 */
   --fs-base: 0.9375rem; /* 15 */
@@ -84,9 +93,9 @@
 
   /* ---- Radius: few, intentional ---- */
   --r-xs: 6px;        /* chips, small tags */
-  --r-sm: 10px;       /* controls: inputs, buttons */
-  --r-md: 16px;       /* cards, sheets */
-  --r-lg: 24px;       /* the swipe card, hero surfaces */
+  --r-sm: 12px;       /* controls: inputs (buttons are pills) */
+  --r-md: 20px;       /* cards, sheets */
+  --r-lg: 32px;       /* the swipe card, hero surfaces */
   --r-pill: 999px;    /* avatars, count badges, toggles */
 
   /* ---- Elevation: borders first, shadow only for things that float ---- */

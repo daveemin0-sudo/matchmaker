@@ -1,0 +1,58 @@
+/* "Lagos Bold" redesign (style choice C): loaded last, self-hosted font, one app name,
+   four tabs with Settings under Profile, interest labels without emoji. */
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const read = (f) => fs.readFileSync(path.join(__dirname, '..', f), 'utf8');
+
+test('the new look loads last and its font is self-hosted and cached offline', () => {
+  const html = read('index.html');
+  const links = [...html.matchAll(/<link rel="stylesheet" href="([^"?]+)/g)].map(m => m[1]);
+  assert.equal(links.at(-1), 'css/theme-bold.css');
+  assert.match(read('css/tokens.css'), /font-family: "Bricolage Grotesque";\s*src: url\("\.\.\/fonts\/bricolage-grotesque-latin-wght-normal\.woff2"\)/);
+  assert.ok(fs.existsSync(path.join(__dirname, '..', 'fonts', 'bricolage-grotesque-latin-wght-normal.woff2')));
+  assert.ok(fs.existsSync(path.join(__dirname, '..', 'fonts', 'OFL-BricolageGrotesque.txt')), 'font licence shipped');
+  const sw = read('sw.js');
+  assert.match(sw, /"\/css\/theme-bold\.css"/);
+  assert.match(sw, /"\/fonts\/bricolage-grotesque-latin-wght-normal\.woff2"/);
+  assert.doesNotMatch(read('css/theme-bold.css'), /#[0-9A-Fa-f]{6}[^;]*;[^\n]*\/\* raw/, 'tokens, not stray colours');
+});
+
+test('one app name everywhere people can see it', () => {
+  const html = read('index.html');
+  const app = read('script.js');
+  for (const src of [html, app]) {
+    assert.doesNotMatch(src, /<b>hookme<\/b>|HookMeBySam|HookMe Gold|hookmebysam is for adults|Welcome to hookmebysam/);
+  }
+  assert.match(html, /<h1 class="gate-title" id="ageGateTitle">Hook Me by Sam is for adults<\/h1>/);
+  assert.match(html, /<h1 class="auth-title">Swipe\. Match\. <em>Vibe\.<\/em><\/h1>/);
+});
+
+test('four tabs: Settings opens from a gear on Profile and counts as the Profile tab', () => {
+  const html = read('index.html');
+  const nav = html.slice(html.indexOf('<nav class="bottom-nav"'), html.indexOf('</nav>', html.indexOf('<nav class="bottom-nav"')));
+  assert.deepEqual([...nav.matchAll(/data-tab="([a-zA-Z]+)"/g)].map(m => m[1]), ['discovery', 'matches', 'chatsList', 'profile']);
+  assert.match(html, /id="headerSettingsBtn" onclick="switchTab\('settings'\)" aria-label="Settings"/);
+  const app = read('script.js');
+  assert.match(app, /setHeaderBtnVisible\(settingsBtn, screenId === 'profile'\)/);
+  assert.match(app, /screenId === 'settings' \? 'profile' : screenId/);
+  assert.match(app, /appState\.currentScreen === 'settings'\) \{\s*showScreen\('profile'/);
+});
+
+test('interest labels drop emoji but keep the words', () => {
+  const app = read('script.js');
+  const fn = app.match(/function tagLabel[\s\S]*?\n}/)[0];
+  const tagLabel = new Function(fn + '; return tagLabel;')();
+  assert.equal(tagLabel('Travel ✈️'), 'Travel');
+  assert.equal(tagLabel('Coffee ☕'), 'Coffee');
+  assert.equal(tagLabel('Afrobeats'), 'Afrobeats');
+  assert.match(app, /escHtml\(tagLabel\(t\)\)/);
+});
+
+test('Discover: actions sit on the photo above the cards, text stays white on photos in both themes', () => {
+  const css = read('css/theme-bold.css');
+  assert.match(css, /\.action-row \{ z-index: 20; \}/);
+  assert.match(css, /#todayTopPickCard \{ display: none !important; \}/);
+  assert.match(css, /\.profile-card \.card-info h2,[\s\S]*?color: #FFFFFF !important/);
+});

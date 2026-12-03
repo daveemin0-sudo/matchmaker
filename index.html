@@ -19,7 +19,7 @@
   <meta name="twitter:card" content="summary_large_image">
   <meta name="twitter:title" content="hookmebysam | Premium Dating App">
   <meta name="twitter:description" content="Meet amazing people near you. Real vibes, premium connections.">
-  <title>hookmebysam | Premium Dating App</title>
+  <title>Hook Me by Sam | Dating in Nigeria</title>
   <!-- Fonts: self-hosted via CSS @font-face to avoid Google Fonts privacy tracking -->
   <!-- Fraunces & Plus Jakarta Sans system-safe fallbacks defined in style.css -->
   <style>
@@ -39,21 +39,22 @@
     <link rel="icon" type="image/png" href="favicon.png">
   <link rel="apple-touch-icon" href="apple-touch-icon.png">
   <link rel="manifest" href="manifest.json">
-  <link rel="stylesheet" href="style.css?v=73.4">
-  <link rel="stylesheet" href="premium.css?v=73.4">
+  <link rel="stylesheet" href="style.css?v=74.0">
+  <link rel="stylesheet" href="premium.css?v=74.0">
   <link rel="preload" href="fonts/plus-jakarta-sans-latin-wght-normal.woff2" as="font" type="font/woff2" crossorigin>
-  <link rel="stylesheet" href="css/tokens.css?v=73.4">
-  <link rel="stylesheet" href="css/base.css?v=73.4">
-  <link rel="stylesheet" href="css/components.css?v=73.4">
-  <link rel="stylesheet" href="css/shell.css?v=73.4">
-  <link rel="stylesheet" href="css/auth.css?v=73.4">
-  <link rel="stylesheet" href="css/discovery.css?v=73.4">
-  <link rel="stylesheet" href="css/matches.css?v=73.4">
-  <link rel="stylesheet" href="css/paywall.css?v=73.4">
-  <link rel="stylesheet" href="css/inbox.css?v=73.4">
-  <link rel="stylesheet" href="css/chat.css?v=73.4">
-  <link rel="stylesheet" href="css/call.css?v=73.4">
-  <link rel="stylesheet" href="css/account.css?v=73.4">
+  <link rel="stylesheet" href="css/tokens.css?v=74.0">
+  <link rel="stylesheet" href="css/base.css?v=74.0">
+  <link rel="stylesheet" href="css/components.css?v=74.0">
+  <link rel="stylesheet" href="css/shell.css?v=74.0">
+  <link rel="stylesheet" href="css/auth.css?v=74.0">
+  <link rel="stylesheet" href="css/discovery.css?v=74.0">
+  <link rel="stylesheet" href="css/matches.css?v=74.0">
+  <link rel="stylesheet" href="css/paywall.css?v=74.0">
+  <link rel="stylesheet" href="css/inbox.css?v=74.0">
+  <link rel="stylesheet" href="css/chat.css?v=74.0">
+  <link rel="stylesheet" href="css/call.css?v=74.0">
+  <link rel="stylesheet" href="css/account.css?v=74.0">
+  <link rel="stylesheet" href="css/theme-bold.css?v=74.0">
   <meta name="theme-color" content="#0A0710" id="metaThemeColor">
   <script>
     if ('serviceWorker' in navigator) {
@@ -150,7 +151,7 @@
   <div id="ageGateOverlay" class="gate" role="dialog" aria-modal="true" aria-labelledby="ageGateTitle" aria-describedby="ageGateDesc" style="display:none">
     <div class="gate-card">
       <svg class="i gate-logo" aria-hidden="true"><use href="#i-logo"/></svg>
-      <h1 class="gate-title" id="ageGateTitle">hookmebysam is for adults</h1>
+      <h1 class="gate-title" id="ageGateTitle">Hook Me by Sam is for adults</h1>
       <p class="gate-text" id="ageGateDesc">You must be 18 or older to use this app. By continuing you confirm your age and agree to our
         <button type="button" class="link-btn" onclick="openTermsModal()">Terms of Service</button> and
         <button type="button" class="link-btn" onclick="openPrivacyModal()">Privacy Policy</button>.</p>
@@ -182,7 +183,7 @@
           <svg class="i" aria-hidden="true"><use href="#i-arrow-left"/></svg>
         </button>
         <div class="header-title-wrap">
-          <h1 id="headerTitle" class="main-header-logo"><span class="brand-lockup"><svg class="i i-logo" aria-hidden="true"><use href="#i-logo"/></svg><span class="brand-word"><b>hookme</b></span></span><span class="header-title-alt">Discover</span></h1>
+          <h1 id="headerTitle" class="main-header-logo"><span class="brand-lockup"><svg class="i i-logo" aria-hidden="true"><use href="#i-logo"/></svg><span class="brand-word">Hook Me <b>by Sam</b></span></span><span class="header-title-alt">Discover</span></h1>
           <span class="badge badge-vip header-vip-badge" id="headerVipBadge" style="display:none"><svg class="i" aria-hidden="true"><use href="#i-crown"/></svg>VIP</span>
         </div>
       </div>
@@ -196,6 +197,9 @@
         </button>
         <button type="button" class="header-btn is-hidden" id="chatReportBtn" style="display:none !important;" onclick="reportUser()" aria-label="Report or block this profile" title="Report or block">
           <svg class="i" aria-hidden="true"><use href="#i-flag"/></svg>
+        </button>
+        <button type="button" class="header-btn" id="headerSettingsBtn" onclick="switchTab('settings')" aria-label="Settings" title="Settings" style="display:none">
+          <svg class="i" aria-hidden="true"><use href="#i-settings"/></svg>
         </button>
         <button type="button" class="header-btn header-btn-gold" id="upgradeHeaderBtn" onclick="openPaywall('header')" aria-label="See premium plans" title="Premium">
           <svg class="i" aria-hidden="true"><use href="#i-crown"/></svg>
@@ -234,14 +238,16 @@
            ===================================================== -->
       <div class="screen auth-screen" id="loginScreen">
         <div class="auth-wrap">
-          <div class="auth-brand brand" aria-label="hookmebysam">
-            <svg class="i i-logo" aria-hidden="true"><use href="#i-logo"/></svg>
-            <span class="brand-word"><b>hookme</b>bysam</span>
-          </div>
+          <div class="auth-hero">
+            <div class="auth-brand brand" aria-label="Hook Me by Sam">
+              <span class="auth-brand-tile"><svg class="i i-logo" aria-hidden="true"><use href="#i-logo"/></svg></span>
+              <span class="brand-word">Hook Me <b>by Sam</b></span>
+            </div>
 
-          <div class="auth-intro">
-            <h1 class="auth-title">Find your <em>person.</em></h1>
-            <p class="auth-lede">Sign in to pick up your conversations and see who is new.</p>
+            <div class="auth-intro">
+              <h1 class="auth-title">Swipe. Match. <em>Vibe.</em></h1>
+              <p class="auth-lede">Sign in to pick up your conversations and see who is new.</p>
+            </div>
           </div>
 
           <div class="notice notice-danger" id="loginRateLimitBanner" role="alert" style="display:none">
@@ -1076,7 +1082,7 @@
               <button type="button" class="row" id="hkGoldRow" onclick="openPaywall('profile_screen')">
                 <span class="row-icon acct-gold-icon"><svg class="i" aria-hidden="true"><use href="#i-crown"/></svg></span>
                 <span class="row-body">
-                  <span class="row-title" id="hkVipHeading">HookMe Gold</span>
+                  <span class="row-title" id="hkVipHeading">Hook Me Gold</span>
                   <span class="row-sub" id="hkVipSub">Unlimited likes and rewinds</span>
                 </span>
                 <span class="btn btn-gold btn-sm" id="hkVipCtaBtn" aria-hidden="true">See plans</span>
@@ -1424,7 +1430,7 @@
          ===================================================== -->
     <!-- Main navigation: bottom tab bar on phones, left rail on wide screens -->
     <nav class="bottom-nav" id="bottomNav" style="display:none" aria-label="Main">
-      <div class="rail-brand brand" aria-hidden="true"><svg class="i i-logo" aria-hidden="true"><use href="#i-logo"/></svg><span class="brand-word"><b>hookme</b>bysam</span></div>
+      <div class="rail-brand brand" aria-hidden="true"><svg class="i i-logo" aria-hidden="true"><use href="#i-logo"/></svg><span class="brand-word">Hook Me <b>by Sam</b></span></div>
       <button type="button" class="nav-tab active" data-tab="discovery" onclick="switchTab('discovery')" aria-label="Discover">
         <span class="nav-icon-wrap"><svg class="i" aria-hidden="true"><use href="#i-compass"/></svg></span>
         <span class="nav-label">Discover</span>
@@ -1440,10 +1446,6 @@
       <button type="button" class="nav-tab" data-tab="profile" onclick="switchTab('profile')" aria-label="Profile">
         <span class="nav-icon-wrap"><svg class="i" aria-hidden="true"><use href="#i-user"/></svg></span>
         <span class="nav-label">Profile</span>
-      </button>
-      <button type="button" class="nav-tab" data-tab="settings" onclick="switchTab('settings')" aria-label="Settings">
-        <span class="nav-icon-wrap"><svg class="i" aria-hidden="true"><use href="#i-settings"/></svg></span>
-        <span class="nav-label">Settings</span>
       </button>
     </nav>
 
@@ -1469,7 +1471,7 @@
         <div class="sheet-grabber" aria-hidden="true"></div>
         <div class="sheet-head">
           <h2 class="sheet-title" id="paywallTitle">
-            HookMe Gold
+            Hook Me Gold
           </h2>
           <button type="button" class="btn btn-icon btn-ghost" onclick="closePaywall()" aria-label="Close">
             <svg class="i" aria-hidden="true"><use href="#i-x"/></svg>
@@ -1943,10 +1945,10 @@
   <script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-storage-compat.js"></script>
 
   <!-- Firebase & Paystack Adapter Module -->
-  <script src="firebase-config.js?v=73.4"></script>
+  <script src="firebase-config.js?v=74.0"></script>
 
   <!-- Main Application Logic -->
-  <script src="script.js?v=73.4"></script>
+  <script src="script.js?v=74.0"></script>
 
     <!-- =====================================================
          MODAL: PREVIEW AS MATCH (Interactive Discovery Card Preview)
@@ -2006,7 +2008,7 @@
         <div class="sheet-body sheet-body-flush" id="searchModalResults" aria-live="polite">
           <div class="empty">
             <svg class="i" aria-hidden="true"><use href="#i-search"/></svg>
-            <p class="empty-text">Type a name to find people on hookmebysam.</p>
+            <p class="empty-text">Type a name to find people on Hook Me by Sam.</p>
           </div>
         </div>
       </div>
@@ -2047,7 +2049,7 @@
     <div class="wiz-scroll">
       <!-- Step 1: name and age -->
       <section class="ob-step active" id="obStep1" aria-labelledby="obTitle">
-        <h1 class="wiz-title" id="obTitle">Welcome to hookmebysam</h1>
+        <h1 class="wiz-title" id="obTitle">Welcome to Hook Me by Sam</h1>
         <p class="wiz-sub">Set up your profile in a minute. Everything except your name and age is optional.</p>
         <div class="field">
           <label class="field-label" for="obNameInput">First name</label>
@@ -2170,7 +2172,7 @@
   <div class="sheet-overlay confirm-overlay" id="ratingModalOverlay" style="display:none" onclick="if(event.target===this)closeRatingModal(true)">
     <div class="sheet confirm-sheet" role="dialog" aria-modal="true" aria-labelledby="ratingTitle">
       <div class="sheet-head">
-        <h2 class="sheet-title" id="ratingTitle">Enjoying hookmebysam?</h2>
+        <h2 class="sheet-title" id="ratingTitle">Enjoying Hook Me by Sam?</h2>
         <button type="button" class="btn btn-icon btn-ghost" onclick="closeRatingModal(true)" aria-label="Close"><svg class="i" aria-hidden="true"><use href="#i-x"/></svg></button>
       </div>
       <div class="sheet-body">

@@ -359,6 +359,11 @@ const DUMMY_USER_IDS = ['p1', 'p2', 'p3', 'p4', 'p5', 'pm1', 'pm2', 's1', 's2', 
 // from the id's shape (shorter than 20 characters, contains "_", or STARTS WITH "p"), so
 // any real user whose Firebase uid happened to begin with "p" could never be called: the
 // call was simulated locally and their phone never rang, and their online status was hidden.
+// Interest labels are shown as words only: emoji in stored labels ("Travel ✈️") are dropped.
+function tagLabel(t) {
+  return String(t == null ? '' : t).replace(/[\p{Extended_Pictographic}\u{FE0F}\u{200D}\u{20E3}]/gu, '').replace(/\s+/g, ' ').trim() || String(t || '');
+}
+
 function isSampleProfileId(id) {
   if (!id) return true;
   const s = String(id);
@@ -1499,6 +1504,7 @@ function updateHeader(screenId) {
   const reportBtn  = document.getElementById('chatReportBtn');
   const upgradeBtn = document.getElementById('upgradeHeaderBtn');
   const matchBtn   = document.getElementById('matchesQuickBtn');
+  const settingsBtn = document.getElementById('headerSettingsBtn');
 
   // Exact icon scoping:
   setHeaderBtnVisible(filterBtn, screenId === 'discovery');
@@ -1506,6 +1512,8 @@ function updateHeader(screenId) {
   setHeaderBtnVisible(matchBtn, screenId === 'discovery');
   setHeaderBtnVisible(reportBtn, screenId === 'discovery');
   setHeaderBtnVisible(upgradeBtn, screenId === 'discovery' || screenId === 'matches');
+  // Settings live under Profile (four tabs): a gear in Profile's top bar.
+  setHeaderBtnVisible(settingsBtn, screenId === 'profile');
 
   // Demo (guest) mode is always labelled, on every main screen.
   const demoBanner = document.getElementById('demoModeBanner');
@@ -1518,7 +1526,7 @@ function updateHeader(screenId) {
     case 'discovery':
       setHeaderBtnVisible(backBtn, false);
       headerTitle.className = 'main-header-logo';
-      headerTitle.innerHTML = '<span class="brand-lockup"><svg class="i i-logo" aria-hidden="true"><use href="#i-logo"/></svg><span class="brand-word"><b>hookme</b></span></span><span class="header-title-alt">Discover</span>';
+      headerTitle.innerHTML = '<span class="brand-lockup"><svg class="i i-logo" aria-hidden="true"><use href="#i-logo"/></svg><span class="brand-word">Hook Me <b>by Sam</b></span></span><span class="header-title-alt">Discover</span>';
       headerTitle.style.background = '';
       headerTitle.style.webkitBackgroundClip = '';
       headerTitle.style.webkitTextFillColor = '';
@@ -1620,7 +1628,8 @@ window.updateHeader = updateHeader;
 
 function updateBottomNav(screenId) {
   // An open conversation belongs to the Messages tab.
-  const tabId = screenId === 'chat' ? 'chatsList' : screenId;
+  // Settings belongs to the Profile tab.
+  const tabId = screenId === 'chat' ? 'chatsList' : (screenId === 'settings' ? 'profile' : screenId);
   document.querySelectorAll('.nav-tab').forEach(t => {
     t.classList.remove('active');
     t.removeAttribute('aria-current');
@@ -1770,6 +1779,8 @@ function handleBackBtn() {
     if (appState.currentScreen === 'chat') {
       const prev = appState.previousScreen;
       showScreen(prev === 'chatsList' || prev === 'matches' ? prev : 'discovery', { fromHistory: true });
+    } else if (appState.currentScreen === 'settings') {
+      showScreen('profile', { fromHistory: true });
     } else if (appState.currentScreen !== 'discovery') {
       showScreen('discovery', { fromHistory: true });
     } else {
@@ -2841,7 +2852,7 @@ function handleGuestLogin() {
     email: 'guest@demo.local',
     gender: 'female',
     interests: ['Music 🎵', 'Travel ✈️', 'Foodie 🍕'],
-    bio: 'Exploring HookMeBySam in guest mode ✨',
+    bio: 'Exploring Hook Me by Sam in guest mode',
     avatar: 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?auto=format&fit=crop&w=400&q=80',
     location: 'Lagos, Nigeria',
     shareLocation: true,
@@ -3302,7 +3313,7 @@ function playProfileVoiceIntro(profileId, event) {
     return;
   }
 
-  const text = profile.voiceIntro.text || `Hey! I'm ${pName}. Looking forward to connecting on HookMeBySam!`;
+  const text = profile.voiceIntro.text || `Hey! I'm ${pName}. Looking forward to connecting on Hook Me by Sam!`;
 
   // Toggle off if currently speaking
   if (_currentVoiceIntroProfileId === profileId && window.speechSynthesis && window.speechSynthesis.speaking) {
@@ -3540,7 +3551,7 @@ function buildProfileCard(p, idx) {
 
   const allTags = Array.isArray(p.tags) ? p.tags : [];
   const shownTags = allTags.slice(0, 3);
-  const tagsHTML = shownTags.map(t => `<span class="chip chip-static">${escHtml(t)}</span>`).join('')
+  const tagsHTML = shownTags.map(t => `<span class="chip chip-static">${escHtml(tagLabel(t))}</span>`).join('')
     + (allTags.length > shownTags.length ? `<span class="chip chip-static">+${allTags.length - shownTags.length}</span>` : '');
 
   const dotsHTML = photos.length > 1
@@ -7494,7 +7505,7 @@ async function shareLightboxImage() {
   if (navigator.share) {
     try {
       await navigator.share({
-        title: 'HookMe Media',
+        title: 'Hook Me by Sam media',
         text: 'Shared from HookMe',
         url: _lightboxCurrentSrc.startsWith('data:') ? window.location.href : _lightboxCurrentSrc
       });
@@ -10557,7 +10568,7 @@ function renderProfileScreen() {
     bioEl.classList.toggle('is-empty', !displayBio);
   }
   if (interestsEl) {
-    interestsEl.innerHTML = displayInterests.map(tag => `<span class="hk-passion-pill">${escHtml(tag)}</span>`).join('');
+    interestsEl.innerHTML = displayInterests.map(tag => `<span class="hk-passion-pill">${escHtml(tagLabel(tag))}</span>`).join('');
   }
 
   // Profile photos strip
@@ -10614,7 +10625,7 @@ function renderProfileScreen() {
   const vipCtaBtn = document.getElementById('hkVipCtaBtn');
   const goldRow = document.getElementById('hkGoldRow');
   if (goldRow) goldRow.disabled = Boolean(appState.isVip);
-  if (vipHeading) vipHeading.textContent = appState.isVip ? 'HookMe Gold is active' : 'HookMe Gold';
+  if (vipHeading) vipHeading.textContent = appState.isVip ? 'Hook Me Gold is active' : 'Hook Me Gold';
   if (vipSub) vipSub.textContent = 'Unlimited likes and rewinds';
   if (vipCtaBtn) {
     vipCtaBtn.textContent = appState.isVip ? 'Active' : 'See plans';
@@ -11275,7 +11286,7 @@ function renderSettingsScreen() {
   // Gold status
   const vipStatus = document.getElementById('vipStatusRow');
   const goldCard = document.getElementById('settingsGoldCard');
-  if (vipStatus) vipStatus.textContent = appState.isVip ? 'HookMe Gold is active' : 'Upgrade to Gold';
+  if (vipStatus) vipStatus.textContent = appState.isVip ? 'Hook Me Gold is active' : 'Upgrade to Gold';
   if (goldCard) {
     goldCard.disabled = Boolean(appState.isVip);
     goldCard.classList.toggle('is-active', Boolean(appState.isVip));
@@ -12001,7 +12012,7 @@ function openProfileDetailSheet(profileId, event, opts = {}) {
 
   const tags = Array.isArray(profile.tags) ? profile.tags : (Array.isArray(profile.interests) ? profile.interests : []);
   const sharedSet = new Set(compat.sharedTags.map(t => t));
-  const tagsHTML = tags.map(t => `<span class="chip ${sharedSet.has(t) ? 'is-selected' : 'chip-static'}">${escHtml(t)}</span>`).join('');
+  const tagsHTML = tags.map(t => `<span class="chip ${sharedSet.has(t) ? 'is-selected' : 'chip-static'}">${escHtml(tagLabel(t))}</span>`).join('');
 
   const section = (title, body) => body ? `<section class="detail-section"><h2 class="detail-section-title">${title}</h2>${body}</section>` : '';
 
@@ -12397,7 +12408,7 @@ function safeCssUrl(value) {
 
 function handleSignupComplete() {
   showScreen('discovery');
-  showToast('Welcome to hookmebysam');
+  showToast('Welcome to Hook Me by Sam');
 }
 
 // ==========================================================
@@ -13846,7 +13857,7 @@ async function handleModalSearchInput(e) {
       resultsBody.innerHTML = `
         <div class="empty">
           <svg class="i" aria-hidden="true"><use href="#i-search"/></svg>
-          <p class="empty-text">Type a name to find people on hookmebysam.</p>
+          <p class="empty-text">Type a name to find people on Hook Me by Sam.</p>
         </div>`;
     }
     return;
@@ -14176,7 +14187,7 @@ async function deleteMessagePrompt(matchId, msgId) {
 function copyMessageText(msgId) {
   const { msg } = getMessageInfo(msgId);
   if (!msg) return;
-  const shareText = msg.text || msg.imageUrl || 'Message from HookMeBySam';
+  const shareText = msg.text || msg.imageUrl || 'Message from Hook Me by Sam';
 
   if (navigator.clipboard) {
     navigator.clipboard.writeText(shareText).then(() => {
@@ -14922,7 +14933,7 @@ const LEGAL_CONTENT = {
   terms: {
     title: 'Terms of Service',
     body: `<p class="prose-meta">Effective January 2025</p>
-<h3>1. Eligibility</h3><p>You must be at least <strong>18 years old</strong> to use hookmebysam. Underage accounts are terminated immediately.</p>
+<h3>1. Eligibility</h3><p>You must be at least <strong>18 years old</strong> to use Hook Me by Sam. Underage accounts are terminated immediately.</p>
 <h3>2. Acceptable use</h3><p>No illegal, abusive, or harassing content. No spam. Violations result in a permanent ban.</p>
 <h3>3. VIP plans</h3><p>VIP Gold plans are <strong>one-time purchases and do not auto-renew</strong>. Refunds within 24 hours via <a href="mailto:contact@hookmebysam.com">contact@hookmebysam.com</a>.</p>
 <h3>4. Limitation of liability</h3><p>The app is provided as-is. We are not liable for damages from use of the app.</p>
@@ -14940,7 +14951,7 @@ const LEGAL_CONTENT = {
   },
   dmca: {
     title: 'DMCA takedown policy',
-    body: `<p>hookmebysam complies with the DMCA. Our designated agent:</p>
+    body: `<p>Hook Me by Sam complies with the DMCA. Our designated agent:</p>
 <div class="notice"><div><strong>DMCA agent: hookmebysam</strong><br>Email: <a href="mailto:contact@hookmebysam.com">contact@hookmebysam.com</a><br>Address: Lagos, Nigeria</div></div>
 <p>To file a notice, email the agent with: (1) a description of the infringing work, (2) the location of the content, (3) your contact information, (4) a good-faith statement, (5) an accuracy statement under penalty of perjury, and (6) your signature. We act promptly. Repeat infringers lose access.</p>`
   }
@@ -15538,7 +15549,7 @@ function showOnboardingWizard(prefillName) {
     if (obTitle) obTitle.textContent = `Complete your profile, ${targetName}`;
     if (obSub) obSub.textContent = 'An adult age (18+), gender, and username are required so people can discover you.';
   } else {
-    if (obTitle) obTitle.textContent = 'Welcome to hookmebysam';
+    if (obTitle) obTitle.textContent = 'Welcome to Hook Me by Sam';
     if (obSub) obSub.textContent = 'Set up your profile in a minute. Everything except your name, username, and age is optional.';
   }
 
@@ -15674,7 +15685,7 @@ function obNext(fromStep) {
       return;
     }
     if (!age || age < 18 || age > 99) {
-      _obFieldError('obAgeInput', 'obAgeError', 'Enter an age from 18 to 99. hookmebysam is for adults.');
+      _obFieldError('obAgeInput', 'obAgeError', 'Enter an age from 18 to 99. Hook Me by Sam is for adults.');
       ageInput?.focus();
       return;
     }
