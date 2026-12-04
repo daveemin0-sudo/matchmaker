@@ -1305,9 +1305,11 @@ async function sendOtpToPhone(phoneNumber, opts = {}) {
       signal: controller.signal
     });
     clearTimeout(timeoutId);
-    if (res.status === 404) {
+    if (!res.ok) {
       const data = await res.json().catch(() => ({}));
-      if (data.code === 'no_account') { window._otpSendError = data.error || 'no_account'; return false; }
+      // The server answered with a reason (no account, too many tries, SMS service down):
+      // show it instead of a generic message, and don't try other routes.
+      if (data && data.error) { window._otpSendError = data.error; return false; }
     }
     if (res.ok) {
       const data = await res.json();
@@ -1342,7 +1344,7 @@ async function sendOtpToPhone(phoneNumber, opts = {}) {
   if (window._otpSendError) return false;
   // No code could be sent. Never invent one: a code shown on screen proves nothing about
   // owning the number, and the app used to treat it as a successful sign-in.
-  showToast("We couldn't send a code right now. Please try again in a minute.", 'error');
+  window._otpSendError = "We couldn't send a code right now. Please try again in a minute.";
   return false;
 }
 

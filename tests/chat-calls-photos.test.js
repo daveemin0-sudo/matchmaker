@@ -100,3 +100,27 @@ test('inspection pass: one profile score, chip interests, no invented profile te
   assert.match(pick('showIncomingCallPrompt'), /class="incoming-call-btn is-accept"/);
   assert.ok(!app.includes('turning off Verified Only'));
 });
+
+test('media: forward from the viewer keeps the message id; Share opens the share sheet (not copy); any-emoji reactions', () => {
+  assert.match(pick('forwardLightboxImage'), /const msgId = _lightboxCurrentMsgId;\s*closeImageLightbox\(\);\s*forwardMessagePrompt\(msgId\);/);
+  assert.match(app, /async function shareMediaOutside\(src/);
+  assert.ok(!/Media link copied to clipboard/.test(app));
+  assert.match(app, /function openEmojiSheet\(onPick\)/);
+  const html = fs.readFileSync(path.join(__dirname, '..', 'index.html'), 'utf8');
+  assert.match(html, /openEmojiSheet\(quickReactLightbox\)/);
+  const java = fs.readFileSync(path.join(__dirname, '..', 'android/app/src/main/java/com/hookmebysam/app/HookPushPlugin.java'), 'utf8');
+  assert.match(java, /public void share\(PluginCall call\)/);
+  assert.match(java, /Intent\.createChooser\(send, "Share"\)/);
+  const css = fs.readFileSync(path.join(__dirname, '..', 'css', 'theme-bold.css'), 'utf8');
+  assert.match(css, /\.msg-bubble\.msg-image-bubble \{ padding: 3px !important; \}/);
+});
+
+test('phone numbers: shown once as +234 801 234 5678, and the real reason is shown when no code can be sent', () => {
+  const vm = require('vm');
+  const ctx = {}; vm.createContext(ctx);
+  vm.runInContext(pick('ngLocalDigits') + pick('formatNgPhone'), ctx);
+  assert.equal(ctx.formatNgPhone('+2349115879534'), '+234 911 587 9534');
+  assert.equal(ctx.formatNgPhone('09169769709'), '+234 916 976 9709');
+  assert.equal(ctx.ngLocalDigits('2348012345678'), '8012345678');
+  assert.match(pick('sendPhoneOtp'), /window\._otpSendError/);
+});
