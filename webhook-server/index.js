@@ -55,6 +55,7 @@ const CONFIG_CHECKS = [
   ['TERMII_API_KEY', Boolean(TERMII_API_KEY), 'phone sign-in unavailable'],
   ['METERED_API_KEY + METERED_DOMAIN', Boolean(METERED_API_KEY && METERED_DOMAIN), 'calls across networks may carry no audio'],
   ['CLEANUP_SECRET', Boolean(CLEANUP_SECRET), 'story cleanup job refused'],
+  ['CLOUDINARY_URL (or FIREBASE_STORAGE_BUCKET)', Boolean(process.env.CLOUDINARY_URL || process.env.CLOUDINARY_API_SECRET || process.env.FIREBASE_STORAGE_BUCKET), 'videos cannot be sent'],
   ['SECURITY_LOG_SALT', Boolean(process.env.SECURITY_LOG_SALT), 'log hashes fall back to another secret'],
   ['ALLOWED_ORIGINS', ALLOWED_ORIGINS.length > 0, 'only hookmebysam.com, this project on Vercel and localhost are allowed'],
 ];
@@ -725,6 +726,39 @@ function getStorageBucket() {
 
 const MEDIA_UPLOAD_ROOTS = new Set(['stories', 'voicenotes', 'chat_media', 'chat_images', 'chat_videos']);
 
+// Cloudinary: media hosting without a Firebase Blaze plan (free tier, no card). Configure with
+// the single CLOUDINARY_URL value from the Cloudinary dashboard: cloudinary://KEY:SECRET@CLOUD.
+const CLOUDINARY = (() => {
+  const raw = (process.env.CLOUDINARY_URL || '').trim();
+  const m = raw.match(/^cloudinary:\/\/([^:]+):([^@]+)@([a-z0-9_-]+)/i);
+  if (m) return { key: m[1], secret: m[2], cloud: m[3] };
+  const cloud = (process.env.CLOUDINARY_CLOUD_NAME || '').trim();
+  const key = (process.env.CLOUDINARY_API_KEY || '').trim();
+  const secret = (process.env.CLOUDINARY_API_SECRET || '').trim();
+  return cloud && key && secret ? { key, secret, cloud } : null;
+})();
+
+async function uploadToCloudinary(buffer, contentType, folder) {
+  const timestamp = Math.floor(Date.now() / 1000);
+  const params = { folder, timestamp };
+  const toSign = Object.keys(params).sort().map(k => `${k}=${params[k]}`).join('&');
+  const signature = crypto.createHash('sha1').update(toSign + CLOUDINARY.secret).digest('hex');
+  // Cloudinary files audio under "video".
+  const resourceType = contentType.startsWith('image/') ? 'image' : 'video';
+  const body = new URLSearchParams({
+    file: `data:${contentType};base64,${buffer.toString('base64')}`,
+    api_key: CLOUDINARY.key, timestamp: String(timestamp), folder, signature
+  });
+  const res = await fetch(`https://api.cloudinary.com/v1_1/${CLOUDINARY.cloud}/${resourceType}/upload`, {
+    method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body: body.toString()
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok || !data.secure_url) {
+    throw new Error(`Cloudinary upload failed: HTTP ${res.status} ${String(data?.error?.message || '').slice(0, 160)}`);
+  }
+  return data.secure_url;
+}
+
 // What a file really is, from its first bytes. Uploads must match the type they claim:
 // a browser-supplied Content-Type is just a label, and SVG (which can carry script) is
 // never accepted. Returns the set of top-level kinds the bytes are valid for.
@@ -813,6 +847,16 @@ app.post('/media/upload', requireAuth, async (req, res) => {
     }
 
     let downloadUrl = null;
+    // Without a Firebase bucket, Cloudinary (when configured) hosts the file.
+    if (CLOUDINARY && !FIREBASE_STORAGE_BUCKET) {
+      try {
+        downloadUrl = await uploadToCloudinary(buffer, cleanContentType, `hookme/${safePath}/${uid}`);
+      } catch (cloudErr) {
+        console.error(cloudErr.message);
+        return res.status(502).json({ success: false, error: 'Could not upload the file right now. Please try again.' });
+      }
+      return res.json({ success: true, url: downloadUrl });
+    }
     try {
       const bucket = getStorageBucket();
       const safeName = String(fileName || `file_${Date.now()}`).replace(/[^a-zA-Z0-9._-]/g, '_');
@@ -2250,6 +2294,7 @@ app.get('/health', async (req, res) => {
         termii: Boolean(TERMII_API_KEY),
         termiiChannel: TERMII_CHANNEL,
         storage: Boolean(FIREBASE_STORAGE_BUCKET),
+        mediaHost: FIREBASE_STORAGE_BUCKET ? 'firebase' : (CLOUDINARY ? 'cloudinary' : 'none'),
         turn: Boolean(METERED_API_KEY && METERED_DOMAIN)
       }
     });

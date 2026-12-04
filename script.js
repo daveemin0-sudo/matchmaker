@@ -7873,7 +7873,7 @@ async function sendImageMessage(event) {
     }
 
     // Try Cloud Storage upload if connected, authenticated & enabled
-    if (typeof uploadFileToBackend === 'function' && typeof fbStorage !== 'undefined' && fbStorage && !window._firebaseStorageDisabled && typeof fbAuth !== 'undefined' && fbAuth?.currentUser) {
+    if (typeof uploadFileToBackend === 'function' && typeof canUploadMedia === 'function' && canUploadMedia()) {
       try {
         const matchId = [fbAuth.currentUser.uid, partnerId].sort().join('_');
         const uploadPromise = uploadFileToBackend(
@@ -7890,16 +7890,16 @@ async function sendImageMessage(event) {
         } else if (isVideo) {
           const uploadError = window._lastMediaUploadError || 'Firebase Storage is required for video messages.';
           console.warn('sendImageMessage: video upload skipped:', uploadError);
-          showToast('Video upload requires Cloud Storage (Blaze plan).', 'error', 9000);
+          showToast(videoUploadProblem(), 'error', 7000);
         }
       } catch (err) {
         if (isVideo) {
           console.warn('sendImageMessage: uploadFileToBackend threw:', err);
-          showToast(`Video upload failed: ${err?.message || 'Unknown error'}`, 'error', 9000);
+          showToast(videoUploadProblem(), 'error', 7000);
         }
       }
     } else if (isVideo && (!cloudUrl)) {
-      showToast('Video upload requires Cloud Storage (Blaze plan).', 'error', 9000);
+      showToast(videoUploadProblem(), 'error', 7000);
     }
 
     // Private chat media must be stored in Cloud Storage before it is sent.
@@ -8196,19 +8196,19 @@ async function confirmMediaSend() {
         } catch (e) { console.warn('MPX compress:', e); }
       }
 
-      if (typeof uploadFileToBackend === 'function' && typeof fbStorage !== 'undefined' && fbStorage && !window._firebaseStorageDisabled && typeof fbAuth !== 'undefined' && fbAuth?.currentUser) {
+      if (typeof uploadFileToBackend === 'function' && typeof canUploadMedia === 'function' && canUploadMedia()) {
         try {
           const matchId = [fbAuth.currentUser.uid, partnerId].sort().join('_');
           const up = uploadFileToBackend(fileToUpload, `chat_media/${matchId}`, false, isVideo2 ? (f2.type || 'video/mp4') : 'image/jpeg');
           const timeout = new Promise(r => setTimeout(() => r(null), isVideo2 ? 120000 : 40000));
           const res = await Promise.race([up, timeout]);
           if (res && typeof res === 'string' && res.startsWith('http')) cloudUrl = res;
-          else if (isVideo2) showToast('Video upload requires Cloud Storage (Blaze plan).', 'error', 9000);
+          else if (isVideo2) showToast(videoUploadProblem(), 'error', 7000);
         } catch (e) {
-          if (isVideo2) showToast(`Video upload failed: ${e?.message || ''}`, 'error', 9000);
+          if (isVideo2) showToast(videoUploadProblem(), 'error', 7000);
         }
       } else if (isVideo2) {
-        showToast('Video upload requires Cloud Storage (Blaze plan).', 'error', 9000);
+        showToast(videoUploadProblem(), 'error', 7000);
       }
 
       const finalUrl = cloudUrl || (!isVideo2 && localDataUrl ? localDataUrl : localPreviewUrl2);
@@ -12745,6 +12745,14 @@ function showToast(msg, type = 'gold') {
   _toastTimer = setTimeout(hideToast, ms);
 }
 
+// One clear sentence for a video that could not be sent.
+function videoUploadProblem() {
+  const err = window._lastMediaUploadError || '';
+  if (err === 'too_big') return 'Videos up to 10 MB can be sent. Try a shorter clip.';
+  if (!window._backendMediaUpload && window._firebaseStorageDisabled) return 'Sending videos isn’t switched on yet.';
+  return 'The video couldn’t be sent. Check your connection and try again.';
+}
+
 function delay(ms) {
   return new Promise(res => setTimeout(res, ms));
 }
@@ -15285,7 +15293,7 @@ async function handleStoryPhotoSelected(event) {
     }
 
     // 2. Upload directly to Firebase Storage
-    if (typeof uploadFileToBackend === 'function' && typeof fbStorage !== 'undefined' && fbStorage && typeof fbAuth !== 'undefined' && fbAuth?.currentUser) {
+    if (typeof uploadFileToBackend === 'function' && typeof canUploadMedia === 'function' && canUploadMedia()) {
       try {
         const uploadPromise = uploadFileToBackend(
           blobToUpload,
@@ -15313,7 +15321,7 @@ async function handleStoryPhotoSelected(event) {
         window._isUploadingStory = false;
         window._uploadingStoryPreview = null;
         renderStoriesRow();
-        showToast('Video upload failed. Check connection & try again.', 'error');
+        showToast(videoUploadProblem(), 'error');
         return;
       } else {
         finalUrl = previewUrl;
