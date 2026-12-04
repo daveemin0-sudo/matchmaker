@@ -39,22 +39,22 @@
     <link rel="icon" type="image/png" href="favicon.png">
   <link rel="apple-touch-icon" href="apple-touch-icon.png">
   <link rel="manifest" href="manifest.json">
-  <link rel="stylesheet" href="style.css?v=88.0">
-  <link rel="stylesheet" href="premium.css?v=88.0">
+  <link rel="stylesheet" href="style.css?v=89.0">
+  <link rel="stylesheet" href="premium.css?v=89.0">
   <link rel="preload" href="fonts/plus-jakarta-sans-latin-wght-normal.woff2" as="font" type="font/woff2" crossorigin>
-  <link rel="stylesheet" href="css/tokens.css?v=88.0">
-  <link rel="stylesheet" href="css/base.css?v=88.0">
-  <link rel="stylesheet" href="css/components.css?v=88.0">
-  <link rel="stylesheet" href="css/shell.css?v=88.0">
-  <link rel="stylesheet" href="css/auth.css?v=88.0">
-  <link rel="stylesheet" href="css/discovery.css?v=88.0">
-  <link rel="stylesheet" href="css/matches.css?v=88.0">
-  <link rel="stylesheet" href="css/paywall.css?v=88.0">
-  <link rel="stylesheet" href="css/inbox.css?v=88.0">
-  <link rel="stylesheet" href="css/chat.css?v=88.0">
-  <link rel="stylesheet" href="css/call.css?v=88.0">
-  <link rel="stylesheet" href="css/account.css?v=88.0">
-  <link rel="stylesheet" href="css/theme-bold.css?v=88.0">
+  <link rel="stylesheet" href="css/tokens.css?v=89.0">
+  <link rel="stylesheet" href="css/base.css?v=89.0">
+  <link rel="stylesheet" href="css/components.css?v=89.0">
+  <link rel="stylesheet" href="css/shell.css?v=89.0">
+  <link rel="stylesheet" href="css/auth.css?v=89.0">
+  <link rel="stylesheet" href="css/discovery.css?v=89.0">
+  <link rel="stylesheet" href="css/matches.css?v=89.0">
+  <link rel="stylesheet" href="css/paywall.css?v=89.0">
+  <link rel="stylesheet" href="css/inbox.css?v=89.0">
+  <link rel="stylesheet" href="css/chat.css?v=89.0">
+  <link rel="stylesheet" href="css/call.css?v=89.0">
+  <link rel="stylesheet" href="css/account.css?v=89.0">
+  <link rel="stylesheet" href="css/theme-bold.css?v=89.0">
   <meta name="theme-color" content="#0A0710" id="metaThemeColor">
   <script>
     if ('serviceWorker' in navigator) {
@@ -1065,6 +1065,7 @@
               <div class="acct-name-row">
                 <h2 class="acct-name" id="profileDisplayName">Your name</h2>
                 <span class="badge badge-vip header-vip-badge" id="profileVipBadge" style="display:none"><svg class="i" aria-hidden="true"><use href="#i-crown"/></svg>Gold</span>
+                <span class="badge badge-verified" id="profileVerifiedBadge" hidden><svg class="i" aria-hidden="true"><use href="#i-badge-check"/></svg>Verified</span>
               </div>
               <div class="acct-loc" id="profileLocationDisplay" hidden></div>
             </div>
@@ -1338,6 +1339,11 @@
                 <span class="row-body"><span class="row-title">Email</span><span class="row-sub acct-wrap" id="settingsEmailValue">No email registered</span></span>
                 <button type="button" class="btn btn-secondary btn-sm" id="settingsEmailBadge" onclick="handleResendEmailVerification()">Verify</button>
               </div>
+              <button type="button" class="row" onclick="openPhotoVerification()">
+                <span class="row-icon"><svg class="i" aria-hidden="true"><use href="#i-badge-check"/></svg></span>
+                <span class="row-body"><span class="row-title">Photo verification</span><span class="row-sub" id="settingsVerifySub">Get the blue Verified badge</span></span>
+                <svg class="i row-trail" aria-hidden="true"><use href="#i-chevron-right"/></svg>
+              </button>
               <button type="button" class="row" onclick="openPhoneVerificationModal()">
                 <span class="row-icon"><svg class="i" aria-hidden="true"><use href="#i-phone"/></svg></span>
                 <span class="row-body"><span class="row-title">Phone number</span><span class="row-sub" id="settingsPhoneSub">Add and verify your number</span></span>
@@ -1980,10 +1986,10 @@
   <script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-storage-compat.js"></script>
 
   <!-- Firebase & Paystack Adapter Module -->
-  <script src="firebase-config.js?v=88.0"></script>
+  <script src="firebase-config.js?v=89.0"></script>
 
   <!-- Main Application Logic -->
-  <script src="script.js?v=88.0"></script>
+  <script src="script.js?v=89.0"></script>
 
     <!-- =====================================================
          MODAL: PREVIEW AS MATCH (Interactive Discovery Card Preview)

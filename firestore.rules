@@ -30,7 +30,7 @@ service cloud.firestore {
       return ['isVip','vipTier','vipPlan','vipExpiry','vipExpiresAt','vipActivatedAt','role',
         'emailVerified','phoneVerified','subscriptionStatus','paystackReference','paystackEmail','paystackAmount',
         'suspended','suspendedAt','suspensionReason','unsuspendedAt','mergedInto','mergedAt','deletedAt',
-        'vipLevel','lastBoostAt','boostedUntil'];
+        'vipLevel','lastBoostAt','boostedUntil','isVerified','photoVerification','photoVerificationNote'];
     }
 
     // ── users ───────────────────────────────────────────────────────────────

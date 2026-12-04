@@ -504,3 +504,28 @@ h1, h2, h3,
 .like-note-count { text-align: right; font-size: var(--fs-xs); color: var(--text-3); margin-top: 4px; }
 /* Room for the Boost button on phones: the logo keeps "Hook Me", drops "by Sam" */
 @media (max-width: 440px) { .app-header.has-boost .brand-word b { display: none; } }
+
+/* ---------- Scam shield ---------- */
+.scam-shield {
+  display: flex; flex-wrap: wrap; align-items: flex-start; gap: 8px 10px;
+  margin: 2px 12px 10px 0; max-width: min(86%, 380px); padding: 10px 12px;
+  border-radius: 14px; border: 1px solid rgba(245, 158, 11, 0.45);
+  background: rgba(245, 158, 11, 0.12); color: var(--text); font-size: var(--fs-sm); line-height: 1.4;
+}
+.scam-shield.is-sent { margin-left: auto; margin-right: 12px; }
+.scam-shield > .i { width: 20px; height: 20px; flex: 0 0 20px; color: #f59e0b; margin-top: 1px; }
+.scam-shield-text { flex: 1; min-width: 0; }
+.scam-shield-text b { color: #fbbf24; }
+.scam-shield-actions { display: flex; gap: 4px; margin-left: auto; }
+.scam-shield-actions .btn { min-height: 30px; padding: 0 10px; }
+
+/* ---------- Photo verification ---------- */
+.verify-body { display: flex; flex-direction: column; gap: var(--s-3); }
+.verify-body p { margin: 0; }
+.verify-pose { display: flex; align-items: center; gap: var(--s-3); padding: var(--s-4); border-radius: 18px; background: var(--surface-raised); font-weight: 700; font-size: var(--fs-md); }
+.verify-pose-emoji { font-size: 2.6rem; line-height: 1; }
+.verify-preview { width: 100%; max-height: 42dvh; object-fit: cover; border-radius: 18px; }
+.verify-rejected { padding: 8px 12px; border-radius: 12px; background: rgba(239, 68, 68, 0.12); color: #fca5a5; font-weight: 600; }
+#profileVerifiedBadge { background: rgba(59, 130, 246, 0.16); color: #60a5fa; }
+.scam-shield { max-width: min(88%, 400px); padding-bottom: 6px; }
+.scam-shield-actions { width: 100%; justify-content: flex-end; margin-top: -4px; }

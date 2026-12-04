@@ -2193,6 +2193,9 @@ async function handleLogin() {
             const vipExpiryMs = uData.vipExpiry?.toMillis ? uData.vipExpiry.toMillis() : 0;
             appState.isVip = Boolean(uData.isVip && (!vipExpiryMs || vipExpiryMs > Date.now()));
             appState.vipLevel = appState.isVip ? (['plus', 'gold', 'platinum'].includes(uData.vipLevel) ? uData.vipLevel : 'gold') : null;
+            currentUser.isVerified = uData.isVerified === true;
+            currentUser.photoVerification = uData.photoVerification || '';
+            currentUser.photoVerificationNote = uData.photoVerificationNote || '';
           }
         } catch (e) {
           console.warn("Could not fetch user profile from Firestore:", e);
@@ -6243,6 +6246,157 @@ function removeChatCustomBackground(chatId) {
 }
 window.removeChatCustomBackground = removeChatCustomBackground;
 
+// ---------- Photo verification ----------
+const VERIFY_POSES = {
+  thumbs_up: { emoji: '👍', text: 'Give a thumbs up next to your face' },
+  peace_sign: { emoji: '✌️', text: 'Make a peace sign next to your face' },
+  hand_on_chin: { emoji: '🤔', text: 'Put your hand on your chin' },
+  point_up: { emoji: '☝️', text: 'Point one finger up next to your face' },
+  wave: { emoji: '👋', text: 'Wave with your hand open next to your face' },
+  touch_ear: { emoji: '👂', text: 'Touch your ear with one hand' }
+};
+function verificationState() {
+  if (currentUser?.isVerified === true) return 'approved';
+  return ['pending', 'rejected'].includes(currentUser?.photoVerification) ? currentUser.photoVerification : 'none';
+}
+function renderVerificationStatus() {
+  const st = verificationState();
+  const badge = document.getElementById('profileVerifiedBadge');
+  if (badge) badge.hidden = st !== 'approved';
+  const sub = document.getElementById('settingsVerifySub');
+  if (sub) sub.textContent = st === 'approved' ? 'Verified ✓' : st === 'pending' ? 'Under review, usually within a day' : st === 'rejected' ? 'Not approved. Tap to try again' : 'Get the blue Verified badge';
+}
+window.renderVerificationStatus = renderVerificationStatus;
+
+function openPhotoVerification() {
+  const st = verificationState();
+  if (st === 'approved') { showToast('Your photos are verified.', 'success'); return; }
+  if (st === 'pending') { showToast('Your selfie is being reviewed. We’ll show the badge once it’s approved.', 'info'); return; }
+  const keys = Object.keys(VERIFY_POSES);
+  const poseKey = keys[Math.floor(Math.random() * keys.length)];
+  const pose = VERIFY_POSES[poseKey];
+  document.getElementById('verifySheet')?.remove();
+  const ov = document.createElement('div');
+  ov.id = 'verifySheet';
+  ov.className = 'sheet-overlay open';
+  ov.style.display = 'flex';
+  ov.innerHTML = `<div class="sheet" role="dialog" aria-modal="true" aria-labelledby="verifyTitle">
+      <div class="sheet-grabber" aria-hidden="true"></div>
+      <div class="sheet-head"><h2 class="sheet-title" id="verifyTitle">Get verified</h2>
+        <button type="button" class="btn btn-icon btn-ghost" data-act="close" aria-label="Close"><svg class="i" aria-hidden="true"><use href="#i-x"/></svg></button></div>
+      <div class="sheet-body verify-body">
+        ${st === 'rejected' && currentUser?.photoVerificationNote ? `<p class="verify-rejected">Last time: ${escHtml(currentUser.photoVerificationNote)}</p>` : ''}
+        <p>Take a selfie copying this pose. A person on our team checks it matches your profile photos, then you get the <b>Verified</b> badge.</p>
+        <div class="verify-pose"><span class="verify-pose-emoji" aria-hidden="true">${pose.emoji}</span><span>${escHtml(pose.text)}</span></div>
+        <img class="verify-preview" id="verifyPreview" alt="Your selfie" hidden>
+        <p class="field-hint">Only our review team sees this selfie. It isn’t shown on your profile.</p>
+        <input type="file" id="verifySelfieInput" accept="image/*" capture="user" hidden>
+        <div class="field-error" id="verifyError" role="alert"></div>
+      </div>
+      <div class="sheet-foot">
+        <button type="button" class="btn btn-secondary" data-act="take">Take selfie</button>
+        <button type="button" class="btn btn-primary" data-act="send" disabled>Send for review</button>
+      </div>
+    </div>`;
+  let file = null;
+  const input = ov.querySelector('#verifySelfieInput');
+  const preview = ov.querySelector('#verifyPreview');
+  const sendBtn = ov.querySelector('[data-act="send"]');
+  const err = ov.querySelector('#verifyError');
+  input.addEventListener('change', () => {
+    file = input.files && input.files[0];
+    if (!file) return;
+    preview.src = URL.createObjectURL(file);
+    preview.hidden = false;
+    sendBtn.disabled = false;
+    ov.querySelector('[data-act="take"]').textContent = 'Retake';
+  });
+  ov.addEventListener('click', async (e) => {
+    if (e.target === ov || e.target.closest('[data-act="close"]')) { ov.remove(); return; }
+    if (e.target.closest('[data-act="take"]')) { input.click(); return; }
+    if (!e.target.closest('[data-act="send"]') || !file) return;
+    sendBtn.disabled = true; sendBtn.textContent = 'Sending…'; err.textContent = '';
+    try {
+      if (typeof uploadDirectToCloudinary !== 'function') throw new Error('Uploads are not available right now.');
+      const url = await uploadDirectToCloudinary(file, 'verification', 'image');
+      const headers = await getBackendAuthHeaders();
+      const res = await fetch(`${BACKEND_URL}/verification/submit`, { method: 'POST', headers, body: JSON.stringify({ selfieUrl: url, pose: poseKey }) });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data.success) throw new Error(data.error || 'Could not send your selfie.');
+      currentUser.photoVerification = data.status;
+      if (data.status === 'approved') currentUser.isVerified = true;
+      renderVerificationStatus();
+      ov.remove();
+      showToast('Thanks! We’ll review your selfie, usually within a day.', 'success');
+    } catch (ex) {
+      err.textContent = (ex && ex.message && !/^HTTP|network|no_ticket/.test(ex.message)) ? ex.message : 'Could not send your selfie. Check your connection and try again.';
+      sendBtn.disabled = false; sendBtn.textContent = 'Send for review';
+    }
+  });
+  (document.querySelector('.app-shell') || document.body).appendChild(ov);
+}
+window.openPhotoVerification = openPhotoVerification;
+
+// ---------- Scam shield ----------
+// Romance scams usually follow a script: a sad story, then money, airtime, an "investment" or
+// a bank account; or a push to leave the app before anyone has met. The app reads the text on
+// this phone (nothing is sent anywhere) and puts a calm warning under the message.
+const SCAM_RULES = [
+  { id: 'bank', re: /\b\d{10}\b[\s\S]{0,40}\b(access|gtb|gt ?bank|zenith|uba|first ?bank|opay|palmpay|moniepoint|kuda|wema|fidelity|sterling|polaris|union|fcmb|stanbic|ecobank|keystone|providus|jaiz|account)\b|\b(access|gtb|gt ?bank|zenith|uba|first ?bank|opay|palmpay|moniepoint|kuda|wema|fidelity|sterling|polaris|fcmb|stanbic|ecobank|keystone|account (no|number|num))\b[\s\S]{0,40}\b\d{10}\b/i,
+    them: 'This message has bank details.', me: 'You’re sharing bank details.' },
+  { id: 'money', re: /\b(send|transfer|lend|borrow|loan|dash|help)\b[^.?!\n]{0,30}\b(me\s+)?(money|cash|funds|\d+\s?k\b|₦\s?\d|n\d{3,}|naira|dollars?|\$\s?\d)|\b(abeg|please|pls)\b[^.?!\n]{0,25}\b(send|transfer)\b|\b(urgent|emergency|hospital|stranded|school fees|rent)\b[^.?!\n]{0,40}\b(money|cash|transfer|send|pay)\b/i,
+    them: 'This message asks for money.', me: null },
+  { id: 'airtime', re: /\b(airtime|recharge card|data bundle|load me|top ?up)\b[^.?!\n]{0,30}\b(send|buy|me|for me|abeg|pls|please)\b|\b(send|buy|abeg)\b[^.?!\n]{0,20}\b(airtime|recharge card|data)\b/i,
+    them: 'This message asks for airtime or data.', me: null },
+  { id: 'invest', re: /\b(bitcoin|btc|usdt|crypto|forex|binary option|investment platform|double your money|guaranteed (profit|return)|trading account|mining)\b|\b(gift ?card|itunes card|steam card|western union|moneygram)\b/i,
+    them: 'This message mentions crypto, investment or gift cards.', me: null },
+  { id: 'offapp', re: /\b(whats ?app|wa\.me|telegram|hangouts|snapchat|my (number|digits) is|call me on|text me on)\b/i,
+    them: 'They want to move off Hook Me.', me: null, early: true }
+];
+const SCAM_DISMISS_KEY = 'hmbs_scam_dismissed';
+function _scamDismissed() { try { return new Set(JSON.parse(localStorage.getItem(SCAM_DISMISS_KEY) || '[]')); } catch (_) { return new Set(); } }
+function scamCheck(text, { sent = false, early = true } = {}) {
+  const t = String(text || '');
+  if (t.length < 6) return null;
+  for (const rule of SCAM_RULES) {
+    if (rule.early && !early) continue;
+    if (!rule.re.test(t)) continue;
+    const label = sent ? rule.me : rule.them;
+    if (label) return { id: rule.id, label };
+  }
+  return null;
+}
+window.scamCheck = scamCheck;
+function scamShieldHtml(msg, msgId, isSent, partnerId, partnerName) {
+  if (!msg || !msg.text || msg.isCall || msg.deleted || msg.deletedForEveryone) return '';
+  // "Move off the app" only matters in the first days of a chat.
+  const hist = conversations[partnerId]?.messages || [];
+  const first = hist.find(m => m && m.timestamp)?.timestamp || msg.timestamp || Date.now();
+  const early = (Number(msg.timestamp) || Date.now()) - Number(first) < 3 * 24 * 3600 * 1000;
+  const hit = scamCheck(msg.text, { sent: isSent, early });
+  if (!hit || _scamDismissed().has(String(msgId))) return '';
+  const advice = isSent
+    ? 'Only share bank details with people you know and trust in real life.'
+    : (hit.id === 'offapp'
+      ? 'Many scams start by moving the chat elsewhere. Stay here until you’ve met or had a video call.'
+      : 'Never send money, airtime or gift cards to someone you haven’t met in person, whatever the story.');
+  return `<div class="scam-shield ${isSent ? 'is-sent' : ''}" role="note" data-scam-for="${escHtml(String(msgId))}">
+      <svg class="i" aria-hidden="true"><use href="#i-shield-alert"/></svg>
+      <div class="scam-shield-text"><b>${escHtml(hit.label)}</b> ${escHtml(advice)}</div>
+      <div class="scam-shield-actions">
+        ${!isSent ? `<button type="button" class="btn btn-ghost btn-sm" onclick="reportUser()">Report</button>` : ''}
+        <button type="button" class="btn btn-ghost btn-sm" onclick="dismissScamShield('${escHtml(String(msgId))}')">OK</button>
+      </div>
+    </div>`;
+}
+function dismissScamShield(msgId) {
+  const set = _scamDismissed();
+  set.add(String(msgId));
+  try { localStorage.setItem(SCAM_DISMISS_KEY, JSON.stringify([...set].slice(-500))); } catch (_) {}
+  document.querySelector(`[data-scam-for="${CSS.escape(String(msgId))}"]`)?.remove();
+}
+window.dismissScamShield = dismissScamShield;
+
 function renderChatThread() {
   const container = document.getElementById('chatMessages');
   if (!container) return;
@@ -6497,6 +6651,7 @@ function renderChatThread() {
         ${reactionBar}
         ${failedRetryHtml}
       </div>`;
+    html += scamShieldHtml(msg, msgId, isSent, partnerId, partner?.name || '');
   });
 
   container.innerHTML = html;
@@ -10786,6 +10941,7 @@ window.cancelVoiceRecording = cancelVoiceRecording;
 // ==========================================================
 
 function renderProfileScreen() {
+  try { renderVerificationStatus(); } catch (_) {}
   const avatar = document.getElementById('profileAvatar');
   const initialEl = document.getElementById('profileAvatarInitial');
   const nameEl = document.getElementById('profileDisplayName');
@@ -11593,6 +11749,7 @@ async function callImagenAPI(promptText) {
 // ==========================================================
 
 function renderSettingsScreen() {
+  try { renderVerificationStatus(); } catch (_) {}
   const avatar = document.getElementById('settingsAvatar');
   const nameEl = document.getElementById('settingsProfileName');
   const settingsPhoto = currentUser.image || currentUser.avatar || '';
