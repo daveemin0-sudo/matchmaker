@@ -36,3 +36,16 @@ test('a Cloudinary refusal is an error, never an inline data URL', async () => {
   assert.equal(r.status, 502);
   assert.ok(!String(r.body).includes('data:video'));
 });
+
+test('upload ticket: signed on the server for the caller\'s own folder, secret never sent', async () => {
+  const r = await h.request('POST', '/media/sign', { path: 'stories', kind: 'video' }, asUser('carol'));
+  assert.equal(r.status, 200);
+  assert.equal(r.json.uploadUrl, 'https://api.cloudinary.com/v1_1/demo-cloud/video/upload');
+  assert.equal(r.json.fields.folder, 'hookme/stories/carol');
+  assert.match(r.json.fields.signature, /^[a-f0-9]{40}$/);
+  assert.doesNotMatch(r.body, /topsecret/);
+  const bad = await h.request('POST', '/media/sign', { path: 'users/other', kind: 'video' }, asUser('carol'));
+  assert.equal(bad.status, 400);
+  const other = await h.request('POST', '/media/sign', { path: 'chat_media/x_y', kind: 'video' }, asUser('carol'));
+  assert.equal(other.status, 403);
+});

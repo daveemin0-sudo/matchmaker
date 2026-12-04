@@ -437,3 +437,29 @@ h1, h2, h3,
 .emoji-sheet-grid { flex: 1; overflow-y: auto; display: grid; grid-template-columns: repeat(auto-fill, minmax(44px, 1fr)); padding: var(--s-2); align-content: start; }
 .emoji-sheet-btn { height: 46px; border: 0; background: none; font-size: 1.65rem; border-radius: 12px; }
 .emoji-sheet-btn:active, .emoji-sheet-btn:hover { background: var(--surface-raised); }
+
+/* ---------- Photo/video bubbles: smaller, WhatsApp-like ---------- */
+.msg-bubble.msg-image-bubble { width: min(62vw, 250px); }
+.msg-bubble.msg-image-bubble .msg-image-wrap { aspect-ratio: 3 / 4; max-height: 340px; }
+.msg-media-tag { display: none; }
+.msg-video-play {
+  position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%);
+  width: 54px; height: 54px; border-radius: 50%; display: grid; place-items: center;
+  background: rgba(0, 0, 0, 0.5); -webkit-backdrop-filter: blur(6px); backdrop-filter: blur(6px);
+  border: 1.5px solid rgba(255, 255, 255, 0.85); pointer-events: none;
+}
+.msg-video-play svg { width: 24px; height: 24px; fill: #fff; margin-left: 3px; }
+.msg-image-wrap video.msg-chat-img { background: #111; }
+/* Sending: a ring that fills as the file uploads (hides the play button meanwhile) */
+.msg-upload-ring {
+  --p: 0; position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); z-index: 1;
+  width: 58px; height: 58px; border-radius: 50%; background: rgba(0, 0, 0, 0.55); display: grid; place-items: center;
+}
+.msg-upload-ring svg { width: 46px; height: 46px; transform: rotate(-90deg); }
+.msg-upload-ring circle { fill: none; stroke-width: 3; }
+.msg-upload-ring .track { stroke: rgba(255, 255, 255, 0.25); }
+.msg-upload-ring .bar { stroke: #fff; stroke-linecap: round; stroke-dasharray: 1; stroke-dashoffset: calc(1 - max(var(--p), 0.08)); transition: stroke-dashoffset 200ms linear; }
+.msg-upload-ring:not(.has-progress) svg { animation: upload-spin 1s linear infinite; }
+.msg-upload-ring:not(.has-progress) .bar { stroke-dashoffset: 0.75; }
+.msg-upload-ring ~ .msg-video-play, .msg-image-wrap:has(.msg-upload-ring) .msg-video-play { display: none; }
+@keyframes upload-spin { to { transform: rotate(270deg); } }
