@@ -133,7 +133,7 @@ test('no stealth/incognito promise exists anywhere in the app', () => {
 });
 
 test('nothing lets a user grant themselves a verification badge', () => {
-  // The backend never publishes a verified flag, so a client-side "face scan" would be a fake trust signal.
+  // The badge comes only from the server (/verification/submit decision or an admin), never from the app itself.
   assert.doesNotMatch(js, /completeSelfieVerification|openSelfieVerifyModal|hmbs_verified/, 'self-service verification flow must not exist');
   assert.doesNotMatch(html, /selfieVerifyModal|Face Match|Identity Confirmed|Blue Badge/i);
   assert.doesNotMatch(js, /Face Match|Identity Confirmed|Blue Badge/i);
@@ -141,6 +141,7 @@ test('nothing lets a user grant themselves a verification badge', () => {
   // Sample profiles must not claim a verification the app cannot perform.
   const demo = js.slice(js.indexOf('const PROFILES_DATA'), js.indexOf('const PROFILES_DATA') + 12000);
   assert.doesNotMatch(demo, /isVerified:\s*true/);
+  assert.match(js, /if \(data\.status === 'approved'\) currentUser\.isVerified = true;/, 'the app only shows the badge after the server approved');
 });
 
 test('report/block dialog never interpolates names into inline JavaScript', () => {

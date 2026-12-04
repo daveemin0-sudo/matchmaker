@@ -365,7 +365,12 @@ alertsBody.addEventListener("click", async event => {
 secSeverity.addEventListener("change", loadSecurity);
 document.getElementById("secRefreshBtn").addEventListener("click", loadSecurity);
 
-const POSE_TEXT = { thumbs_up: '👍 Thumbs up', peace_sign: '✌️ Peace sign', hand_on_chin: '🤔 Hand on chin', point_up: '☝️ Finger up', wave: '👋 Open-hand wave', touch_ear: '👂 Touching ear' };
+const POSE_TEXT = { thumbs_up: '👍 Thumbs up', peace_sign: '✌️ Peace sign', hand_on_chin: '🤔 Hand on chin', point_up: '☝️ Finger up', open_palm: '✋ Open hand', wave: '👋 Open-hand wave', touch_ear: '👂 Touching ear' };
+function checksText(c) {
+  if (!c || !c.ran) return '<span class="sub">Phone check: not run</span>';
+  const sim = c.similarity == null ? 'no comparison' : Math.round(c.similarity * 100) + '% face match';
+  return `<span class="sub">Phone check: ${c.faces} face(s) · pose ${c.pose ? 'seen ✓' : 'not seen'} · <b>${sim}</b></span>`;
+}
 const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 async function loadVerifications() {
   const list = document.getElementById('verifyList');
@@ -377,12 +382,21 @@ async function loadVerifications() {
     list.innerHTML = data.items.length ? data.items.map(v => `
       <div class="vItem" data-uid="${esc(v.uid)}">
         <div><div class="sub">Selfie · pose: <b>${esc(POSE_TEXT[v.pose] || v.pose)}</b></div><a href="${esc(v.selfieUrl)}" target="_blank" rel="noopener"><img src="${esc(v.selfieUrl)}" alt="Selfie"></a></div>
-        <div><b>${esc(v.displayName || v.uid)}</b> <span class="sub">${v.submittedAt ? new Date(v.submittedAt).toLocaleString() : ''}</span>
+        <div><b>${esc(v.displayName || v.uid)}</b> <span class="sub">${v.submittedAt ? new Date(v.submittedAt).toLocaleString() : ''}</span><div>${checksText(v.checks)}</div>
           <div class="sub" style="margin:6px 0">Profile photos</div>
           <div class="vPhotos">${(v.profilePhotos || []).map(p => `<a href="${esc(p)}" target="_blank" rel="noopener"><img src="${esc(p)}" alt=""></a>`).join('') || '<span class="sub">No photos</span>'}</div>
           <div class="vActions"><button class="primary" data-decide="approve">Approve</button><button class="secondary" data-decide="reject">Reject…</button></div>
         </div>
       </div>`).join('') : '<div class="empty">Nothing waiting. 🎉</div>';
+    const auto = data.autoApproved || [];
+    if (auto.length) list.innerHTML += `<div class="sub" style="margin-top:8px"><b>Approved automatically</b>. Spot-check these; Revoke removes the badge.</div>` + auto.map(v => `
+      <div class="vItem" data-uid="${esc(v.uid)}">
+        <div><a href="${esc(v.selfieUrl)}" target="_blank" rel="noopener"><img src="${esc(v.selfieUrl)}" alt="Selfie"></a></div>
+        <div><b>${esc(v.displayName || v.uid)}</b><div>${checksText(v.checks)}</div>
+          <div class="vPhotos">${(v.profilePhotos || []).map(p => `<a href="${esc(p)}" target="_blank" rel="noopener"><img src="${esc(p)}" alt=""></a>`).join('')}</div>
+          <div class="vActions"><button class="secondary" data-decide="reject">Revoke…</button></div>
+        </div>
+      </div>`).join('');
   } catch (e) { st.textContent = e.message; }
 }
 document.getElementById('verifyRefreshBtn').addEventListener('click', loadVerifications);

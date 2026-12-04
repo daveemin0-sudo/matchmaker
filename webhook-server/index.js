@@ -336,12 +336,20 @@ setInterval(() => {
 async function requireAdmin(req, res, next) {
   try {
     const doc = await db.collection('users').doc(req.user.uid).get();
-    if (!doc.exists || doc.data()?.role !== 'admin') {
+    // ADMIN_EMAILS (Render setting, comma-separated) lets the owner sign in as admin with a
+    // Google/verified email without editing the database first.
+    const adminEmails = String(process.env.ADMIN_EMAILS || '').toLowerCase().split(',').map(e => e.trim()).filter(Boolean);
+    const email = String(req.user.email || '').toLowerCase();
+    const byEmail = Boolean(email && req.user.email_verified === true && adminEmails.includes(email));
+    if (byEmail && doc.exists && doc.data()?.role !== 'admin') {
+      await db.collection('users').doc(req.user.uid).set({ role: 'admin' }, { merge: true });
+    }
+    if (!byEmail && (!doc.exists || doc.data()?.role !== 'admin')) {
       res.locals.securityLogged = true;
       securityEvent('admin_denied', { req });
       return res.status(403).json({ error: 'Admin access required.' });
     }
-    req.adminProfile = doc.data();
+    req.adminProfile = doc.data() || { role: 'admin' };
     next();
   } catch (err) {
     console.error('Admin authorization error:', err.message);
@@ -1741,7 +1749,17 @@ app.post('/boost', requireAuth, async (req, res) => {
  * compares it with their profile photos in the admin page and approves or rejects it.
  * Approval puts the "Verified" badge on their profile everywhere.
  */
-const VERIFY_POSES = ['thumbs_up', 'peace_sign', 'hand_on_chin', 'point_up', 'wave', 'touch_ear'];
+const VERIFY_POSES = ['thumbs_up', 'peace_sign', 'point_up', 'open_palm', 'hand_on_chin', 'wave', 'touch_ear'];
+// The phone runs face and hand checks before sending (see runVerificationChecks in the app).
+// A clear result is approved straight away; anything unclear goes to a person. The checks run
+// on the member's phone, so the team can revoke any automatic approval from the admin page.
+const AUTO_APPROVE_SIMILARITY = 0.7;
+function autoVerdict(checks = {}) {
+  const faces = Number(checks.faces);
+  const similarity = Number(checks.similarity);
+  const ok = faces === 1 && checks.pose === true && Number(checks.profileFaces) >= 1 && Number.isFinite(similarity) && similarity >= AUTO_APPROVE_SIMILARITY && similarity <= 1;
+  return ok ? 'approve' : 'review';
+}
 app.post('/verification/submit', requireAuth, async (req, res) => {
   try {
     const uid = req.user.uid;
@@ -1758,8 +1776,26 @@ app.post('/verification/submit', requireAuth, async (req, res) => {
     if ((userSnap.data() || {}).isVerified === true) return res.json({ success: true, status: 'approved' });
     const pub = pubSnap.exists ? pubSnap.data() : {};
     const now = admin.firestore.FieldValue.serverTimestamp();
+    const raw = req.body?.checks && typeof req.body.checks === 'object' ? req.body.checks : {};
+    const checks = {
+      faces: Math.max(0, Math.min(20, Number(raw.faces) || 0)),
+      pose: raw.pose === true,
+      profileFaces: Math.max(0, Math.min(10, Number(raw.profileFaces) || 0)),
+      similarity: Number.isFinite(Number(raw.similarity)) ? Math.round(Number(raw.similarity) * 100) / 100 : null,
+      ran: raw.ran === true
+    };
+    if (autoVerdict(checks) === 'approve') {
+      await db.collection('verifications').doc(uid).set({
+        uid, selfieUrl, pose, checks, status: 'approved', autoApproved: true, submittedAt: now, decidedAt: now,
+        displayName: String(pub.displayName || '').slice(0, 80),
+        profilePhotos: (Array.isArray(pub.photos) && pub.photos.length ? pub.photos : [pub.image].filter(Boolean)).slice(0, 6)
+      });
+      await db.collection('users').doc(uid).set({ isVerified: true, photoVerification: 'approved', photoVerificationNote: '' }, { merge: true });
+      await db.collection('public_profiles').doc(uid).set({ verified: true }, { merge: true });
+      return res.json({ success: true, status: 'approved' });
+    }
     await db.collection('verifications').doc(uid).set({
-      uid, selfieUrl, pose, status: 'pending', submittedAt: now,
+      uid, selfieUrl, pose, checks, status: 'pending', submittedAt: now,
       displayName: String(pub.displayName || '').slice(0, 80),
       profilePhotos: (Array.isArray(pub.photos) && pub.photos.length ? pub.photos : [pub.image].filter(Boolean)).slice(0, 6)
     });
@@ -1774,8 +1810,9 @@ app.post('/verification/submit', requireAuth, async (req, res) => {
 app.get('/admin/verifications', requireAuth, requireAdmin, async (_req, res) => {
   try {
     const snap = await db.collection('verifications').where('status', '==', 'pending').limit(50).get();
-    const items = snap.docs.map(d => { const v = d.data() || {}; return { uid: d.id, displayName: v.displayName || '', pose: v.pose, selfieUrl: v.selfieUrl, profilePhotos: v.profilePhotos || [], submittedAt: v.submittedAt?.toMillis ? v.submittedAt.toMillis() : null }; });
-    return res.json({ success: true, items });
+    const map = d => { const v = d.data() || {}; return { uid: d.id, displayName: v.displayName || '', pose: v.pose, selfieUrl: v.selfieUrl, profilePhotos: v.profilePhotos || [], checks: v.checks || null, submittedAt: v.submittedAt?.toMillis ? v.submittedAt.toMillis() : null }; };
+    const auto = await db.collection('verifications').where('autoApproved', '==', true).limit(50).get().catch(() => ({ docs: [] }));
+    return res.json({ success: true, items: snap.docs.map(map), autoApproved: auto.docs.filter(d => (d.data() || {}).status === 'approved').map(map) });
   } catch (err) {
     console.error('admin/verifications error:', err.message);
     return res.status(500).json({ success: false, error: 'Could not load verifications.' });
@@ -1791,7 +1828,7 @@ app.post('/admin/verifications/decide', requireAuth, requireAdmin, async (req, r
     const snap = await ref.get();
     if (!uid || !snap.exists) return res.status(404).json({ success: false, error: 'Not found.' });
     const now = admin.firestore.FieldValue.serverTimestamp();
-    await ref.set({ status: approve ? 'approved' : 'rejected', decidedAt: now, decidedBy: req.user.uid, reason: note }, { merge: true });
+    await ref.set({ status: approve ? 'approved' : 'rejected', autoApproved: false, decidedAt: now, decidedBy: req.user.uid, reason: note }, { merge: true });
     await db.collection('users').doc(uid).set({ isVerified: approve, photoVerification: approve ? 'approved' : 'rejected', photoVerificationNote: approve ? '' : (note || 'The selfie did not match your photos or the pose.') }, { merge: true });
     await db.collection('public_profiles').doc(uid).set({ verified: approve }, { merge: true });
     return res.json({ success: true });
