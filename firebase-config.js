@@ -500,7 +500,7 @@ function listenToAuthChanges() {
           showOnboardingWizard(targetUser.name || '');
         }
         if (typeof showToast === 'function') {
-          showToast('Please complete your profile to activate Matchmaker Discovery.', 'info');
+          showToast('Complete your profile to show up in Discover.', 'info');
         }
       }
       
@@ -1199,7 +1199,7 @@ function triggerPaystackPayment(planName, amountInNaira, onSuccessCallback) {
     return;
   }
   if (typeof PaystackPop === "undefined") {
-    showToast("Paystack SDK loading...", "info");
+    showToast("Payment is still loading. Try again in a moment.", "info");
     return;
   }
 
@@ -1216,7 +1216,7 @@ function triggerPaystackPayment(planName, amountInNaira, onSuccessCallback) {
       ]
     },
     callback: function(response) {
-      showToast(`🎉 Payment Successful! Reference: ${response.reference}`, "gold");
+      showToast('Payment received. Activating Gold…', 'success');
       if (onSuccessCallback) onSuccessCallback(response);
     },
     onClose: function() {
@@ -1307,7 +1307,6 @@ async function sendOtpToPhone(phoneNumber) {
     if (res.ok) {
       const data = await res.json();
       if (data.success) {
-        showToast('📱 OTP sent! Check your SMS.', 'info');
         return true;
       }
     }
@@ -1322,7 +1321,6 @@ async function sendOtpToPhone(phoneNumber) {
       if (verifier) {
         const confirmationResult = await fbAuth.signInWithPhoneNumber(phoneNumber, verifier);
         window._phoneConfirmationResult = confirmationResult;
-        showToast('📱 SMS code sent via Firebase! Check your phone.', 'info');
         return true;
       }
     } catch (fbErr) {
@@ -1351,7 +1349,6 @@ async function verifyOtp(phoneNumber, otpCode) {
     try {
       const userCredential = await window._phoneConfirmationResult.confirm(cleanOtp);
       window._phoneConfirmationResult = null;
-      showToast('✅ Phone verified! Welcome to hookmebysam.', 'gold');
       return { success: true, uid: userCredential.user.uid };
     } catch (fbErr) {
       console.warn('Firebase confirmationResult confirm failed:', fbErr.message);
@@ -1373,7 +1370,6 @@ async function verifyOtp(phoneNumber, otpCode) {
       if (fbAuth) {
         await fbAuth.signInWithCustomToken(data.token);
       }
-      showToast('✅ Phone verified! Welcome to hookmebysam.', 'gold');
       return { success: true, uid: data.uid };
     } else {
       showToast(data.error || 'Wrong OTP. Try again.', 'error');
@@ -1781,7 +1777,7 @@ function handleNativeForegroundPush(data) {
       }).catch(err => console.warn('Could not load incoming call:', err.message));
     }
   } else if (data.type === 'new_message' && (data.body || data.title) && typeof showToast === 'function') {
-    showToast(`🔔 ${data.body || data.title}`, 'info');
+    showToast(data.body || data.title, 'info');
   }
 }
 
@@ -1901,7 +1897,7 @@ async function initPushNotifications() {
           }).catch(err => console.warn('Could not load incoming call:', err.message));
         }
       } else if (title || body) {
-        showToast(`🔔 ${body || title}`, 'info');
+        showToast(body || title, 'info');
       }
     });
 

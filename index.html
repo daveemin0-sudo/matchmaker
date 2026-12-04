@@ -39,22 +39,22 @@
     <link rel="icon" type="image/png" href="favicon.png">
   <link rel="apple-touch-icon" href="apple-touch-icon.png">
   <link rel="manifest" href="manifest.json">
-  <link rel="stylesheet" href="style.css?v=76.0">
-  <link rel="stylesheet" href="premium.css?v=76.0">
+  <link rel="stylesheet" href="style.css?v=78.0">
+  <link rel="stylesheet" href="premium.css?v=78.0">
   <link rel="preload" href="fonts/plus-jakarta-sans-latin-wght-normal.woff2" as="font" type="font/woff2" crossorigin>
-  <link rel="stylesheet" href="css/tokens.css?v=76.0">
-  <link rel="stylesheet" href="css/base.css?v=76.0">
-  <link rel="stylesheet" href="css/components.css?v=76.0">
-  <link rel="stylesheet" href="css/shell.css?v=76.0">
-  <link rel="stylesheet" href="css/auth.css?v=76.0">
-  <link rel="stylesheet" href="css/discovery.css?v=76.0">
-  <link rel="stylesheet" href="css/matches.css?v=76.0">
-  <link rel="stylesheet" href="css/paywall.css?v=76.0">
-  <link rel="stylesheet" href="css/inbox.css?v=76.0">
-  <link rel="stylesheet" href="css/chat.css?v=76.0">
-  <link rel="stylesheet" href="css/call.css?v=76.0">
-  <link rel="stylesheet" href="css/account.css?v=76.0">
-  <link rel="stylesheet" href="css/theme-bold.css?v=76.0">
+  <link rel="stylesheet" href="css/tokens.css?v=78.0">
+  <link rel="stylesheet" href="css/base.css?v=78.0">
+  <link rel="stylesheet" href="css/components.css?v=78.0">
+  <link rel="stylesheet" href="css/shell.css?v=78.0">
+  <link rel="stylesheet" href="css/auth.css?v=78.0">
+  <link rel="stylesheet" href="css/discovery.css?v=78.0">
+  <link rel="stylesheet" href="css/matches.css?v=78.0">
+  <link rel="stylesheet" href="css/paywall.css?v=78.0">
+  <link rel="stylesheet" href="css/inbox.css?v=78.0">
+  <link rel="stylesheet" href="css/chat.css?v=78.0">
+  <link rel="stylesheet" href="css/call.css?v=78.0">
+  <link rel="stylesheet" href="css/account.css?v=78.0">
+  <link rel="stylesheet" href="css/theme-bold.css?v=78.0">
   <meta name="theme-color" content="#0A0710" id="metaThemeColor">
   <script>
     if ('serviceWorker' in navigator) {
@@ -255,7 +255,7 @@
             <span id="loginRateLimitMsg">Too many failed attempts. Please wait 60s.</span>
           </div>
 
-          <div class="seg auth-methods" role="tablist" aria-label="Sign-in method">
+          <div class="seg auth-methods needs-sms" role="tablist" aria-label="Sign-in method">
             <button type="button" class="active" id="loginTabEmail" onclick="switchLoginMethod('email')" role="tab" aria-selected="true" aria-controls="loginEmailSection">
               <svg class="i i-sm" aria-hidden="true"><use href="#i-mail"/></svg>Email
             </button>
@@ -311,7 +311,14 @@
 
             <div class="field" id="loginPhoneOtpGroup" style="display:none">
               <label class="field-label" for="loginPhoneOtp">6-digit code</label>
-              <input class="input input-code" id="loginPhoneOtp" type="text" placeholder="123456" maxlength="6" inputmode="numeric" autocomplete="one-time-code">
+              <input class="input input-code" id="loginPhoneOtp" type="text" placeholder="••••••" maxlength="6" inputmode="numeric" autocomplete="one-time-code">
+              <div class="otp-meta">
+                <span id="loginOtpSentTo"></span>
+                <span class="otp-actions">
+                  <button type="button" class="btn btn-ghost btn-sm" onclick="resetPhoneLogin()">Change number</button>
+                  <button type="button" class="btn btn-ghost btn-sm" id="loginOtpResendBtn" onclick="resendLoginCode()" disabled>Resend</button>
+                </span>
+              </div>
             </div>
 
             <div class="field-error auth-error" id="loginPhoneError" role="alert"></div>
@@ -737,8 +744,8 @@
                 <button type="button" class="menu-item" role="menuitem" onclick="viewCurrentMatchProfile()"><svg class="i" aria-hidden="true"><use href="#i-user"/></svg>View profile</button>
                 <button type="button" class="menu-item" role="menuitem" onclick="toggleChatAiAssistant()" id="chatAiAssistBtn"><svg class="i" aria-hidden="true"><use href="#i-lightbulb"/></svg>Conversation starters</button>
                 <button type="button" class="menu-item" role="menuitem" onclick="openChatSearch()"><svg class="i" aria-hidden="true"><use href="#i-search"/></svg>Search in chat</button>
-                <button type="button" class="menu-item" role="menuitem" onclick="openSafetyToolkit()"><svg class="i" aria-hidden="true"><use href="#i-shield-check"/></svg>Safety toolkit</button>
-                <button type="button" class="menu-item" role="menuitem" onclick="removeChatCustomBackground()"><svg class="i" aria-hidden="true"><use href="#i-image"/></svg>Reset wallpaper</button>
+                <button type="button" class="menu-item" role="menuitem" onclick="openSafetyToolkit()"><svg class="i" aria-hidden="true"><use href="#i-shield-check"/></svg>Safety centre</button>
+                <button type="button" class="menu-item" role="menuitem" onclick="removeChatCustomBackground()" id="chatResetWallpaperItem" hidden><svg class="i" aria-hidden="true"><use href="#i-image"/></svg>Reset wallpaper</button>
                 <hr class="menu-sep">
                 <button type="button" class="menu-item" role="menuitem" onclick="clearCurrentChatHistory()"><svg class="i" aria-hidden="true"><use href="#i-trash-2"/></svg>Clear chat</button>
                 <button type="button" class="menu-item" role="menuitem" onclick="openGentleUnmatchModal()"><svg class="i" aria-hidden="true"><use href="#i-user-x"/></svg>Unmatch</button>
@@ -914,7 +921,7 @@
 
           <div class="menu lightbox-dropdown-menu" id="lightboxDropdownMenu" role="menu" style="display:none" onclick="event.stopPropagation()">
             <button type="button" class="menu-item" role="menuitem" onclick="setLightboxAsChatBackground()"><svg class="i" aria-hidden="true"><use href="#i-image"/></svg>Use as chat wallpaper</button>
-            <button type="button" class="menu-item" role="menuitem" onclick="removeChatCustomBackground()"><svg class="i" aria-hidden="true"><use href="#i-x"/></svg>Reset wallpaper</button>
+            <button type="button" class="menu-item" role="menuitem" onclick="removeChatCustomBackground()" id="lightboxResetWallpaperItem" hidden><svg class="i" aria-hidden="true"><use href="#i-x"/></svg>Reset wallpaper</button>
             <button type="button" class="menu-item" role="menuitem" onclick="viewLightboxInChat()"><svg class="i" aria-hidden="true"><use href="#i-message-circle"/></svg>Show in chat</button>
             <button type="button" class="menu-item" role="menuitem" onclick="rotateLightboxImage()"><svg class="i" aria-hidden="true"><use href="#i-rotate-cw"/></svg>Rotate</button>
             <button type="button" class="menu-item" role="menuitem" onclick="shareLightboxImage()"><svg class="i" aria-hidden="true"><use href="#i-share-2"/></svg>Share</button>
@@ -1056,7 +1063,6 @@
           <section class="acct-block" aria-labelledby="profAboutTitle">
             <div class="section-bar">
               <h2 class="sec-title" id="profAboutTitle">About me</h2>
-              <button type="button" class="btn btn-ghost btn-sm" onclick="openEditProfileModal()">Edit</button>
             </div>
             <p class="acct-bio" id="profileBioDisplay"></p>
             <div class="acct-tags" id="profileInterestsDisplay"></div>
@@ -1175,9 +1181,10 @@
                 <textarea class="textarea" id="editBio" placeholder="A few lines about you" rows="3" maxlength="500"></textarea>
               </div>
               <div class="field">
-                <label class="field-label" for="editInterests">Interests</label>
-                <input class="input" id="editInterests" type="text" placeholder="Music, Travel, Fitness">
-                <p class="field-hint">Separate with commas.</p>
+                <span class="field-label" id="editInterestsLabel">Interests</span>
+                <input type="hidden" id="editInterests">
+                <div class="interest-tags-grid" id="editInterestChips" role="group" aria-labelledby="editInterestsLabel"></div>
+                <p class="field-hint">Pick up to 5. They show on your profile.</p>
               </div>
               <p class="field-error" id="editProfileError" role="alert"></p>
             </section>
@@ -1416,8 +1423,7 @@
               <button type="button" class="link-btn" onclick="showLegalModal('dmca')">DMCA</button>
               <a class="link-btn" href="mailto:contact@hookmebysam.com">Contact</a>
             </nav>
-            <p>hookmebysam · contact@hookmebysam.com</p>
-            <p>The app uses analytics to improve features. DMCA agent: contact@hookmebysam.com</p>
+            <p>© 2026 Hook Me by Sam</p>
           </footer>
 
         </div>
@@ -1531,7 +1537,7 @@
       <div class="sheet" role="dialog" aria-labelledby="filterSheetTitle" aria-modal="true">
         <div class="sheet-grabber" aria-hidden="true"></div>
         <div class="sheet-head">
-          <h2 class="sheet-title" id="filterSheetTitle">Discovery preferences</h2>
+          <h2 class="sheet-title" id="filterSheetTitle">Filters</h2>
           <div class="sheet-head-actions">
             <button type="button" class="btn btn-ghost btn-sm" onclick="resetDiscoveryFilters()">Reset</button>
             <button type="button" class="btn btn-icon btn-ghost" onclick="closeDiscoveryFilterModal()" aria-label="Close"><svg class="i" aria-hidden="true"><use href="#i-x"/></svg></button>
@@ -1805,7 +1811,7 @@
         <button type="button" class="btn btn-icon btn-ghost" onclick="closeForgotPasswordModal()" aria-label="Close"><svg class="i" aria-hidden="true"><use href="#i-x"/></svg></button>
       </div>
       <div class="sheet-body dlg-stack">
-        <div class="seg" role="group" aria-label="Reset method">
+        <div class="seg needs-sms" role="group" aria-label="Reset method">
           <button type="button" class="active" id="fpTabEmail" onclick="switchForgotMethod('email')">By email</button>
           <button type="button" id="fpTabPhone" onclick="switchForgotMethod('phone')">By SMS</button>
         </div>
@@ -1827,9 +1833,9 @@
           <p class="dlg-text">Enter the Nigerian phone number on your account. We will text you a 6-digit code.</p>
           <div class="field">
             <label class="field-label" for="forgotPasswordPhone">Phone number</label>
-            <div class="input-wrap">
-              <span class="input-prefix" aria-hidden="true">+234</span>
-              <input class="input has-prefix" id="forgotPasswordPhone" type="tel" placeholder="801 234 5678" inputmode="tel" autocomplete="tel-national">
+            <div class="phone-field">
+              <span class="phone-prefix" aria-hidden="true">+234</span>
+              <input class="input" id="forgotPasswordPhone" type="tel" placeholder="801 234 5678" inputmode="tel" autocomplete="tel-national">
             </div>
           </div>
           <div class="field" id="fpPhoneOtpGroup" style="display:none">
@@ -1945,10 +1951,10 @@
   <script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-storage-compat.js"></script>
 
   <!-- Firebase & Paystack Adapter Module -->
-  <script src="firebase-config.js?v=76.0"></script>
+  <script src="firebase-config.js?v=78.0"></script>
 
   <!-- Main Application Logic -->
-  <script src="script.js?v=76.0"></script>
+  <script src="script.js?v=78.0"></script>
 
     <!-- =====================================================
          MODAL: PREVIEW AS MATCH (Interactive Discovery Card Preview)

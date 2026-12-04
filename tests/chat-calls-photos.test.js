@@ -73,3 +73,30 @@ test('toasts: glass pill with a coloured icon per kind; tap or swipe up dismisse
   assert.match(css, /\.toast-notification\.visible \{ opacity: 1; pointer-events: auto;/);
   assert.match(css, /\.toast-error\s+\{ --toast-accent: #ef4444; \}/);
 });
+
+test('quiet app: no pop-up for things you can already see on screen (WhatsApp-style)', () => {
+  for (const noisy of ["'Message sent!'", "'Voice note sent'", "'Deleted for you'", "'Message edited'", "'Like sent'",
+    "'Chat deleted'", "'Notifications muted'", "'Feed refreshed.'", "Reacted ${emoji}", "'Microphone muted'", "'Filters reset.'"]) {
+    assert.ok(!app.includes('showToast(' + noisy) && !new RegExp('showToast\\([^\\n]*' + noisy.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).test(app), noisy + ' should not pop up');
+  }
+  assert.match(app, /showToast\('Call declined', 'info'\)/);
+});
+
+test('inspection pass: phone sign-in only when SMS is on, code step can change number / resend, tabs keep spacing', () => {
+  assert.match(app, /data\.dependencies && data\.dependencies\.termii/);
+  assert.match(app, /function resetPhoneLogin\(\)/);
+  assert.match(app, /function resendLoginCode\(\)/);
+  assert.match(pick('switchLoginMethod'), /phoneSection\.style\.display = '';/);
+  const html = fs.readFileSync(path.join(__dirname, '..', 'index.html'), 'utf8');
+  assert.match(html, /class="seg auth-methods needs-sms"/);
+  const auth = fs.readFileSync(path.join(__dirname, '..', 'css', 'auth.css'), 'utf8');
+  assert.match(auth, /html:not\(\.sms-ready\) \.needs-sms \{ display: none !important; \}/);
+});
+
+test('inspection pass: one profile score, chip interests, no invented profile text, full-screen incoming call', () => {
+  assert.match(app, /function profileStrength\(u = \{\}\)/);
+  assert.ok(!app.includes("Consistent communication & genuine energy"));
+  assert.match(app, /function renderEditInterestChips\(\)/);
+  assert.match(pick('showIncomingCallPrompt'), /class="incoming-call-btn is-accept"/);
+  assert.ok(!app.includes('turning off Verified Only'));
+});
