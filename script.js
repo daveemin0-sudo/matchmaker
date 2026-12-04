@@ -7873,6 +7873,8 @@ async function sendImageMessage(event) {
     }
 
     // Try Cloud Storage upload if connected, authenticated & enabled
+    // The app may have opened before the server finished updating: ask again before giving up on a video.
+    if (isVideo && !window._backendMediaUpload && typeof refreshMediaHost === 'function') await refreshMediaHost();
     if (typeof uploadFileToBackend === 'function' && typeof canUploadMedia === 'function' && canUploadMedia()) {
       try {
         const matchId = [fbAuth.currentUser.uid, partnerId].sort().join('_');
@@ -8196,6 +8198,8 @@ async function confirmMediaSend() {
         } catch (e) { console.warn('MPX compress:', e); }
       }
 
+      // The app may have opened before the server finished updating: ask again before giving up on a video.
+      if (isVideo2 && !window._backendMediaUpload && typeof refreshMediaHost === 'function') await refreshMediaHost();
       if (typeof uploadFileToBackend === 'function' && typeof canUploadMedia === 'function' && canUploadMedia()) {
         try {
           const matchId = [fbAuth.currentUser.uid, partnerId].sort().join('_');
@@ -15293,6 +15297,8 @@ async function handleStoryPhotoSelected(event) {
     }
 
     // 2. Upload directly to Firebase Storage
+    // The app may have opened before the server finished updating: ask again before giving up on a video.
+    if (isVideo && !window._backendMediaUpload && typeof refreshMediaHost === 'function') await refreshMediaHost();
     if (typeof uploadFileToBackend === 'function' && typeof canUploadMedia === 'function' && canUploadMedia()) {
       try {
         const uploadPromise = uploadFileToBackend(
