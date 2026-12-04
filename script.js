@@ -6250,11 +6250,87 @@ window.removeChatCustomBackground = removeChatCustomBackground;
 const VERIFY_POSES = {
   thumbs_up: { emoji: '👍', text: 'Give a thumbs up next to your face' },
   peace_sign: { emoji: '✌️', text: 'Make a peace sign next to your face' },
-  hand_on_chin: { emoji: '🤔', text: 'Put your hand on your chin' },
   point_up: { emoji: '☝️', text: 'Point one finger up next to your face' },
-  wave: { emoji: '👋', text: 'Wave with your hand open next to your face' },
-  touch_ear: { emoji: '👂', text: 'Touch your ear with one hand' }
+  open_palm: { emoji: '✋', text: 'Show your open hand, fingers spread, next to your face' }
 };
+
+// Checks run on the phone with an open-source face and hand model (Human, by Vladimir
+// Mandic), hosted with the app: no photo is sent anywhere for this. One face, the pose, and
+// how similar the selfie's face is to the profile photos (0 to 1). Loaded only when needed.
+let _human = null;
+async function _loadHuman(onStatus) {
+  if (_human) return _human;
+  onStatus && onStatus('Getting the face checker ready (first time only)…');
+  const { default: Human } = await import('/vendor/human/human.esm.js');
+  const h = new Human({
+    modelBasePath: '/vendor/human/models/', backend: 'webgl', debug: false, cacheSensitivity: 0,
+    face: { enabled: true, detector: { rotation: false, maxDetected: 5, minConfidence: 0.5 }, mesh: { enabled: true }, iris: { enabled: false }, description: { enabled: true }, emotion: { enabled: false }, antispoof: { enabled: false }, liveness: { enabled: false } },
+    hand: { enabled: true, maxDetected: 2, landmarks: true, minConfidence: 0.15, iouThreshold: 0.2, skipFrames: 0, skipTime: 0, rotation: true, detector: { modelPath: 'handtrack.json' }, skeleton: { modelPath: 'handlandmark-lite.json' } },
+    body: { enabled: false }, object: { enabled: false }, segmentation: { enabled: false }, gesture: { enabled: true }
+  });
+  await h.load();
+  try { await h.warmup(); } catch (_) {}
+  _human = h;
+  return h;
+}
+function _loadImage(src) {
+  return new Promise((resolve, reject) => { const i = new Image(); i.crossOrigin = 'anonymous'; i.onload = () => resolve(i); i.onerror = reject; i.src = src; });
+}
+async function _imageFromUrl(url) {
+  if (/^(data:|blob:)/.test(url)) return _loadImage(url);
+  const res = await fetch(url, { mode: 'cors' });
+  if (!res.ok) throw new Error('photo');
+  return _loadImage(URL.createObjectURL(await res.blob()));
+}
+// Finger shapes from the hand model: curl 'none' = straight, 'half' / 'full' = bent.
+function poseMatches(poseKey, hands = [], gestures = []) {
+  const g = gestures.map(x => String(x.gesture || x).toLowerCase());
+  const straight = (f) => f && f.curl === 'none';
+  const bent = (f) => f && f.curl !== 'none';
+  const up = (f) => f && /up/i.test(String(f.direction || ''));
+  return hands.some(h => {
+    const L = h.landmarks || {};
+    if (poseKey === 'thumbs_up') return (straight(L.thumb) && up(L.thumb) && bent(L.index) && bent(L.middle) && bent(L.ring) && bent(L.pinky));
+    if (poseKey === 'peace_sign') return straight(L.index) && straight(L.middle) && bent(L.ring) && bent(L.pinky);
+    if (poseKey === 'point_up') return straight(L.index) && up(L.index) && bent(L.middle) && bent(L.ring) && bent(L.pinky);
+    if (poseKey === 'open_palm') return straight(L.index) && straight(L.middle) && straight(L.ring) && straight(L.pinky);
+    return false;
+  }) || (poseKey === 'thumbs_up' && g.some(x => x.includes('thumbs up'))) || (poseKey === 'peace_sign' && g.some(x => x.includes('victory')));
+}
+window.poseMatches = poseMatches;
+
+async function runVerificationChecks(file, poseKey, onStatus) {
+  const result = { ran: false, faces: 0, pose: false, profileFaces: 0, similarity: null };
+  try {
+    const human = await _loadHuman(onStatus);
+    onStatus && onStatus('Checking your selfie…');
+    const selfie = await _loadImage(URL.createObjectURL(file));
+    const r = await human.detect(selfie);
+    const faces = (r.face || []).filter(f => f.score >= 0.6);
+    result.faces = faces.length;
+    result.pose = poseMatches(poseKey, r.hand || [], r.gesture || []);
+    result.ran = true;
+    if (faces.length !== 1) return result;
+    const me = faces[0].embedding;
+    const photos = (Array.isArray(currentUser?.photos) ? currentUser.photos : []).concat([currentUser?.image, currentUser?.avatar]).filter(u => typeof u === 'string' && u).filter((u, i, a) => a.indexOf(u) === i).slice(0, 4);
+    let best = null;
+    for (const url of photos) {
+      try {
+        const pr = await human.detect(await _imageFromUrl(url));
+        const pf = (pr.face || []).filter(f => f.score >= 0.6).sort((a, b) => (b.box[2] * b.box[3]) - (a.box[2] * a.box[3]))[0];
+        if (!pf) continue;
+        result.profileFaces += 1;
+        const s = human.match.similarity(me, pf.embedding);
+        if (best === null || s > best) best = s;
+      } catch (_) { /* a photo that can't be read is skipped */ }
+    }
+    result.similarity = best === null ? null : Math.round(best * 100) / 100;
+  } catch (e) {
+    console.warn('Verification checks unavailable:', e && e.message);
+  }
+  return result;
+}
+window.runVerificationChecks = runVerificationChecks;
 function verificationState() {
   if (currentUser?.isVerified === true) return 'approved';
   return ['pending', 'rejected'].includes(currentUser?.photoVerification) ? currentUser.photoVerification : 'none';
@@ -6286,9 +6362,10 @@ function openPhotoVerification() {
         <button type="button" class="btn btn-icon btn-ghost" data-act="close" aria-label="Close"><svg class="i" aria-hidden="true"><use href="#i-x"/></svg></button></div>
       <div class="sheet-body verify-body">
         ${st === 'rejected' && currentUser?.photoVerificationNote ? `<p class="verify-rejected">Last time: ${escHtml(currentUser.photoVerificationNote)}</p>` : ''}
-        <p>Take a selfie copying this pose. A person on our team checks it matches your profile photos, then you get the <b>Verified</b> badge.</p>
+        <p>Take a selfie copying this pose. The app checks it matches your profile photos; if it’s clear you’re verified straight away, otherwise a person checks it.</p>
         <div class="verify-pose"><span class="verify-pose-emoji" aria-hidden="true">${pose.emoji}</span><span>${escHtml(pose.text)}</span></div>
         <img class="verify-preview" id="verifyPreview" alt="Your selfie" hidden>
+        <ul class="verify-checks" id="verifyChecks" hidden aria-live="polite"></ul>
         <p class="field-hint">Only our review team sees this selfie. It isn’t shown on your profile.</p>
         <input type="file" id="verifySelfieInput" accept="image/*" capture="user" hidden>
         <div class="field-error" id="verifyError" role="alert"></div>
@@ -6299,38 +6376,64 @@ function openPhotoVerification() {
       </div>
     </div>`;
   let file = null;
+  let checks = null;
   const input = ov.querySelector('#verifySelfieInput');
   const preview = ov.querySelector('#verifyPreview');
   const sendBtn = ov.querySelector('[data-act="send"]');
+  const takeBtn = ov.querySelector('[data-act="take"]');
   const err = ov.querySelector('#verifyError');
-  input.addEventListener('change', () => {
+  const status = ov.querySelector('#verifyChecks');
+  const line = (ok, text) => `<li class="${ok === true ? 'ok' : ok === false ? 'bad' : 'warn'}">${ok === true ? '✓' : ok === false ? '✕' : '!'} ${escHtml(text)}</li>`;
+  input.addEventListener('change', async () => {
     file = input.files && input.files[0];
     if (!file) return;
     preview.src = URL.createObjectURL(file);
     preview.hidden = false;
+    takeBtn.textContent = 'Retake';
+    sendBtn.disabled = true; err.textContent = '';
+    status.hidden = false;
+    status.innerHTML = `<li class="warn">… Checking</li>`;
+    checks = await runVerificationChecks(file, poseKey, (t) => { status.innerHTML = `<li class="warn">… ${escHtml(t)}</li>`; });
+    if (!checks.ran) {
+      status.innerHTML = line(null, 'Couldn’t run the automatic check on this phone. A person will review your selfie instead.');
+      sendBtn.disabled = false;
+      return;
+    }
+    if (checks.faces !== 1) {
+      status.innerHTML = line(false, checks.faces === 0 ? 'We couldn’t find a face. Face the camera in good light.' : 'More than one face. Take it on your own.');
+      return; // retake required
+    }
+    const same = checks.similarity;
+    status.innerHTML = [
+      line(true, 'One face found'),
+      line(checks.pose ? true : null, checks.pose ? `${pose.text.replace(/ next to your face$/, '')}: seen` : 'We couldn’t clearly see the pose. Retake, or send it for a person to check.'),
+      same === null ? line(null, 'Couldn’t compare with your profile photos. A person will check.')
+        : line(same >= 0.7 ? true : same >= 0.5 ? null : false, same >= 0.7 ? 'Matches your profile photos' : same >= 0.5 ? 'Might match your photos. A person will check.' : 'Doesn’t look like your profile photos.')
+    ].join('');
     sendBtn.disabled = false;
-    ov.querySelector('[data-act="take"]').textContent = 'Retake';
+    sendBtn.textContent = (checks.pose && same !== null && same >= 0.7) ? 'Verify me' : 'Send for review';
   });
   ov.addEventListener('click', async (e) => {
     if (e.target === ov || e.target.closest('[data-act="close"]')) { ov.remove(); return; }
     if (e.target.closest('[data-act="take"]')) { input.click(); return; }
     if (!e.target.closest('[data-act="send"]') || !file) return;
+    const label = sendBtn.textContent;
     sendBtn.disabled = true; sendBtn.textContent = 'Sending…'; err.textContent = '';
     try {
       if (typeof uploadDirectToCloudinary !== 'function') throw new Error('Uploads are not available right now.');
       const url = await uploadDirectToCloudinary(file, 'verification', 'image');
       const headers = await getBackendAuthHeaders();
-      const res = await fetch(`${BACKEND_URL}/verification/submit`, { method: 'POST', headers, body: JSON.stringify({ selfieUrl: url, pose: poseKey }) });
+      const res = await fetch(`${BACKEND_URL}/verification/submit`, { method: 'POST', headers, body: JSON.stringify({ selfieUrl: url, pose: poseKey, checks: checks || {} }) });
       const data = await res.json().catch(() => ({}));
       if (!res.ok || !data.success) throw new Error(data.error || 'Could not send your selfie.');
       currentUser.photoVerification = data.status;
       if (data.status === 'approved') currentUser.isVerified = true;
       renderVerificationStatus();
       ov.remove();
-      showToast('Thanks! We’ll review your selfie, usually within a day.', 'success');
+      showToast(data.status === 'approved' ? 'You’re verified! The badge is on your profile.' : 'Thanks! A person will review your selfie, usually within a day.', 'success');
     } catch (ex) {
       err.textContent = (ex && ex.message && !/^HTTP|network|no_ticket/.test(ex.message)) ? ex.message : 'Could not send your selfie. Check your connection and try again.';
-      sendBtn.disabled = false; sendBtn.textContent = 'Send for review';
+      sendBtn.disabled = false; sendBtn.textContent = label;
     }
   });
   (document.querySelector('.app-shell') || document.body).appendChild(ov);
