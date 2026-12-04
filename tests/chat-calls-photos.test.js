@@ -73,3 +73,11 @@ test('toasts: glass pill with a coloured icon per kind; tap or swipe up dismisse
   assert.match(css, /\.toast-notification\.visible \{ opacity: 1; pointer-events: auto;/);
   assert.match(css, /\.toast-error\s+\{ --toast-accent: #ef4444; \}/);
 });
+
+test('quiet app: no pop-up for things you can already see on screen (WhatsApp-style)', () => {
+  for (const noisy of ["'Message sent!'", "'Voice note sent'", "'Deleted for you'", "'Message edited'", "'Like sent'",
+    "'Chat deleted'", "'Notifications muted'", "'Feed refreshed.'", "Reacted ${emoji}", "'Microphone muted'", "'Filters reset.'"]) {
+    assert.ok(!app.includes('showToast(' + noisy) && !new RegExp('showToast\\([^\\n]*' + noisy.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).test(app), noisy + ' should not pop up');
+  }
+  assert.match(app, /showToast\('Call declined', 'info'\)/);
+});

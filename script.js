@@ -688,7 +688,6 @@ function applyMatchesUpdate(realMatches) {
 async function refreshAppData({ manual = false, background = false } = {}) {
   try {
     if (!isRealUserLoggedIn()) {
-      if (manual) showToast('Refreshed', 'gold');
       return;
     }
 
@@ -2349,7 +2348,6 @@ async function handlePhoneLogin() {
     currentUser.phoneVerified = true;
     appState.isLoggedIn = true;
     saveToStorage();
-    showToast('Signed in. Welcome back.', 'success');
     showScreen('discovery');
     initMainApp();
   } else {
@@ -2568,7 +2566,6 @@ async function handleGoogleLoginSuccess(user, credential) {
     _obCloseWizard();
     showScreen('discovery');
     initMainApp();
-    showToast('Welcome back, ' + currentUser.name + '!', 'gold');
 
     // Sync public profile
     if (typeof syncPublicProfileToBackend === 'function') {
@@ -2828,7 +2825,6 @@ function handleGoogleLogin() {
           return;
         }
         if (err.code === 'auth/popup-blocked' || err.code === 'auth/cancelled-popup-request') {
-          showToast('Opening Google sign-in...', 'info');
           try { sessionStorage.setItem('hmbs_google_redirecting', 'true'); } catch (_) {}
           fbAuth.signInWithRedirect(provider).catch(e => handleGoogleAuthError(e));
           return;
@@ -4099,13 +4095,11 @@ function undoSwipe() {
 
 function refreshStack() {
   if (isRealUserLoggedIn()) {
-    showToast('Checking for new profiles…', 'info');
     loadProfilesForDiscovery();
   } else {
     if (window._swipedProfileIds) window._swipedProfileIds.clear();
     applyDiscoveryFilters();
     appState.lastAction = null;
-    showToast('Feed refreshed.', 'success');
   }
 }
 
@@ -5030,7 +5024,6 @@ async function deleteConversation(partnerId) {
   renderConversationList();
   renderChatsInbox();
   updateMatchesNotificationBadge();
-  showToast('Chat deleted', 'info');
 }
 
 function toggleArchiveConversation(partnerId) {
@@ -5060,10 +5053,8 @@ function toggleMuteConversation(partnerId) {
   if (!partnerId) return;
   if (mutedChatIds.has(partnerId)) {
     mutedChatIds.delete(partnerId);
-    showToast('Notifications unmuted', 'info');
   } else {
     mutedChatIds.add(partnerId);
-    showToast('Notifications muted', 'info');
   }
   try { localStorage.setItem('hmbs_muted_chats', JSON.stringify(Array.from(mutedChatIds))); } catch(_) {}
   renderConversationList();
@@ -5976,10 +5967,8 @@ function toggleMuteMatch(matchId, isMuted) {
     let mutedList = JSON.parse(localStorage.getItem('hmbs_muted_matches') || '[]');
     if (isMuted) {
       if (!mutedList.includes(matchId)) mutedList.push(matchId);
-      showToast('Notifications muted for this match', 'info');
     } else {
       mutedList = mutedList.filter(id => id !== matchId);
-      showToast('Notifications unmuted', 'info');
     }
     localStorage.setItem('hmbs_muted_matches', JSON.stringify(mutedList));
   } catch (_) {}
@@ -6051,7 +6040,6 @@ async function clearCurrentChatHistory() {
     renderConversationList();
     renderChatsInbox();
     saveToStorage();
-    showToast('Chat cleared', 'info');
   }
 }
 
@@ -6132,7 +6120,6 @@ function removeChatCustomBackground(chatId) {
 
   applyChatCustomBackground(id);
   if (hasBg) {
-    showToast('Chat background removed! Default wallpaper restored', 'gold');
   } else {
     showToast('Default chat wallpaper is already active.', 'info');
   }
@@ -6410,7 +6397,6 @@ async function retryFailedMessage(partnerId, msgId) {
   delete msg._failed;
   msg._uploading = true;
   renderChatThread();
-  showToast('Retrying sending...', 'info', 2200);
 
   try {
     const isVoice = Boolean(msg.isVoice);
@@ -6452,7 +6438,6 @@ async function retryFailedMessage(partnerId, msgId) {
       delete msg._uploading;
       renderChatThread();
       saveToStorage();
-      showToast('Voice note sent!', 'gold');
     } else if (isVideo || isImage) {
       let mediaUrl = isVideo ? msg.videoUrl : msg.imageUrl;
       const isCloud = mediaUrl && typeof mediaUrl === 'string' && mediaUrl.startsWith('http');
@@ -6506,7 +6491,6 @@ async function retryFailedMessage(partnerId, msgId) {
       delete msg._uploading;
       renderChatThread();
       saveToStorage();
-      showToast(isVideo ? 'Video sent!' : 'Photo sent!', 'gold');
     } else {
       // Standard text message
       if (typeof sendRealtimeMessage === 'function' && typeof fbAuth !== 'undefined' && fbAuth?.currentUser) {
@@ -6526,7 +6510,6 @@ async function retryFailedMessage(partnerId, msgId) {
       delete msg._uploading;
       renderChatThread();
       saveToStorage();
-      showToast('Message sent!', 'info');
     }
   } catch (err) {
     console.error('retryFailedMessage error:', err);
@@ -7440,7 +7423,6 @@ function toggleLightboxStar() {
     starBtn.style.color = msg.starred ? '#F4C550' : '#fff';
   }
   saveToStorage();
-  showToast(msg.starred ? 'Starred message' : 'Unstarred message', 'info');
 }
 window.toggleLightboxStar = toggleLightboxStar;
 
@@ -7477,7 +7459,6 @@ function setLightboxAsChatBackground() {
   } catch (e) {}
 
   applyChatCustomBackground(currentChatId);
-  showToast('Chat background updated!', 'gold');
 }
 window.setLightboxAsChatBackground = setLightboxAsChatBackground;
 
@@ -7562,13 +7543,11 @@ async function deleteLightboxImage() {
   }
 
   closeImageLightbox();
-  showToast('Media deleted', 'info');
 }
 window.deleteLightboxImage = deleteLightboxImage;
 
 function quickReactLightbox(emoji) {
   if (!emoji || !_lightboxCurrentMsgId) {
-    showToast(`Reacted ${emoji}`, 'info');
     return;
   }
   const partnerId = appState.currentChatId;
@@ -7576,7 +7555,6 @@ function quickReactLightbox(emoji) {
   const matchId = (myUid && partnerId) ? [myUid, partnerId].sort().join('_') : partnerId;
   toggleMsgReaction(matchId, _lightboxCurrentMsgId, emoji);
   if (navigator.vibrate) try { navigator.vibrate(25); } catch (_) {}
-  showToast(`Reacted ${emoji}`, 'info');
 }
 window.quickReactLightbox = quickReactLightbox;
 
@@ -7688,7 +7666,6 @@ async function sendImageMessage(event) {
   renderChatsInbox();
   updateMatchesNotificationBadge();
   saveToStorage();
-  showToast(isVideo ? 'Uploading video...' : 'Uploading photo...', 'gold');
 
   (async () => {
     let cloudUrl = null;
@@ -7796,8 +7773,6 @@ async function sendImageMessage(event) {
           saveToStorage();
         }
         showToast(isVideo ? 'Video uploaded, but could not be delivered. Please try again.' : 'Photo uploaded, but could not be delivered. Please try again.', 'error');
-      } else {
-        showToast(isVideo ? 'Video sent!' : 'Photo sent!', 'gold');
       }
     }
   })();
@@ -8018,7 +7993,6 @@ async function confirmMediaSend() {
     renderChatsInbox();
     updateMatchesNotificationBadge();
     saveToStorage();
-    showToast(isVideo ? 'Uploading video...' : 'Uploading photo...', 'gold');
 
     // Upload async
     (async (f2, isVideo2, localMsgId2, localPreviewUrl2, captionForMsg) => {
@@ -8063,7 +8037,6 @@ async function confirmMediaSend() {
         renderConversationList();
         renderChatsInbox();
         saveToStorage();
-        showToast(isVideo2 ? 'Video sent!' : 'Photo sent!', 'gold');
       }
 
       const partnerPayloadUrl = cloudUrl || (!isVideo2 && localDataUrl && localDataUrl.startsWith('data:') ? localDataUrl : '');
@@ -8767,7 +8740,6 @@ async function startPeerCall(type) {
       }
     }, err => console.warn('Call listener error:', err.message));
 
-    showToast('Calling ' + (partner.name || 'your match') + '...', 'info');
   } catch (err) {
     console.warn('Start call failed:', err);
     showToast('Could not start the call. Please try again.', 'error');
@@ -9190,12 +9162,9 @@ function endCall(showToastMessage = true, explicitStatus = null) {
   const pipCamOff = document.getElementById('pipCamOff');
   if (pipCamOff) pipCamOff.style.display = 'none';
 
-  if (showToastMessage) {
-    if (explicitStatus === 'declined') {
-      showToast('Call declined', 'info');
-    } else {
-      showToast(seconds > 0 ? `Call ended (${Math.floor(seconds / 60)}m ${seconds % 60}s)` : 'Call ended', 'info');
-    }
+  // The call card in the chat already shows how the call went; only a declined call gets a note.
+  if (showToastMessage && explicitStatus === 'declined') {
+    showToast('Call declined', 'info');
   }
   activeCallSeconds = 0;
 }
@@ -9243,7 +9212,6 @@ function toggleCallMute() {
 
   const fcbMute = document.getElementById('fcbMuteBtn');
   if (fcbMute) { fcbMute.classList.toggle('muted', isAudioMuted); fcbMute.setAttribute('aria-pressed', String(isAudioMuted)); }
-  showToast(isAudioMuted ? 'Microphone muted' : 'Microphone on', 'info');
 }
 
 function toggleVideoMute() {
@@ -9274,7 +9242,6 @@ function toggleCamera() {
     const label = document.getElementById('videoCamLabel') || camBtn.parentElement?.querySelector('span');
     if (label) label.textContent = isVideoMuted ? 'Turn on' : 'Camera';
   }
-  showToast(isVideoMuted ? 'Camera paused' : 'Camera on', 'info');
 }
 
 async function flipCamera() {
@@ -9406,7 +9373,6 @@ async function flipCamera() {
         } catch (_) {}
       }
 
-      showToast(currentFacingMode === 'user' ? 'Front camera' : 'Back camera', 'info');
     }
   } catch (err) {
     console.warn('Flip camera error:', err);
@@ -9496,7 +9462,6 @@ function sendMessage() {
     renderChatThread();
     renderConversationList();
     cancelEditMessage();
-    showToast('Message edited', 'info');
     return;
   }
 
@@ -10102,7 +10067,6 @@ function _voiceCancelBySlide() {
   cancelVoiceRecording();
   const lockEl = document.getElementById('voiceFloatingLock');
   if (lockEl) lockEl.style.display = 'none';
-  if (typeof showToast === 'function') showToast('Voice note discarded', 'info');
 }
 
 function _voiceTrack(e) {
@@ -10125,7 +10089,6 @@ function _voiceTrack(e) {
     if (lockedStatus) lockedStatus.style.display = 'flex';
     const slideHint = document.getElementById('voiceSlideHint');
     if (slideHint) slideHint.style.display = 'none';
-    if (typeof showToast === 'function') showToast('Recording locked, hands-free', 'gold');
   }
 }
 
@@ -10478,7 +10441,6 @@ async function sendVoiceNote() {
                 saveToStorage();
                 showToast('Voice note uploaded, but could not be delivered. Please try again.', 'error', 7000);
               } else {
-                showToast('Voice note sent', 'gold');
 
                 // Trigger push notification to partner (fire-and-forget)
                 const myName = (typeof currentUser !== 'undefined' && currentUser?.name) ? currentUser.name : 'Your match';
@@ -10507,7 +10469,6 @@ async function sendVoiceNote() {
               PROFILES_DATA.concat(typeof PREMIUM_MATCHES !== 'undefined' ? PREMIUM_MATCHES : []).some(p => p.id === partnerId && !p.isRealUser);
 
             if (isMockPartner) {
-              showToast('Voice note sent', 'gold');
               if (typeof triggerAutoReply === 'function') {
                 triggerAutoReply();
               }
@@ -10520,7 +10481,6 @@ async function sendVoiceNote() {
           }
         } else {
           // Local/demo mode or offline preview: audio is already saved as base64DataUrl
-          showToast('Voice note sent', 'gold');
           if (typeof triggerAutoReply === 'function') {
             triggerAutoReply();
           }
@@ -10854,7 +10814,6 @@ async function handleEditProfilePhotoUpload(event) {
     return;
   }
 
-  showToast('Processing photo…', 'info');
   try {
     const dataUrl = await compressImage(file, 720, 0.85);
     _editProfilePhotos[_activeEditPhotoSlot] = dataUrl;
@@ -10885,7 +10844,6 @@ async function handleEditProfilePhotoUpload(event) {
       syncPublicProfileToFirestore().catch(err => console.warn('Could not sync public profile:', err));
     }
 
-    showToast(_activeEditPhotoSlot === 0 ? 'Main photo updated.' : 'Photo added.', 'success');
   } catch (err) {
     console.error('Edit photo upload error:', err);
     showToast('Could not process this image. Try another photo.', 'error');
@@ -10958,7 +10916,6 @@ async function handleProfilePhotoUpload(event) {
     return;
   }
 
-  showToast('Processing photo…', 'info');
   try {
     const dataUrl = await compressImage(file, 600, 0.82);
     currentUser.image = dataUrl;
@@ -10980,7 +10937,6 @@ async function handleProfilePhotoUpload(event) {
       }, { merge: true }).catch(err => console.warn('Could not sync photo to Firestore:', err));
        syncPublicProfileToFirestore({ image: dataUrl, avatar: dataUrl }).catch(err => console.warn('Could not sync public photo:', err));
     }
-    showToast('Photo updated successfully!', 'success');
   } catch (err) {
     console.error('Profile photo upload error:', err);
     showToast('Could not process this image. Try another photo.', 'error');
@@ -11031,7 +10987,6 @@ async function handleProfilePhotoUpload(event) {
     return;
   }
 
-  showToast('Processing your photo...', 'info');
   try {
     const dataUrl = await compressImage(file, 600, 0.82);
     currentUser.image = dataUrl;
@@ -11061,7 +11016,6 @@ async function handleProfilePhotoUpload(event) {
        syncPublicProfileToFirestore({ image: dataUrl, avatar: dataUrl }).catch(err => console.warn('Could not sync public photo:', err));
     }
 
-    showToast('Real profile photo updated!', 'success');
   } catch (err) {
     console.error('Photo upload error:', err);
     showToast('Could not process this image. Try another photo.', 'error');
@@ -11088,7 +11042,6 @@ async function handleSignupPhotoUpload(event) {
     return;
   }
 
-  showToast('Processing photo…', 'info');
   try {
     const dataUrl = await compressImage(file, 720, 0.85);
     window._signupPhotos[_activePhotoSlot] = dataUrl;
@@ -11104,7 +11057,6 @@ async function handleSignupPhotoUpload(event) {
 
     const errEl = document.getElementById('signupError3');
     if (errEl) errEl.textContent = '';
-    showToast(_activePhotoSlot === 0 ? 'Main photo set.' : 'Photo added.', 'success');
   } catch (err) {
     console.error('Signup photo upload error:', err);
     showToast('Could not process this image. Try another.', 'error');
@@ -11920,7 +11872,6 @@ function applyDiscoveryFiltersAndClose() {
   }
   closeDiscoveryFilterModal();
 
-  showToast('Preferences updated.', 'success');
   if (typeof haptic === 'function') haptic('medium');
 }
 window.applyDiscoveryFiltersAndClose = applyDiscoveryFiltersAndClose;
@@ -11976,7 +11927,6 @@ function resetDiscoveryFilters() {
     applyDiscoveryFilters();
   }
   closeDiscoveryFilterModal();
-  showToast('Filters reset.', 'info');
   if (typeof haptic === 'function') haptic('light');
 }
 window.resetDiscoveryFilters = resetDiscoveryFilters;
@@ -12405,7 +12355,6 @@ function triggerSuperLike() {
     openPaywall('super_like');
     return;
   }
-  showToast('Like sent', 'gold');
   triggerManualSwipe('right');
 }
 
@@ -12625,7 +12574,6 @@ function safeCssUrl(value) {
 
 function handleSignupComplete() {
   showScreen('discovery');
-  showToast('Welcome to Hook Me by Sam');
 }
 
 // ==========================================================
@@ -13075,7 +13023,6 @@ async function deleteCurrentUserStory() {
     }
   }
 
-  showToast('Status deleted', 'info');
   renderStoriesRow();
 
   const nextList = _viewingUserStory ? userStories : getAllCommunityStories();
@@ -13164,7 +13111,6 @@ function likeStoryProfile() {
   if (!story) return;
 
   sendStoryDirectMessage(story, '❤️');
-  showToast(`Liked ${story.name}'s status`, 'pink');
   closeStoryViewer();
 }
 
@@ -14038,7 +13984,6 @@ async function connectAndChatWithUser(userId, userName, userImage) {
   saveToStorage();
   renderMatchesView();
   openChat(userId);
-  showToast(`Chat opened with ${userName}.`, 'success');
 }
 
 function openSearchModal() {
@@ -14471,7 +14416,6 @@ async function deleteMessagePrompt(matchId, msgId) {
   saveToStorage();
   renderChatThread();
   renderConversationList();
-  showToast(mode === 'everyone' ? 'Deleted for everyone' : 'Deleted for you', 'info');
 }
 
 function copyMessageText(msgId) {
@@ -14481,12 +14425,12 @@ function copyMessageText(msgId) {
 
   if (navigator.clipboard) {
     navigator.clipboard.writeText(shareText).then(() => {
-      showToast('Copied to clipboard!', 'info');
+      showToast('Copied', 'success');
     }).catch(() => {
-      showToast('Copied!', 'info');
+      showToast('Copied', 'success');
     });
   } else {
-    showToast('Copied!', 'info');
+    showToast('Copied', 'success');
   }
 }
 
@@ -14746,7 +14690,6 @@ async function removeMyReaction(matchId, msgId, emoji) {
       reactRealtimeMessage(matchId, msgId, emoji);
     }
   }
-  showToast('Reaction removed', 'info');
 }
 
 // ==========================================================
@@ -15100,7 +15043,6 @@ async function handleStoryPhotoSelected(event) {
   window._isUploadingStory = true;
   window._uploadingStoryPreview = previewUrl;
   renderStoriesRow();
-  showToast(isVideo ? 'Uploading video status...' : 'Posting status update...', 'info');
 
   try {
     let finalUrl = '';
@@ -16043,7 +15985,6 @@ async function obFinish() {
   showScreen('discovery');
   initMainApp();
   setTimeout(() => {
-    showToast(`Welcome, ${currentUser.name}.`, 'success');
     setTimeout(tryShowPwaBanner, 3500);
   }, 600);
 }
@@ -16558,7 +16499,6 @@ window.triggerSuperLike = function() {
   }
 
   haptic('success');
-  showToast('Like sent', 'gold');
 
   setTimeout(() => {
     doSwipe('right');
@@ -16840,7 +16780,6 @@ async function deleteMyVoiceIntro() {
   _myVoiceIntroBlobUrl = null;
   saveToStorage();
   renderProfileScreen();
-  showToast('Voice intro removed', 'info');
 }
 window.deleteMyVoiceIntro = deleteMyVoiceIntro;
 
