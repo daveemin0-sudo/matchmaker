@@ -20,6 +20,12 @@ import com.getcapacitor.annotation.PermissionCallback;
 import com.google.firebase.FirebaseApp;
 import com.google.firebase.messaging.FirebaseMessaging;
 
+import android.util.Base64;
+
+import androidx.core.content.FileProvider;
+
+import java.io.File;
+import java.io.FileOutputStream;
 import java.util.Map;
 
 /**
@@ -307,5 +313,39 @@ public class HookPushPlugin extends Plugin {
             }
         }
         call.resolve();
+    }
+
+    /**
+     * Android share sheet (WhatsApp, Instagram, Gallery, …). The WebView has no navigator.share,
+     * so the web app hands the photo over as base64; text-only shares send just the text.
+     */
+    @PluginMethod
+    public void share(PluginCall call) {
+        String text = call.getString("text", "");
+        String data = call.getString("base64", null);
+        String mime = call.getString("mimeType", "image/jpeg");
+        try {
+            Intent send = new Intent(Intent.ACTION_SEND);
+            if (data != null && !data.isEmpty()) {
+                File dir = new File(getContext().getCacheDir(), "shared");
+                if (!dir.exists() && !dir.mkdirs()) throw new Exception("no cache dir");
+                String ext = mime.contains("png") ? ".png" : mime.contains("webp") ? ".webp" : mime.contains("mp4") ? ".mp4" : ".jpg";
+                File f = new File(dir, "hookme_" + System.currentTimeMillis() + ext);
+                try (FileOutputStream out = new FileOutputStream(f)) { out.write(Base64.decode(data, Base64.DEFAULT)); }
+                Uri uri = FileProvider.getUriForFile(getContext(), getContext().getPackageName() + ".fileprovider", f);
+                send.setType(mime);
+                send.putExtra(Intent.EXTRA_STREAM, uri);
+                send.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            } else {
+                send.setType("text/plain");
+            }
+            if (text != null && !text.isEmpty()) send.putExtra(Intent.EXTRA_TEXT, text);
+            Intent chooser = Intent.createChooser(send, "Share");
+            chooser.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            getContext().startActivity(chooser);
+            call.resolve();
+        } catch (Exception e) {
+            call.reject("share_failed", e);
+        }
     }
 }

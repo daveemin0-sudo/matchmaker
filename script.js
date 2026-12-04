@@ -7516,8 +7516,10 @@ function forwardLightboxImage() {
     showToast('Select a chat to forward', 'info');
     return;
   }
+  // closeImageLightbox() clears the current id, so keep it first.
+  const msgId = _lightboxCurrentMsgId;
   closeImageLightbox();
-  forwardMessagePrompt(_lightboxCurrentMsgId);
+  forwardMessagePrompt(msgId);
 }
 window.forwardLightboxImage = forwardLightboxImage;
 
@@ -7602,30 +7604,55 @@ function rotateLightboxImage() {
 }
 window.rotateLightboxImage = rotateLightboxImage;
 
+// Share a photo/video (or text) outside the app: the Android share sheet in the app,
+// the system share sheet in a browser. Never just copies a link.
+async function _blobToBase64(blob) {
+  return new Promise((resolve, reject) => {
+    const r = new FileReader();
+    r.onload = () => resolve(String(r.result).split(',')[1] || '');
+    r.onerror = reject;
+    r.readAsDataURL(blob);
+  });
+}
+async function shareMediaOutside(src, { isVideo = false, text = '' } = {}) {
+  let blob = null;
+  if (src) { try { const res = await fetch(src); if (res.ok) blob = await res.blob(); } catch (_) {} }
+  const mime = (blob && blob.type) || (isVideo ? 'video/mp4' : 'image/jpeg');
+  const plugin = (typeof nativePushPlugin === 'function') ? nativePushPlugin() : null;
+  if (plugin && typeof plugin.share === 'function') {
+    try {
+      if (blob) await plugin.share({ base64: await _blobToBase64(blob), mimeType: mime, text });
+      else await plugin.share({ text: [text, src && !src.startsWith('data:') ? src : ''].filter(Boolean).join('\n') });
+      return true;
+    } catch (_) { /* older app build without share: fall through */ }
+  }
+  if (navigator.share) {
+    try {
+      const ext = (mime.split('/')[1] || 'jpg').replace('jpeg', 'jpg');
+      const file = blob ? new File([blob], `hookme.${ext}`, { type: mime }) : null;
+      if (file && navigator.canShare && navigator.canShare({ files: [file] })) await navigator.share({ files: [file], text: text || undefined });
+      else if (src && !src.startsWith('data:')) await navigator.share({ url: src, text: text || undefined });
+      else if (text) await navigator.share({ text });
+      else throw new Error('nothing to share');
+      return true;
+    } catch (e) { if (e && e.name === 'AbortError') return true; }
+  }
+  if (src) {
+    if (typeof downloadLightboxImage === 'function' && _lightboxCurrentSrc === src) downloadLightboxImage();
+    else { const a = document.createElement('a'); a.href = src; a.download = isVideo ? 'hookme.mp4' : 'hookme.jpg'; document.body.appendChild(a); a.click(); a.remove(); }
+    showToast('Sharing isn’t available here, so the file was saved instead.', 'info');
+    return false;
+  }
+  showToast('Sharing isn’t available on this device.', 'info');
+  return false;
+}
+window.shareMediaOutside = shareMediaOutside;
+
 async function shareLightboxImage() {
   const menu = document.getElementById('lightboxDropdownMenu');
   if (menu) menu.style.display = 'none';
   if (!_lightboxCurrentSrc) return;
-
-  if (navigator.share) {
-    try {
-      await navigator.share({
-        title: 'Hook Me by Sam media',
-        text: 'Shared from HookMe',
-        url: _lightboxCurrentSrc.startsWith('data:') ? window.location.href : _lightboxCurrentSrc
-      });
-      return;
-    } catch (e) {
-      if (e.name === 'AbortError') return;
-    }
-  }
-
-  try {
-    await navigator.clipboard.writeText(_lightboxCurrentSrc);
-    showToast('Media link copied to clipboard', 'info');
-  } catch (e) {
-    downloadLightboxImage();
-  }
+  await shareMediaOutside(_lightboxCurrentSrc, { isVideo: _lightboxIsVideo });
 }
 window.shareLightboxImage = shareLightboxImage;
 
@@ -7666,6 +7693,55 @@ function quickReactLightbox(emoji) {
   if (navigator.vibrate) try { navigator.vibrate(25); } catch (_) {}
 }
 window.quickReactLightbox = quickReactLightbox;
+
+// Full emoji picker as a bottom sheet, for reacting with any emoji (not only the quick six).
+let _emojiSheetPick = null;
+function openEmojiSheet(onPick) {
+  closeEmojiSheet();
+  _emojiSheetPick = typeof onPick === 'function' ? onPick : null;
+  const cats = [['smileys', '😀', 'Smileys'], ['gestures', '👋', 'Gestures'], ['love', '❤️', 'Love'], ['animals', '🐶', 'Animals'],
+    ['food', '🍕', 'Food'], ['activities', '⚽', 'Activities'], ['objects', '💡', 'Objects'], ['symbols', '🔣', 'Symbols']]
+    .filter(([k]) => CATEGORIZED_EMOJIS[k]);
+  const ov = document.createElement('div');
+  ov.id = 'emojiSheet';
+  ov.className = 'emoji-sheet-overlay';
+  ov.innerHTML = `
+    <div class="emoji-sheet" role="dialog" aria-modal="true" aria-label="Choose an emoji">
+      <div class="sheet-grabber" aria-hidden="true"></div>
+      <div class="emoji-sheet-tabs" role="tablist">${cats.map(([k, e, label], i) =>
+        `<button type="button" class="emoji-sheet-tab${i === 0 ? ' active' : ''}" data-cat="${k}" role="tab" aria-selected="${i === 0}" aria-label="${label}">${e}</button>`).join('')}</div>
+      <div class="emoji-sheet-grid" id="emojiSheetGrid"></div>
+    </div>`;
+  const grid = ov.querySelector('#emojiSheetGrid');
+  const show = (cat) => {
+    grid.innerHTML = (CATEGORIZED_EMOJIS[cat] || []).map(e => `<button type="button" class="emoji-sheet-btn" data-emoji="${e}">${e}</button>`).join('');
+    grid.scrollTop = 0;
+  };
+  show(cats[0][0]);
+  ov.addEventListener('click', (ev) => {
+    if (ev.target === ov) { closeEmojiSheet(); return; }
+    const tab = ev.target.closest('.emoji-sheet-tab');
+    if (tab) {
+      ov.querySelectorAll('.emoji-sheet-tab').forEach(t => { t.classList.toggle('active', t === tab); t.setAttribute('aria-selected', String(t === tab)); });
+      show(tab.dataset.cat);
+      return;
+    }
+    const btn = ev.target.closest('.emoji-sheet-btn');
+    if (btn) {
+      const pick = _emojiSheetPick;
+      closeEmojiSheet();
+      if (pick) pick(btn.dataset.emoji);
+    }
+  });
+  (document.querySelector('.app-shell') || document.body).appendChild(ov);
+  requestAnimationFrame(() => ov.classList.add('open'));
+}
+function closeEmojiSheet() {
+  document.getElementById('emojiSheet')?.remove();
+  _emojiSheetPick = null;
+}
+window.openEmojiSheet = openEmojiSheet;
+window.closeEmojiSheet = closeEmojiSheet;
 
 function handleLightboxReplyKeydown(event) {
   if (event.key === 'Enter') {
@@ -14355,7 +14431,7 @@ function showReactionPicker(event, matchId, msgId) {
   emojiRow.className = 'reaction-row';
   emojiRow.innerHTML = REACTION_EMOJIS_SET.map(emoji =>
     `<button type="button" class="reaction-btn" aria-label="React ${emoji}" onclick="event.stopPropagation();toggleMsgReaction('${matchId}','${msgId}','${emoji}');closeReactionPicker();">${emoji}</button>`
-  ).join('');
+  ).join('') + `<button type="button" class="reaction-btn reaction-more" aria-label="More emoji" onclick="event.stopPropagation();closeReactionPicker();openEmojiSheet((e) => toggleMsgReaction('${matchId}','${msgId}', e));">${ic('plus')}</button>`;
   picker.appendChild(emojiRow);
 
   // Actions
@@ -14372,8 +14448,8 @@ function showReactionPicker(event, matchId, msgId) {
 
   actionsHtml += `
     <button type="button" class="menu-item" role="menuitem" onclick="event.stopPropagation();forwardMessagePrompt('${msgId}');closeReactionPicker();">${ic('forward')}Forward</button>
-    <button type="button" class="menu-item" role="menuitem" onclick="event.stopPropagation();shareMessageToUserPrompt('${msgId}');closeReactionPicker();">${ic('share-2')}Send to someone</button>
-    <button type="button" class="menu-item" role="menuitem" onclick="event.stopPropagation();copyMessageText('${msgId}');closeReactionPicker();">${ic('copy')}Copy text</button>
+    <button type="button" class="menu-item" role="menuitem" onclick="event.stopPropagation();shareMessageOutside('${msgId}');closeReactionPicker();">${ic('share-2')}Share</button>${(msg && msg.text && !msg.isCall) ? `
+    <button type="button" class="menu-item" role="menuitem" onclick="event.stopPropagation();copyMessageText('${msgId}');closeReactionPicker();">${ic('copy')}Copy text</button>` : ''}
     <button type="button" class="menu-item is-danger" role="menuitem" onclick="event.stopPropagation();deleteMessagePrompt('${matchId}','${msgId}');closeReactionPicker();">${ic('trash-2')}Delete</button>
   `;
   actionsList.innerHTML = actionsHtml;
@@ -14554,6 +14630,14 @@ function copyMessageText(msgId) {
   }
 }
 
+function shareMessageOutside(msgId) {
+  const { msg } = getMessageInfo(msgId);
+  if (!msg) return;
+  const media = msg.videoUrl || msg.imageUrl || (msg.isVoice ? msg.audioUrl : '') || '';
+  shareMediaOutside(media, { isVideo: Boolean(msg.videoUrl || msg.isVideo), text: msg.text || '' });
+}
+window.shareMessageOutside = shareMessageOutside;
+
 function copyOrShareMessage(msgId) {
   shareMessageToUserPrompt(msgId);
 }
@@ -14625,10 +14709,15 @@ async function forwardMessageToUser(targetUserId) {
     conversations[targetUserId] = { messages: [] };
   }
 
+  const localId = 'local_' + Date.now() + '_' + Math.random().toString(36).slice(2, 8);
   const forwardedMsg = {
+    id: localId,
+    localId,
     sender: 'me',
     text: sourceMsg.text || '',
     imageUrl: sourceMsg.imageUrl || '',
+    videoUrl: sourceMsg.videoUrl || '',
+    isVideo: Boolean(sourceMsg.videoUrl || sourceMsg.isVideo),
     isVoice: sourceMsg.isVoice || false,
     audioUrl: sourceMsg.audioUrl || '',
     duration: sourceMsg.duration || '',
@@ -14641,10 +14730,10 @@ async function forwardMessageToUser(targetUserId) {
   movePartnerToTop(targetUserId);
   saveToStorage();
 
-  // Send to Firestore if target is online
   if (typeof sendRealtimeMessage === 'function' && typeof fbAuth !== 'undefined' && fbAuth?.currentUser) {
     const matchId = [fbAuth.currentUser.uid, targetUserId].sort().join('_');
-    sendRealtimeMessage(matchId, forwardedMsg.text || 'Forwarded message', forwardedMsg.isVoice, forwardedMsg.audioUrl, forwardedMsg.imageUrl);
+    sendRealtimeMessage(matchId, forwardedMsg.text, forwardedMsg.isVoice, forwardedMsg.audioUrl, forwardedMsg.imageUrl,
+      null, forwardedMsg.videoUrl, forwardedMsg.isVideo, localId, forwardedMsg.duration);
   }
 
   closeForwardModal();

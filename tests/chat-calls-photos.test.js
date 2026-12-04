@@ -100,3 +100,17 @@ test('inspection pass: one profile score, chip interests, no invented profile te
   assert.match(pick('showIncomingCallPrompt'), /class="incoming-call-btn is-accept"/);
   assert.ok(!app.includes('turning off Verified Only'));
 });
+
+test('media: forward from the viewer keeps the message id; Share opens the share sheet (not copy); any-emoji reactions', () => {
+  assert.match(pick('forwardLightboxImage'), /const msgId = _lightboxCurrentMsgId;\s*closeImageLightbox\(\);\s*forwardMessagePrompt\(msgId\);/);
+  assert.match(app, /async function shareMediaOutside\(src/);
+  assert.ok(!/Media link copied to clipboard/.test(app));
+  assert.match(app, /function openEmojiSheet\(onPick\)/);
+  const html = fs.readFileSync(path.join(__dirname, '..', 'index.html'), 'utf8');
+  assert.match(html, /openEmojiSheet\(quickReactLightbox\)/);
+  const java = fs.readFileSync(path.join(__dirname, '..', 'android/app/src/main/java/com/hookmebysam/app/HookPushPlugin.java'), 'utf8');
+  assert.match(java, /public void share\(PluginCall call\)/);
+  assert.match(java, /Intent\.createChooser\(send, "Share"\)/);
+  const css = fs.readFileSync(path.join(__dirname, '..', 'css', 'theme-bold.css'), 'utf8');
+  assert.match(css, /\.msg-bubble\.msg-image-bubble \{ padding: 3px !important; \}/);
+});
