@@ -1065,6 +1065,42 @@ async function uploadViaBackendProxy(file, storagePath, contentType, safeName) {
   return null;
 }
 
+// Straight to Cloudinary with a ticket signed by the server: one hop, real progress, and no
+// base64 (a third smaller and no 10 MB proxy limit). onProgress(0..1) drives the bubble's ring.
+function setUploadProgress(id, fraction) {
+  if (!id) return;
+  document.querySelectorAll(`[data-upload-id="${CSS.escape(String(id))}"]`).forEach(el => {
+    el.style.setProperty('--p', String(Math.max(0, Math.min(1, fraction))));
+    el.classList.toggle('has-progress', fraction > 0);
+  });
+}
+window.setUploadProgress = setUploadProgress;
+
+async function uploadDirectToCloudinary(file, storagePath, kind) {
+  const headers = await getBackendAuthHeaders();
+  const signRes = await fetch(BACKEND_URL + '/media/sign', { method: 'POST', headers, body: JSON.stringify({ path: storagePath, kind }) });
+  const ticket = await signRes.json().catch(() => ({}));
+  if (!signRes.ok || !ticket.uploadUrl) throw new Error(ticket.error || 'no_ticket');
+  return new Promise((resolve, reject) => {
+    const form = new FormData();
+    Object.entries(ticket.fields).forEach(([k, v]) => form.append(k, String(v)));
+    form.append('file', file);
+    const xhr = new XMLHttpRequest();
+    xhr.open('POST', ticket.uploadUrl);
+    xhr.upload.onprogress = (e) => { if (e.lengthComputable) setUploadProgress(file._hmMsgId, e.loaded / e.total); };
+    xhr.onload = () => {
+      let data = {};
+      try { data = JSON.parse(xhr.responseText); } catch (_) {}
+      if (xhr.status >= 200 && xhr.status < 300 && data.secure_url) resolve(data.secure_url);
+      else reject(new Error((data.error && data.error.message) || `HTTP ${xhr.status}`));
+    };
+    xhr.onerror = () => reject(new Error('network'));
+    xhr.ontimeout = () => reject(new Error('timeout'));
+    xhr.timeout = 5 * 60 * 1000;
+    xhr.send(form);
+  });
+}
+
 // Ask the backend once whether a Storage bucket is configured. Until it says yes, small
 // photos and voice notes go inline with the message: trying an unprovisioned bucket first
 // cost ~8 s (client put timeout) plus the backend's own failed attempt, ~16 s per voice note.
@@ -1128,6 +1164,15 @@ async function uploadFileToBackend(file, path, returnMetadata = false, customCon
       const sp = (parts[0] === 'chat_images' || parts[0] === 'chat_videos') ? `chat_media/${parts[1] || ''}` : parts.join('/');
       const ct = contentType || (looksVideo ? 'video/mp4' : 'application/octet-stream');
       const name = String(file.name || 'file').replace(/[^a-zA-Z0-9._-]/g, '_').slice(0, 120);
+      const kind = ct.startsWith('image/') ? 'image' : (ct.startsWith('video/') || looksVideo ? 'video' : '');
+      if (kind) {
+        try {
+          const url = await uploadDirectToCloudinary(file, sp, kind);
+          return returnMetadata ? { url, storagePath: sp } : url;
+        } catch (e) {
+          console.warn('Direct upload failed, trying the server route:', e?.message);
+        }
+      }
       try {
         const url = await uploadViaBackendProxy(file, sp, ct, name);
         return url ? (returnMetadata ? { url, storagePath: sp } : url) : null;

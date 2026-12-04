@@ -6316,7 +6316,9 @@ function renderChatThread() {
 
     let bubbleHtml = '';
     const isRead = msg.read === true || hist.some(m => m.sender !== 'me' && (m.timestamp || 0) >= (msg.timestamp || 0));
-    const receiptHtml = (isSent && !(msg._uploadFailed || msg._failed))
+    const receiptHtml = (isSent && msg._uploading && !(msg._uploadFailed || msg._failed))
+      ? `<span class="msg-receipt-ticks msg-receipt-pending" role="img" aria-label="Sending"><svg class="i" viewBox="0 0 24 24" aria-hidden="true" style="fill:none;stroke:currentColor;stroke-width:2"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg></span>`
+      : (isSent && !(msg._uploadFailed || msg._failed))
       ? `<span class="msg-receipt-ticks ${isRead ? 'read' : ''}" role="img" aria-label="${isRead ? 'Read' : 'Sent'}">${ic('check-check')}</span>`
       : '';
     const editedHtml = msg.edited ? `<span class="msg-edited">(edited)</span>` : '';
@@ -6412,8 +6414,9 @@ function renderChatThread() {
             ${quoteHtml}
             <div class="msg-image-wrap">
               ${isVideoMsg
-                ? `<video src="${escHtml(mediaSrc)}" class="msg-chat-img" playsinline preload="metadata"></video><span class="msg-media-tag">${ic('play')}Video</span>`
+                ? `<video src="${escHtml(videoFrameSrc(mediaSrc))}" poster="${escHtml(videoPosterFor(mediaSrc))}" class="msg-chat-img" playsinline muted preload="metadata"></video><span class="msg-video-play" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M8 5.5v13l11-6.5z"/></svg></span>`
                 : `<img src="${escHtml(mediaSrc)}" class="msg-chat-img" loading="lazy" alt="Photo">`}
+              ${msg._uploading ? `<span class="msg-upload-ring" data-upload-id="${escHtml(msg.id || '')}" aria-label="Sending"><svg viewBox="0 0 36 36"><circle class="track" cx="18" cy="18" r="15"/><circle class="bar" cx="18" cy="18" r="15" pathLength="1"/></svg></span>` : ''}
               ${!hasCaption ? `<div class="msg-img-overlay-meta">${timeBadgeHtml}</div>` : ''}
             </div>
             ${hasCaption ? `
@@ -7878,6 +7881,7 @@ async function sendImageMessage(event) {
     if (typeof uploadFileToBackend === 'function' && typeof canUploadMedia === 'function' && canUploadMedia()) {
       try {
         const matchId = [fbAuth.currentUser.uid, partnerId].sort().join('_');
+        try { fileToUpload._hmMsgId = localMsgId; } catch (_) {}
         const uploadPromise = uploadFileToBackend(
           fileToUpload,
           `chat_media/${matchId}`,
@@ -7885,7 +7889,7 @@ async function sendImageMessage(event) {
           isVideo ? (file.type || 'video/mp4') : 'image/jpeg'
         );
         // Give videos enough time to finish uploading on mobile/slow connections
-        const timeoutPromise = new Promise(res => setTimeout(() => res(null), isVideo ? 120000 : 40000));
+        const timeoutPromise = new Promise(res => setTimeout(() => res(null), isVideo ? 300000 : 40000));
         const resUrl = await Promise.race([uploadPromise, timeoutPromise]);
         if (resUrl && typeof resUrl === 'string' && (resUrl.startsWith('http') || resUrl.startsWith('https'))) {
           cloudUrl = resUrl;
@@ -8203,8 +8207,9 @@ async function confirmMediaSend() {
       if (typeof uploadFileToBackend === 'function' && typeof canUploadMedia === 'function' && canUploadMedia()) {
         try {
           const matchId = [fbAuth.currentUser.uid, partnerId].sort().join('_');
+          try { fileToUpload._hmMsgId = localMsgId2; } catch (_) {}
           const up = uploadFileToBackend(fileToUpload, `chat_media/${matchId}`, false, isVideo2 ? (f2.type || 'video/mp4') : 'image/jpeg');
-          const timeout = new Promise(r => setTimeout(() => r(null), isVideo2 ? 120000 : 40000));
+          const timeout = new Promise(r => setTimeout(() => r(null), isVideo2 ? 300000 : 40000));
           const res = await Promise.race([up, timeout]);
           if (res && typeof res === 'string' && res.startsWith('http')) cloudUrl = res;
           else if (isVideo2) showToast(videoUploadProblem(), 'error', 7000);
@@ -12790,6 +12795,21 @@ function videoUploadProblem() {
   if (!window._backendMediaUpload && window._firebaseStorageDisabled) return 'Sending videos isn’t switched on yet.';
   return 'The video couldn’t be sent. Check your connection and try again.';
 }
+
+// Video thumbnails. Cloudinary makes a real first-frame picture; for other links, a transparent
+// poster hides the WebView's grey placeholder and "#t=0.1" asks for the first frame instead.
+const BLANK_POSTER = 'data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7';
+function videoPosterFor(url) {
+  const u = String(url || '');
+  const m = u.match(/^(https:\/\/res\.cloudinary\.com\/[^/]+\/video\/upload\/)(.+?)(\.[a-z0-9]+)?(\?.*)?$/i);
+  return m ? `${m[1]}so_0,w_480,c_limit,q_auto/${m[2]}.jpg` : BLANK_POSTER;
+}
+function videoFrameSrc(url) {
+  const u = String(url || '');
+  if (!u || u.includes('#') || /^https:\/\/res\.cloudinary\.com\//i.test(u)) return u;
+  return u + '#t=0.1';
+}
+window.videoPosterFor = videoPosterFor;
 
 function delay(ms) {
   return new Promise(res => setTimeout(res, ms));

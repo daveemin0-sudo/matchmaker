@@ -144,3 +144,17 @@ test('calls: screen wakes for a ringing call, call servers are cached and fetche
   assert.match(html, /<video poster="data:image\/gif;base64,[^"]+" id="remoteVideoStream"/);
   assert.match(html, /<video poster="data:image\/gif;base64,[^"]+" id="myVideoStream"/);
 });
+
+test('videos: real thumbnail (no grey placeholder), our own play button, direct signed upload with progress', () => {
+  const vm = require('vm');
+  const ctx = {}; vm.createContext(ctx);
+  vm.runInContext("const BLANK_POSTER = 'x';" + pick('videoPosterFor') + pick('videoFrameSrc'), ctx);
+  assert.equal(ctx.videoPosterFor('https://res.cloudinary.com/demo/video/upload/v17/hookme/chat_media/a_b/u/clip.mp4'),
+    'https://res.cloudinary.com/demo/video/upload/so_0,w_480,c_limit,q_auto/v17/hookme/chat_media/a_b/u/clip.jpg');
+  assert.equal(ctx.videoPosterFor('blob:https://hookmebysam.com/123'), 'x');
+  assert.equal(ctx.videoFrameSrc('blob:abc'), 'blob:abc#t=0.1');
+  assert.match(app, /class="msg-video-play"/);
+  const cfg = fs.readFileSync(path.join(__dirname, '..', 'firebase-config.js'), 'utf8');
+  assert.match(cfg, /async function uploadDirectToCloudinary\(file, storagePath, kind\)/);
+  assert.match(cfg, /xhr\.upload\.onprogress/);
+});
