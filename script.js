@@ -1518,7 +1518,7 @@ function updateHeader(screenId) {
   // Demo (guest) mode is always labelled, on every main screen.
   const demoBanner = document.getElementById('demoModeBanner');
   // (A conversation keeps its full height: the chat header already shows who you are talking to.)
-  if (demoBanner) demoBanner.style.display = (screenId !== 'chat' && appState.isLoggedIn && String(currentUser?.id || '').startsWith('demo_guest_')) ? 'flex' : 'none';
+  if (demoBanner) demoBanner.style.display = (screenId === 'discovery' && appState.isLoggedIn && String(currentUser?.id || '').startsWith('demo_guest_')) ? 'flex' : 'none';
 
   // Back button visibility:
   // Main bottom navigation tabs (Discovery, Matches, Messages, Profile) DO NOT have back button beside page name.
@@ -2033,12 +2033,12 @@ function switchLoginMethod(method) {
     if (emailTab) { emailTab.classList.remove('active'); emailTab.setAttribute('aria-selected', 'false'); }
     if (phoneTab) { phoneTab.classList.add('active'); phoneTab.setAttribute('aria-selected', 'true'); }
     if (emailSection) emailSection.style.display = 'none';
-    if (phoneSection) phoneSection.style.display = 'block';
+    if (phoneSection) phoneSection.style.display = '';
   } else {
     if (phoneTab) { phoneTab.classList.remove('active'); phoneTab.setAttribute('aria-selected', 'false'); }
     if (emailTab) { emailTab.classList.add('active'); emailTab.setAttribute('aria-selected', 'true'); }
     if (phoneSection) phoneSection.style.display = 'none';
-    if (emailSection) emailSection.style.display = 'block';
+    if (emailSection) emailSection.style.display = '';
   }
 }
 
@@ -2307,15 +2307,19 @@ async function handlePhoneLogin() {
 
     if (sent) {
       _loginPhoneOtpSent = true;
-      if (otpGroup) otpGroup.style.display = 'block';
+      if (otpGroup) otpGroup.style.display = '';
+      if (phoneInput) phoneInput.readOnly = true;
       if (btn) btn.textContent = 'Verify and sign in';
+      const sentTo = document.getElementById('loginOtpSentTo');
+      if (sentTo) sentTo.textContent = 'Sent to +234 ' + rawPhone.replace(/(\d{3})(\d{3})(\d+)/, '$1 $2 $3');
+      _startLoginResendCountdown();
       if (otpInput) {
         otpInput.value = '';
         setTimeout(() => otpInput.focus(), 150);
       }
-      showToast('Code sent to +234 ' + rawPhone, 'info');
     } else {
-      if (errEl) errEl.textContent = 'Could not send SMS verification code. Please check number or try again.';
+      if (btn) btn.textContent = 'Send login code';
+      if (errEl) errEl.textContent = 'We couldn’t send a code to that number. Check it and try again.';
     }
     return;
   }
@@ -2355,6 +2359,75 @@ async function handlePhoneLogin() {
     if (errEl) errEl.textContent = 'Invalid verification code. Please check your SMS or request a new code.';
     if (btn) btn.textContent = 'Verify and sign in';
   }
+}
+
+let _loginResendTimer = null;
+function _startLoginResendCountdown(seconds = 30) {
+  const b = document.getElementById('loginOtpResendBtn');
+  if (!b) return;
+  clearInterval(_loginResendTimer);
+  let left = seconds;
+  b.disabled = true;
+  b.textContent = `Resend in ${left}s`;
+  _loginResendTimer = setInterval(() => {
+    left -= 1;
+    if (left <= 0) { clearInterval(_loginResendTimer); b.disabled = false; b.textContent = 'Resend code'; return; }
+    b.textContent = `Resend in ${left}s`;
+  }, 1000);
+}
+
+// Back to the number step, e.g. after a typo.
+function resetPhoneLogin() {
+  _loginPhoneOtpSent = false;
+  clearInterval(_loginResendTimer);
+  const phoneInput = document.getElementById('loginPhoneNumber');
+  const group = document.getElementById('loginPhoneOtpGroup');
+  const btn = document.getElementById('loginPhoneBtn');
+  const err = document.getElementById('loginPhoneError');
+  if (group) group.style.display = 'none';
+  if (phoneInput) { phoneInput.readOnly = false; phoneInput.focus(); }
+  if (btn) { btn.disabled = false; btn.textContent = 'Send login code'; }
+  if (err) err.textContent = '';
+}
+window.resetPhoneLogin = resetPhoneLogin;
+
+function resendLoginCode() {
+  _loginPhoneOtpSent = false;
+  handlePhoneLogin();
+}
+window.resendLoginCode = resendLoginCode;
+
+// Phone sign-in needs the SMS service on the backend. Only offer it when that service
+// is switched on, so nobody meets a "Phone" tab that can never send a code.
+const SMS_READY_KEY = 'hmbs_sms_ready';
+function _applySmsReady(ok) {
+  document.documentElement.classList.toggle('sms-ready', Boolean(ok));
+  if (!ok) {
+    const phoneTab = document.getElementById('loginTabPhone');
+    if (phoneTab && phoneTab.classList.contains('active')) switchLoginMethod('email');
+    const fpPhoneTab = document.getElementById('fpTabPhone');
+    if (fpPhoneTab && fpPhoneTab.classList.contains('active') && typeof switchForgotMethod === 'function') switchForgotMethod('email');
+  }
+}
+async function checkSmsAvailability() {
+  try { _applySmsReady(localStorage.getItem(SMS_READY_KEY) === '1'); } catch (_) {}
+  if (typeof BACKEND_URL === 'undefined') return;
+  try {
+    const ctrl = new AbortController();
+    const t = setTimeout(() => ctrl.abort(), 45000); // Render's free tier can take a while to wake
+    const res = await fetch(`${BACKEND_URL}/health`, { signal: ctrl.signal, cache: 'no-store' });
+    clearTimeout(t);
+    if (!res.ok) return; // unknown: keep the last known answer
+    const data = await res.json();
+    const ok = Boolean(data && data.dependencies && data.dependencies.termii);
+    _applySmsReady(ok);
+    try { localStorage.setItem(SMS_READY_KEY, ok ? '1' : '0'); } catch (_) {}
+  } catch (_) { /* offline or asleep: keep the last known answer */ }
+}
+window.checkSmsAvailability = checkSmsAvailability;
+if (typeof document !== 'undefined') {
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', () => checkSmsAvailability());
+  else setTimeout(() => checkSmsAvailability(), 0);
 }
 
 // GOOGLE AUTH & ACCOUNT LINKING HANDLERS
@@ -2908,6 +2981,36 @@ function toggleInterest(tag, el) {
   }
 }
 
+// Edit profile: the same tap-to-pick chips as sign-up instead of a comma-separated text box.
+const MAX_INTERESTS = 5;
+function _interestLabel(tag) { return String(tag).replace(/[^\p{L}\p{N}&' -]/gu, '').trim(); }
+function renderEditInterestChips() {
+  const wrap = document.getElementById('editInterestChips');
+  const hidden = document.getElementById('editInterests');
+  if (!wrap || !hidden) return;
+  const chosen = hidden.value.split(',').map(t => t.trim()).filter(Boolean);
+  const options = [...document.querySelectorAll('#signupScreen .interest-tags-grid [onclick*="toggleInterest"]')]
+    .map(b => (b.getAttribute('onclick').match(/toggleInterest\('([^']+)'/) || [])[1]).filter(Boolean);
+  const all = [...chosen];
+  options.forEach(o => { if (!all.some(c => _interestLabel(c).toLowerCase() === _interestLabel(o).toLowerCase())) all.push(o); });
+  wrap.innerHTML = all.map(tag => {
+    const on = chosen.includes(tag);
+    return `<button type="button" class="chip chip-choice${on ? ' selected' : ''}" aria-pressed="${on}" data-tag="${escHtml(tag)}">${escHtml(_interestLabel(tag))}</button>`;
+  }).join('');
+  wrap.querySelectorAll('button').forEach(b => b.addEventListener('click', () => {
+    const tag = b.dataset.tag;
+    let list = hidden.value.split(',').map(t => t.trim()).filter(Boolean);
+    if (list.includes(tag)) list = list.filter(t => t !== tag);
+    else if (list.length >= MAX_INTERESTS) { showToast(`You can pick up to ${MAX_INTERESTS} interests.`, 'info'); return; }
+    else list.push(tag);
+    hidden.value = list.join(', ');
+    const on = list.includes(tag);
+    b.classList.toggle('selected', on);
+    b.setAttribute('aria-pressed', String(on));
+  }));
+}
+window.renderEditInterestChips = renderEditInterestChips;
+
 function renderSignupStep() {
   const steps = document.querySelectorAll('.signup-step');
   steps.forEach((s, i) => {
@@ -2938,7 +3041,7 @@ function nextSignupStep() {
     const name = document.getElementById('signupName').value.trim();
     const age = parseInt(document.getElementById('signupAge').value);
     if (!name || name.length < 2) {
-      if (errorEl) errorEl.textContent = 'Please enter your full name.';
+      if (errorEl) errorEl.textContent = 'Please enter your first name.';
       return;
     }
     if (isNaN(age) || age < 18 || age > 80) {
@@ -2972,11 +3075,6 @@ function nextSignupStep() {
     currentUser.bio = bio;
     currentUser.location = location || 'Lagos, Nigeria';
     currentUser.intent = appState.signupIntent || 'relationship';
-    if (!Array.isArray(currentUser.prompts) || currentUser.prompts.length === 0) {
-      currentUser.prompts = [
-        { question: 'My biggest green flag', answer: 'Consistent communication & genuine energy' }
-      ];
-    }
     if (typeof calculateProfileCompleteness === 'function') {
       calculateProfileCompleteness();
     }
@@ -3022,14 +3120,14 @@ async function completeSignup() {
 
   const emailRegex = /^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}$/;
   if (!email || !emailRegex.test(email)) {
-    if (errorEl) errorEl.textContent = 'Please enter a valid, real email address (e.g. name@gmail.com).';
+    if (errorEl) errorEl.textContent = 'Enter a valid email address, e.g. name@gmail.com.';
     return;
   }
 
   // Reject keyboard mashing or junk emails (e.g., hhhhhhwhw@gmail.com with repeated letters)
   const usernamePart = email.split('@')[0];
   if (/(.)\1{3,}/i.test(usernamePart)) {
-    if (errorEl) errorEl.textContent = 'Please enter a genuine, active email address without repeated random characters.';
+    if (errorEl) errorEl.textContent = 'That email doesn’t look real. Please use an address you can open.';
     return;
   }
 
@@ -3040,19 +3138,19 @@ async function completeSignup() {
 
   const isStrong = evaluatePasswordStrength(password);
   if (!isStrong) {
-    if (errorEl) errorEl.textContent = 'Password must meet all 4 requirements: 8+ characters, uppercase letter, number, and symbol.';
+    if (errorEl) errorEl.textContent = 'Use 8+ characters with a capital letter, a number and a symbol.';
     return;
   }
 
   const confirmPassword = document.getElementById('signupConfirmPassword')?.value || '';
   if (password !== confirmPassword) {
-    if (errorEl) errorEl.textContent = 'Passwords do not match. Please verify your confirmation password.';
+    if (errorEl) errorEl.textContent = 'The two passwords don’t match.';
     return;
   }
 
   const userPhoto = currentUser.image || currentUser.avatar;
   if (!userPhoto) {
-    if (errorEl) errorEl.textContent = 'Profile picture missing. Please go back to Step 3 and upload your photo.';
+    if (errorEl) errorEl.textContent = 'Add a photo first. Go back to step 3.';
     return;
   }
 
@@ -3249,7 +3347,7 @@ function calculateCompatibility(me, partner) {
   if (Array.isArray(partner?.prompts) && partner.prompts.length > 0) {
     const q1 = partner.prompts[0]?.question || '';
     if (q1.includes('Sunday')) icebreakers.push('"Your ideal Sunday sounds good. Brunch out or a day at home?"');
-    else if (q1.includes('green flag') || q1.includes('boundary')) icebreakers.push('"I liked your prompt answer. What earns your respect straight away?"');
+    else if (q1.includes('green flag') || q1.includes('boundary')) icebreakers.push('"Your green flag answer caught my eye. What earns your respect straight away?"');
     else if (q1.includes('pleasures')) icebreakers.push('"What is next on your list of simple pleasures?"');
   }
   if (icebreakers.length < 3) icebreakers.push(`"Hi ${pName}, what made you smile today?"`);
@@ -4722,7 +4820,8 @@ function _buildConvoItemHtml(u, filterQuery) {
       if (last.callStatus === 'failed') {
         lastMsgRaw = `${isVideo ? 'Video' : 'Voice'} call didn't connect`;
       } else {
-        lastMsgRaw = `${isMissed ? 'Missed ' : ''}${isVideo ? 'video' : 'voice'} call${!isMissed && last.duration ? ` (${last.duration})` : ''}`;
+        const durSec = last.durationSeconds || parseCallDuration(last.duration);
+        lastMsgRaw = `${isMissed ? 'Missed ' : ''}${isVideo ? 'video' : 'voice'} call${!isMissed && durSec ? ` (${formatCallDuration(durSec)})` : ''}`;
         lastMsgRaw = lastMsgRaw.charAt(0).toUpperCase() + lastMsgRaw.slice(1);
       }
     } else if (last.isVoice) {
@@ -5937,7 +6036,16 @@ function toggleChatOptionsMenu(event) {
   const menu = document.getElementById('chatDropdownMenu');
   if (!menu) return;
   const isShown = menu.style.display === 'block';
+  _syncWallpaperResetItems();
   menu.style.display = isShown ? 'none' : 'block';
+}
+
+// "Reset wallpaper" only makes sense when a wallpaper has actually been set.
+function _syncWallpaperResetItems() {
+  const id = appState.currentChatId;
+  let has = false;
+  try { has = Boolean((id && localStorage.getItem('hmbs_chat_bg_' + id)) || localStorage.getItem('hmbs_chat_bg_global')); } catch (_) {}
+  ['chatResetWallpaperItem', 'lightboxResetWallpaperItem'].forEach(x => { const el = document.getElementById(x); if (el) el.hidden = !has; });
 }
 
 document.addEventListener('click', (e) => {
@@ -7430,6 +7538,7 @@ function showLightboxMenu(event) {
   if (event && event.stopPropagation) event.stopPropagation();
   const menu = document.getElementById('lightboxDropdownMenu');
   if (!menu) return;
+  _syncWallpaperResetItems();
   const isShown = menu.style.display === 'block';
   menu.style.display = isShown ? 'none' : 'block';
 }
@@ -8761,21 +8870,37 @@ function showIncomingCallPrompt(callId, data) {
   const name = partner?.name || data.callerName || 'Someone';
   // Call documents store the kind in `type`; push payloads use `callType` (their `type` is 'incoming_call').
   const isVideo = data.type === 'video' || data.callType === 'video';
-  const { overlay } = openSheetDialog({
-    id: 'incomingCallPrompt',
-    title: `${name} is calling`,
-    body: `<p class="dlg-text"><svg class="i" aria-hidden="true"><use href="#i-${isVideo ? 'video' : 'phone'}"/></svg> Incoming ${isVideo ? 'video' : 'voice'} call</p>`,
-    foot: '<button type="button" class="btn btn-secondary" data-call="decline">Decline</button><button type="button" class="btn btn-primary" data-call="accept">Accept</button>',
-    alert: true,
-    narrow: true,
-    focus: '[data-call="accept"]',
-    onEscape: () => declineIncomingCall()
-  });
-  overlay.addEventListener('click', (e) => {
+  // Full-screen ringing screen, like a phone call: photo, name, decline (red) and answer (green).
+  const photo = partner?.image || partner?.avatar || (Array.isArray(partner?.photos) && partner.photos[0]) || data.callerPhoto || '';
+  document.getElementById('incomingCallPrompt')?.remove();
+  const ov = document.createElement('div');
+  ov.id = 'incomingCallPrompt';
+  ov.className = 'incoming-call';
+  ov.setAttribute('role', 'alertdialog');
+  ov.setAttribute('aria-modal', 'true');
+  ov.setAttribute('aria-label', `${name} is calling`);
+  ov.innerHTML = `
+    <div class="incoming-call-bg" ${photo ? `style="background-image:url(&quot;${escHtml(safeCssUrl(photo))}&quot;)"` : ''}></div>
+    <div class="incoming-call-top">
+      <span class="incoming-call-kind"><svg class="i" aria-hidden="true"><use href="#i-${isVideo ? 'video' : 'phone'}"/></svg>Hook Me ${isVideo ? 'video' : 'voice'} call</span>
+      <span class="incoming-call-photo">${photo ? `<img src="${escHtml(photo)}" alt="">` : `<span>${escHtml(name.charAt(0).toUpperCase())}</span>`}</span>
+      <h2 class="incoming-call-name">${escHtml(name)}</h2>
+      <p class="incoming-call-sub">Incoming ${isVideo ? 'video' : 'voice'} call…</p>
+    </div>
+    <div class="incoming-call-actions">
+      <button type="button" class="incoming-call-btn is-decline" data-call="decline" aria-label="Decline"><svg class="i" aria-hidden="true"><use href="#i-phone-off"/></svg><span>Decline</span></button>
+      <button type="button" class="incoming-call-btn is-accept" data-call="accept" aria-label="Answer"><svg class="i" aria-hidden="true"><use href="#i-${isVideo ? 'video' : 'phone'}"/></svg><span>Answer</span></button>
+    </div>`;
+  ov._close = () => { document.removeEventListener('keydown', onKey); ov.remove(); };
+  const onKey = (e) => { if (e.key === 'Escape') declineIncomingCall(); };
+  document.addEventListener('keydown', onKey);
+  ov.addEventListener('click', (e) => {
     const act = e.target.closest('[data-call]')?.dataset.call;
     if (act === 'accept') acceptIncomingCall();
     else if (act === 'decline') declineIncomingCall();
   });
+  (document.querySelector('.app-shell') || document.body).appendChild(ov);
+  setTimeout(() => ov.querySelector('[data-call="accept"]')?.focus(), 50);
 }
 
 async function acceptIncomingCall(incomingOverride) {
@@ -10581,29 +10706,14 @@ function renderProfileScreen() {
     if (voiceDelBtn) voiceDelBtn.style.display = 'none';
   }
 
-  // Profile Completeness Meter
-  let pct = 20;
-  if (currentUser.name && currentUser.age) pct += 15;
-  if (currentUser.bio && currentUser.bio.length >= 10) pct += 15;
-  if (Array.isArray(currentUser.photos) && currentUser.photos.length >= 2) pct += 20;
-  else if (currentUser.image || currentUser.avatar) pct += 10;
-  if (Array.isArray(currentUser.interests) && currentUser.interests.length >= 2) pct += 15;
-  if (currentUser.intent) pct += 5;
-  if (currentUser.workout || currentUser.occupation) pct += 5;
-  if (currentUser.voiceIntro || (Array.isArray(currentUser.prompts) && currentUser.prompts.length > 0 && currentUser.prompts[0].answer)) pct += 5;
-  pct = Math.min(100, pct);
-
+  // Profile completeness: one score and one tip, shared with the Profile screen.
+  const { pct, tip } = profileStrength(currentUser);
   const fillEl = document.getElementById('profileCompletenessFill');
   const pctEl = document.getElementById('profileCompletenessPct');
   const tipEl = document.getElementById('profileCompletenessTip');
   if (fillEl) fillEl.style.width = pct + '%';
   if (pctEl) pctEl.textContent = pct + '%';
-  if (tipEl) {
-    if (pct >= 95) tipEl.textContent = 'Your profile is complete.';
-    else if (!currentUser.voiceIntro) tipEl.textContent = 'Tip: Add a voice introduction to reach 100%.';
-    else if (!currentUser.photos || currentUser.photos.length < 3) tipEl.textContent = 'Tip: Add a third photo so people see more of you.';
-    else tipEl.textContent = 'Tip: Add your lifestyle details so people know you better.';
-  }
+  if (tipEl) tipEl.textContent = tip;
 
   const iconSvg = (name) => `<svg class="i" aria-hidden="true"><use href="#i-${name}"/></svg>`;
   const displayName = (currentUser.name || currentUser.displayName || '').trim() || 'Your name';
@@ -10694,33 +10804,20 @@ function renderProfileScreen() {
   if (bioInput) bioInput.value = displayBio;
   if (locInput) locInput.value = displayLoc;
   if (interestsInput) interestsInput.value = displayInterests.join(', ');
+  renderEditInterestChips();
 
-  // Profile strength: what is filled in, nothing else
-  let strength = 30;
-  if (photos.length >= 1) strength += 20;
-  if (photos.length >= 2) strength += 15;
-  if (photos.length >= 3) strength += 10;
-  if (displayBio.length > 15) strength += 15;
-  if (displayInterests.length >= 2) strength += 10;
-  strength = Math.min(100, strength);
-
+  // Profile strength: the same score and tip as the edit sheet.
+  const { pct: strength, tip: strengthTip } = profileStrength(currentUser);
   const strengthVal = document.getElementById('hkStrengthPercent');
   const strengthBar = document.getElementById('hkStrengthBar');
   const strengthMeter = document.getElementById('hkStrengthMeter');
   const strengthHint = document.getElementById('hkStrengthHint');
   const strengthLink = document.querySelector('.hk-strength-link');
-
   if (strengthVal) strengthVal.textContent = strength + '%';
   if (strengthBar) strengthBar.style.width = strength + '%';
   if (strengthMeter) strengthMeter.setAttribute('aria-valuenow', String(strength));
   if (strengthLink) strengthLink.style.display = strength >= 100 ? 'none' : '';
-  if (strengthHint) {
-    if (photos.length === 0) strengthHint.textContent = 'Add a photo so people can see who you are.';
-    else if (photos.length < 2) strengthHint.textContent = 'Add at least one more photo.';
-    else if (displayBio.length <= 15) strengthHint.textContent = 'Write a bio of at least 16 characters.';
-    else if (displayInterests.length < 2) strengthHint.textContent = 'Add a couple of interests.';
-    else strengthHint.textContent = 'Your profile is complete.';
-  }
+  if (strengthHint) strengthHint.textContent = strengthTip;
 
   // Gold row
   const vipHeading = document.getElementById('hkVipHeading');
@@ -10741,6 +10838,28 @@ function renderProfileScreen() {
   const matchesCount = document.getElementById('statMatches');
   if (matchesCount) matchesCount.textContent = realMatches;
 }
+
+// One profile score for the whole app: what is filled in, worth what, and the next most useful step.
+function profileStrength(u = {}) {
+  const photos = (Array.isArray(u.photos) && u.photos.filter(Boolean).length) ? u.photos.filter(Boolean) : [u.image || u.avatar].filter(Boolean);
+  const bio = String(u.bio || '').trim();
+  const interests = Array.isArray(u.interests) ? u.interests.filter(Boolean) : [];
+  const steps = [
+    [photos.length >= 1, 25, 'Add a photo so people can see who you are.'],
+    [Boolean(u.name && u.age), 10, 'Add your name and age.'],
+    [bio.length >= 16, 15, 'Write a short bio, at least 16 characters.'],
+    [photos.length >= 2, 15, 'Add a second photo.'],
+    [interests.length >= 2, 10, 'Pick at least two interests.'],
+    [Boolean(u.voiceIntro), 5, 'Record a short voice intro.'],
+    [photos.length >= 3, 10, 'Add a third photo so people see more of you.'],
+    [Boolean(u.intent), 5, 'Say what you are looking for.'],
+    [Boolean(u.occupation || u.education), 5, 'Add your work or education.']
+  ];
+  const pct = steps.reduce((n, [done, pts]) => n + (done ? pts : 0), 0);
+  const next = steps.find(([done]) => !done);
+  return { pct, tip: next ? next[2] : 'Your profile is complete.' };
+}
+window.profileStrength = profileStrength;
 
 let _editProfilePhotos = [null, null, null, null, null, null];
 let _activeEditPhotoSlot = 0;
@@ -10772,6 +10891,7 @@ function openEditProfileModal() {
     if (bioInput) bioInput.value = currentUser.bio || '';
     if (locInput) locInput.value = currentUser.location || '';
     if (interestsInput) interestsInput.value = (currentUser.interests || []).join(', ');
+    renderEditInterestChips();
     const genderSelect = document.getElementById('editGender');
     if (genderSelect) genderSelect.value = currentUser.gender || '';
 
@@ -11958,7 +12078,7 @@ function updateEmptyStateFeedback() {
 
   if (isCustom) {
     if (titleEl) titleEl.textContent = 'No profiles match your filters';
-    if (subEl) subEl.textContent = 'Try expanding your maximum distance, age range, or turning off Verified Only to discover more people.';
+    if (subEl) subEl.textContent = 'Try a wider distance or age range in Filters to see more people.';
   } else {
     if (titleEl) titleEl.textContent = "You've seen everyone nearby";
     if (subEl) subEl.textContent = 'Expand your search radius or check back later for new profiles.';

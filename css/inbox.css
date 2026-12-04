@@ -104,3 +104,4 @@
   max-width: var(--content-max); width: 100%; margin: 0 auto; box-sizing: border-box;
 }
 .fullpage-body { flex: 1; min-height: 0; overflow-y: auto; max-width: var(--content-max); width: 100%; margin: 0 auto; }
+@media (hover: none) and (pointer: coarse) { .convo-more { display: none; } .convo-open { padding-right: var(--s-4); } } /* touch: long-press or swipe a chat for its options, like WhatsApp */

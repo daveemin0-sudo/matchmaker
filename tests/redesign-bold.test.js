@@ -61,7 +61,7 @@ test('round 2: Discover bar without the report flag, one demo notice, chat keeps
   const app = read('script.js');
   assert.match(app, /setHeaderBtnVisible\(reportBtn, false\);/);
   assert.doesNotMatch(app, /showToast\('Demo mode: you are looking at sample profiles\.'/);
-  assert.match(app, /demoBanner\.style\.display = \(screenId !== 'chat' &&/);
+  assert.match(app, /demoBanner\.style\.display = \(screenId === 'discovery' &&/);
   const css = read('css/theme-bold.css');
   assert.match(css, /\.app-shell:has\(#chatScreen\.active\) #demoModeBanner \{ display: none !important; \}/);
   assert.match(css, /\.chat-send-btn, \.chat-mic-btn \{ display: flex !important; align-items: center; justify-content: center; \}/);
