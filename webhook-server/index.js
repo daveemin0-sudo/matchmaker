@@ -789,6 +789,51 @@ function mediaMatchesClaim(buf, contentType) {
   return sniffMediaKinds(buf).has(kind);
 }
 
+/*
+ * Direct-to-Cloudinary upload ticket. The phone uploads the file straight to Cloudinary
+ * (one hop, with progress, no base64), signed here so the secret never leaves the server.
+ * Same path rules as /media/upload: known roots, chat media only inside the caller's live match.
+ */
+app.post('/media/sign', requireAuth, async (req, res) => {
+  try {
+    if (!CLOUDINARY) return res.status(404).json({ success: false, error: 'Direct uploads are not set up.' });
+    const uid = req.user.uid;
+    if (!(await persistentRateLimit('media-upload:' + uid, 60, 60 * 60 * 1000))) {
+      return res.status(429).json({ success: false, error: 'Too many uploads. Please try again later.' });
+    }
+    const kind = req.body?.kind === 'image' ? 'image' : 'video';
+    const safePath = String(req.body?.path || '').replace(/[^a-zA-Z0-9_\-\/]/g, '');
+    const parts = safePath.split('/').filter(Boolean);
+    if (!MEDIA_UPLOAD_ROOTS.has(parts[0])) return res.status(400).json({ success: false, error: 'Unsupported upload path.' });
+    if (parts[0] === 'chat_media') {
+      const matchId = parts[1] || '';
+      const participants = matchId.split('_');
+      if (participants.length !== 2 || !participants.includes(uid)) return res.status(403).json({ success: false, error: 'Unauthorized path.' });
+      try {
+        await assertActiveMatchAccess(uid, participants.find(p => p !== uid) || uid, matchId);
+      } catch (accessErr) {
+        if (accessErr.code === 'MATCH_ACCESS_DENIED') return res.status(403).json({ success: false, error: 'Unauthorized path.' });
+        throw accessErr;
+      }
+    }
+    const params = {
+      allowed_formats: kind === 'image' ? 'jpg,jpeg,png,webp,heic' : 'mp4,mov,webm,m4v,3gp,mkv',
+      folder: `hookme/${safePath}/${uid}`,
+      timestamp: Math.floor(Date.now() / 1000)
+    };
+    const toSign = Object.keys(params).sort().map(k => `${k}=${params[k]}`).join('&');
+    const signature = crypto.createHash('sha1').update(toSign + CLOUDINARY.secret).digest('hex');
+    return res.json({
+      success: true,
+      uploadUrl: `https://api.cloudinary.com/v1_1/${CLOUDINARY.cloud}/${kind}/upload`,
+      fields: { ...params, api_key: CLOUDINARY.key, signature }
+    });
+  } catch (err) {
+    console.error('media/sign error:', err.message);
+    return res.status(500).json({ success: false, error: 'Could not prepare the upload.' });
+  }
+});
+
 app.post('/media/upload', requireAuth, async (req, res) => {
   try {
     const { dataBase64, contentType, path, fileName } = req.body || {};
