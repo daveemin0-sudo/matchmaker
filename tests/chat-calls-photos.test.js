@@ -1,0 +1,75 @@
+/* Chat, calls and photos fixes: call duration in hours, call record placed where the call
+   started, delete rules like WhatsApp, voice-note slide to cancel, photo taps. */
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const app = fs.readFileSync(path.join(__dirname, '..', 'script.js'), 'utf8');
+const pick = (name) => app.match(new RegExp(`function ${name}\\([\\s\\S]*?\\n}`))[0];
+const fns = new Function(`${pick('formatCallDuration')}\n${pick('formatCallClock')}\n${pick('parseCallDuration')}\n${pick('callStartedAt')}\nreturn { formatCallDuration, formatCallClock, parseCallDuration, callStartedAt };`)();
+
+test('call durations read in hours past an hour, like "1h 18m", not "78m"', () => {
+  assert.equal(fns.formatCallDuration(45), '45s');
+  assert.equal(fns.formatCallDuration(252), '4m 12s');
+  assert.equal(fns.formatCallDuration(4700), '1h 18m');
+  assert.equal(fns.formatCallDuration(7200), '2h');
+  assert.equal(fns.formatCallClock(65), '1:05');
+  assert.equal(fns.formatCallClock(4685), '1:18:05');
+  assert.equal(fns.parseCallDuration('78m 12s'), 4692, 'old records are re-read and shown in hours');
+  assert.equal(fns.parseCallDuration('0:05'), 5);
+});
+
+test('a call record sits where the call started, before messages sent during it', () => {
+  const start = Date.now() - 3600 * 1000;
+  assert.equal(fns.callStartedAt(`abcUid_${start}`), start);
+  assert.equal(fns.callStartedAt('no-number'), 0);
+  const log = pick('logCallInChat');
+  assert.match(log, /const startedAt = callStartedAt\(callId\) \|\| Date\.now\(\);/);
+  assert.match(log, /timestamp: startedAt\n/);
+  assert.match(log, /firebase\.firestore\.Timestamp\.fromMillis\(startedAt\)/);
+  assert.match(log, /msgs\.splice\(at, 0, callMsg\)/);
+});
+
+test('delete: your messages "for me" or "for everyone"; theirs only "for me"', () => {
+  const del = pick('deleteMessagePrompt');
+  assert.match(del, /const isMine = msg\.sender === 'me'/);
+  assert.match(del, /chooseDeleteMode\(isMine\)/);
+  assert.match(del, /if \(mode === 'everyone' && isMine\)/);
+  assert.match(del, /hiddenFor: firebase\.firestore\.FieldValue\.arrayUnion\(myUid\)/);
+  assert.match(pick('chooseDeleteMode'), /\$\{canDeleteForEveryone \? '<button type="button" class="btn btn-danger btn-lg btn-block" data-mode="everyone">Delete for everyone<\/button>' : ''\}/);
+  assert.match(app, /!m\.hiddenForMe && !isMessageHiddenForMe\(m\)/, 'hidden messages stay hidden after reload');
+  const rules = fs.readFileSync(path.join(__dirname, '..', 'firestore.rules'), 'utf8');
+  assert.match(rules, /affectedKeys\(\)\.hasOnly\(\['hiddenFor'\]\)[\s\S]*?union\(\[request\.auth\.uid\]\.toSet\(\)\)/);
+  assert.match(rules, /allow delete: if signedIn\(\)\s*&& resource\.data\.sender == request\.auth\.uid;/);
+});
+
+test('voice note: slide left cancels in hold mode (followed on the window) and tap mode (drag the bar)', () => {
+  assert.match(app, /window\.addEventListener\('touchmove', _voiceTrack/);
+  assert.match(pick('_voiceTrack'), /if \(dx < -VOICE_CANCEL_DX\) \{ _voiceCancelBySlide\(\); return; \}/);
+  assert.match(pick('handleMicPointerCancel'), /if \(_voiceWindowListening\) return;/);
+  const html = fs.readFileSync(path.join(__dirname, '..', 'index.html'), 'utf8');
+  assert.match(html, /id="voiceRecordBar"[^>]*onpointerdown="handleVoiceBarPointerDown\(event\)"/);
+});
+
+test('photos: one tap moves one photo on the card; the profile gallery fills the width and swipes', () => {
+  assert.match(app, /if \(now - lastFlipAt < 450\) return;/);
+  assert.match(app, /class="detail-carousel" id="detailCarousel"/);
+  const css = fs.readFileSync(path.join(__dirname, '..', 'css', 'theme-bold.css'), 'utf8');
+  assert.match(css, /\.detail-hero-photo-wrap \{ width: 100%; aspect-ratio: auto; height: min\(62dvh, 125vw\)/);
+  assert.match(css, /scroll-snap-type: x mandatory/);
+});
+
+test('composer: after sending a text the mic comes back in place of the send button', () => {
+  assert.match(pick('sendMessage'), /input\.value = '';\s*input\.style\.height = 'auto';\s*onChatInputChange\(\);/);
+});
+
+test('toasts: glass pill with a coloured icon per kind; tap or swipe up dismisses; errors are announced', () => {
+  const fn = pick('showToast');
+  assert.match(fn, /class="toast-icon"/);
+  assert.match(fn, /kind === 'error' \? 'alert' : 'status'/);
+  assert.match(app, /const TOAST_ICONS = \{/);
+  assert.match(app, /function hideToast\(\)/);
+  const css = fs.readFileSync(path.join(__dirname, '..', 'css', 'shell.css'), 'utf8');
+  assert.match(css, /\.toast-notification\.visible \{ opacity: 1; pointer-events: auto;/);
+  assert.match(css, /\.toast-error\s+\{ --toast-accent: #ef4444; \}/);
+});
