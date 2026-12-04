@@ -38,7 +38,9 @@
         <input id="email" type="email" autocomplete="username" placeholder="Admin email">
         <input id="password" type="password" autocomplete="current-password" placeholder="Password">
         <button id="loginBtn" class="primary">Sign in</button>
-        <div id="loginStatus" class="status">Use an existing Firebase Auth account. The backend will verify the admin role.</div>
+        <button id="googleBtn" class="secondary">Sign in with Google</button>
+        <button id="forgotBtn" class="secondary" type="button">Forgot password?</button>
+        <div id="loginStatus" class="status">Use the same account you use in the Hook Me by Sam app. Only accounts with the admin role get in.</div>
       </div>
     </section>
 
@@ -247,6 +249,26 @@ document.getElementById("loginBtn").addEventListener("click", async () => {
   }
 });
 
+// Same accounts as the app: Google sign-in, or a reset link for email/password accounts.
+document.getElementById("googleBtn").addEventListener("click", async () => {
+  loginStatus.textContent = "Opening Google…";
+  try {
+    await auth.signInWithPopup(new firebase.auth.GoogleAuthProvider());
+  } catch (err) {
+    loginStatus.textContent = err.code === "auth/popup-closed-by-user" ? "Google sign-in was closed." : err.message;
+  }
+});
+document.getElementById("forgotBtn").addEventListener("click", async () => {
+  const email = document.getElementById("email").value.trim();
+  if (!email) { loginStatus.textContent = "Type your admin email above first, then tap Forgot password."; return; }
+  try {
+    await auth.sendPasswordResetEmail(email);
+    loginStatus.textContent = "If that email has an account, a reset link is on its way. Check inbox and spam.";
+  } catch (err) {
+    loginStatus.textContent = err.code === "auth/invalid-email" ? "That email doesn't look right." : "If that email has an account, a reset link is on its way. Check inbox and spam.";
+  }
+});
+
 reportsBody.addEventListener("click", event => {
   const button = event.target.closest("button[data-action]");
   if (!button) return;
@@ -394,8 +416,9 @@ auth.onAuthStateChanged(async user => {
     await loadSecurity();
     loadVerifications().catch(() => {});
   } catch (err) {
+    const email = user.email || "This account";
     await auth.signOut();
-    loginStatus.textContent = err.message;
+    loginStatus.textContent = /admin access/i.test(err.message) ? `${email} is signed in fine but isn't an admin account. Try your other email.` : err.message;
   }
 });
 </script>
