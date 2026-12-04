@@ -370,6 +370,10 @@ function listenToAuthChanges() {
              const vipActive = Boolean(docData.isVip && (!expiryMs || expiryMs > Date.now()));
              if (typeof appState !== 'undefined') {
                appState.isVip = vipActive;
+               appState.vipLevel = vipActive ? (['plus', 'gold', 'platinum'].includes(docData.vipLevel) ? docData.vipLevel : 'gold') : null;
+               appState.lastBoostAt = docData.lastBoostAt?.toMillis ? docData.lastBoostAt.toMillis() : 0;
+               appState.boostedUntil = docData.boostedUntil?.toMillis ? docData.boostedUntil.toMillis() : 0;
+               if (typeof renderBoostButton === 'function') renderBoostButton();
              }
              if (window.appState) {
                window.appState.isVip = vipActive;
@@ -540,7 +544,7 @@ function listenToAuthChanges() {
 // SWIPES & MATCHING
 // ----------------------------------------------------------
 
-async function recordSwipeInBackend(targetUserId, action) {
+async function recordSwipeInBackend(targetUserId, action, note = '') {
   if (!fbAuth?.currentUser) return { success: false, matched: false, error: 'Sign in required.' };
 
   try {
@@ -548,7 +552,7 @@ async function recordSwipeInBackend(targetUserId, action) {
     const res = await fetch(BACKEND_URL + '/swipes/record', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + token },
-      body: JSON.stringify({ targetUserId, action })
+      body: JSON.stringify({ targetUserId, action, ...(note ? { note } : {}) })
     });
     const data = await res.json().catch(() => ({}));
 

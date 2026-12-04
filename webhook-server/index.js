@@ -381,12 +381,35 @@ function normalizeNigerianPhone(phone) {
 }
 
 const VIP_PLANS = {
-  // Launch prices: an easy first try, a clear monthly saving, and no lifetime plan (a one-off
-  // payment can't cover a member's calls and media for ever). Lifetime members keep theirs.
-  1: { name: '1 Week VIP Gold', amount: 1500, days: 7 },
-  2: { name: '1 Month VIP Gold', amount: 4500, months: 1 },
-  3: { name: '3 Months VIP Gold', amount: 10500, months: 3 }
+  // Three levels, each for a week, a month or 3 months. Gold keeps ids 1-3 so payments and
+  // members from before the levels existed stay Gold. No lifetime plan: a one-off payment
+  // can't cover a member's calls and media for ever (lifetime members keep theirs).
+  //   Plus:     unlimited likes and rewinds
+  //   Gold:     + see who liked you, + one free Boost a week
+  //   Platinum: + a note with your like, and your likes show first in their Discover
+  1: { name: '1 Week VIP Gold', amount: 1500, days: 7, level: 'gold' },
+  2: { name: '1 Month VIP Gold', amount: 4500, months: 1, level: 'gold' },
+  3: { name: '3 Months VIP Gold', amount: 10500, months: 3, level: 'gold' },
+  11: { name: '1 Week Hook Me Plus', amount: 1000, days: 7, level: 'plus' },
+  12: { name: '1 Month Hook Me Plus', amount: 3000, months: 1, level: 'plus' },
+  13: { name: '3 Months Hook Me Plus', amount: 7500, months: 3, level: 'plus' },
+  21: { name: '1 Week Hook Me Platinum', amount: 2500, days: 7, level: 'platinum' },
+  22: { name: '1 Month Hook Me Platinum', amount: 7500, months: 1, level: 'platinum' },
+  23: { name: '3 Months Hook Me Platinum', amount: 18000, months: 3, level: 'platinum' }
 };
+const VIP_RANK = { plus: 1, gold: 2, platinum: 3 };
+
+// The member's active level ('plus' | 'gold' | 'platinum') or null. Members from before the
+// levels existed have no vipLevel and are Gold.
+function vipLevelOf(userData = {}) {
+  const expiry = userData.vipExpiry?.toDate ? userData.vipExpiry.toDate() : null;
+  if (!userData.isVip || !expiry || expiry <= new Date()) return null;
+  return VIP_RANK[userData.vipLevel] ? userData.vipLevel : 'gold';
+}
+function hasVipLevel(userData, needed) {
+  const level = vipLevelOf(userData);
+  return Boolean(level && VIP_RANK[level] >= VIP_RANK[needed]);
+}
 
 function expiryForTier(tier) {
   const plan = VIP_PLANS[Number(tier)];
@@ -435,6 +458,7 @@ async function grantVip({ reference, uid, tier, payment }) {
     tx.set(userRef, {
       isVip: true,
       vipTier: Number(tier),
+      vipLevel: plan.level || 'gold',
       vipPlan: plan.name,
       vipExpiry: admin.firestore.Timestamp.fromDate(expiryForTier(tier)),
       vipActivatedAt: admin.firestore.FieldValue.serverTimestamp(),
@@ -1118,24 +1142,24 @@ app.get('/discovery', requireAuth, async (req, res) => {
     }
     const wantGenders = GENDERS_FOR[interestedIn] || null;
 
-    const [outgoing, incoming, swipes] = await Promise.all([
+    const [outgoing, incoming, swipes, likedMe, boosted] = await Promise.all([
       db.collection('blocks').where('blockedBy','==',uid).get(),
       db.collection('blocks').where('blockedUserId','==',uid).get(),
-      db.collection('swipes').where('fromUserId','==',uid).get()
+      db.collection('swipes').where('fromUserId','==',uid).get(),
+      db.collection('swipes').where('toUserId','==',uid).get(),
+      db.collection('public_profiles').where('boostedUntil','>',admin.firestore.Timestamp.now()).limit(30).get().catch(() => ({ docs: [] }))
     ]);
+    // Platinum likes (with their note) come first, then profiles boosted right now.
+    const priorityNotes = new Map();
+    likedMe.forEach(s => { const d = s.data() || {}; if (d.priority && d.action !== 'pass' && d.fromUserId) priorityNotes.set(String(d.fromUserId), String(d.note || '')); });
+    const priorityIds = [...priorityNotes.keys(), ...boosted.docs.map(d => d.id).filter(id => !priorityNotes.has(id))];
     const excluded = new Set([uid]);
     outgoing.forEach(s => { const d=s.data()||{}; if(d.blockedUserId) excluded.add(String(d.blockedUserId)); });
     incoming.forEach(s => { const d=s.data()||{}; if(d.blockedBy) excluded.add(String(d.blockedBy)); });
     swipes.forEach(s => { const d=s.data()||{}; if(d.toUserId) excluded.add(String(d.toUserId)); });
 
     const users = [];
-    let cursor = null;
-    for (let page = 0; page < DISCOVERY_MAX_PAGES && users.length < limit; page++) {
-      let q = db.collection('public_profiles').where('active','==',true)
-        .orderBy(admin.firestore.FieldPath.documentId()).limit(DISCOVERY_PAGE);
-      if (cursor) q = q.startAfter(cursor);
-      const snap = await q.get();
-      snap.forEach(doc => {
+    const pushProfile = (doc) => {
         if (users.length >= limit || excluded.has(doc.id) || doc.id.startsWith('live_')) return;
         const d = doc.data() || {}, age = Number(d.age);
         const userImage = String(d.image || d.avatar || (Array.isArray(d.photos) && d.photos[0]) || '');
@@ -1143,8 +1167,22 @@ app.get('/discovery', requireAuth, async (req, res) => {
         const gender = String(d.gender || '').toLowerCase();
         if (wantGenders && gender && !wantGenders.includes(gender)) return;
         const userPhotos = Array.isArray(d.photos) && d.photos.length > 0 ? d.photos : (userImage ? [userImage] : []);
-        users.push({id:doc.id,name:d.displayName||'User',age:Math.floor(age),bio:d.bio||'',gender:d.gender||'',image:userImage,photos:userPhotos,tags:Array.isArray(d.interests)?d.interests:[],city:d.city||'',...(d.voiceIntro&&d.voiceIntro.durationSeconds?{voiceIntro:{duration:d.voiceIntro.duration,hasAudio:true}}:{}),isRealUser:true});
-      });
+        excluded.add(doc.id);
+        const priority = priorityNotes.has(doc.id);
+        users.push({id:doc.id,name:d.displayName||'User',age:Math.floor(age),bio:d.bio||'',gender:d.gender||'',image:userImage,photos:userPhotos,tags:Array.isArray(d.interests)?d.interests:[],city:d.city||'',...(d.voiceIntro&&d.voiceIntro.durationSeconds?{voiceIntro:{duration:d.voiceIntro.duration,hasAudio:true}}:{}),...(priority?{priorityLike:true,likeNote:priorityNotes.get(doc.id)||''}:{}),isRealUser:true});
+    };
+    if (priorityIds.length) {
+      const refs = priorityIds.slice(0, 30).map(id => db.collection('public_profiles').doc(id));
+      const snaps = await db.getAll(...refs);
+      snaps.filter(s => s.exists).forEach(pushProfile);
+    }
+    let cursor = null;
+    for (let page = 0; page < DISCOVERY_MAX_PAGES && users.length < limit; page++) {
+      let q = db.collection('public_profiles').where('active','==',true)
+        .orderBy(admin.firestore.FieldPath.documentId()).limit(DISCOVERY_PAGE);
+      if (cursor) q = q.startAfter(cursor);
+      const snap = await q.get();
+      snap.forEach(pushProfile);
       if (snap.size < DISCOVERY_PAGE) break;
       cursor = snap.docs[snap.docs.length - 1];
     }
@@ -1513,6 +1551,7 @@ app.post('/auth/verify-phone', requireAuth, async (req, res) => {
 app.post('/swipes/record', requireAuth, async (req, res) => {
   const targetUserId = String(req.body?.targetUserId || '');
   const action = String(req.body?.action || '');
+  const note = String(req.body?.note || '').replace(/\s+/g, ' ').trim().slice(0, 140);
   if (!targetUserId || targetUserId === req.user.uid || !['like','pass','superlike'].includes(action)) {
     return res.status(400).json({ success: false, error: 'Invalid swipe.' });
   }
@@ -1549,12 +1588,17 @@ app.post('/swipes/record', requireAuth, async (req, res) => {
       if (!vipActive && currentCount >= DAILY_FREE_SWIPES) {
         return { limited: true };
       }
+      const platinum = hasVipLevel(userData, 'platinum');
+      if (note && (!platinum || action === 'pass')) return { noteRefused: true };
 
       const swipeRef = db.collection('swipes').doc();
       tx.set(swipeRef, {
         fromUserId: req.user.uid,
         toUserId: targetUserId,
         action,
+        // Platinum likes show first in the other person's Discover, with the note if any.
+        ...(platinum && action !== 'pass' ? { priority: true } : {}),
+        ...(note && platinum && action !== 'pass' ? { note } : {}),
         timestamp: admin.firestore.FieldValue.serverTimestamp()
       });
       tx.set(counterRef, {
@@ -1567,6 +1611,9 @@ app.post('/swipes/record', requireAuth, async (req, res) => {
       return { limited: false };
     });
 
+    if (result.noteRefused) {
+      return res.status(403).json({ success: false, code: 'platinum_required', error: 'Sending a note with a like is part of Platinum.' });
+    }
     if (result.limited) {
       return res.status(429).json({
         success: false,
@@ -1609,6 +1656,83 @@ app.post('/swipes/record', requireAuth, async (req, res) => {
     if (err.code === 'USER_NOT_FOUND') return res.status(404).json({ success: false, error: 'User not found.' });
     console.error('Swipe recording error:', err.message);
     return res.status(500).json({ success: false, error: 'Could not record swipe.' });
+  }
+});
+
+/*
+ * "Likes you": people who liked me and whom I haven't answered yet (no swipe back, not matched,
+ * not blocked either way). Everyone gets the count; Gold and Platinum get who they are.
+ */
+app.get('/likes/received', requireAuth, async (req, res) => {
+  try {
+    const uid = req.user.uid;
+    if (!(await persistentRateLimit('likes-received:' + uid, 60, 60 * 1000))) return res.status(429).json({ success: false, error: 'Please slow down.' });
+    const [me, incoming, mine, blockedByMe, blockedMe] = await Promise.all([
+      db.collection('users').doc(uid).get(),
+      db.collection('swipes').where('toUserId', '==', uid).get(),
+      db.collection('swipes').where('fromUserId', '==', uid).get(),
+      db.collection('blocks').where('blockedBy', '==', uid).get(),
+      db.collection('blocks').where('blockedUserId', '==', uid).get()
+    ]);
+    const answered = new Set();
+    mine.forEach(s => { const d = s.data() || {}; if (d.toUserId) answered.add(String(d.toUserId)); });
+    blockedByMe.forEach(s => { const d = s.data() || {}; if (d.blockedUserId) answered.add(String(d.blockedUserId)); });
+    blockedMe.forEach(s => { const d = s.data() || {}; if (d.blockedBy) answered.add(String(d.blockedBy)); });
+    const latest = new Map();
+    incoming.forEach(s => {
+      const d = s.data() || {};
+      const from = String(d.fromUserId || '');
+      if (!from || d.unmatched || answered.has(from) || !['like', 'superlike'].includes(d.action)) return;
+      const at = d.timestamp?.toMillis ? d.timestamp.toMillis() : 0;
+      const prev = latest.get(from);
+      if (!prev || at > prev.at) latest.set(from, { at, superlike: d.action === 'superlike', note: d.note ? String(d.note) : '' });
+    });
+    const ids = [...latest.keys()].sort((a, b) => latest.get(b).at - latest.get(a).at);
+    const canSee = hasVipLevel(me.exists ? me.data() : {}, 'gold');
+    if (!canSee || !ids.length) return res.json({ success: true, count: ids.length, locked: !canSee, likes: [] });
+    const snaps = await db.getAll(...ids.slice(0, 60).map(id => db.collection('public_profiles').doc(id)));
+    const likes = snaps.filter(s => s.exists && (s.data() || {}).active !== false).map(s => {
+      const d = s.data() || {};
+      const info = latest.get(s.id);
+      const image = String(d.image || d.avatar || (Array.isArray(d.photos) && d.photos[0]) || '');
+      return { id: s.id, name: d.displayName || 'User', age: Number(d.age) || null, image,
+        photos: Array.isArray(d.photos) && d.photos.length ? d.photos : (image ? [image] : []),
+        bio: d.bio || '', tags: Array.isArray(d.interests) ? d.interests : [], city: d.city || '',
+        superlike: info.superlike, note: info.note, likedAt: info.at };
+    });
+    return res.json({ success: true, count: likes.length, locked: false, likes });
+  } catch (err) {
+    console.error('likes/received error:', err.message);
+    return res.status(500).json({ success: false, error: 'Could not load your likes.' });
+  }
+});
+
+/* Boost: 30 minutes at the front of Discover. Gold and Platinum get one every 7 days. */
+const BOOST_MINUTES = 30;
+const BOOST_EVERY_DAYS = 7;
+app.post('/boost', requireAuth, async (req, res) => {
+  try {
+    const uid = req.user.uid;
+    const userRef = db.collection('users').doc(uid);
+    const result = await db.runTransaction(async tx => {
+      const snap = await tx.get(userRef);
+      const d = snap.exists ? snap.data() : {};
+      if (!hasVipLevel(d, 'gold')) return { status: 403, body: { success: false, code: 'gold_required', error: 'Boost comes with Gold and Platinum.' } };
+      const now = Date.now();
+      const until = d.boostedUntil?.toMillis ? d.boostedUntil.toMillis() : 0;
+      if (until > now) return { status: 200, body: { success: true, boostedUntil: until, alreadyActive: true } };
+      const last = d.lastBoostAt?.toMillis ? d.lastBoostAt.toMillis() : 0;
+      const nextAt = last + BOOST_EVERY_DAYS * 24 * 3600 * 1000;
+      if (last && nextAt > now) return { status: 429, body: { success: false, code: 'boost_used', nextBoostAt: nextAt, error: 'You have used this week’s Boost.' } };
+      const boostedUntil = admin.firestore.Timestamp.fromMillis(now + BOOST_MINUTES * 60 * 1000);
+      tx.set(userRef, { lastBoostAt: admin.firestore.Timestamp.fromMillis(now), boostedUntil }, { merge: true });
+      tx.set(db.collection('public_profiles').doc(uid), { boostedUntil }, { merge: true });
+      return { status: 200, body: { success: true, boostedUntil: boostedUntil.toMillis(), nextBoostAt: now + BOOST_EVERY_DAYS * 24 * 3600 * 1000 } };
+    });
+    return res.status(result.status).json(result.body);
+  } catch (err) {
+    console.error('boost error:', err.message);
+    return res.status(500).json({ success: false, error: 'Could not start the Boost.' });
   }
 });
 

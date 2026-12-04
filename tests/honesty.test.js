@@ -87,18 +87,24 @@ test('paywall and matches show no invented offers, countdowns, ads, or people', 
 
 test('paywall only lists benefits the product delivers, at the prices the server charges', () => {
   const server = fs.readFileSync('webhook-server/index.js', 'utf8');
-  const plans = [...server.matchAll(/amount:\s*(\d+)/g)].map((m) => Number(m[1]));
-  assert.deepEqual(plans.slice(0, 3), [1500, 4500, 10500]);
+  const serverPlans = server.slice(server.indexOf('const VIP_PLANS = {'), server.indexOf('const VIP_RANK'));
+  const serverPrices = Object.fromEntries([...serverPlans.matchAll(/(\d+): \{ name: '[^']+', amount: (\d+)/g)].map(m => [m[1], Number(m[2])]));
+  assert.deepEqual(serverPrices, { 1: 1500, 2: 4500, 3: 10500, 11: 1000, 12: 3000, 13: 7500, 21: 2500, 22: 7500, 23: 18000 });
   const m = js.match(/const PAYWALL_PLANS = \{([\s\S]*?)\n\};/);
   assert.ok(m, 'PAYWALL_PLANS missing');
-  const clientPrices = [...m[1].matchAll(/price:\s*(\d+)/g)].map((x) => Number(x[1]));
-  assert.deepEqual(clientPrices, plans.slice(0, 3));
+  const clientPrices = Object.fromEntries([...m[1].matchAll(/(\d+): \{ price:\s*(\d+)/g)].map(x => [x[1], Number(x[2])]));
+  assert.deepEqual(clientPrices, serverPrices, 'the app shows exactly what the server charges');
   const pw = html.slice(html.indexOf('id="paywallModal"'), html.indexOf('MODAL: DISCOVERY FILTERS'));
   assert.match(pw, /does not renew automatically/i);
   // Features with no implementation behind them must not be sold.
-  for (const re of [/Boost/i, /Passport/i, /Super Like/i, /See Who Likes You/i, /Message Before Matching/i, /Zero Advertisements/i, /Top Picks/i]) {
+  for (const re of [/Passport/i, /Super Like/i, /Message Before Matching/i, /Zero Advertisements/i, /Top Picks/i, /Read receipts/i]) {
     assert.doesNotMatch(pw, re, `paywall promises ${re}`);
   }
+  // Those that are sold have a server behind them.
+  assert.match(server, /app\.get\('\/likes\/received'/, 'See who liked you');
+  assert.match(server, /app\.post\('\/boost'/, 'Boost');
+  assert.match(server, /code: 'platinum_required'/, 'note with a like');
+  assert.match(server, /priorityNotes/, 'likes shown first');
 });
 
 test('profile and settings never show a profile the user did not write', () => {

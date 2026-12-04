@@ -62,6 +62,7 @@ function createHarness({ port, env = {} }) {
           if (op === 'in') return value.includes(data[field]);
           if (op === 'array-contains') return Array.isArray(data[field]) && data[field].includes(value);
           if (op === '<=') { const m = (v) => (v && typeof v.toMillis === 'function' ? v.toMillis() : v); return m(data[field]) <= m(value); }
+          if (op === '>') { const m = (v) => (v && typeof v.toMillis === 'function' ? v.toMillis() : v); return data[field] != null && m(data[field]) > m(value); }
           return true;
         });
         if (ok) { const id = key.slice(col.length + 1); docs.push({ id, data: () => data, ref: docRef(col, id) }); }
@@ -90,6 +91,7 @@ function createHarness({ port, env = {} }) {
       limit: (n) => query(col, [], { max: n }),
       get: () => query(col, []).get(),
     }),
+    getAll: async (...refs) => Promise.all(refs.map(r => r.get())),
     batch: () => { const ops = []; return { delete: (ref) => ops.push(ref), commit: async () => { for (const ref of ops) await ref.delete(); } }; },
     runTransaction: async (fn) => fn({
       get: async (ref) => ref.get(),
