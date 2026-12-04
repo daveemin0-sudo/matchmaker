@@ -114,3 +114,13 @@ test('media: forward from the viewer keeps the message id; Share opens the share
   const css = fs.readFileSync(path.join(__dirname, '..', 'css', 'theme-bold.css'), 'utf8');
   assert.match(css, /\.msg-bubble\.msg-image-bubble \{ padding: 3px !important; \}/);
 });
+
+test('phone numbers: shown once as +234 801 234 5678, and the real reason is shown when no code can be sent', () => {
+  const vm = require('vm');
+  const ctx = {}; vm.createContext(ctx);
+  vm.runInContext(pick('ngLocalDigits') + pick('formatNgPhone'), ctx);
+  assert.equal(ctx.formatNgPhone('+2349115879534'), '+234 911 587 9534');
+  assert.equal(ctx.formatNgPhone('09169769709'), '+234 916 976 9709');
+  assert.equal(ctx.ngLocalDigits('2348012345678'), '8012345678');
+  assert.match(pick('sendPhoneOtp'), /window\._otpSendError/);
+});

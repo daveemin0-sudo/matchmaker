@@ -2279,10 +2279,9 @@ async function handlePhoneLogin() {
   const errEl = document.getElementById('loginPhoneError');
   if (errEl) errEl.textContent = '';
 
-  let rawPhone = (phoneInput?.value || '').replace(/\D/g, '');
-  if (rawPhone.startsWith('0')) rawPhone = rawPhone.slice(1);
+  const rawPhone = ngLocalDigits(phoneInput?.value || '');
 
-  if (!rawPhone || rawPhone.length < 10) {
+  if (rawPhone.length !== 10) {
     if (errEl) errEl.textContent = 'Please enter a valid 10-digit Nigerian phone number.';
     return;
   }
@@ -11619,9 +11618,9 @@ function renderSettingsScreen() {
   const phoneSub = document.getElementById('settingsPhoneSub');
   if (phoneSub) {
     if (currentUser.phone && (currentUser.phoneVerified || currentUser.isPhoneVerified)) {
-      phoneSub.textContent = `+234 ${currentUser.phone} · Verified`;
+      phoneSub.textContent = `${formatNgPhone(currentUser.phone)} · Verified`;
     } else if (currentUser.phone) {
-      phoneSub.textContent = `+234 ${currentUser.phone} · Not verified`;
+      phoneSub.textContent = `${formatNgPhone(currentUser.phone)} · Not verified`;
     } else {
       phoneSub.textContent = 'Add and verify your number';
     }
@@ -14978,10 +14977,9 @@ async function submitForgotPasswordPhone() {
   const btn = document.getElementById('forgotPasswordPhoneBtn');
   if (errEl) errEl.textContent = '';
 
-  let phone = (phoneInp?.value || '').replace(/\D/g, '');
-  if (phone.startsWith('0')) phone = phone.slice(1);
+  const phone = ngLocalDigits(phoneInp?.value || '');
 
-  if (!phone || phone.length < 10) {
+  if (phone.length !== 10) {
     if (errEl) errEl.textContent = 'Please enter a valid 10-digit Nigerian phone number.';
     return;
   }
@@ -15047,6 +15045,21 @@ async function submitForgotPasswordPhone() {
 
 let _pendingPhoneNumber = '';
 
+// Phone numbers are stored as "+2348012345678" (sometimes "8012345678"): the 10 local digits…
+function ngLocalDigits(p) {
+  let d = String(p || '').replace(/\D/g, '');
+  if (d.startsWith('234') && d.length >= 13) d = d.slice(3);
+  if (d.startsWith('0')) d = d.slice(1);
+  return d;
+}
+// …and how to show them: "+234 801 234 5678".
+function formatNgPhone(p) {
+  const d = ngLocalDigits(p);
+  return d.length === 10 ? `+234 ${d.slice(0, 3)} ${d.slice(3, 6)} ${d.slice(6)}` : String(p || '');
+}
+window.ngLocalDigits = ngLocalDigits;
+window.formatNgPhone = formatNgPhone;
+
 function openPhoneVerificationModal() {
   const modal = document.getElementById('phoneVerifyModal');
   if (!modal) return;
@@ -15054,11 +15067,11 @@ function openPhoneVerificationModal() {
   const saved = currentUser.phone || '';
   const sub = document.getElementById('settingsPhoneSub');
   if (saved && (currentUser.phoneVerified || currentUser.isPhoneVerified) && sub) {
-    sub.textContent = `+234 ${saved} · Verified`;
+    sub.textContent = `${formatNgPhone(saved)} · Verified`;
   }
   modal.style.display = 'flex';
   const inp = document.getElementById('phoneNumberInput');
-  if (inp) { inp.value = saved; setTimeout(() => inp.focus(), 150); }
+  if (inp) { inp.value = ngLocalDigits(saved); setTimeout(() => inp.focus(), 150); }
 }
 
 function closePhoneVerificationModal() {
@@ -15079,10 +15092,8 @@ async function sendPhoneOtp() {
   const phoneEl = document.getElementById('phoneNumberInput');
   const errEl = document.getElementById('phoneStep1Error');
   const btn = document.getElementById('phoneSendOtpBtn');
-  let phone = phoneEl ? phoneEl.value.replace(/\D/g, '').trim() : '';
-
-  if (phone.startsWith('0')) phone = phone.slice(1);
-  if (phone.length < 10) {
+  let phone = ngLocalDigits(phoneEl ? phoneEl.value : '');
+  if (phone.length !== 10) {
     if (errEl) errEl.textContent = 'Enter a valid 10-digit Nigerian phone number.';
     return;
   }
@@ -15108,7 +15119,7 @@ async function sendPhoneOtp() {
     if (s1) s1.style.display = 'none';
     if (s2) s2.style.display = 'flex';
     const sentTo = document.getElementById('phoneOtpSentTo');
-    if (sentTo) sentTo.textContent = 'Code sent to +234 ' + _pendingPhoneNumber;
+    if (sentTo) sentTo.textContent = 'Code sent to ' + formatNgPhone(_pendingPhoneNumber);
 
     const helper = document.getElementById('phoneOtpHelper');
     if (helper) helper.style.display = 'none';
@@ -15118,6 +15129,8 @@ async function sendPhoneOtp() {
       otpInp.value = '';
       setTimeout(() => otpInp.focus(), 150);
     }
+  } else if (errEl) {
+    errEl.textContent = window._otpSendError || 'We couldn’t send a code. Please try again.';
   }
 }
 

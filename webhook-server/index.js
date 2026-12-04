@@ -13,6 +13,11 @@ const ALLOWED_ORIGINS = (process.env.ALLOWED_ORIGINS || FRONTEND_URL)
 
 const TERMII_API_KEY = (process.env.TERMII_API_KEY || '').trim().replace(/[\r\n\t]/g, '');
 const TERMII_SENDER_ID = (process.env.TERMII_SENDER_ID || 'N-Alert').trim().replace(/[\r\n\t]/g, '');
+// Most Nigerian lines are on DND, and the "generic" route cannot reach them; codes are
+// transactional, so the "dnd" route is the default. Newer Termii accounts get their own
+// API base URL (shown in the Termii dashboard); set TERMII_BASE_URL to it.
+const TERMII_CHANNEL = ['dnd', 'generic'].includes((process.env.TERMII_CHANNEL || '').trim()) ? process.env.TERMII_CHANNEL.trim() : 'dnd';
+const TERMII_BASE_URL = ((process.env.TERMII_BASE_URL || 'https://api.ng.termii.com').trim().replace(/\/+$/, '')) || 'https://api.ng.termii.com';
 const PAYSTACK_SECRET_KEY = (process.env.PAYSTACK_SECRET_KEY || '').trim().replace(/[\r\n\t]/g, '');
 const CLEANUP_SECRET = (process.env.CLEANUP_SECRET || '').trim().replace(/[\r\n\t]/g, '');
 const METERED_API_KEY = (process.env.METERED_API_KEY || '').trim().replace(/[\r\n\t]/g, '');
@@ -1258,7 +1263,7 @@ async function verifyTermiiOtp(phone, otp) {
   const pending = await loadPendingOtp(phone);
   if (!pending) return { ok: false, error: 'Code expired. Request a new one.' };
 
-  const response = await fetch('https://api.ng.termii.com/api/sms/otp/verify', {
+  const response = await fetch(`${TERMII_BASE_URL}/api/sms/otp/verify`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ api_key: TERMII_API_KEY, pin_id: pending.pinId, pin: otp })
@@ -1300,7 +1305,7 @@ app.post('/auth/send-otp', async (req, res) => {
   }
 
   try {
-    const response = await fetch('https://api.ng.termii.com/api/sms/otp/send', {
+    const response = await fetch(`${TERMII_BASE_URL}/api/sms/otp/send`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
@@ -1308,7 +1313,7 @@ app.post('/auth/send-otp', async (req, res) => {
         message_type: 'NUMERIC',
         to: phone,
         from: TERMII_SENDER_ID,
-        channel: 'generic',
+        channel: TERMII_CHANNEL,
         pin_attempts: 3,
         pin_time_to_live: 10,
         pin_length: 6,
@@ -1317,10 +1322,13 @@ app.post('/auth/send-otp', async (req, res) => {
         pin_type: 'NUMERIC'
       })
     });
-    const data = await response.json();
-    if (!response.ok || !data.pinId) {
-      return res.status(502).json({ success: false, error: 'Could not send SMS right now. Try again shortly.' });
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok || !(data.pinId || data.pin_id)) {
+      // Termii's reason (e.g. balance, sender ID, route) goes to the server log only; never the key or number.
+      console.error(`Termii send failed: HTTP ${response.status} channel=${TERMII_CHANNEL} sender=${TERMII_SENDER_ID} reason=${String(data.message || data.error || data.status || '').slice(0, 200)}`);
+      return res.status(502).json({ success: false, error: 'The SMS service could not send a code right now. Please try again later.' });
     }
+    if (!data.pinId) data.pinId = data.pin_id;
     await savePendingOtp(phone, data.pinId, Date.now() + 10 * 60 * 1000);
     securityEvent('otp_sent', { req, target: phone });
     securityEvent('otp_send_burst', { req });
@@ -2240,6 +2248,7 @@ app.get('/health', async (req, res) => {
         firebase: true,
         paystack: Boolean(PAYSTACK_SECRET_KEY),
         termii: Boolean(TERMII_API_KEY),
+        termiiChannel: TERMII_CHANNEL,
         storage: Boolean(FIREBASE_STORAGE_BUCKET),
         turn: Boolean(METERED_API_KEY && METERED_DOMAIN)
       }

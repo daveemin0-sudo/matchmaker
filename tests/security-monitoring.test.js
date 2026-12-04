@@ -189,3 +189,11 @@ test('phone sign-in: a number on no account gets no SMS and never creates an emp
   assert.equal(ok.status, 200);
   assert.equal(ok.json.uid, 'amaka');
 });
+
+test('phone codes go out on the DND route by default, and a Termii refusal is logged without the key', async () => {
+  const src = require('fs').readFileSync(require('path').join(__dirname, '..', 'webhook-server', 'index.js'), 'utf8');
+  assert.match(src, /: 'dnd';/);
+  assert.match(src, /channel: TERMII_CHANNEL,/);
+  assert.match(src, /console\.error\(`Termii send failed: HTTP \$\{response\.status\}/);
+  assert.doesNotMatch(src, /Termii send failed[^\n]*TERMII_API_KEY/);
+});
