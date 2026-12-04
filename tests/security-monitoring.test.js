@@ -169,3 +169,23 @@ test('the scheduled workflow calls the real cleanup URL and waits for a sleeping
   assert.doesNotMatch(wf, /secrets\.CLEANUP_URL/);
   assert.match(wf, /--max-time 90 --retry 3/);
 });
+
+test('phone sign-in: a number on no account gets no SMS and never creates an empty account', async () => {
+  const phone = '+2348099990000';
+  const before = state.authCalls.length;
+  const r = await h.request('POST', '/auth/send-otp', { phone, purpose: 'login' });
+  assert.equal(r.status, 404);
+  assert.equal(r.json.code, 'no_account');
+  assert.ok(!state.fetchUrls.some(u => /termii/.test(u)), 'no SMS sent');
+  store.set('otp_requests/' + crypto.createHash('sha256').update(phone).digest('hex'), { pinId: 'pin2', expiresAt: { toMillis: () => Date.now() + 60000 } });
+  state.paystackVerifyResponse = { verified: true };
+  const v = await h.request('POST', '/auth/verify-otp', { phone, otp: '123456' });
+  assert.notEqual(v.status, 200);
+  assert.ok(!state.authCalls.slice(before).some(c => c.fn === 'createUser'), 'no account created');
+  // A number verified on an account signs in to that account.
+  state.authUsers.amaka = { uid: 'amaka', phoneNumber: phone };
+  store.set('otp_requests/' + crypto.createHash('sha256').update(phone).digest('hex'), { pinId: 'pin3', expiresAt: { toMillis: () => Date.now() + 60000 } });
+  const ok = await h.request('POST', '/auth/verify-otp', { phone, otp: '123456' });
+  assert.equal(ok.status, 200);
+  assert.equal(ok.json.uid, 'amaka');
+});

@@ -1287,7 +1287,8 @@ function ensureRecaptchaVerifier() {
   }
 }
 
-async function sendOtpToPhone(phoneNumber) {
+async function sendOtpToPhone(phoneNumber, opts = {}) {
+  window._otpSendError = null;
   window._devPhoneOtp = null;
   window._devPhoneOtpMessage = null;
   window._phoneConfirmationResult = null;
@@ -1300,10 +1301,14 @@ async function sendOtpToPhone(phoneNumber) {
     const res = await fetch(`${BACKEND_URL}/auth/send-otp`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ phone: phoneNumber }),
+      body: JSON.stringify({ phone: phoneNumber, purpose: opts.purpose || undefined }),
       signal: controller.signal
     });
     clearTimeout(timeoutId);
+    if (res.status === 404) {
+      const data = await res.json().catch(() => ({}));
+      if (data.code === 'no_account') { window._otpSendError = data.error || 'no_account'; return false; }
+    }
     if (res.ok) {
       const data = await res.json();
       if (data.success) {
@@ -1334,6 +1339,7 @@ async function sendOtpToPhone(phoneNumber) {
     }
   }
 
+  if (window._otpSendError) return false;
   // No code could be sent. Never invent one: a code shown on screen proves nothing about
   // owning the number, and the app used to treat it as a successful sign-in.
   showToast("We couldn't send a code right now. Please try again in a minute.", 'error');
@@ -1372,12 +1378,10 @@ async function verifyOtp(phoneNumber, otpCode) {
       }
       return { success: true, uid: data.uid };
     } else {
-      showToast(data.error || 'Wrong OTP. Try again.', 'error');
-      return { success: false };
+      return { success: false, error: data.error || 'That code is not right. Try again.' };
     }
   } catch (err) {
-    showToast('Verification failed. Please check the code.', 'error');
-    return { success: false };
+    return { success: false, error: 'Could not check the code. Check your connection and try again.' };
   }
 }
 
