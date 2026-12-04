@@ -1070,10 +1070,10 @@ async function uploadViaBackendProxy(file, storagePath, contentType, safeName) {
 // cost ~8 s (client put timeout) plus the backend's own failed attempt, ~16 s per voice note.
 window._cloudStorageConfirmed = false;
 function checkCloudStorageAvailability() {
-  if (typeof BACKEND_URL === 'undefined' || typeof fetch !== 'function') return;
+  if (typeof BACKEND_URL === 'undefined' || typeof fetch !== 'function') return Promise.resolve();
   const ctrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
   const t = setTimeout(() => ctrl && ctrl.abort(), 60000);
-  fetch(BACKEND_URL + '/health', ctrl ? { signal: ctrl.signal } : {}).then(r => r.json()).then(h => {
+  return fetch(BACKEND_URL + '/health', ctrl ? { signal: ctrl.signal, cache: 'no-store' } : { cache: 'no-store' }).then(r => r.json()).then(h => {
     const storage = h && h.dependencies && h.dependencies.storage;
     // No Firebase bucket, but the backend hosts media itself (Cloudinary): send files there.
     const viaBackend = Boolean(h && h.dependencies && h.dependencies.mediaHost === 'cloudinary');
@@ -1089,6 +1089,14 @@ function checkCloudStorageAvailability() {
   }).catch(() => {}).finally(() => clearTimeout(t));
 }
 setTimeout(checkCloudStorageAvailability, 0);
+// Re-ask (at most every 20 s) when a video is about to be sent and media hosting isn't known yet.
+let _mediaHostCheckedAt = 0;
+async function refreshMediaHost() {
+  if (Date.now() - _mediaHostCheckedAt < 20000) return;
+  _mediaHostCheckedAt = Date.now();
+  await checkCloudStorageAvailability();
+}
+window.refreshMediaHost = refreshMediaHost;
 
 function readFileAsDataUrl(file) {
   return new Promise((resolve) => {
