@@ -309,3 +309,31 @@ h1, h2, h3,
 .call-card-sub { font-size: var(--fs-xs); color: var(--text-3); }
 .call-card-sub::before { content: "·"; margin-right: 6px; }
 .call-card-meta { align-self: center; margin-left: 4px; }
+.call-card-body { flex-wrap: nowrap; white-space: nowrap; }
+.call-card-title { overflow: hidden; text-overflow: ellipsis; }
+
+/* Discover card: tap the left or right side of the photo to see the previous / next photo */
+.card-photo-tap-prev, .card-photo-tap-next { top: 56px; bottom: 38%; width: 45%; }
+
+/* Full profile: the photo gallery fills the width (it used to shrink narrower than the sheet
+   when its height limit applied) and swipes sideways. */
+.detail-hero-photo-wrap { width: 100%; aspect-ratio: auto; height: min(62dvh, 125vw); max-height: none; }
+.detail-carousel {
+  display: flex; width: 100%; height: 100%;
+  overflow-x: auto; overflow-y: hidden; scroll-snap-type: x mandatory;
+  scrollbar-width: none; overscroll-behavior-x: contain;
+}
+.detail-carousel::-webkit-scrollbar { display: none; }
+.detail-carousel .detail-hero-photo { flex: 0 0 100%; width: 100%; height: 100%; object-fit: cover; scroll-snap-align: start; }
+.detail-dots { position: absolute; top: var(--s-3); left: var(--s-4); right: 64px; z-index: 3; display: flex; gap: 4px; pointer-events: none; }
+.detail-dots span { flex: 1; height: 4px; border-radius: 2px; background: rgba(255, 255, 255, 0.4); }
+.detail-dots span.active { background: #FFFFFF; }
+.detail-photo-nav {
+  position: absolute; top: 50%; z-index: 3; transform: translateY(-50%);
+  width: 40px; height: 40px; border: 0; border-radius: 50%; padding: 0;
+  display: grid; place-items: center;
+  background: var(--photo-chip); color: #FFFFFF;
+}
+.detail-photo-nav.prev { left: var(--s-2); }
+.detail-photo-nav.next { right: var(--s-2); }
+.detail-photo-nav:focus-visible { outline-offset: -4px; }

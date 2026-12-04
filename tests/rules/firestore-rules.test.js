@@ -105,3 +105,17 @@ test('device ownership records are server-only', async () => {
   await assertFails(getDoc(doc(as('alice'), 'fcm_devices/abc')));
   await assertFails(setDoc(doc(as('alice'), 'fcm_devices/abc'), { uid: 'alice' }));
 });
+
+test('"delete for me": a participant may hide a message only for themselves; only the sender deletes it for everyone', async () => {
+  const { arrayUnion } = require('firebase/firestore');
+  // Bob (not the sender) hides Alice's message for himself...
+  await assertSucceeds(updateDoc(doc(as('bob'), `matches/${MATCH}/messages/m1`), { hiddenFor: arrayUnion('bob') }));
+  // ...but cannot hide it for Alice, change its words, or delete it for her.
+  await assertFails(updateDoc(doc(as('bob'), `matches/${MATCH}/messages/m1`), { hiddenFor: ['bob', 'alice'] }));
+  await assertFails(updateDoc(doc(as('bob'), `matches/${MATCH}/messages/m1`), { hiddenFor: arrayUnion('bob'), text: 'changed' }));
+  await assertFails(deleteDoc(doc(as('bob'), `matches/${MATCH}/messages/m1`)));
+  // Outsiders cannot touch it at all.
+  await assertFails(updateDoc(doc(as('carol'), `matches/${MATCH}/messages/m1`), { hiddenFor: arrayUnion('carol') }));
+  // The sender can delete it for everyone.
+  await assertSucceeds(deleteDoc(doc(as('alice'), `matches/${MATCH}/messages/m1`)));
+});

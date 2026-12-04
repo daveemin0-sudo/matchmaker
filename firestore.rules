@@ -155,6 +155,12 @@ service cloud.firestore {
               .hasOnly(['text','edited','editedAt','deleted','reactions','read','readAt'])
             && (!('text' in request.resource.data) || request.resource.data.text.size() <= 5000))
           || request.resource.data.diff(resource.data).affectedKeys().hasOnly(['read','readAt','reactions'])
+          // "Delete for me": either participant may add their OWN id to hiddenFor, nothing else.
+          || (request.resource.data.diff(resource.data).affectedKeys().hasOnly(['hiddenFor'])
+            && request.resource.data.hiddenFor is list
+            && request.resource.data.hiddenFor.size() <= 2
+            && request.resource.data.hiddenFor.toSet()
+                 == resource.data.get('hiddenFor', []).toSet().union([request.auth.uid].toSet()))
         );
         allow delete: if signedIn()
           && resource.data.sender == request.auth.uid;

@@ -387,3 +387,8 @@
 .typing-dot:nth-child(3) { animation-delay: 0.3s; }
 @keyframes hm-typing { 0%, 60%, 100% { transform: none; opacity: 0.5; } 30% { transform: translateY(-4px); opacity: 1; } }
 @media (prefers-reduced-motion: reduce) { .typing-dot, .voice-wave-anim span, .voice-rec-dot { animation: none; } }
+/* Slide left to cancel: the bar follows the finger; the hint turns red when it will discard */
+.voice-record-bar { touch-action: none; user-select: none; -webkit-user-select: none; }
+.voice-slide-hint { transition: transform var(--dur-1) var(--ease-out), color var(--dur-1); }
+.voice-record-bar.is-cancelling .voice-slide-hint { color: var(--danger); }
+.voice-record-bar.is-cancelling .voice-cancel-btn { color: var(--danger); }

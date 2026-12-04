@@ -3619,9 +3619,15 @@ function buildProfileCard(p, idx) {
     let touchStartY = 0;
     let touchStartTime = 0;
 
+    // One tap = one photo. On phones a tap fires touchend AND click; acting on both flipped
+    // two photos (with two photos it flipped forward and straight back, so nothing changed).
+    let lastFlipAt = 0;
     const handleTap = (zone, dir, e) => {
       if (e) e.stopPropagation();
-      setCardPhoto(card._photoIndex + dir);
+      const now = Date.now();
+      if (now - lastFlipAt < 450) return;
+      lastFlipAt = now;
+      setCardPhoto((card._photoIndex || 0) + dir);
     };
 
     if (prevZone) {
@@ -5822,16 +5828,20 @@ function openChat(profileId, { fromHistory = false } = {}) {
               videoUrl: m.videoUrl || '',
               isVideo: Boolean(m.isVideo || m.videoUrl),
               duration: m.duration || '0:05',
+              durationSeconds: Number(m.durationSeconds) || 0,
+              callId: m.callId || '',
               read: true,
               timestamp: m.timestamp?.toMillis ? m.timestamp.toMillis() : (typeof m.timestamp === 'number' ? m.timestamp : Date.now()),
               reactions: m.reactions || {},
-              firestoreId: m.id || null
+              firestoreId: m.id || null,
+              hiddenForMe: Array.isArray(m.hiddenFor) && m.hiddenFor.includes(uid)
             };
           });
 
-        // Filter out any messages older than user's last chat clear timestamp
+        // Filter out any messages older than user's last chat clear timestamp,
+        // and messages this person deleted "for me".
         const clearedAt = parseInt(localStorage.getItem('hmbs_cleared_' + profileId) || '0', 10);
-        const validRemoteMsgs = remoteMsgs.filter(m => (m.timestamp || 0) > clearedAt);
+        const validRemoteMsgs = remoteMsgs.filter(m => (m.timestamp || 0) > clearedAt && !m.hiddenForMe && !isMessageHiddenForMe(m));
 
         // Current cached conversation messages
         const currentMsgs = conversations[profileId]?.messages || [];
@@ -6267,7 +6277,8 @@ function renderChatThread() {
       const isUnanswered = isDeclined || isNoAnswer || isMissed || isFailed;
 
       let title = '';
-      let subText = 'Tap to call back';
+      // Unanswered calls: the whole line is the call-back button, so no extra hint text.
+      let subText = '';
       if (isFailed) {
         title = `${isVideo ? 'Video' : 'Voice'} call didn't connect`;
       } else if (isDeclined) {
@@ -6276,7 +6287,9 @@ function renderChatThread() {
         title = isSent ? 'No answer' : `Missed ${isVideo ? 'video' : 'voice'} call`;
       } else {
         title = isVideo ? 'Video call' : 'Voice call';
-        subText = msg.duration || (rawText.match(/\((.*?)\)/)?.[1]) || 'Completed';
+        const legacy = msg.duration || (rawText.match(/\((.*?)\)/)?.[1]) || '';
+        const secs = Number(msg.durationSeconds) > 0 ? Number(msg.durationSeconds) : parseCallDuration(legacy);
+        subText = secs ? formatCallDuration(secs) : (legacy || 'Completed');
       }
       const callIcon = isUnanswered ? 'phone-off' : (isVideo ? 'video' : 'phone');
 
@@ -6285,7 +6298,7 @@ function renderChatThread() {
           <span class="call-card-icon-circle ${isUnanswered ? 'missed' : 'normal'}">${ic(callIcon)}</span>
           <span class="call-card-body">
             <span class="call-card-title ${isUnanswered ? 'missed' : ''}">${escHtml(title)}</span>
-            <span class="call-card-sub">${escHtml(subText)}</span>
+            ${subText ? `<span class="call-card-sub">${escHtml(subText)}</span>` : ''}
           </span>
           <span class="call-card-meta">${escHtml(timeStr)}</span>
         </button>`;
@@ -8104,12 +8117,52 @@ let currentCameraDeviceId = null;
 let callRingtoneInterval = null;
 let ringtoneAudioContext = null;
 
+// "45s", "4m 12s", "1h 18m": long calls read in hours, not "78m".
+function formatCallDuration(totalSeconds) {
+  const sec = Math.max(0, Math.round(Number(totalSeconds) || 0));
+  if (sec < 60) return `${sec}s`;
+  if (sec < 3600) return `${Math.floor(sec / 60)}m ${sec % 60}s`;
+  const h = Math.floor(sec / 3600);
+  const m = Math.floor((sec % 3600) / 60);
+  return m ? `${h}h ${m}m` : `${h}h`;
+}
+window.formatCallDuration = formatCallDuration;
+
+// The running call clock: "4:07", and "1:18:05" past an hour.
+function formatCallClock(totalSeconds) {
+  const sec = Math.max(0, Math.floor(Number(totalSeconds) || 0));
+  const h = Math.floor(sec / 3600);
+  const m = Math.floor((sec % 3600) / 60);
+  const s2 = String(sec % 60).padStart(2, '0');
+  return h ? `${h}:${String(m).padStart(2, '0')}:${s2}` : `${m}:${s2}`;
+}
+window.formatCallClock = formatCallClock;
+
+// Older call records stored only text such as "78m 12s" or "0:05": read them back as seconds.
+function parseCallDuration(text) {
+  const t = String(text || '');
+  let m = t.match(/^(?:(\d+)h)?\s*(?:(\d+)m)?\s*(?:(\d+)s)?$/);
+  if (m && (m[1] || m[2] || m[3])) return (+m[1] || 0) * 3600 + (+m[2] || 0) * 60 + (+m[3] || 0);
+  m = t.match(/^(?:(\d+):)?(\d+):(\d{2})$/);
+  if (m) return (+m[1] || 0) * 3600 + (+m[2]) * 60 + (+m[3]);
+  return null;
+}
+window.parseCallDuration = parseCallDuration;
+
+// A call sits in the chat where it STARTED, not where it ended: messages sent during the
+// call come after it. Call ids end with the moment the call was placed ("<uid>_<ms>").
+function callStartedAt(callId) {
+  const m = String(callId || '').match(/_(\d{12,14})$/);
+  const ms = m ? Number(m[1]) : 0;
+  return ms > 1500000000000 && ms <= Date.now() + 60000 ? ms : 0;
+}
+window.callStartedAt = callStartedAt;
+
 function logCallInChat({ partnerId, callType, direction, status, durationSeconds = 0, callId = null }) {
   if (!partnerId) return;
   const isVideo = callType === 'video';
-  const durationText = durationSeconds > 0
-    ? (durationSeconds < 60 ? `${durationSeconds}s` : `${Math.floor(durationSeconds / 60)}m ${durationSeconds % 60}s`)
-    : '';
+  const durationText = durationSeconds > 0 ? formatCallDuration(durationSeconds) : '';
+  const startedAt = callStartedAt(callId) || Date.now();
 
   let displayText = '';
   if (status === 'completed') {
@@ -8140,7 +8193,7 @@ function logCallInChat({ partnerId, callType, direction, status, durationSeconds
     duration: durationText,
     durationSeconds: durationSeconds,
     text: displayText,
-    timestamp: Date.now()
+    timestamp: startedAt
   };
 
   if (!conversations[partnerId]) {
@@ -8158,7 +8211,11 @@ function logCallInChat({ partnerId, callType, direction, status, durationSeconds
       callMsg
     );
   } else {
-    conversations[partnerId].messages.push(callMsg);
+    // Insert in time order (a long call ends after the messages sent during it).
+    const msgs = conversations[partnerId].messages;
+    let at = msgs.length;
+    while (at > 0 && (msgs[at - 1]?.timestamp || 0) > callMsg.timestamp) at--;
+    msgs.splice(at, 0, callMsg);
   }
   saveToStorage();
 
@@ -8184,7 +8241,7 @@ function logCallInChat({ partnerId, callType, direction, status, durationSeconds
       duration: durationText,
       durationSeconds: durationSeconds,
       text: displayText,
-      timestamp: firebase.firestore.FieldValue.serverTimestamp()
+      timestamp: callStartedAt(callId) ? firebase.firestore.Timestamp.fromMillis(startedAt) : firebase.firestore.FieldValue.serverTimestamp()
     }, { merge: true }).catch(err => console.warn('Could not sync call log to Firestore:', err));
   }
 }
@@ -8379,9 +8436,7 @@ function startCallTimer(type) {
   activeCallSeconds = 0;
   activeCallTimerInterval = setInterval(() => {
     activeCallSeconds++;
-    const mins = Math.floor(activeCallSeconds / 60);
-    const secs = activeCallSeconds % 60;
-    const timeStr = mins + ':' + String(secs).padStart(2, '0');
+    const timeStr = formatCallClock(activeCallSeconds);
     if (type === 'video') {
       const el = document.getElementById('videoCallTimer');
       if (el) el.textContent = timeStr;
@@ -8989,9 +9044,7 @@ function minimizeCall() {
     }
     if (fcbTimer) {
       if (activeCallSeconds > 0) {
-        const mins = Math.floor(activeCallSeconds / 60);
-        const secs = activeCallSeconds % 60;
-        fcbTimer.textContent = mins + ':' + String(secs).padStart(2, '0');
+        fcbTimer.textContent = formatCallClock(activeCallSeconds);
       } else {
         fcbTimer.textContent = activeCallIsRinging ? 'Calling...' : 'Active Call';
       }
@@ -9475,6 +9528,7 @@ function sendMessage() {
   conversations[appState.currentChatId].lastReadTimestamp = Date.now();
   input.value = '';
   input.style.height = 'auto';
+  onChatInputChange(); // swap the send button back to the mic, like WhatsApp
   cancelReplyMessage();
 
   movePartnerToTop(appState.currentChatId);
@@ -10017,11 +10071,94 @@ function playVoiceNote(audioUrl, iconEl) {
 window.playVoiceNote = playVoiceNote;
 
 // Pointer & Touch Handlers for Hold-to-Record, Slide-to-Cancel & Lock
+//
+// Slide left to cancel works in both ways of recording:
+//  - holding the mic: the composer (and the mic button) is swapped for the recording bar
+//    while the finger is still down, so the movement is followed on the whole window;
+//  - tap to record: drag the recording bar itself to the left.
+const VOICE_CANCEL_DX = 80;   // px to the left
+const VOICE_LOCK_DY = 55;     // px upwards (hold mode only)
+let _voiceDrag = null;        // { x0, y0, hold }
+let _voiceWindowListening = false;
+
+function _voicePoint(e) {
+  const t = (e.touches && e.touches[0]) || (e.changedTouches && e.changedTouches[0]) || e;
+  return { x: t.clientX || 0, y: t.clientY || 0 };
+}
+
+function _voiceHintOffset(dx) {
+  const hint = document.getElementById('voiceSlideHint');
+  const bar = document.getElementById('voiceRecordBar');
+  const shift = Math.max(-VOICE_CANCEL_DX, Math.min(0, dx));
+  if (hint) hint.style.transform = shift ? `translateX(${shift}px)` : '';
+  if (bar) bar.classList.toggle('is-cancelling', shift <= -VOICE_CANCEL_DX * 0.6);
+}
+
+function _voiceCancelBySlide() {
+  if (typeof haptic === 'function') haptic('warning');
+  _voiceDrag = null;
+  _stopVoiceWindowTracking();
+  _voiceHintOffset(0);
+  cancelVoiceRecording();
+  const lockEl = document.getElementById('voiceFloatingLock');
+  if (lockEl) lockEl.style.display = 'none';
+  if (typeof showToast === 'function') showToast('Voice note discarded', 'info');
+}
+
+function _voiceTrack(e) {
+  if (!_voiceDrag || !appState.isRecording || _isVoiceLocked) return;
+  const { x, y } = _voicePoint(e);
+  const dx = x - _voiceDrag.x0;
+  const dy = y - _voiceDrag.y0;
+  if (dx < -VOICE_CANCEL_DX) { _voiceCancelBySlide(); return; }
+  _voiceHintOffset(dx);
+  if (_voiceDrag.hold && dy < -VOICE_LOCK_DY && Math.abs(dx) < VOICE_CANCEL_DX / 2) {
+    _isVoiceLocked = true;
+    _isMicHolding = false;
+    _voiceDrag = null;
+    _stopVoiceWindowTracking();
+    _voiceHintOffset(0);
+    if (typeof haptic === 'function') haptic('success');
+    const lockEl = document.getElementById('voiceFloatingLock');
+    if (lockEl) lockEl.style.display = 'none';
+    const lockedStatus = document.getElementById('voiceLockedStatus');
+    if (lockedStatus) lockedStatus.style.display = 'flex';
+    const slideHint = document.getElementById('voiceSlideHint');
+    if (slideHint) slideHint.style.display = 'none';
+    if (typeof showToast === 'function') showToast('Recording locked, hands-free', 'gold');
+  }
+}
+
+function _voiceWindowEnd(e) {
+  _stopVoiceWindowTracking();
+  handleMicPointerUp(e);
+}
+
+function _startVoiceWindowTracking() {
+  if (_voiceWindowListening) return;
+  _voiceWindowListening = true;
+  window.addEventListener('pointermove', _voiceTrack, true);
+  window.addEventListener('touchmove', _voiceTrack, { capture: true, passive: true });
+  window.addEventListener('pointerup', _voiceWindowEnd, true);
+  window.addEventListener('touchend', _voiceWindowEnd, true);
+}
+function _stopVoiceWindowTracking() {
+  if (!_voiceWindowListening) return;
+  _voiceWindowListening = false;
+  window.removeEventListener('pointermove', _voiceTrack, true);
+  window.removeEventListener('touchmove', _voiceTrack, { capture: true });
+  window.removeEventListener('pointerup', _voiceWindowEnd, true);
+  window.removeEventListener('touchend', _voiceWindowEnd, true);
+}
+
 function handleMicPointerDown(e) {
   if (appState.isRecording && _isVoiceLocked) return;
-  _micTouchStartX = e.clientX || 0;
-  _micTouchStartY = e.clientY || 0;
+  const { x, y } = _voicePoint(e);
+  _micTouchStartX = x;
+  _micTouchStartY = y;
   _isMicHolding = false;
+  _voiceDrag = { x0: x, y0: y, hold: true };
+  _startVoiceWindowTracking();
 
   _micPressTimer = setTimeout(async () => {
     _isMicHolding = true;
@@ -10039,50 +10176,31 @@ function handleMicPointerDown(e) {
 window.handleMicPointerDown = handleMicPointerDown;
 
 function handleMicPointerMove(e) {
-  if (!_isMicHolding || !appState.isRecording || _isVoiceLocked) return;
-  const curX = e.clientX || 0;
-  const curY = e.clientY || 0;
-  const dx = curX - _micTouchStartX;
-  const dy = curY - _micTouchStartY;
-
-  // Slide left to cancel (> 65px left)
-  if (dx < -65) {
-    if (typeof haptic === 'function') haptic('warning');
-    cancelVoiceRecording();
-    _isMicHolding = false;
-    const lockEl = document.getElementById('voiceFloatingLock');
-    if (lockEl) lockEl.style.display = 'none';
-    if (typeof showToast === 'function') showToast('Voice note canceled', 'info');
-    return;
-  }
-
-  // Slide up to lock (> 55px upward)
-  if (dy < -55) {
-    _isVoiceLocked = true;
-    _isMicHolding = false;
-    if (typeof haptic === 'function') haptic('success');
-    const lockEl = document.getElementById('voiceFloatingLock');
-    if (lockEl) lockEl.style.display = 'none';
-    const lockedStatus = document.getElementById('voiceLockedStatus');
-    if (lockedStatus) lockedStatus.style.display = 'flex';
-    const slideHint = document.getElementById('voiceSlideHint');
-    if (slideHint) slideHint.style.display = 'none';
-    if (typeof showToast === 'function') showToast('Recording locked, hands-free', 'gold');
-  }
+  if (!_isMicHolding) return;
+  _voiceTrack(e);
 }
 window.handleMicPointerMove = handleMicPointerMove;
 
+let _lastMicUpAt = 0;
 function handleMicPointerUp(e) {
+  // The button and the window both report the same release: act once.
+  const now = Date.now();
+  if (now - _lastMicUpAt < 50) return;
+  _lastMicUpAt = now;
+  _stopVoiceWindowTracking();
   if (_micPressTimer) {
     clearTimeout(_micPressTimer);
     _micPressTimer = null;
   }
+  _voiceDrag = null;
+  _voiceHintOffset(0);
 
   const lockEl = document.getElementById('voiceFloatingLock');
   if (lockEl) lockEl.style.display = 'none';
 
   if (_isMicHolding && !_isVoiceLocked) {
     _isMicHolding = false;
+    if (!appState.isRecording) return;          // already discarded by sliding
     if (voiceRecSeconds < 1) {
       cancelVoiceRecording();
       if (typeof showToast === 'function') showToast('Hold to record, release to send', 'info');
@@ -10094,6 +10212,9 @@ function handleMicPointerUp(e) {
 window.handleMicPointerUp = handleMicPointerUp;
 
 function handleMicPointerCancel(e) {
+  // The mic button disappears when recording starts, so the browser may cancel its pointer
+  // while the finger is still down: the window keeps following the finger, so ignore it.
+  if (_voiceWindowListening) return;
   if (_micPressTimer) {
     clearTimeout(_micPressTimer);
     _micPressTimer = null;
@@ -10106,6 +10227,24 @@ function handleMicPointerCancel(e) {
   }
 }
 window.handleMicPointerCancel = handleMicPointerCancel;
+
+// Tap-to-record: drag the recording bar left to discard.
+function handleVoiceBarPointerDown(e) {
+  if (!appState.isRecording || _isVoiceLocked || _isMicHolding) return;
+  if (e.target.closest && e.target.closest('button')) return;
+  const { x, y } = _voicePoint(e);
+  _voiceDrag = { x0: x, y0: y, hold: false };
+}
+function handleVoiceBarPointerMove(e) {
+  if (!_voiceDrag || _voiceDrag.hold) return;
+  _voiceTrack(e);
+}
+function handleVoiceBarPointerUp() {
+  if (_voiceDrag && !_voiceDrag.hold) { _voiceDrag = null; _voiceHintOffset(0); }
+}
+window.handleVoiceBarPointerDown = handleVoiceBarPointerDown;
+window.handleVoiceBarPointerMove = handleVoiceBarPointerMove;
+window.handleVoiceBarPointerUp = handleVoiceBarPointerUp;
 
 function handleMicClick(e) {
   if (_isMicHolding || _isVoiceLocked) return;
@@ -10422,7 +10561,9 @@ function cancelVoiceRecording() {
   const inputBar = document.querySelector('.chat-input-bar');
   const recordBar = document.getElementById('voiceRecordBar');
   if (inputBar) inputBar.style.display = 'flex';
-  if (recordBar) recordBar.style.display = 'none';
+  if (recordBar) { recordBar.style.display = 'none'; recordBar.classList.remove('is-cancelling'); }
+  const hint = document.getElementById('voiceSlideHint');
+  if (hint) hint.style.transform = '';
   audioChunks = [];
 }
 window.cancelVoiceRecording = cancelVoiceRecording;
@@ -12006,11 +12147,8 @@ function openProfileDetailSheet(profileId, event, opts = {}) {
         <figcaption class="prompt-question">${escHtml(pr.question || '')}</figcaption>
         <p class="prompt-answer">${escHtml(pr.answer)}</p>
       </figure>`;
-    if (photos[pIdx + 1]) streamHTML += `<img src="${escHtml(photos[pIdx + 1])}" alt="Photo of ${escHtml(profile.name || 'this person')}" class="detail-stream-img" loading="lazy">`;
   });
-  for (let pi = prompts.length + 1; pi < photos.length; pi++) {
-    streamHTML += `<img src="${escHtml(photos[pi])}" alt="Photo of ${escHtml(profile.name || 'this person')}" class="detail-stream-img" loading="lazy">`;
-  }
+  // (All photos are in the swipeable gallery at the top, so they are not repeated here.)
 
   const tags = Array.isArray(profile.tags) ? profile.tags : (Array.isArray(profile.interests) ? profile.interests : []);
   const sharedSet = new Set(compat.sharedTags.map(t => t));
@@ -12020,8 +12158,13 @@ function openProfileDetailSheet(profileId, event, opts = {}) {
 
   content.innerHTML = `
     <div class="detail-hero-photo-wrap${photos.length ? '' : ' no-photo'}">
-      ${photos.length ? `<img src="${escHtml(photos[0])}" alt="Photo of ${escHtml(profile.name || 'this person')}" class="detail-hero-photo">` : ''}
-      ${photos.length > 1 ? `<span class="detail-photo-count-badge">${icon('images')}${photos.length} photos</span>` : ''}
+      ${photos.length ? `<div class="detail-carousel" id="detailCarousel" aria-label="Photos of ${escHtml(profile.name || 'this person')}, swipe to see more">
+        ${photos.map((ph, i) => `<img src="${escHtml(ph)}" alt="Photo ${i + 1} of ${photos.length} of ${escHtml(profile.name || 'this person')}" class="detail-hero-photo" ${i ? 'loading="lazy"' : ''}>`).join('')}
+      </div>` : ''}
+      ${photos.length > 1 ? `<div class="detail-dots" aria-hidden="true">${photos.map((_, i) => `<span class="${i ? '' : 'active'}"></span>`).join('')}</div>
+      <span class="detail-photo-count-badge" id="detailPhotoCount">${icon('images')}1 / ${photos.length}</span>
+      <button type="button" class="detail-photo-nav prev" aria-label="Previous photo" onclick="stepDetailPhoto(-1)">${icon('chevron-left', '')}</button>
+      <button type="button" class="detail-photo-nav next" aria-label="Next photo" onclick="stepDetailPhoto(1)">${icon('chevron-right', '')}</button>` : ''}
     </div>
 
     <div class="detail-header-info">
@@ -12061,6 +12204,28 @@ function openProfileDetailSheet(profileId, event, opts = {}) {
       </button>
     </div>
   `;
+
+  // Photo gallery: swipe sideways, or tap the left / right side; dots and "2 / 4" follow.
+  const carousel = content.querySelector('#detailCarousel');
+  if (carousel && photos.length > 1) {
+    // A tap (not a swipe) on the left or right third moves one photo.
+    carousel.addEventListener('click', (e) => {
+      const r = carousel.getBoundingClientRect();
+      const x = (e.clientX - r.left) / r.width;
+      if (x < 0.33) stepDetailPhoto(-1);
+      else if (x > 0.67) stepDetailPhoto(1);
+    });
+    let raf = 0;
+    carousel.addEventListener('scroll', () => {
+      cancelAnimationFrame(raf);
+      raf = requestAnimationFrame(() => {
+        const i = Math.round(carousel.scrollLeft / Math.max(1, carousel.clientWidth));
+        content.querySelectorAll('.detail-dots span').forEach((d, di) => d.classList.toggle('active', di === i));
+        const count = content.querySelector('#detailPhotoCount');
+        if (count) count.lastChild.textContent = `${i + 1} / ${photos.length}`;
+      });
+    }, { passive: true });
+  }
 
   // Reset scroll to top
   content.scrollTop = 0;
@@ -13928,6 +14093,16 @@ let _pendingForwardMsgId = null;
 
 const REACTION_EMOJIS_SET = ['\u2764\uFE0F', '\uD83D\uDE02', '\uD83D\uDE2E', '\uD83D\uDE22', '\uD83D\uDC4D', '\uD83D\uDD25'];
 
+function stepDetailPhoto(dir) {
+  const c = document.getElementById('detailCarousel');
+  if (!c) return;
+  const n = c.children.length;
+  const i = Math.round(c.scrollLeft / Math.max(1, c.clientWidth));
+  const next = Math.max(0, Math.min(n - 1, i + dir));
+  c.scrollTo({ left: next * c.clientWidth, behavior: 'smooth' });
+}
+window.stepDetailPhoto = stepDetailPhoto;
+
 function getMessageInfo(msgId) {
   const currentChatId = appState.currentChatId;
   const hist = (currentChatId && conversations[currentChatId]?.messages) ? conversations[currentChatId].messages : [];
@@ -14155,35 +14330,98 @@ function cancelEditMessage() {
   onChatInputChange();
 }
 
+// ---------- Deleting messages (like WhatsApp) ----------
+// Your own message: "Delete for me" or "Delete for everyone".
+// Their message: "Delete for me" only. Nobody can remove the other person's words for them
+// (the security rules enforce this too: only the sender can delete a message document).
+const HIDDEN_MSGS_KEY = () => 'hmbs_hidden_msgs_' + ((typeof fbAuth !== 'undefined' && fbAuth?.currentUser?.uid) || currentUser?.id || 'local');
+function _hiddenMessageIds() {
+  try { return new Set(JSON.parse(localStorage.getItem(HIDDEN_MSGS_KEY()) || '[]')); } catch (_) { return new Set(); }
+}
+function isMessageHiddenForMe(m) {
+  if (!m) return false;
+  const ids = _hiddenMessageIds();
+  return ids.has(String(m.firestoreId || '')) || ids.has(String(m.id || ''));
+}
+window.isMessageHiddenForMe = isMessageHiddenForMe;
+function _rememberHiddenMessage(...ids) {
+  const set = _hiddenMessageIds();
+  ids.filter(Boolean).forEach(id => set.add(String(id)));
+  try { localStorage.setItem(HIDDEN_MSGS_KEY(), JSON.stringify([...set].slice(-2000))); } catch (_) {}
+}
+
+function chooseDeleteMode(canDeleteForEveryone) {
+  return new Promise((resolve) => {
+    document.getElementById('deleteChoiceSheet')?.remove();
+    const ov = document.createElement('div');
+    ov.id = 'deleteChoiceSheet';
+    ov.className = 'sheet-overlay open';
+    ov.style.display = 'flex';
+    ov.innerHTML = `
+      <div class="sheet" role="dialog" aria-modal="true" aria-labelledby="deleteChoiceTitle">
+        <div class="sheet-body">
+          <h2 class="sheet-title" id="deleteChoiceTitle">Delete message?</h2>
+          <p class="u-muted" style="margin:8px 0 16px">${canDeleteForEveryone
+            ? 'Delete for everyone removes it from both chats.'
+            : 'This removes it from your chat only. They will still see it.'}</p>
+          <div style="display:flex;flex-direction:column;gap:10px">
+            ${canDeleteForEveryone ? '<button type="button" class="btn btn-danger btn-lg btn-block" data-mode="everyone">Delete for everyone</button>' : ''}
+            <button type="button" class="btn ${canDeleteForEveryone ? 'btn-secondary' : 'btn-danger'} btn-lg btn-block" data-mode="me">Delete for me</button>
+            <button type="button" class="btn btn-ghost btn-lg btn-block" data-mode="">Cancel</button>
+          </div>
+        </div>
+      </div>`;
+    const done = (mode) => {
+      if (typeof dialogClosed === 'function') dialogClosed(ov);
+      ov.remove();
+      resolve(mode || null);
+    };
+    ov.addEventListener('click', (e) => {
+      const btn = e.target.closest('[data-mode]');
+      if (btn) done(btn.getAttribute('data-mode'));
+      else if (e.target === ov) done(null);
+    });
+    document.body.appendChild(ov);
+    if (typeof dialogOpened === 'function') dialogOpened(ov, { close: () => done(null), focus: '[data-mode="me"]' });
+  });
+}
+
 async function deleteMessagePrompt(matchId, msgId) {
-  if (!(await confirmDialog({ title: 'Delete this message?', message: 'It is removed for both of you.', confirmLabel: 'Delete', danger: true }))) return;
-
   const { msg, idx, hist } = getMessageInfo(msgId);
+  if (!msg) return;
+  const myUid = (typeof fbAuth !== 'undefined' && fbAuth?.currentUser?.uid) || null;
+  const isMine = msg.sender === 'me' || (myUid && (msg.senderId === myUid));
+  const mode = await chooseDeleteMode(isMine);
+  if (!mode) return;
 
-  // Remove from local cache immediately
-  if (hist && idx !== -1 && hist[idx]) {
-    hist.splice(idx, 1);
-  }
-
-  // Determine target firestore message ID to delete
   const targetFirestoreId = msg?.firestoreId && !String(msg.firestoreId).startsWith('local_')
     ? msg.firestoreId
     : (!String(msgId).startsWith('local_') ? msgId : (msg?.id && !String(msg.id).startsWith('local_') ? msg.id : null));
+  const activeMatchId = matchId && matchId !== 'null' ? matchId
+    : ((typeof getActiveMatchId === 'function' ? getActiveMatchId() : null) || (myUid && appState.currentChatId ? [myUid, appState.currentChatId].sort().join('_') : null));
 
-  // Delete from Firestore if synced
-  const activeMatchId = matchId || (typeof getActiveMatchId === 'function' ? getActiveMatchId() : null) || appState.currentChatId;
-  if (targetFirestoreId && activeMatchId && activeMatchId !== 'null') {
-    if (typeof deleteRealtimeMessage === 'function') {
+  // Remove it from this chat right away.
+  if (hist && idx !== -1 && hist[idx]) hist.splice(idx, 1);
+
+  if (mode === 'everyone' && isMine) {
+    if (targetFirestoreId && activeMatchId && typeof deleteRealtimeMessage === 'function') {
       deleteRealtimeMessage(activeMatchId, targetFirestoreId);
-    } else if (typeof fbDb !== 'undefined' && fbDb) {
-      fbDb.collection('matches').doc(activeMatchId).collection('messages').doc(targetFirestoreId).delete().catch(() => {});
+    }
+  } else {
+    // Delete for me: remembered on this phone and on the message (only your own id is added),
+    // so it stays gone after a reload or on your other devices.
+    _rememberHiddenMessage(targetFirestoreId, msg.id, msgId);
+    if (targetFirestoreId && activeMatchId && myUid && typeof fbDb !== 'undefined' && fbDb && typeof firebase !== 'undefined') {
+      fbDb.collection('matches').doc(activeMatchId).collection('messages').doc(targetFirestoreId)
+        .update({ hiddenFor: firebase.firestore.FieldValue.arrayUnion(myUid) })
+        .catch((err) => console.warn('Could not save "delete for me":', err.message));
     }
   }
 
   saveToStorage();
   renderChatThread();
   renderConversationList();
-  showToast('Message deleted', 'info');
+  showToast(mode === 'everyone' ? 'Deleted for everyone' : 'Deleted for you', 'info');
 }
 
 function copyMessageText(msgId) {
