@@ -1036,6 +1036,35 @@ try {
   if (Number(localStorage.getItem(STORAGE_UNAVAILABLE_KEY) || 0) > Date.now()) window._firebaseStorageDisabled = true;
 } catch (_) {}
 
+const BACKEND_MEDIA_KEY = 'hm_backend_media';
+try { window._backendMediaUpload = localStorage.getItem(BACKEND_MEDIA_KEY) === '1'; } catch (_) { window._backendMediaUpload = false; }
+// Videos travel as base64 in one request (15 MB limit on the server, base64 adds a third).
+const BACKEND_MEDIA_MAX_BYTES = 10 * 1024 * 1024;
+function canUploadMedia() {
+  if (!fbAuth?.currentUser) return false;
+  return Boolean(window._backendMediaUpload || (fbStorage && !window._firebaseStorageDisabled));
+}
+window.canUploadMedia = canUploadMedia;
+
+async function uploadViaBackendProxy(file, storagePath, contentType, safeName) {
+  if (file.size > BACKEND_MEDIA_MAX_BYTES) {
+    window._lastMediaUploadError = 'too_big';
+    return null;
+  }
+  const token = await fbAuth.currentUser.getIdToken();
+  const base64 = await readFileAsDataUrl(file);
+  if (!base64) return null;
+  const res = await fetch(BACKEND_URL + '/media/upload', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + token },
+    body: JSON.stringify({ dataBase64: base64, contentType, path: storagePath, fileName: safeName })
+  });
+  const data = await res.json().catch(() => ({}));
+  if (res.ok && data?.success && data?.url) return data.url;
+  window._lastMediaUploadError = data?.error || `Upload failed (HTTP ${res.status})`;
+  return null;
+}
+
 // Ask the backend once whether a Storage bucket is configured. Until it says yes, small
 // photos and voice notes go inline with the message: trying an unprovisioned bucket first
 // cost ~8 s (client put timeout) plus the backend's own failed attempt, ~16 s per voice note.
@@ -1046,6 +1075,10 @@ function checkCloudStorageAvailability() {
   const t = setTimeout(() => ctrl && ctrl.abort(), 60000);
   fetch(BACKEND_URL + '/health', ctrl ? { signal: ctrl.signal } : {}).then(r => r.json()).then(h => {
     const storage = h && h.dependencies && h.dependencies.storage;
+    // No Firebase bucket, but the backend hosts media itself (Cloudinary): send files there.
+    const viaBackend = Boolean(h && h.dependencies && h.dependencies.mediaHost === 'cloudinary');
+    window._backendMediaUpload = viaBackend;
+    try { localStorage.setItem(BACKEND_MEDIA_KEY, viaBackend ? '1' : '0'); } catch (_) {}
     if (storage === true) {
       // Configured on the server. A failure this device actually saw (remembered for
       // 30 minutes) still wins, so a configured-but-broken bucket doesn't bring the wait back.
@@ -1068,7 +1101,7 @@ function readFileAsDataUrl(file) {
 
 async function uploadFileToBackend(file, path, returnMetadata = false, customContentType = '') {
   window._lastMediaUploadError = null;
-  if (!fbStorage || !fbAuth?.currentUser) {
+  if ((!fbStorage && !window._backendMediaUpload) || !fbAuth?.currentUser) {
     window._lastMediaUploadError = !fbStorage ? 'Firebase Storage is not initialized.' : 'Sign in before uploading.';
     return null;
   }
@@ -1081,6 +1114,19 @@ async function uploadFileToBackend(file, path, returnMetadata = false, customCon
     if ((!looksVideo || isAudioType) && file.size <= INLINE_MEDIA_MAX_BYTES) {
       const inline = await readFileAsDataUrl(file);
       if (inline) return returnMetadata ? { url: inline, storagePath: '' } : inline;
+    }
+    if (window._backendMediaUpload) {
+      const parts = String(path).split('/').filter(Boolean);
+      const sp = (parts[0] === 'chat_images' || parts[0] === 'chat_videos') ? `chat_media/${parts[1] || ''}` : parts.join('/');
+      const ct = contentType || (looksVideo ? 'video/mp4' : 'application/octet-stream');
+      const name = String(file.name || 'file').replace(/[^a-zA-Z0-9._-]/g, '_').slice(0, 120);
+      try {
+        const url = await uploadViaBackendProxy(file, sp, ct, name);
+        return url ? (returnMetadata ? { url, storagePath: sp } : url) : null;
+      } catch (e) {
+        window._lastMediaUploadError = e?.message || 'Upload failed';
+        return null;
+      }
     }
     if (window._firebaseStorageDisabled) {
       window._lastMediaUploadError = 'Firebase Storage is not provisioned on this plan.';

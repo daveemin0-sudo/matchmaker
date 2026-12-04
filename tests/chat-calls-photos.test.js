@@ -124,3 +124,11 @@ test('phone numbers: shown once as +234 801 234 5678, and the real reason is sho
   assert.equal(ctx.ngLocalDigits('2348012345678'), '8012345678');
   assert.match(pick('sendPhoneOtp'), /window\._otpSendError/);
 });
+
+test('videos: sent through the backend (Cloudinary) when there is no Firebase bucket, with a clear size limit', () => {
+  const cfg = fs.readFileSync(path.join(__dirname, '..', 'firebase-config.js'), 'utf8');
+  assert.match(cfg, /h\.dependencies\.mediaHost === 'cloudinary'/);
+  assert.match(cfg, /function canUploadMedia\(\)/);
+  assert.match(app, /Videos up to 10 MB can be sent/);
+  assert.ok(!/Blaze plan/.test(app), 'no billing jargon in messages');
+});
