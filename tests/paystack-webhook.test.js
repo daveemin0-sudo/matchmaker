@@ -39,7 +39,7 @@ test('webhook rejects a bad signature and grants nothing', async () => {
 test('webhook grants VIP to an email/password account when the payer email matches', async () => {
   store.set('users/u1', { displayName: 'A' });
   state.authUsers.u1 = { email: 'a@example.com' };
-  state.paystackVerifyResponse = verified({ reference: 'R2', amountKobo: 750000, email: 'a@example.com', userId: 'u1' });
+  state.paystackVerifyResponse = verified({ reference: 'R2', amountKobo: 450000, email: 'a@example.com', userId: 'u1' });
   const event = chargeEvent({ reference: 'R2', userId: 'u1', planName: '1 Month VIP Gold' });
   const res = await webhook(event, sign(event));
   assert.equal(res.status, 200);
@@ -50,7 +50,7 @@ test('webhook grants VIP to an email/password account when the payer email match
 test('webhook grants VIP to a PHONE-ONLY account (no email on the Firebase user)', async () => {
   store.set('users/p1', { phone: '+2348012345678' });
   state.authUsers.p1 = { email: undefined, phoneNumber: '+2348012345678' };
-  state.paystackVerifyResponse = verified({ reference: 'R3', amountKobo: 250000, email: '2348012345678@hookmebysam.com', userId: 'p1' });
+  state.paystackVerifyResponse = verified({ reference: 'R3', amountKobo: 150000, email: '2348012345678@hookmebysam.com', userId: 'p1' });
   const event = chargeEvent({ reference: 'R3', userId: 'p1', planName: '1 Week VIP Gold' });
   const res = await webhook(event, sign(event));
   assert.equal(res.status, 200);
@@ -61,9 +61,9 @@ test('webhook grants VIP to a PHONE-ONLY account (no email on the Firebase user)
 test('webhook refuses to grant when the amount paid does not match the plan', async () => {
   store.set('users/u2', {});
   state.authUsers.u2 = { email: 'b@example.com' };
-  // paid the 1-week price (2500) but claims the lifetime plan (25000)
-  state.paystackVerifyResponse = verified({ reference: 'R4', amountKobo: 250000, email: 'b@example.com', userId: 'u2' });
-  const event = chargeEvent({ reference: 'R4', userId: 'u2', planName: 'Lifetime VIP Gold' });
+  // paid the 1-week price (1500) but claims the 3-month plan (10500)
+  state.paystackVerifyResponse = verified({ reference: 'R4', amountKobo: 150000, email: 'b@example.com', userId: 'u2' });
+  const event = chargeEvent({ reference: 'R4', userId: 'u2', planName: '3 Months VIP Gold' });
   await webhook(event, sign(event));
   assert.notEqual(store.get('users/u2')?.isVip, true);
 });
@@ -71,7 +71,7 @@ test('webhook refuses to grant when the amount paid does not match the plan', as
 test('webhook is idempotent: the same reference is only redeemed once', async () => {
   store.set('users/u3', {});
   state.authUsers.u3 = { email: 'c@example.com' };
-  state.paystackVerifyResponse = verified({ reference: 'R5', amountKobo: 750000, email: 'c@example.com', userId: 'u3' });
+  state.paystackVerifyResponse = verified({ reference: 'R5', amountKobo: 450000, email: 'c@example.com', userId: 'u3' });
   const event = chargeEvent({ reference: 'R5', userId: 'u3', planName: '1 Month VIP Gold' });
   await webhook(event, sign(event));
   const firstActivated = store.get('users/u3').vipActivatedAt;

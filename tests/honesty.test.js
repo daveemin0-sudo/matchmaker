@@ -88,7 +88,7 @@ test('paywall and matches show no invented offers, countdowns, ads, or people', 
 test('paywall only lists benefits the product delivers, at the prices the server charges', () => {
   const server = fs.readFileSync('webhook-server/index.js', 'utf8');
   const plans = [...server.matchAll(/amount:\s*(\d+)/g)].map((m) => Number(m[1]));
-  assert.deepEqual(plans.slice(0, 3), [2500, 7500, 25000]);
+  assert.deepEqual(plans.slice(0, 3), [1500, 4500, 10500]);
   const m = js.match(/const PAYWALL_PLANS = \{([\s\S]*?)\n\};/);
   assert.ok(m, 'PAYWALL_PLANS missing');
   const clientPrices = [...m[1].matchAll(/price:\s*(\d+)/g)].map((x) => Number(x[1]));

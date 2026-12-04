@@ -46,3 +46,12 @@
   .plan { flex-direction: row; align-items: baseline; flex-wrap: wrap; gap: var(--s-2); min-height: 0; }
   .plan-note { margin: 0 0 0 auto; }
 }
+
+/* "Best value" on the plan that really costs least per month */
+.plan { position: relative; }
+.plan-badge {
+  position: absolute; top: -9px; right: 8px;
+  padding: 2px 8px; border-radius: 999px;
+  font-size: 10px; font-weight: 800; letter-spacing: 0.04em; text-transform: uppercase;
+  background: var(--gold); color: #1a1300;
+}
