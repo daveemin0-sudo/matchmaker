@@ -39,22 +39,22 @@
     <link rel="icon" type="image/png" href="favicon.png">
   <link rel="apple-touch-icon" href="apple-touch-icon.png">
   <link rel="manifest" href="manifest.json">
-  <link rel="stylesheet" href="style.css?v=87.0">
-  <link rel="stylesheet" href="premium.css?v=87.0">
+  <link rel="stylesheet" href="style.css?v=88.0">
+  <link rel="stylesheet" href="premium.css?v=88.0">
   <link rel="preload" href="fonts/plus-jakarta-sans-latin-wght-normal.woff2" as="font" type="font/woff2" crossorigin>
-  <link rel="stylesheet" href="css/tokens.css?v=87.0">
-  <link rel="stylesheet" href="css/base.css?v=87.0">
-  <link rel="stylesheet" href="css/components.css?v=87.0">
-  <link rel="stylesheet" href="css/shell.css?v=87.0">
-  <link rel="stylesheet" href="css/auth.css?v=87.0">
-  <link rel="stylesheet" href="css/discovery.css?v=87.0">
-  <link rel="stylesheet" href="css/matches.css?v=87.0">
-  <link rel="stylesheet" href="css/paywall.css?v=87.0">
-  <link rel="stylesheet" href="css/inbox.css?v=87.0">
-  <link rel="stylesheet" href="css/chat.css?v=87.0">
-  <link rel="stylesheet" href="css/call.css?v=87.0">
-  <link rel="stylesheet" href="css/account.css?v=87.0">
-  <link rel="stylesheet" href="css/theme-bold.css?v=87.0">
+  <link rel="stylesheet" href="css/tokens.css?v=88.0">
+  <link rel="stylesheet" href="css/base.css?v=88.0">
+  <link rel="stylesheet" href="css/components.css?v=88.0">
+  <link rel="stylesheet" href="css/shell.css?v=88.0">
+  <link rel="stylesheet" href="css/auth.css?v=88.0">
+  <link rel="stylesheet" href="css/discovery.css?v=88.0">
+  <link rel="stylesheet" href="css/matches.css?v=88.0">
+  <link rel="stylesheet" href="css/paywall.css?v=88.0">
+  <link rel="stylesheet" href="css/inbox.css?v=88.0">
+  <link rel="stylesheet" href="css/chat.css?v=88.0">
+  <link rel="stylesheet" href="css/call.css?v=88.0">
+  <link rel="stylesheet" href="css/account.css?v=88.0">
+  <link rel="stylesheet" href="css/theme-bold.css?v=88.0">
   <meta name="theme-color" content="#0A0710" id="metaThemeColor">
   <script>
     if ('serviceWorker' in navigator) {
@@ -200,6 +200,9 @@
         </button>
         <button type="button" class="header-btn" id="headerSettingsBtn" onclick="switchTab('settings')" aria-label="Settings" title="Settings" style="display:none">
           <svg class="i" aria-hidden="true"><use href="#i-settings"/></svg>
+        </button>
+        <button type="button" class="header-btn header-btn-boost" id="boostHeaderBtn" onclick="startBoost()" aria-label="Boost your profile" title="Boost" style="display:none">
+          <svg class="i" aria-hidden="true"><use href="#i-zap"/></svg><span class="boost-time" id="boostTimeLeft"></span>
         </button>
         <button type="button" class="header-btn header-btn-gold" id="upgradeHeaderBtn" onclick="openPaywall('header')" aria-label="See premium plans" title="Premium">
           <svg class="i" aria-hidden="true"><use href="#i-crown"/></svg>
@@ -673,6 +676,14 @@
           <section class="status-section" id="storiesSection" aria-labelledby="statusHeading" style="display:none">
             <h2 class="sec-title" id="statusHeading">Status</h2>
             <div class="tile-row" id="storiesScroll" role="list"></div>
+          </section>
+
+          <!-- People who liked me (count for everyone, faces with Gold) -->
+          <section class="likes-you-section" id="likesYouSection" aria-labelledby="likesYouHeading" style="display:none">
+            <div class="section-bar">
+              <h2 class="sec-title" id="likesYouHeading">Likes you <span class="count-badge" id="likesYouCount">0</span></h2>
+            </div>
+            <div class="likes-you-row" id="likesYouRow" role="list"></div>
           </section>
 
           <!-- Mutual matches -->
@@ -1480,44 +1491,54 @@
       <div class="sheet paywall-sheet" role="dialog" aria-modal="true" aria-labelledby="paywallTitle">
         <div class="sheet-grabber" aria-hidden="true"></div>
         <div class="sheet-head">
-          <h2 class="sheet-title" id="paywallTitle">
-            Hook Me Gold
-          </h2>
+          <h2 class="sheet-title" id="paywallTitle">Hook Me Gold</h2>
           <button type="button" class="btn btn-icon btn-ghost" onclick="closePaywall()" aria-label="Close">
             <svg class="i" aria-hidden="true"><use href="#i-x"/></svg>
           </button>
         </div>
 
         <div class="sheet-body paywall-body">
-          <p class="paywall-reason" id="paywallReason">Remove the daily limits on likes and rewinds.</p>
+          <p class="paywall-reason" id="paywallReason">Get more matches, faster.</p>
 
-          <div class="plans" role="radiogroup" aria-label="Choose a plan">
+          <div class="seg paywall-levels" role="tablist" aria-label="Membership level">
+            <button type="button" class="seg-btn" role="tab" id="levelTabPlus" aria-selected="false" onclick="selectVipLevel('plus')">Plus</button>
+            <button type="button" class="seg-btn active" role="tab" id="levelTabGold" aria-selected="true" onclick="selectVipLevel('gold')">Gold</button>
+            <button type="button" class="seg-btn" role="tab" id="levelTabPlatinum" aria-selected="false" onclick="selectVipLevel('platinum')">Platinum</button>
+          </div>
+
+          <ul class="level-perks" id="levelPerks" aria-live="polite"></ul>
+
+          <div class="plans" role="radiogroup" aria-label="Choose how long">
             <button type="button" class="plan" id="pricingCard1" role="radio" aria-checked="false" onclick="selectPricingTier(1)">
               <span class="plan-name">1 week</span>
-              <span class="plan-price">₦1,500</span>
-              <span class="plan-note">Try it for 7 days</span>
+              <span class="plan-price" id="planPrice1">₦1,500</span>
+              <span class="plan-note" id="planNote1">Try it for 7 days</span>
             </button>
             <button type="button" class="plan is-selected" id="pricingCard2" role="radio" aria-checked="true" onclick="selectPricingTier(2)">
               <span class="plan-name">1 month</span>
-              <span class="plan-price">₦4,500</span>
-              <span class="plan-note">₦1,125 a week</span>
+              <span class="plan-price" id="planPrice2">₦4,500</span>
+              <span class="plan-note" id="planNote2">₦1,125 a week</span>
             </button>
             <button type="button" class="plan" id="pricingCard3" role="radio" aria-checked="false" onclick="selectPricingTier(3)">
               <span class="plan-badge plan-badge-value">Best value</span>
               <span class="plan-name">3 months</span>
-              <span class="plan-price">₦10,500</span>
-              <span class="plan-note">₦3,500 a month</span>
+              <span class="plan-price" id="planPrice3">₦10,500</span>
+              <span class="plan-note" id="planNote3">₦3,500 a month</span>
             </button>
           </div>
 
-          <table class="compare">
-            <caption class="compare-caption">What Gold changes</caption>
+          <table class="compare compare-levels">
+            <caption class="compare-caption">Compare</caption>
             <thead>
-              <tr><th scope="col">Feature</th><th scope="col">Free</th><th scope="col" class="compare-gold">Gold</th></tr>
+              <tr><th scope="col">Feature</th><th scope="col">Free</th><th scope="col">Plus</th><th scope="col" class="compare-gold">Gold</th><th scope="col">Platinum</th></tr>
             </thead>
             <tbody>
-              <tr><th scope="row">Daily likes</th><td>Limited</td><td class="compare-gold">Unlimited</td></tr>
-              <tr><th scope="row">Rewind a pass</th><td>1</td><td class="compare-gold">Unlimited</td></tr>
+              <tr><th scope="row">Daily likes</th><td>Limited</td><td>Unlimited</td><td class="compare-gold">Unlimited</td><td>Unlimited</td></tr>
+              <tr><th scope="row">Rewinds</th><td>1</td><td>Unlimited</td><td class="compare-gold">Unlimited</td><td>Unlimited</td></tr>
+              <tr><th scope="row">See who liked you</th><td>—</td><td>—</td><td class="compare-gold">✓</td><td>✓</td></tr>
+              <tr><th scope="row">1 Boost every week</th><td>—</td><td>—</td><td class="compare-gold">✓</td><td>✓</td></tr>
+              <tr><th scope="row">Add a note to your like</th><td>—</td><td>—</td><td>—</td><td>✓</td></tr>
+              <tr><th scope="row">Your likes shown first</th><td>—</td><td>—</td><td>—</td><td>✓</td></tr>
             </tbody>
           </table>
 
@@ -1612,6 +1633,9 @@
         <div class="profile-detail-actions-bar" id="detailSheetActionsBar">
           <button type="button" class="circ-btn btn-pass" onclick="actionFromDetailSheet('nope')" aria-label="Pass" title="Pass">
             <svg class="i i-lg" aria-hidden="true"><use href="#i-x"/></svg>
+          </button>
+          <button type="button" class="circ-btn btn-note" id="detailNoteBtn" onclick="actionFromDetailSheet('note')" aria-label="Like with a note (Platinum)" title="Like with a note">
+            <svg class="i" aria-hidden="true"><use href="#i-message-circle-heart"/></svg>
           </button>
           <button type="button" class="circ-btn btn-like" onclick="actionFromDetailSheet('like')" aria-label="Like" title="Like">
             <svg class="i i-lg i-fill" aria-hidden="true"><use href="#i-heart"/></svg>
@@ -1956,10 +1980,10 @@
   <script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-storage-compat.js"></script>
 
   <!-- Firebase & Paystack Adapter Module -->
-  <script src="firebase-config.js?v=87.0"></script>
+  <script src="firebase-config.js?v=88.0"></script>
 
   <!-- Main Application Logic -->
-  <script src="script.js?v=87.0"></script>
+  <script src="script.js?v=88.0"></script>
 
     <!-- =====================================================
          MODAL: PREVIEW AS MATCH (Interactive Discovery Card Preview)

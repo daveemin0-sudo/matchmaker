@@ -1512,6 +1512,10 @@ function updateHeader(screenId) {
   // Report lives on each profile (card menu and profile sheet), not in the Discover bar.
   setHeaderBtnVisible(reportBtn, false);
   setHeaderBtnVisible(upgradeBtn, screenId === 'discovery' || screenId === 'matches');
+  const showBoost = screenId === 'discovery' && appState.isLoggedIn;
+  setHeaderBtnVisible(document.getElementById('boostHeaderBtn'), showBoost);
+  document.getElementById('appHeader')?.classList.toggle('has-boost', showBoost);
+  if (screenId === 'matches') refreshLikesYou();
   // Settings live under Profile (four tabs): a gear in Profile's top bar.
   setHeaderBtnVisible(settingsBtn, screenId === 'profile');
 
@@ -2188,6 +2192,7 @@ async function handleLogin() {
             }
             const vipExpiryMs = uData.vipExpiry?.toMillis ? uData.vipExpiry.toMillis() : 0;
             appState.isVip = Boolean(uData.isVip && (!vipExpiryMs || vipExpiryMs > Date.now()));
+            appState.vipLevel = appState.isVip ? (['plus', 'gold', 'platinum'].includes(uData.vipLevel) ? uData.vipLevel : 'gold') : null;
           }
         } catch (e) {
           console.warn("Could not fetch user profile from Firestore:", e);
@@ -3685,6 +3690,7 @@ function buildProfileCard(p, idx) {
           <svg class="i" aria-hidden="true"><use href="#i-info"/></svg>
         </button>
       </div>
+      ${p.priorityLike ? `<p class="card-priority-like"><svg class="i i-sm" aria-hidden="true"><use href="#i-gem"/></svg><span>${p.likeNote ? `“${escHtml(p.likeNote)}”` : 'Liked you with Platinum'}</span></p>` : ''}
       ${commonLine ? `<p class="card-common"><svg class="i i-sm" aria-hidden="true"><use href="#i-sparkles"/></svg>${escHtml(commonLine)}</p>` : ''}
       ${p.bio ? `<p class="card-bio">${escHtml(p.bio)}</p>` : ''}
       ${tagsHTML ? `<div class="card-tags">${tagsHTML}</div>` : ''}
@@ -4113,7 +4119,10 @@ async function doSwipe(dir) {
 
   // Record swipe through the authenticated backend so limits and blocks are enforced server-side.
   if (typeof recordSwipeInBackend === 'function' && typeof fbAuth !== 'undefined' && fbAuth?.currentUser) {
-    const result = await recordSwipeInBackend(profile.id, dir === 'right' ? 'like' : 'pass');
+    // A Platinum note travels with the like it was written for.
+    const pendingNote = window._pendingLikeNote && window._pendingLikeNote.profileId === profile.id && dir === 'right' ? window._pendingLikeNote.note : '';
+    window._pendingLikeNote = null;
+    const result = await recordSwipeInBackend(profile.id, dir === 'right' ? 'like' : 'pass', pendingNote);
     if (!result.success) {
       if (profile?.id && window._swipedProfileIds) window._swipedProfileIds.delete(profile.id);
       profileStack.unshift(profile);
@@ -12277,8 +12286,8 @@ function openProfileDetailSheet(profileId, event, opts = {}) {
   if (event && typeof event.stopPropagation === 'function') event.stopPropagation();
 
   // Find the profile from stack, pool, data, or matches
-  let profile = null;
-  if (typeof profileStack !== 'undefined') profile = profileStack.find(p => p.id === profileId);
+  let profile = opts.profile || null;
+  if (!profile && typeof profileStack !== 'undefined') profile = profileStack.find(p => p.id === profileId);
   if (!profile && typeof window._masterDiscoveryPool !== 'undefined') profile = window._masterDiscoveryPool.find(p => p.id === profileId);
   if (!profile && typeof PROFILES_DATA !== 'undefined') profile = PROFILES_DATA.find(p => p.id === profileId);
   if (!profile && typeof PREMIUM_MATCHES !== 'undefined') profile = PREMIUM_MATCHES.find(p => p.id === profileId);
@@ -12420,6 +12429,10 @@ function openProfileDetailSheet(profileId, event, opts = {}) {
   content.scrollTop = 0;
   const detailActions = document.getElementById('detailSheetActionsBar');
   if (detailActions) detailActions.hidden = Boolean(opts.hideActions);
+  // Someone from "Likes you" already liked me: no note needed, a like is a match.
+  appState.detailLikerId = opts.likerId || null;
+  const noteBtn = document.getElementById('detailNoteBtn');
+  if (noteBtn) noteBtn.hidden = Boolean(opts.likerId);
 
   // Open modal
   modal.style.display = 'flex';
@@ -12453,7 +12466,11 @@ window.closeProfileDetailSheet = closeProfileDetailSheet;
 
 function actionFromDetailSheet(action) {
   if (typeof haptic === 'function') haptic('medium');
+  const likerId = appState.detailLikerId;
+  const detailId = appState.activeDetailProfileId;
   closeProfileDetailSheet();
+  if (likerId) { answerLiker(likerId, action === 'like' || action === 'superlike'); return; }
+  if (action === 'note') { setTimeout(() => likeWithNote(detailId), 260); return; }
 
   setTimeout(() => {
     if (action === 'nope' || action === 'pass') {
@@ -12557,15 +12574,41 @@ async function handleDeleteAccount() {
 // VIP / PAYWALL
 // ==========================================================
 
+const svgIcon = (name) => `<svg class="i" aria-hidden="true"><use href="#i-${name}"/></svg>`;
 const PAYWALL_PLANS = {
   1: { price: 1500,  label: '₦1,500',  name: '1 Week VIP Gold' },
   2: { price: 4500,  label: '₦4,500',  name: '1 Month VIP Gold' },
-  3: { price: 10500, label: '₦10,500', name: '3 Months VIP Gold' }
+  3: { price: 10500, label: '₦10,500', name: '3 Months VIP Gold' },
+  11: { price: 1000,  label: '₦1,000',  name: '1 Week Hook Me Plus' },
+  12: { price: 3000,  label: '₦3,000',  name: '1 Month Hook Me Plus' },
+  13: { price: 7500,  label: '₦7,500',  name: '3 Months Hook Me Plus' },
+  21: { price: 2500,  label: '₦2,500',  name: '1 Week Hook Me Platinum' },
+  22: { price: 7500,  label: '₦7,500',  name: '1 Month Hook Me Platinum' },
+  23: { price: 18000, label: '₦18,000', name: '3 Months Hook Me Platinum' }
 };
+// Plan id = level base + duration (1 week, 2 month, 3 three months). Gold keeps 1-3.
+const VIP_LEVEL_BASE = { gold: 0, plus: 10, platinum: 20 };
+const VIP_LEVEL_RANK = { plus: 1, gold: 2, platinum: 3 };
+const VIP_LEVEL_TITLE = { plus: 'Hook Me Plus', gold: 'Hook Me Gold', platinum: 'Hook Me Platinum' };
+const VIP_LEVEL_PERKS = {
+  plus: ['Unlimited likes', 'Unlimited rewinds'],
+  gold: ['Unlimited likes and rewinds', 'See who liked you', '1 free Boost every week: 30 minutes at the front of Discover'],
+  platinum: ['Everything in Gold', 'Add a note to your like, before you match', 'Your likes are shown first in their Discover']
+};
+function vipLevel() { return appState.isVip ? (VIP_LEVEL_RANK[appState.vipLevel] ? appState.vipLevel : 'gold') : null; }
+function hasVipLevel(needed) { const l = vipLevel(); return Boolean(l && VIP_LEVEL_RANK[l] >= VIP_LEVEL_RANK[needed]); }
+window.vipLevel = vipLevel;
+window.hasVipLevel = hasVipLevel;
+function _planId() { return (VIP_LEVEL_BASE[appState.selectedVipLevel] || 0) + (appState.selectedPricingTier || 2); }
 
 function openPaywall(context) {
-  if (appState.isVip) {
-    showToast('Gold is active on your account.', 'success');
+  // Which level answers what they tapped; a member is offered the next level up.
+  const neededFor = { likes_you: 'gold', boost: 'gold', note: 'platinum', priority: 'platinum' };
+  const needed = neededFor[context] || 'gold';
+  const current = vipLevel();
+  const upgradeEntry = ['upgrade', 'header', 'settings', 'profile_screen'].includes(context) && current !== 'platinum';
+  if (current && VIP_LEVEL_RANK[current] >= VIP_LEVEL_RANK[needed] && !upgradeEntry) {
+    showToast(`${VIP_LEVEL_TITLE[current].replace('Hook Me ', '')} is active on your account.`, 'success');
     return;
   }
 
@@ -12573,21 +12616,202 @@ function openPaywall(context) {
   const reasonEl = document.getElementById('paywallReason');
   if (!modal) return;
 
-  // Only name limits that Gold really lifts.
   const reasons = {
-    rewind: 'You have used your free rewind. Gold gives you unlimited rewinds.',
-    ai_gen: 'You have used your free AI portrait. Gold gives you unlimited AI portraits.',
-    bulk_ai: 'Generating several AI portraits at once needs Gold.',
-    swipe_limit: 'You have reached the daily like limit. Gold removes it.',
-    default: 'Gold removes the daily limits on likes and rewinds.'
+    rewind: 'You have used your free rewind. Any plan gives you unlimited rewinds.',
+    swipe_limit: 'You have reached the daily like limit. Any plan removes it.',
+    likes_you: 'See everyone who liked you, and match with one tap.',
+    boost: 'Be seen first: a Boost puts you at the front of Discover for 30 minutes.',
+    note: 'Say something before you match: add a note to your like.',
+    priority: 'Platinum likes are shown first, with your note.',
+    default: 'Get more matches, faster.'
   };
   if (reasonEl) reasonEl.textContent = reasons[context] || reasons.default;
 
   modal.style.display = 'flex';
   modal.classList.add('open');
-  selectPricingTier(appState.selectedPricingTier || 2);
+  const start = current && VIP_LEVEL_RANK[current] >= VIP_LEVEL_RANK[needed]
+    ? (current === 'plus' ? 'gold' : 'platinum') : needed;
+  selectVipLevel(start);
   dialogOpened(modal, { close: closePaywall, focus: '.plan.is-selected' });
 }
+
+function selectVipLevel(level) {
+  appState.selectedVipLevel = VIP_LEVEL_BASE[level] !== undefined ? level : 'gold';
+  ['plus', 'gold', 'platinum'].forEach(l => {
+    const tab = document.getElementById('levelTab' + l.charAt(0).toUpperCase() + l.slice(1));
+    if (!tab) return;
+    const on = l === appState.selectedVipLevel;
+    tab.classList.toggle('active', on);
+    tab.setAttribute('aria-selected', String(on));
+  });
+  const title = document.getElementById('paywallTitle');
+  if (title) title.textContent = VIP_LEVEL_TITLE[appState.selectedVipLevel];
+  const perks = document.getElementById('levelPerks');
+  if (perks) perks.innerHTML = VIP_LEVEL_PERKS[appState.selectedVipLevel].map(p => `<li>${svgIcon('check')}<span>${escHtml(p)}</span></li>`).join('');
+  const base = VIP_LEVEL_BASE[appState.selectedVipLevel];
+  const fmt = (n) => '₦' + Math.round(n).toLocaleString('en-NG');
+  const week = PAYWALL_PLANS[base + 1], month = PAYWALL_PLANS[base + 2], quarter = PAYWALL_PLANS[base + 3];
+  const set = (id, t) => { const el = document.getElementById(id); if (el) el.textContent = t; };
+  set('planPrice1', week.label); set('planPrice2', month.label); set('planPrice3', quarter.label);
+  set('planNote1', 'Try it for 7 days');
+  set('planNote2', `${fmt(month.price / 4)} a week`);
+  set('planNote3', `${fmt(quarter.price / 3)} a month`);
+  const modal = document.getElementById('paywallModal');
+  if (modal) modal.dataset.level = appState.selectedVipLevel;
+  selectPricingTier(appState.selectedPricingTier || 2);
+}
+window.selectVipLevel = selectVipLevel;
+
+// ---------- Likes you (Gold) ----------
+let _likesYou = { count: 0, locked: true, likes: [] };
+let _likesYouLoading = null;
+async function refreshLikesYou() {
+  const isDemo = String(currentUser?.id || '').startsWith('demo_guest_');
+  if (isDemo) { renderLikesYou(); return; }
+  if (_likesYouLoading || typeof fbAuth === 'undefined' || !fbAuth?.currentUser || typeof BACKEND_URL === 'undefined') return;
+  _likesYouLoading = (async () => {
+    try {
+      const headers = await getBackendAuthHeaders();
+      const res = await fetch(`${BACKEND_URL}/likes/received`, { headers });
+      const data = await res.json().catch(() => ({}));
+      if (res.ok && data.success) _likesYou = { count: data.count || 0, locked: Boolean(data.locked), likes: data.likes || [] };
+    } catch (_) {} finally { _likesYouLoading = null; renderLikesYou(); }
+  })();
+}
+window.refreshLikesYou = refreshLikesYou;
+
+function renderLikesYou() {
+  const section = document.getElementById('likesYouSection');
+  const row = document.getElementById('likesYouRow');
+  const countEl = document.getElementById('likesYouCount');
+  if (!section || !row) return;
+  const { count, locked, likes } = _likesYou;
+  section.style.display = count > 0 ? '' : 'none';
+  if (countEl) countEl.textContent = String(count);
+  if (!count) { row.innerHTML = ''; return; }
+  if (locked) {
+    // No faces without Gold: blurred shapes, the number, and the way to see them.
+    const n = Math.min(count, 4);
+    row.innerHTML = `<button type="button" class="likes-locked" onclick="openPaywall('likes_you')">
+      <span class="likes-locked-stack" aria-hidden="true">${Array.from({ length: n }, (_, i) => `<span class="likes-ghost" style="--i:${i}">${svgIcon('heart')}</span>`).join('')}</span>
+      <span class="likes-locked-text"><b>${count} ${count === 1 ? 'person likes' : 'people like'} you</b><span>See who with Gold</span></span>
+      ${svgIcon('chevron-right')}
+    </button>`;
+    return;
+  }
+  row.innerHTML = likes.map(l => `<button type="button" class="like-tile" role="listitem" data-uid="${escHtml(l.id)}" aria-label="${escHtml(l.name)}${l.age ? ', ' + l.age : ''} liked you">
+      <img src="${escHtml(l.image || '')}" alt="" loading="lazy">
+      ${l.superlike ? `<span class="like-tile-star">${svgIcon('star')}</span>` : ''}
+      <span class="like-tile-name">${escHtml(l.name)}${l.age ? ', ' + l.age : ''}</span>
+      ${l.note ? `<span class="like-tile-note">“${escHtml(l.note)}”</span>` : ''}
+    </button>`).join('');
+  row.querySelectorAll('.like-tile').forEach(b => b.addEventListener('click', () => openLikerProfile(b.dataset.uid)));
+}
+
+function openLikerProfile(uid) {
+  const l = (_likesYou.likes || []).find(x => x.id === uid);
+  if (!l) return;
+  const profile = { id: l.id, name: l.name, age: l.age, image: l.image, photos: l.photos, bio: l.bio, tags: l.tags, city: l.city, isRealUser: true, likedYou: true };
+  if (typeof openProfileDetailSheet === 'function') openProfileDetailSheet(uid, null, { likerId: uid, profile });
+}
+
+// Like back = match straight away; pass = they leave the list.
+async function answerLiker(uid, like) {
+  const l = (_likesYou.likes || []).find(x => x.id === uid);
+  _likesYou.likes = (_likesYou.likes || []).filter(x => x.id !== uid);
+  _likesYou.count = Math.max(0, (_likesYou.count || 1) - 1);
+  renderLikesYou();
+  if (typeof recordSwipeInBackend !== 'function') return;
+  const result = await recordSwipeInBackend(uid, like ? 'like' : 'pass');
+  if (like && result.matched && l) {
+    const profile = { id: l.id, name: l.name, age: l.age, image: l.image, photos: l.photos, bio: l.bio, tags: l.tags, isRealUser: true };
+    triggerMatchPopup(profile);
+    fbAuth.currentUser.getIdToken().then(token => fetch(BACKEND_URL + '/fcm/new-match', {
+      method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + token },
+      body: JSON.stringify({ matchedUserId: l.id, matchedUserName: l.name || 'your new match' })
+    })).catch(() => {});
+  }
+}
+window.answerLiker = answerLiker;
+
+// ---------- Boost (Gold and Platinum, once a week) ----------
+let _boostTimer = null;
+function renderBoostButton() {
+  const btn = document.getElementById('boostHeaderBtn');
+  const left = document.getElementById('boostTimeLeft');
+  if (!btn) return;
+  const until = Number(appState.boostedUntil || 0);
+  const active = until > Date.now();
+  btn.classList.toggle('is-active', active);
+  if (left) left.textContent = active ? `${Math.ceil((until - Date.now()) / 60000)}m` : '';
+  btn.setAttribute('aria-label', active ? `Boost on, ${Math.ceil((until - Date.now()) / 60000)} minutes left` : 'Boost your profile');
+  clearTimeout(_boostTimer);
+  if (active) _boostTimer = setTimeout(renderBoostButton, 30000);
+}
+window.renderBoostButton = renderBoostButton;
+
+async function startBoost() {
+  if (!hasVipLevel('gold')) { openPaywall('boost'); return; }
+  const until = Number(appState.boostedUntil || 0);
+  if (until > Date.now()) { showToast(`Boost is on: ${Math.ceil((until - Date.now()) / 60000)} minutes left.`, 'info'); return; }
+  const ok = await confirmDialog({ title: 'Boost your profile?', message: 'For the next 30 minutes you’ll be shown first in Discover. You get one Boost every week.', confirmLabel: 'Boost now', cancelLabel: 'Not now' });
+  if (!ok) return;
+  try {
+    const headers = await getBackendAuthHeaders();
+    const res = await fetch(`${BACKEND_URL}/boost`, { method: 'POST', headers, body: '{}' });
+    const data = await res.json().catch(() => ({}));
+    if (res.ok && data.success) {
+      appState.boostedUntil = data.boostedUntil;
+      renderBoostButton();
+      showToast('Boost is on for 30 minutes.', 'success');
+    } else if (data.code === 'boost_used' && data.nextBoostAt) {
+      const d = new Date(data.nextBoostAt);
+      showToast(`You’ve used this week’s Boost. Next one: ${d.toLocaleDateString(undefined, { weekday: 'long' })}.`, 'info');
+    } else {
+      showToast(data.error || 'Could not start the Boost. Please try again.', 'error');
+    }
+  } catch (_) {
+    showToast('Could not start the Boost. Check your connection.', 'error');
+  }
+}
+window.startBoost = startBoost;
+
+// ---------- Like with a note (Platinum) ----------
+async function likeWithNote(profileId) {
+  if (!hasVipLevel('platinum')) { openPaywall('note'); return; }
+  const p = (typeof PROFILES_DATA !== 'undefined' && PROFILES_DATA.find(x => x.id === profileId)) || {};
+  document.getElementById('likeNoteSheet')?.remove();
+  const ov = document.createElement('div');
+  ov.id = 'likeNoteSheet';
+  ov.className = 'sheet-overlay open';
+  ov.style.display = 'flex';
+  ov.innerHTML = `<div class="sheet" role="dialog" aria-modal="true" aria-labelledby="likeNoteTitle">
+      <div class="sheet-grabber" aria-hidden="true"></div>
+      <div class="sheet-head"><h2 class="sheet-title" id="likeNoteTitle">Like ${escHtml(p.name || 'them')} with a note</h2></div>
+      <div class="sheet-body">
+        <p class="field-hint">They’ll see your note before you match, and your like is shown first.</p>
+        <textarea class="input like-note-input" id="likeNoteInput" maxlength="140" rows="3" placeholder="Say something nice…"></textarea>
+        <div class="like-note-count"><span id="likeNoteCount">0</span>/140</div>
+      </div>
+      <div class="sheet-foot"><button type="button" class="btn btn-secondary" data-act="cancel">Cancel</button><button type="button" class="btn btn-primary" data-act="send">Send like</button></div>
+    </div>`;
+  const input = ov.querySelector('#likeNoteInput');
+  input.addEventListener('input', () => { ov.querySelector('#likeNoteCount').textContent = String(input.value.length); });
+  const close = () => ov.remove();
+  ov.addEventListener('click', async (e) => {
+    if (e.target === ov || e.target.closest('[data-act="cancel"]')) { close(); return; }
+    if (!e.target.closest('[data-act="send"]')) return;
+    const note = input.value.trim();
+    if (!note) { input.focus(); return; }
+    close();
+    window._pendingLikeNote = { profileId, note };
+    if (typeof closeProfileDetailSheet === 'function') { try { closeProfileDetailSheet(); } catch (_) {} }
+    if (typeof triggerManualSwipe === 'function') triggerManualSwipe('right');
+  });
+  (document.querySelector('.app-shell') || document.body).appendChild(ov);
+  setTimeout(() => input.focus(), 120);
+}
+window.likeWithNote = likeWithNote;
 
 function triggerSuperLike() {
   if (!appState.isVip) {
@@ -12606,8 +12830,8 @@ function closePaywall() {
 }
 
 function selectPricingTier(n) {
-  const plan = PAYWALL_PLANS[n] || PAYWALL_PLANS[2];
-  appState.selectedPricingTier = PAYWALL_PLANS[n] ? n : 2;
+  appState.selectedPricingTier = [1, 2, 3].includes(Number(n)) ? Number(n) : 2;
+  const plan = PAYWALL_PLANS[_planId()] || PAYWALL_PLANS[2];
 
   [1, 2, 3].forEach((i) => {
     const card = document.getElementById(`pricingCard${i}`);
@@ -12624,9 +12848,9 @@ function selectPricingTier(n) {
 function simulatePurchase() {
   const btn = document.getElementById('paywallCta');
   const label = document.getElementById('paywallCtaLabel');
-  const tier = PAYWALL_PLANS[appState.selectedPricingTier] ? appState.selectedPricingTier : 2;
+  const tier = PAYWALL_PLANS[_planId()] ? _planId() : 2;
   const { price, name } = PAYWALL_PLANS[tier];
-  const resetCta = () => { selectPricingTier(tier); if (btn) { btn.disabled = false; btn.removeAttribute('aria-busy'); } };
+  const resetCta = () => { selectPricingTier(appState.selectedPricingTier); if (btn) { btn.disabled = false; btn.removeAttribute('aria-busy'); } };
 
   if (typeof triggerPaystackPayment === "function") {
     triggerPaystackPayment(name, price, async (response) => {
@@ -12640,6 +12864,7 @@ function simulatePurchase() {
 
       resetCta();
       if (result.success) {
+        appState.vipLevel = appState.selectedVipLevel || 'gold';
         completeVipUpgrade();
       }
     });
@@ -12655,7 +12880,8 @@ function completeVipUpgrade() {
   saveToStorage();
   closePaywall();
 
-  showToast('Gold is active. Your limits are lifted.', 'success');
+  showToast(`${VIP_LEVEL_TITLE[vipLevel() || 'gold']} is active.`, 'success');
+  refreshLikesYou();
 
   // Persistent VIP state is granted by the backend after verified payment.
 

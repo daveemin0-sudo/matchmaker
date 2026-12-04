@@ -58,7 +58,7 @@ test('reads are bounded: at most 5 pages of profiles per request', async () => {
   state.queryReads = 0;
   const r = await discover('me', 'interestedIn=Women');
   assert.deepEqual(r.json.users, []);
-  assert.ok(state.queryReads <= 3 + 5, `profile queries bounded (got ${state.queryReads} queries)`);
+  assert.ok(state.queryReads <= 5 + 5, `profile queries bounded (got ${state.queryReads} queries)`);
 });
 
 test('the client sends preferences and refetches when they change', () => {

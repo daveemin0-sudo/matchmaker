@@ -463,3 +463,44 @@ h1, h2, h3,
 .msg-upload-ring:not(.has-progress) .bar { stroke-dashoffset: 0.75; }
 .msg-upload-ring ~ .msg-video-play, .msg-image-wrap:has(.msg-upload-ring) .msg-video-play { display: none; }
 @keyframes upload-spin { to { transform: rotate(270deg); } }
+
+/* ---------- Plus / Gold / Platinum ---------- */
+.paywall-levels { width: 100%; }
+.paywall-levels .seg-btn { flex: 1; }
+#paywallModal[data-level="platinum"] .plan.is-selected { border-color: #a5b4fc; box-shadow: inset 0 0 0 1px #a5b4fc; background: rgba(165, 180, 252, 0.12); }
+#paywallModal[data-level="plus"] .plan.is-selected { border-color: var(--primary); box-shadow: inset 0 0 0 1px var(--primary); background: color-mix(in srgb, var(--primary) 12%, transparent); }
+.level-perks { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+.level-perks li { display: flex; gap: 10px; align-items: flex-start; font-weight: 600; }
+.level-perks .i { width: 18px; height: 18px; flex: 0 0 18px; margin-top: 2px; color: var(--gold-text, #f5c451); }
+.compare-levels th, .compare-levels td { padding-left: 4px; padding-right: 4px; text-align: center; font-size: var(--fs-sm); }
+.compare-levels th[scope="row"] { text-align: left; }
+
+.header-btn-boost { color: #a78bfa; gap: 2px; width: auto; min-width: 40px; padding: 0 8px; }
+.header-btn-boost.is-active { color: #fff; background: linear-gradient(135deg, #7c3aed, #c026d3); border-radius: 999px; }
+.boost-time { font-size: 12px; font-weight: 800; }
+.boost-time:empty { display: none; }
+
+.likes-you-section { margin-bottom: var(--s-5); }
+.likes-you-row { display: flex; gap: var(--s-2); overflow-x: auto; scrollbar-width: none; padding-bottom: 4px; }
+.likes-you-row::-webkit-scrollbar { display: none; }
+.like-tile { position: relative; flex: 0 0 116px; height: 156px; border: 0; padding: 0; border-radius: 16px; overflow: hidden; background: var(--surface-raised); color: #fff; text-align: left; }
+.like-tile img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.like-tile::after { content: ''; position: absolute; inset: 0; background: linear-gradient(transparent 45%, rgba(0,0,0,0.75)); }
+.like-tile-name { position: absolute; left: 8px; right: 8px; bottom: 8px; z-index: 1; font-weight: 800; font-size: 0.85rem; }
+.like-tile-note { position: absolute; left: 6px; right: 6px; top: 6px; z-index: 1; font-size: 0.72rem; background: rgba(0,0,0,0.6); border-radius: 10px; padding: 4px 6px; line-height: 1.25; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+.like-tile-star { position: absolute; top: 6px; right: 6px; z-index: 1; color: #60a5fa; }
+.likes-locked { width: 100%; display: flex; align-items: center; gap: var(--s-3); padding: var(--s-3); border-radius: 18px; border: 1px solid var(--gold, #f5c451); background: color-mix(in srgb, var(--gold, #f5c451) 10%, var(--surface)); color: var(--text); text-align: left; }
+.likes-locked-stack { display: flex; }
+.likes-ghost { width: 44px; height: 58px; border-radius: 12px; margin-left: calc(var(--i) * -18px + (var(--i) > 0) * 0px); display: grid; place-items: center; color: rgba(255,255,255,0.85);
+  background: linear-gradient(135deg, #b4235a, #f59e0b); filter: blur(0.3px); box-shadow: 0 0 0 2px var(--surface); transform: rotate(calc((var(--i) - 1.5) * 6deg)); }
+.likes-ghost + .likes-ghost { margin-left: -18px; }
+.likes-locked-text { display: flex; flex-direction: column; flex: 1; }
+.likes-locked-text span { color: var(--gold-text, #f5c451); font-weight: 700; font-size: var(--fs-sm); }
+
+.circ-btn.btn-note { width: 48px; height: 48px; color: #a5b4fc; }
+.card-priority-like { display: flex; gap: 6px; align-items: flex-start; margin: 4px 0; padding: 6px 10px; border-radius: 12px; background: rgba(165, 180, 252, 0.18); color: #e0e7ff; font-weight: 600; font-size: 0.9rem; }
+.card-priority-like .i { color: #a5b4fc; margin-top: 2px; flex: 0 0 auto; }
+.like-note-input { width: 100%; resize: none; }
+.like-note-count { text-align: right; font-size: var(--fs-xs); color: var(--text-3); margin-top: 4px; }
+/* Room for the Boost button on phones: the logo keeps "Hook Me", drops "by Sam" */
+@media (max-width: 440px) { .app-header.has-boost .brand-word b { display: none; } }
