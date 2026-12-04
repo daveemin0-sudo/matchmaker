@@ -15426,7 +15426,7 @@ const LEGAL_CONTENT = {
 <h3>2. Acceptable use</h3><p>No illegal, abusive, or harassing content. No spam. Violations result in a permanent ban.</p>
 <h3>3. VIP plans</h3><p>VIP Gold plans are <strong>one-time purchases and do not auto-renew</strong>. Refunds within 24 hours via <a href="mailto:contact@hookmebysam.com">contact@hookmebysam.com</a>.</p>
 <h3>4. Limitation of liability</h3><p>The app is provided as-is. We are not liable for damages from use of the app.</p>
-<p class="prose-meta">hookmebysam · Lagos, Nigeria · <a href="mailto:contact@hookmebysam.com">contact@hookmebysam.com</a></p>`
+<p class="prose-meta">hookmebysam · Musheyo, Ibeju-Lekki, Lagos State, Nigeria · <a href="mailto:contact@hookmebysam.com">contact@hookmebysam.com</a></p>`
   },
   privacy: {
     title: 'Privacy Policy',
@@ -15436,12 +15436,12 @@ const LEGAL_CONTENT = {
 <h3>Payments</h3><p>Payments are processed by Paystack. Payment details are never stored on our servers.</p>
 <h3>Deleting your account</h3><p>Settings, then Delete account, removes your data within 30 days.</p>
 <h3>Unsubscribe</h3><p>Email <a href="mailto:contact@hookmebysam.com?subject=Unsubscribe">contact@hookmebysam.com</a> with the subject “Unsubscribe”.</p>
-<p class="prose-meta">hookmebysam · Lagos, Nigeria · contact@hookmebysam.com</p>`
+<p class="prose-meta">hookmebysam · Musheyo, Ibeju-Lekki, Lagos State, Nigeria · contact@hookmebysam.com</p>`
   },
   dmca: {
     title: 'DMCA takedown policy',
     body: `<p>Hook Me by Sam complies with the DMCA. Our designated agent:</p>
-<div class="notice"><div><strong>DMCA agent: hookmebysam</strong><br>Email: <a href="mailto:contact@hookmebysam.com">contact@hookmebysam.com</a><br>Address: Lagos, Nigeria</div></div>
+<div class="notice"><div><strong>DMCA agent: hookmebysam</strong><br>Email: <a href="mailto:contact@hookmebysam.com">contact@hookmebysam.com</a><br>Address: Musheyo, Ibeju-Lekki, Lagos State, Nigeria</div></div>
 <p>To file a notice, email the agent with: (1) a description of the infringing work, (2) the location of the content, (3) your contact information, (4) a good-faith statement, (5) an accuracy statement under penalty of perjury, and (6) your signature. We act promptly. Repeat infringers lose access.</p>`
   }
 };
