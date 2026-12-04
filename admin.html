@@ -21,6 +21,9 @@
     .sev{display:inline-block;padding:3px 8px;border-radius:999px;font-size:.74rem;font-weight:700}.sev-high{background:#4a1218;color:#ff9aa0}.sev-medium{background:#47320d;color:#f4c15d}.sev-low{background:#1d2633;color:#9cc3ff}.sev-info{background:#241a2a;color:#d8cddd}
     code{font-size:.78rem;color:#d8cddd}.secCard{margin-top:18px}
     @media(max-width:860px){.grid{grid-template-columns:1fr}.wrap{padding:14px}.top{align-items:flex-start;flex-direction:column}}
+    .verifyList{display:grid;gap:14px}.vItem{display:grid;grid-template-columns:160px 1fr;gap:14px;align-items:start;border:1px solid var(--line);border-radius:14px;padding:12px}
+    .vItem img{width:100%;border-radius:10px;object-fit:cover;aspect-ratio:3/4;background:#000}.vPhotos{display:flex;gap:8px;flex-wrap:wrap}.vPhotos img{width:90px}
+    .vActions{display:flex;gap:8px;flex-wrap:wrap;margin-top:10px}@media(max-width:600px){.vItem{grid-template-columns:1fr}}
   </style>
 </head>
 <body>
@@ -67,6 +70,11 @@
           </div>
         </section>
       </div>
+
+      <section class="card secCard" aria-labelledby="verifyTitle">
+        <div class="row" style="margin-bottom:12px"><div><b id="verifyTitle">Photo verification</b><div class="sub">Approve only if the selfie is the same person as the profile photos and copies the pose.</div></div><div style="text-align:right"><button id="verifyRefreshBtn" class="secondary">Refresh</button> <span id="verifyStatus" class="status"></span></div></div>
+        <div id="verifyList" class="verifyList"><div class="empty">No selfies loaded.</div></div>
+      </section>
 
       <section class="card secCard" aria-labelledby="secTitle">
         <div class="row" style="margin-bottom:12px">
@@ -326,6 +334,7 @@ alertsBody.addEventListener("click", async event => {
   try {
     await api("/admin/security/alerts/ack", { method: "POST", body: JSON.stringify({ alertId: button.dataset.ack }) });
     await loadSecurity();
+    loadVerifications().catch(() => {});
   } catch (err) {
     button.disabled = false;
     window.alert(err.message);
@@ -333,6 +342,39 @@ alertsBody.addEventListener("click", async event => {
 });
 secSeverity.addEventListener("change", loadSecurity);
 document.getElementById("secRefreshBtn").addEventListener("click", loadSecurity);
+
+const POSE_TEXT = { thumbs_up: '👍 Thumbs up', peace_sign: '✌️ Peace sign', hand_on_chin: '🤔 Hand on chin', point_up: '☝️ Finger up', wave: '👋 Open-hand wave', touch_ear: '👂 Touching ear' };
+const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+async function loadVerifications() {
+  const list = document.getElementById('verifyList');
+  const st = document.getElementById('verifyStatus');
+  st.textContent = 'Loading…';
+  try {
+    const data = await api('/admin/verifications');
+    st.textContent = data.items.length + ' waiting';
+    list.innerHTML = data.items.length ? data.items.map(v => `
+      <div class="vItem" data-uid="${esc(v.uid)}">
+        <div><div class="sub">Selfie · pose: <b>${esc(POSE_TEXT[v.pose] || v.pose)}</b></div><a href="${esc(v.selfieUrl)}" target="_blank" rel="noopener"><img src="${esc(v.selfieUrl)}" alt="Selfie"></a></div>
+        <div><b>${esc(v.displayName || v.uid)}</b> <span class="sub">${v.submittedAt ? new Date(v.submittedAt).toLocaleString() : ''}</span>
+          <div class="sub" style="margin:6px 0">Profile photos</div>
+          <div class="vPhotos">${(v.profilePhotos || []).map(p => `<a href="${esc(p)}" target="_blank" rel="noopener"><img src="${esc(p)}" alt=""></a>`).join('') || '<span class="sub">No photos</span>'}</div>
+          <div class="vActions"><button class="primary" data-decide="approve">Approve</button><button class="secondary" data-decide="reject">Reject…</button></div>
+        </div>
+      </div>`).join('') : '<div class="empty">Nothing waiting. 🎉</div>';
+  } catch (e) { st.textContent = e.message; }
+}
+document.getElementById('verifyRefreshBtn').addEventListener('click', loadVerifications);
+document.getElementById('verifyList').addEventListener('click', async (e) => {
+  const btn = e.target.closest('[data-decide]');
+  if (!btn) return;
+  const uid = btn.closest('.vItem').dataset.uid;
+  const approve = btn.dataset.decide === 'approve';
+  let reason = '';
+  if (!approve) { reason = prompt('Why? The member sees this (e.g. "Face not clear", "Pose not copied", "Not the same person").', 'Pose not copied') || ''; if (!reason) return; }
+  btn.disabled = true;
+  try { await api('/admin/verifications/decide', { method: 'POST', body: JSON.stringify({ uid, approve, reason }) }); btn.closest('.vItem').remove(); }
+  catch (err) { alert(err.message); btn.disabled = false; }
+});
 
 auth.onAuthStateChanged(async user => {
   if (!user) {
@@ -350,6 +392,7 @@ auth.onAuthStateChanged(async user => {
     count.textContent = (me.reports || []).length + " open reports";
     await loadReports();
     await loadSecurity();
+    loadVerifications().catch(() => {});
   } catch (err) {
     await auth.signOut();
     loginStatus.textContent = err.message;

@@ -750,7 +750,7 @@ function getStorageBucket() {
   return admin.storage().bucket(resolveStorageBucketName());
 }
 
-const MEDIA_UPLOAD_ROOTS = new Set(['stories', 'voicenotes', 'chat_media', 'chat_images', 'chat_videos']);
+const MEDIA_UPLOAD_ROOTS = new Set(['stories', 'voicenotes', 'chat_media', 'chat_images', 'chat_videos', 'verification']);
 
 // Cloudinary: media hosting without a Firebase Blaze plan (free tier, no card). Configure with
 // the single CLOUDINARY_URL value from the Cloudinary dashboard: cloudinary://KEY:SECRET@CLOUD.
@@ -1169,7 +1169,7 @@ app.get('/discovery', requireAuth, async (req, res) => {
         const userPhotos = Array.isArray(d.photos) && d.photos.length > 0 ? d.photos : (userImage ? [userImage] : []);
         excluded.add(doc.id);
         const priority = priorityNotes.has(doc.id);
-        users.push({id:doc.id,name:d.displayName||'User',age:Math.floor(age),bio:d.bio||'',gender:d.gender||'',image:userImage,photos:userPhotos,tags:Array.isArray(d.interests)?d.interests:[],city:d.city||'',...(d.voiceIntro&&d.voiceIntro.durationSeconds?{voiceIntro:{duration:d.voiceIntro.duration,hasAudio:true}}:{}),...(priority?{priorityLike:true,likeNote:priorityNotes.get(doc.id)||''}:{}),isRealUser:true});
+        users.push({id:doc.id,name:d.displayName||'User',age:Math.floor(age),bio:d.bio||'',gender:d.gender||'',image:userImage,photos:userPhotos,tags:Array.isArray(d.interests)?d.interests:[],city:d.city||'',...(d.voiceIntro&&d.voiceIntro.durationSeconds?{voiceIntro:{duration:d.voiceIntro.duration,hasAudio:true}}:{}),...(priority?{priorityLike:true,likeNote:priorityNotes.get(doc.id)||''}:{}),...(d.verified===true?{isVerified:true}:{}),isRealUser:true});
     };
     if (priorityIds.length) {
       const refs = priorityIds.slice(0, 30).map(id => db.collection('public_profiles').doc(id));
@@ -1698,7 +1698,7 @@ app.get('/likes/received', requireAuth, async (req, res) => {
       return { id: s.id, name: d.displayName || 'User', age: Number(d.age) || null, image,
         photos: Array.isArray(d.photos) && d.photos.length ? d.photos : (image ? [image] : []),
         bio: d.bio || '', tags: Array.isArray(d.interests) ? d.interests : [], city: d.city || '',
-        superlike: info.superlike, note: info.note, likedAt: info.at };
+        superlike: info.superlike, note: info.note, likedAt: info.at, isVerified: d.verified === true };
     });
     return res.json({ success: true, count: likes.length, locked: false, likes });
   } catch (err) {
@@ -1733,6 +1733,71 @@ app.post('/boost', requireAuth, async (req, res) => {
   } catch (err) {
     console.error('boost error:', err.message);
     return res.status(500).json({ success: false, error: 'Could not start the Boost.' });
+  }
+});
+
+/*
+ * Photo verification: the member takes a selfie copying a random pose; a person on the team
+ * compares it with their profile photos in the admin page and approves or rejects it.
+ * Approval puts the "Verified" badge on their profile everywhere.
+ */
+const VERIFY_POSES = ['thumbs_up', 'peace_sign', 'hand_on_chin', 'point_up', 'wave', 'touch_ear'];
+app.post('/verification/submit', requireAuth, async (req, res) => {
+  try {
+    const uid = req.user.uid;
+    if (!(await persistentRateLimit('verify-submit:' + uid, 5, 24 * 3600 * 1000))) return res.status(429).json({ success: false, error: 'Too many tries today. Please try again tomorrow.' });
+    const selfieUrl = String(req.body?.selfieUrl || '');
+    const pose = String(req.body?.pose || '');
+    // Only a selfie this member uploaded through the app's own media folder is accepted.
+    const ownFolder = CLOUDINARY ? `https://res.cloudinary.com/${CLOUDINARY.cloud}/image/upload/` : null;
+    if (!VERIFY_POSES.includes(pose) || !ownFolder || !selfieUrl.startsWith(ownFolder) || !selfieUrl.includes(`/hookme/verification/${uid}/`)) {
+      return res.status(400).json({ success: false, error: 'Invalid selfie.' });
+    }
+    const [userSnap, pubSnap] = await Promise.all([db.collection('users').doc(uid).get(), db.collection('public_profiles').doc(uid).get()]);
+    if (!userSnap.exists) return res.status(404).json({ success: false, error: 'Account not found.' });
+    if ((userSnap.data() || {}).isVerified === true) return res.json({ success: true, status: 'approved' });
+    const pub = pubSnap.exists ? pubSnap.data() : {};
+    const now = admin.firestore.FieldValue.serverTimestamp();
+    await db.collection('verifications').doc(uid).set({
+      uid, selfieUrl, pose, status: 'pending', submittedAt: now,
+      displayName: String(pub.displayName || '').slice(0, 80),
+      profilePhotos: (Array.isArray(pub.photos) && pub.photos.length ? pub.photos : [pub.image].filter(Boolean)).slice(0, 6)
+    });
+    await db.collection('users').doc(uid).set({ photoVerification: 'pending', photoVerificationNote: '' }, { merge: true });
+    return res.json({ success: true, status: 'pending' });
+  } catch (err) {
+    console.error('verification/submit error:', err.message);
+    return res.status(500).json({ success: false, error: 'Could not send your selfie. Please try again.' });
+  }
+});
+
+app.get('/admin/verifications', requireAuth, requireAdmin, async (_req, res) => {
+  try {
+    const snap = await db.collection('verifications').where('status', '==', 'pending').limit(50).get();
+    const items = snap.docs.map(d => { const v = d.data() || {}; return { uid: d.id, displayName: v.displayName || '', pose: v.pose, selfieUrl: v.selfieUrl, profilePhotos: v.profilePhotos || [], submittedAt: v.submittedAt?.toMillis ? v.submittedAt.toMillis() : null }; });
+    return res.json({ success: true, items });
+  } catch (err) {
+    console.error('admin/verifications error:', err.message);
+    return res.status(500).json({ success: false, error: 'Could not load verifications.' });
+  }
+});
+
+app.post('/admin/verifications/decide', requireAuth, requireAdmin, async (req, res) => {
+  try {
+    const uid = String(req.body?.uid || '');
+    const approve = req.body?.approve === true;
+    const note = String(req.body?.reason || '').slice(0, 200);
+    const ref = db.collection('verifications').doc(uid);
+    const snap = await ref.get();
+    if (!uid || !snap.exists) return res.status(404).json({ success: false, error: 'Not found.' });
+    const now = admin.firestore.FieldValue.serverTimestamp();
+    await ref.set({ status: approve ? 'approved' : 'rejected', decidedAt: now, decidedBy: req.user.uid, reason: note }, { merge: true });
+    await db.collection('users').doc(uid).set({ isVerified: approve, photoVerification: approve ? 'approved' : 'rejected', photoVerificationNote: approve ? '' : (note || 'The selfie did not match your photos or the pose.') }, { merge: true });
+    await db.collection('public_profiles').doc(uid).set({ verified: approve }, { merge: true });
+    return res.json({ success: true });
+  } catch (err) {
+    console.error('admin/verifications/decide error:', err.message);
+    return res.status(500).json({ success: false, error: 'Could not save the decision.' });
   }
 });
 

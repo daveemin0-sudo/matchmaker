@@ -375,6 +375,10 @@ function listenToAuthChanges() {
                appState.boostedUntil = docData.boostedUntil?.toMillis ? docData.boostedUntil.toMillis() : 0;
                if (typeof renderBoostButton === 'function') renderBoostButton();
              }
+             targetUser.isVerified = docData.isVerified === true;
+             targetUser.photoVerification = docData.photoVerification || '';
+             targetUser.photoVerificationNote = docData.photoVerificationNote || '';
+             if (typeof renderVerificationStatus === 'function') { try { renderVerificationStatus(); } catch (_) {} }
              if (window.appState) {
                window.appState.isVip = vipActive;
              }
