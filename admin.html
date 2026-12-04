@@ -24,6 +24,24 @@
     .verifyList{display:grid;gap:14px}.vItem{display:grid;grid-template-columns:160px 1fr;gap:14px;align-items:start;border:1px solid var(--line);border-radius:14px;padding:12px}
     .vItem img{width:100%;border-radius:10px;object-fit:cover;aspect-ratio:3/4;background:#000}.vPhotos{display:flex;gap:8px;flex-wrap:wrap}.vPhotos img{width:90px}
     .vActions{display:flex;gap:8px;flex-wrap:wrap;margin-top:10px}@media(max-width:600px){.vItem{grid-template-columns:1fr}}
+    /* Phones: nothing wider than the screen; tables become stacked cards */
+    .grid>*,.card{min-width:0}.row{flex-wrap:wrap}.row>*{min-width:0}
+    .secHead{display:flex;flex-wrap:wrap;gap:10px;align-items:center;justify-content:space-between;margin-bottom:12px}
+    .secHead .tools{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+    .vItem>div:first-child img{max-width:240px}
+    @media(max-width:640px){
+      .wrap{padding:12px}.card{padding:14px;border-radius:16px}h1{font-size:1.15rem}
+      .tableWrap{border:0;overflow:visible}
+      table,thead,tbody,tr,td{display:block;width:100%}thead{display:none}
+      tr{border:1px solid var(--line);border-radius:14px;padding:6px 12px;margin-bottom:10px;background:#120c17}
+      td{border:0;padding:6px 0;display:flex;gap:10px;justify-content:space-between;align-items:flex-start;text-align:right;overflow-wrap:anywhere}
+      td::before{content:attr(data-label);color:var(--muted);font-weight:700;font-size:.78rem;text-align:left;flex:0 0 38%}
+      td.empty{display:block;text-align:center}td.empty::before{content:none}
+      td .actions{justify-content:flex-end}
+      .vItem{grid-template-columns:1fr}.vItem>div:first-child img{max-width:100%;max-height:60vh}
+      .vPhotos img{width:calc(33% - 6px)}
+      .secHead .tools{width:100%}.secHead .tools select{flex:1}
+    }
   </style>
 </head>
 <body>
@@ -63,7 +81,7 @@
         </aside>
 
         <section class="card">
-          <div class="row" style="margin-bottom:12px"><div><b>Reports</b><div id="count" class="sub">0</div></div><div style="text-align:right"><span id="loadStatus" class="status">Ready</span></div></div>
+          <div class="secHead"><div><b>Reports</b><div id="count" class="sub">0</div></div><div class="tools"><span id="loadStatus" class="status">Ready</span></div></div>
           <div class="tableWrap">
             <table>
               <thead><tr><th>Reported user</th><th>Reason</th><th>Reporter</th><th>Status</th><th>Created</th><th>Actions</th></tr></thead>
@@ -74,14 +92,14 @@
       </div>
 
       <section class="card secCard" aria-labelledby="verifyTitle">
-        <div class="row" style="margin-bottom:12px"><div><b id="verifyTitle">Photo verification</b><div class="sub">Approve only if the selfie is the same person as the profile photos and copies the pose.</div></div><div style="text-align:right"><button id="verifyRefreshBtn" class="secondary">Refresh</button> <span id="verifyStatus" class="status"></span></div></div>
+        <div class="secHead"><div><b id="verifyTitle">Photo verification</b><div class="sub">Approve only if the selfie is the same person as the profile photos and copies the pose.</div></div><div class="tools"><span id="verifyStatus" class="status"></span><button id="verifyRefreshBtn" class="secondary">Refresh</button></div></div>
         <div id="verifyList" class="verifyList"><div class="empty">No selfies loaded.</div></div>
       </section>
 
       <section class="card secCard" aria-labelledby="secTitle">
-        <div class="row" style="margin-bottom:12px">
+        <div class="secHead">
           <div><b id="secTitle">Suspicious activity</b><div class="sub" id="secCount">Not loaded</div></div>
-          <div style="text-align:right;display:flex;gap:8px;justify-content:flex-end;align-items:center">
+          <div class="tools">
             <select id="secSeverity" aria-label="Minimum severity" style="width:auto">
               <option value="low">Low and above</option>
               <option value="medium">Medium and above</option>
@@ -410,6 +428,15 @@ document.getElementById('verifyList').addEventListener('click', async (e) => {
   btn.disabled = true;
   try { await api('/admin/verifications/decide', { method: 'POST', body: JSON.stringify({ uid, approve, reason }) }); btn.closest('.vItem').remove(); }
   catch (err) { alert(err.message); btn.disabled = false; }
+});
+
+function labelTableCells(table) {
+  const heads = [...table.querySelectorAll('thead th')].map(th => th.textContent.trim());
+  table.querySelectorAll('tbody tr').forEach(tr => [...tr.children].forEach((td, i) => { if (heads[i] && !td.hasAttribute('data-label')) td.setAttribute('data-label', heads[i]); }));
+}
+document.querySelectorAll('table').forEach(t => {
+  labelTableCells(t);
+  new MutationObserver(() => labelTableCells(t)).observe(t.querySelector('tbody'), { childList: true, subtree: true });
 });
 
 auth.onAuthStateChanged(async user => {
