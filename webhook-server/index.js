@@ -1275,6 +1275,12 @@ async function verifyTermiiOtp(phone, otp) {
   return { ok: true };
 }
 
+const NO_PHONE_ACCOUNT_MSG = 'No account uses this number yet. Sign in with your email, then verify your number in Settings to use phone sign-in.';
+async function authUserForPhone(phone) {
+  try { return await admin.auth().getUserByPhoneNumber(phone); }
+  catch (err) { if (err.code === 'auth/user-not-found') return null; throw err; }
+}
+
 app.post('/auth/send-otp', async (req, res) => {
   let phone;
   try { phone = normalizeNigerianPhone(req.body?.phone); }
@@ -1285,6 +1291,12 @@ app.post('/auth/send-otp', async (req, res) => {
       !(await persistentRateLimit(`otp-send:${phone}`, 3, 10 * 60 * 1000)) ||
       !(await persistentRateLimit(`otp-send-ip:${req.ip}`, 10, 10 * 60 * 1000))) {
     return res.status(429).json({ success: false, error: 'Too many OTP requests. Try again later.' });
+  }
+
+  // Signing in by phone only works for a number already verified on an account. Say so up
+  // front instead of paying for an SMS that can only lead to an empty, separate account.
+  if (req.body?.purpose === 'login' && !(await authUserForPhone(phone))) {
+    return res.status(404).json({ success: false, code: 'no_account', error: NO_PHONE_ACCOUNT_MSG });
   }
 
   try {
@@ -1339,20 +1351,11 @@ app.post('/auth/verify-otp', async (req, res) => {
       return res.status(400).json({ success: false, error: result.error });
     }
 
-    let userRecord;
-    try {
-      userRecord = await admin.auth().getUserByPhoneNumber(phone);
-    } catch (err) {
-      if (err.code !== 'auth/user-not-found') throw err;
-      userRecord = await admin.auth().createUser({ phoneNumber: phone });
-      await db.collection('users').doc(userRecord.uid).set({
-        id: userRecord.uid,
-        phone,
-        phoneVerified: true,
-        isVip: false,
-        role: 'user',
-        createdAt: admin.firestore.FieldValue.serverTimestamp()
-      }, { merge: true });
+    // Accounts are created with email sign-up. A code for a number that is not on any account
+    // must not quietly create a second, empty account.
+    const userRecord = await authUserForPhone(phone);
+    if (!userRecord) {
+      return res.status(404).json({ success: false, code: 'no_account', error: NO_PHONE_ACCOUNT_MSG });
     }
     await db.collection('users').doc(userRecord.uid).set({
       id: userRecord.uid,

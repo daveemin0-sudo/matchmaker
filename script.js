@@ -2297,7 +2297,7 @@ async function handlePhoneLogin() {
     let sent = false;
     if (typeof sendOtpToPhone === 'function') {
       try {
-        sent = await sendOtpToPhone(fullPhone);
+        sent = await sendOtpToPhone(fullPhone, { purpose: 'login' });
       } catch (_) {
         sent = false;
       }
@@ -2319,7 +2319,7 @@ async function handlePhoneLogin() {
       }
     } else {
       if (btn) btn.textContent = 'Send login code';
-      if (errEl) errEl.textContent = 'We couldn’t send a code to that number. Check it and try again.';
+      if (errEl) errEl.textContent = window._otpSendError || 'We couldn’t send a code to that number. Check it and try again.';
     }
     return;
   }
@@ -2333,11 +2333,12 @@ async function handlePhoneLogin() {
 
   if (btn) { btn.disabled = true; btn.textContent = 'Verifying...'; }
 
-  let verified = false;
+  let verified = false, verifyError = '';
   if (typeof verifyOtp === 'function') {
     try {
       const res = await verifyOtp(fullPhone, otpCode);
       verified = res && res.success;
+      verifyError = (res && res.error) || '';
     } catch (_) {
       verified = false;
     }
@@ -2356,7 +2357,7 @@ async function handlePhoneLogin() {
     initMainApp();
   } else {
     recordFailedLoginAttempt();
-    if (errEl) errEl.textContent = 'Invalid verification code. Please check your SMS or request a new code.';
+    if (errEl) errEl.textContent = verifyError || 'That code is not right. Check your SMS or tap Resend.';
     if (btn) btn.textContent = 'Verify and sign in';
   }
 }
@@ -14904,7 +14905,7 @@ async function submitForgotPasswordPhone() {
 
     let sent = false;
     if (typeof sendOtpToPhone === 'function') {
-      try { sent = await sendOtpToPhone(fullPhone); } catch (_) { sent = false; }
+      try { sent = await sendOtpToPhone(fullPhone, { purpose: 'login' }); } catch (_) { sent = false; }
     }
 
     if (btn) btn.disabled = false;
@@ -14919,7 +14920,7 @@ async function submitForgotPasswordPhone() {
       }
       showToast('SMS code sent to +234 ' + phone, 'info');
     } else {
-      if (errEl) errEl.textContent = 'Could not send SMS code. Please try again.';
+      if (errEl) errEl.textContent = window._otpSendError || 'Could not send SMS code. Please try again.';
     }
     return;
   }

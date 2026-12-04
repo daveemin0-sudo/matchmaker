@@ -108,6 +108,12 @@ function createHarness({ port, env = {} }) {
       if (!found) { const e = new Error('no user'); e.code = 'auth/user-not-found'; throw e; }
       return found;
     },
+    getUserByPhoneNumber: async (phone) => {
+      const found = Object.values(state.authUsers).find((u) => u.phoneNumber === phone);
+      if (!found) { const e = new Error('no user'); e.code = 'auth/user-not-found'; throw e; }
+      return found;
+    },
+    createCustomToken: async (uid) => 'custom-token-' + uid,
     deleteUser: async (uid) => { state.authCalls.push({ fn: 'deleteUser', args: [uid] }); delete state.authUsers[uid]; },
     updateUser: async (uid, patch) => { state.authCalls.push({ fn: 'updateUser', args: [uid, patch] }); },
     revokeRefreshTokens: async (uid) => { state.authCalls.push({ fn: 'revokeRefreshTokens', args: [uid] }); },
