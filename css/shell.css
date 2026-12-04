@@ -201,31 +201,54 @@ body.keyboard-open .bottom-nav,
 .app-shell.keyboard-visible .bottom-nav,
 .app-shell.keyboard-open .bottom-nav { display: none !important; }
 
-/* ---------- Toasts ---------- */
+/* ---------- Toasts ----------
+   A floating glass pill: coloured icon badge + message. Always dark so it reads
+   on any screen (light or dark theme, over photos). Tap or swipe up to dismiss. */
 .toast-notification {
+  --toast-accent: var(--brand, #e11d48);
   position: fixed;
-  top: calc(var(--safe-top) + var(--s-3)); left: 50%;
+  top: calc(var(--safe-top) + 10px); left: 50%;
   z-index: var(--z-toast);
-  width: max-content; max-width: min(92vw, 420px);
-  padding: var(--s-3) var(--s-4);
-  border-radius: var(--r-sm);
-  background: var(--surface-raised);
-  color: var(--text);
-  border: 1px solid var(--border-strong);
-  border-left-width: 4px;
-  box-shadow: var(--shadow-2);
-  font-size: var(--fs-base); font-weight: 600; line-height: var(--lh-snug);
+  display: flex; align-items: center; gap: 10px;
+  width: max-content; min-width: 168px; max-width: min(calc(100vw - 32px), 420px);
+  padding: 8px 18px 8px 8px;
+  border-radius: 26px;
+  background: rgba(24, 24, 30, 0.97);
+  -webkit-backdrop-filter: blur(18px) saturate(160%);
+  backdrop-filter: blur(18px) saturate(160%);
+  color: #fff;
+  border: 1px solid rgba(255, 255, 255, 0.10);
+  box-shadow: 0 12px 32px -8px rgba(0, 0, 0, 0.55), 0 2px 6px rgba(0, 0, 0, 0.25),
+              inset 0 1px 0 rgba(255, 255, 255, 0.06);
+  font-size: 14.5px; font-weight: 600; letter-spacing: -0.005em; line-height: 1.3;
   text-align: left;
   opacity: 0; pointer-events: none;
-  transform: translate(-50%, -16px);
-  transition: opacity var(--dur-2), transform var(--dur-2) var(--ease-out);
+  transform: translate(-50%, -24px) scale(0.92);
+  transition: opacity 180ms ease, transform 420ms cubic-bezier(0.2, 1.3, 0.35, 1);
+  touch-action: none; user-select: none; -webkit-user-select: none;
+  cursor: pointer;
 }
-.toast-notification.visible { opacity: 1; transform: translate(-50%, 0); }
-.toast-neutral,
-.toast-success { border-left-color: var(--success); }
-.toast-info { border-left-color: var(--info); }
-.toast-warning { border-left-color: var(--warning); }
-.toast-error { border-left-color: var(--danger); }
+.toast-notification.visible { opacity: 1; pointer-events: auto; transform: translate(-50%, 0) scale(1); }
+.toast-notification.leaving { transition: opacity 160ms ease, transform 200ms ease-in; }
+.toast-notification.dragging { transition: none; }
+.toast-icon {
+  flex: 0 0 auto; display: grid; place-items: center;
+  width: 30px; height: 30px; border-radius: 50%;
+  background: var(--toast-accent); color: #fff;
+  box-shadow: 0 0 0 4px color-mix(in srgb, var(--toast-accent) 22%, transparent);
+}
+.toast-icon svg { width: 17px; height: 17px; stroke: currentColor; fill: none; stroke-width: 2.6; stroke-linecap: round; stroke-linejoin: round; }
+.toast-text { min-width: 0; overflow-wrap: anywhere; }
+.toast-notification.visible .toast-icon svg { animation: toast-pop 420ms 90ms cubic-bezier(0.2, 1.5, 0.4, 1) both; }
+@keyframes toast-pop { from { transform: scale(0.3) rotate(-25deg); opacity: 0; } to { transform: none; opacity: 1; } }
+.toast-neutral { --toast-accent: var(--brand, #e11d48); }
+.toast-success { --toast-accent: #16a34a; }
+.toast-info    { --toast-accent: #3b82f6; }
+.toast-warning { --toast-accent: #f59e0b; }
+.toast-error   { --toast-accent: #ef4444; }
+@media (prefers-reduced-motion: reduce) {
+  .toast-notification, .toast-notification.visible .toast-icon svg { transition: opacity 150ms ease; animation: none; }
+}
 
 /* ==========================================================================
    Wide screens: navigation rail + content column

@@ -62,3 +62,14 @@ test('photos: one tap moves one photo on the card; the profile gallery fills the
 test('composer: after sending a text the mic comes back in place of the send button', () => {
   assert.match(pick('sendMessage'), /input\.value = '';\s*input\.style\.height = 'auto';\s*onChatInputChange\(\);/);
 });
+
+test('toasts: glass pill with a coloured icon per kind; tap or swipe up dismisses; errors are announced', () => {
+  const fn = pick('showToast');
+  assert.match(fn, /class="toast-icon"/);
+  assert.match(fn, /kind === 'error' \? 'alert' : 'status'/);
+  assert.match(app, /const TOAST_ICONS = \{/);
+  assert.match(app, /function hideToast\(\)/);
+  const css = fs.readFileSync(path.join(__dirname, '..', 'css', 'shell.css'), 'utf8');
+  assert.match(css, /\.toast-notification\.visible \{ opacity: 1; pointer-events: auto;/);
+  assert.match(css, /\.toast-error\s+\{ --toast-accent: #ef4444; \}/);
+});

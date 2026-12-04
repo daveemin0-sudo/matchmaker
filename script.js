@@ -12526,28 +12526,78 @@ function updateLimitBadges() {
 // ==========================================================
 
 let _toastTimer = null;
+const TOAST_ICONS = {
+  success: '<path d="M5 12.5l4.2 4.2L19 7"/>',
+  neutral: '<path d="M5 12.5l4.2 4.2L19 7"/>',
+  info: '<path d="M12 11v6"/><path d="M12 7.2v.1"/>',
+  warning: '<path d="M12 7v6.5"/><path d="M12 17.2v.1"/>',
+  error: '<path d="M7.5 7.5l9 9"/><path d="M16.5 7.5l-9 9"/>'
+};
+
+function hideToast() {
+  const toast = document.getElementById('toastNotification');
+  if (_toastTimer) { clearTimeout(_toastTimer); _toastTimer = null; }
+  if (!toast || !toast.classList.contains('visible')) return;
+  toast.classList.add('leaving');
+  toast.classList.remove('visible');
+  toast.style.transform = '';
+  toast.style.opacity = '';
+}
+window.hideToast = hideToast;
+
+function _wireToastGestures(toast) {
+  let startY = null, dy = 0;
+  toast.addEventListener('pointerdown', (e) => {
+    startY = e.clientY; dy = 0;
+    toast.classList.add('dragging');
+    if (_toastTimer) clearTimeout(_toastTimer);
+    try { toast.setPointerCapture(e.pointerId); } catch (_) {}
+  });
+  toast.addEventListener('pointermove', (e) => {
+    if (startY === null) return;
+    dy = Math.min(0, e.clientY - startY) + Math.max(0, e.clientY - startY) * 0.15;
+    toast.style.transform = `translate(-50%, ${dy}px)`;
+    toast.style.opacity = String(Math.max(0, 1 + Math.min(0, dy) / 70));
+  });
+  const end = () => {
+    if (startY === null) return;
+    startY = null;
+    toast.classList.remove('dragging');
+    // A tap or an upward flick dismisses; a small wobble snaps back and keeps it a little longer.
+    if (Math.abs(dy) < 6 || dy < -24) { hideToast(); return; }
+    toast.style.transform = ''; toast.style.opacity = '';
+    _toastTimer = setTimeout(hideToast, 1800);
+  };
+  toast.addEventListener('pointerup', end);
+  toast.addEventListener('pointercancel', end);
+}
+
 function showToast(msg, type = 'gold') {
   let toast = document.getElementById('toastNotification');
   if (!toast) {
     toast = document.createElement('div');
     toast.id = 'toastNotification';
-    toast.className = 'toast-notification';
-    toast.setAttribute('role', 'status');
-    toast.setAttribute('aria-live', 'polite');
+    toast.innerHTML = '<span class="toast-icon" aria-hidden="true"><svg viewBox="0 0 24 24"></svg></span><span class="toast-text"></span>';
     (document.querySelector('.app-shell') || document.body).appendChild(toast);
+    _wireToastGestures(toast);
   }
 
-  // Style comes from classes (css/shell.css); "gold" is the legacy default name for a neutral/positive toast.
+  // "gold" is the legacy default name for a neutral/positive toast.
   const kind = ['error', 'info', 'success', 'warning'].includes(type) ? type : 'neutral';
+  toast.setAttribute('role', kind === 'error' ? 'alert' : 'status');
+  toast.setAttribute('aria-live', kind === 'error' ? 'assertive' : 'polite');
   toast.className = `toast-notification toast-${kind}`;
   toast.style.cssText = '';
-  toast.textContent = msg;
+  toast.querySelector('.toast-icon svg').innerHTML = TOAST_ICONS[kind];
+  toast.querySelector('.toast-text').textContent = String(msg ?? '').trim();
 
   if (_toastTimer) clearTimeout(_toastTimer);
-  // Force a reflow so the entrance transition replays when toasts follow each other.
+  // Force a reflow so the entrance animation replays when toasts follow each other.
   void toast.offsetWidth;
   toast.classList.add('visible');
-  _toastTimer = setTimeout(() => toast.classList.remove('visible'), kind === 'error' ? 4500 : 2800);
+  const words = String(msg ?? '').split(/\s+/).length;
+  const ms = Math.min(6000, Math.max(kind === 'error' ? 4000 : 2400, 1400 + words * 220));
+  _toastTimer = setTimeout(hideToast, ms);
 }
 
 function delay(ms) {
