@@ -164,9 +164,29 @@ public final class NotificationHelper {
 
         RINGING.put(callId, new HashMap<>(data));
         post(ctx, "call:" + callId, CALL_NOTIFICATION_ID, n);
+        wakeScreen(ctx);
         PushLog.add(ctx, "  call ringing: fullScreenAllowed=" + canUseFullScreen(ctx)
                 + " callsChannel=" + channelState(ctx, CH_CALLS) + " screenOn=" + screenOn(ctx)
                 + " locked=" + locked(ctx));
+    }
+
+    /**
+     * Turns the screen on for a ringing call, like a phone call. With "Full screen notifications"
+     * allowed Android also opens the call screen; without it, the lit lock screen still shows the
+     * call with Answer / Decline instead of ringing in the dark.
+     */
+    @SuppressWarnings("deprecation")
+    private static void wakeScreen(Context ctx) {
+        try {
+            android.os.PowerManager pm = (android.os.PowerManager) ctx.getSystemService(Context.POWER_SERVICE);
+            if (pm == null || pm.isInteractive()) return;
+            android.os.PowerManager.WakeLock wl = pm.newWakeLock(
+                    android.os.PowerManager.SCREEN_BRIGHT_WAKE_LOCK | android.os.PowerManager.ACQUIRE_CAUSES_WAKEUP
+                            | android.os.PowerManager.ON_AFTER_RELEASE, "hookme:incomingcall");
+            wl.acquire(10_000);
+        } catch (Exception e) {
+            PushLog.add(ctx, "  could not wake the screen: " + e.getMessage());
+        }
     }
 
     /** Stops a ringing call. missed=true (the caller hung up) leaves a "Missed call" notification. */

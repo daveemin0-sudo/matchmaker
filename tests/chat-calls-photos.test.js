@@ -133,6 +133,18 @@ test('videos: sent through the backend (Cloudinary) when there is no Firebase bu
   assert.ok(!/Blaze plan/.test(app), 'no billing jargon in messages');
 });
 
+test('calls: screen wakes for a ringing call, call servers are cached and fetched while ringing, no grey video placeholder', () => {
+  const java = fs.readFileSync(path.join(__dirname, '..', 'android/app/src/main/java/com/hookmebysam/app/NotificationHelper.java'), 'utf8');
+  assert.match(java, /ACQUIRE_CAUSES_WAKEUP/);
+  assert.match(java, /post\(ctx, "call:" \+ callId, CALL_NOTIFICATION_ID, n\);\s*wakeScreen\(ctx\);/);
+  assert.match(app, /const TURN_CACHE_MS = 12 \* 3600 \* 1000;/);
+  assert.match(pick('refreshTurnCredentials'), /setTimeout\(r, 4000\)/);
+  assert.match(pick('showIncomingCallPrompt'), /refreshTurnCredentials\(\); \/\/ load call servers while it rings/);
+  const html = fs.readFileSync(path.join(__dirname, '..', 'index.html'), 'utf8');
+  assert.match(html, /<video poster="data:image\/gif;base64,[^"]+" id="remoteVideoStream"/);
+  assert.match(html, /<video poster="data:image\/gif;base64,[^"]+" id="myVideoStream"/);
+});
+
 test('videos: real thumbnail (no grey placeholder), our own play button, direct signed upload with progress', () => {
   const vm = require('vm');
   const ctx = {}; vm.createContext(ctx);
