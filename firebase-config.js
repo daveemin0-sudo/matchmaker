@@ -1649,7 +1649,8 @@ async function maybeAskFullScreenCalls() {
   }
   if (status.fullScreen !== false) return;
   try {
-    if (Number(localStorage.getItem(FULLSCREEN_ASKED_KEY) || 0) > Date.now() - 7 * 24 * 3600 * 1000) return;
+    // Without it a call can't wake the phone, so ask again daily (not weekly) until it is on.
+    if (Number(localStorage.getItem(FULLSCREEN_ASKED_KEY) || 0) > Date.now() - 24 * 3600 * 1000) return;
     localStorage.setItem(FULLSCREEN_ASKED_KEY, String(Date.now()));
   } catch (_) {}
   if (typeof confirmDialog !== 'function') return;

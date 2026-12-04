@@ -8476,24 +8476,56 @@ function failCallMedia(type, pc, mediaEverConnected = false) {
   setTimeout(() => { if (activePeerConnection === pc) endCall(false, 'failed'); }, 1500);
 }
 
-async function refreshTurnCredentials() {
-  if (!fbAuth?.currentUser || typeof BACKEND_URL === 'undefined') return;
-  try {
-    const token = await fbAuth.currentUser.getIdToken();
-    const res = await fetch(BACKEND_URL + '/turn/credentials', {
-      headers: { Authorization: 'Bearer ' + token }
-    });
-    if (!res.ok) { console.warn('TURN credentials request failed:', res.status); return; }
-    const liveServers = await res.json();
-    if (Array.isArray(liveServers) && liveServers.length > 0) {
-      peerConnectionConfig = { iceServers: liveServers.concat(METERED_ICE_SERVERS) };
-      _turnRelayLoaded = liveServers.some(sv => [].concat(sv.urls || sv.url || []).some(u => /^turns?:/i.test(u)));
-      console.log('Call servers loaded:', liveServers.length, 'relay available:', _turnRelayLoaded);
-    }
-  } catch (_) {
-    console.warn('TURN credential refresh failed; using STUN only.');
-  }
+// Call (TURN) servers. They used to be fetched from the backend at the moment of answering;
+// with the free Render instance asleep that alone could take up to a minute. Now: kept for
+// 12 h on the phone, used at once, refreshed in the background, fetched early (app start,
+// incoming ring) and never waited on for more than a few seconds.
+const TURN_CACHE_KEY = 'hm_turn_servers';
+const TURN_CACHE_MS = 12 * 3600 * 1000;
+let _turnFetch = null;
+function _applyTurnServers(liveServers) {
+  if (!Array.isArray(liveServers) || !liveServers.length) return false;
+  peerConnectionConfig = { iceServers: liveServers.concat(METERED_ICE_SERVERS) };
+  _turnRelayLoaded = liveServers.some(sv => [].concat(sv.urls || sv.url || []).some(u => /^turns?:/i.test(u)));
+  return true;
 }
+function _cachedTurn() {
+  try {
+    const c = JSON.parse(localStorage.getItem(TURN_CACHE_KEY) || 'null');
+    if (c && Array.isArray(c.servers) && Date.now() - c.at < TURN_CACHE_MS) return c;
+  } catch (_) {}
+  return null;
+}
+function prefetchTurnCredentials() {
+  if (_turnFetch || !fbAuth?.currentUser || typeof BACKEND_URL === 'undefined') return _turnFetch;
+  _turnFetch = (async () => {
+    try {
+      const token = await fbAuth.currentUser.getIdToken();
+      const res = await fetch(BACKEND_URL + '/turn/credentials', { headers: { Authorization: 'Bearer ' + token } });
+      if (!res.ok) { console.warn('TURN credentials request failed:', res.status); return; }
+      const servers = await res.json();
+      if (_applyTurnServers(servers)) {
+        try { localStorage.setItem(TURN_CACHE_KEY, JSON.stringify({ at: Date.now(), servers })); } catch (_) {}
+      }
+    } catch (_) {
+      console.warn('TURN credential refresh failed; using the saved or default call servers.');
+    } finally { _turnFetch = null; }
+  })();
+  return _turnFetch;
+}
+window.prefetchTurnCredentials = prefetchTurnCredentials;
+async function refreshTurnCredentials() {
+  const cached = _cachedTurn();
+  if (cached) {
+    _applyTurnServers(cached.servers);
+    if (Date.now() - cached.at > 3600 * 1000) prefetchTurnCredentials(); // refresh quietly
+    return;
+  }
+  const p = prefetchTurnCredentials();
+  if (p) await Promise.race([p, new Promise(r => setTimeout(r, 4000))]);
+}
+// Warm the cache soon after sign-in, so the first call doesn't wait.
+setTimeout(() => { try { if (!_cachedTurn()) prefetchTurnCredentials(); } catch (_) {} }, 8000);
 
 function currentCallPartner() {
   const partnerId = appState.currentChatId;
@@ -8542,6 +8574,7 @@ function ensureRemoteVideoElement() {
 
   video = document.createElement('video');
   video.id = 'remoteVideoStream';
+  video.poster = BLANK_POSTER; // no grey "play" placeholder before the picture arrives
   video.setAttribute('aria-label', 'Remote video');
   video.autoplay = true;
   video.playsInline = true;
@@ -8946,6 +8979,7 @@ function showIncomingCallPrompt(callId, data) {
     return;
   }
   playRingtone();
+  refreshTurnCredentials(); // load call servers while it rings, not after Answer
   const partner = matchedUsers.find(u => u.id === data.callerId) || PROFILES_DATA.find(u => u.id === data.callerId);
   const name = partner?.name || data.callerName || 'Someone';
   // Call documents store the kind in `type`; push payloads use `callType` (their `type` is 'incoming_call').

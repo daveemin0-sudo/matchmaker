@@ -14,7 +14,7 @@ function extract(startMarker, endMarker) {
   return src.slice(a, b);
 }
 
-const failSrc = extract('function failCallMedia(', 'async function refreshTurnCredentials');
+const failSrc = extract('function failCallMedia(', '// Call (TURN) servers.');
 const wireSrc = extract('async function wireCallPeerConnection(', '\nasync function ');
 
 function sandbox({ relay = false } = {}) {
