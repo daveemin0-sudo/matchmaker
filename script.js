@@ -12558,9 +12558,9 @@ async function handleDeleteAccount() {
 // ==========================================================
 
 const PAYWALL_PLANS = {
-  1: { price: 2500,  label: '₦2,500',  name: '1 Week VIP Gold' },
-  2: { price: 7500,  label: '₦7,500',  name: '1 Month VIP Gold' },
-  3: { price: 25000, label: '₦25,000', name: 'Lifetime VIP Gold' }
+  1: { price: 1500,  label: '₦1,500',  name: '1 Week VIP Gold' },
+  2: { price: 4500,  label: '₦4,500',  name: '1 Month VIP Gold' },
+  3: { price: 10500, label: '₦10,500', name: '3 Months VIP Gold' }
 };
 
 function openPaywall(context) {

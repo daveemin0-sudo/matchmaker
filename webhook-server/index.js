@@ -381,9 +381,11 @@ function normalizeNigerianPhone(phone) {
 }
 
 const VIP_PLANS = {
-  1: { name: '1 Week VIP Gold', amount: 2500, days: 7 },
-  2: { name: '1 Month VIP Gold', amount: 7500, months: 1 },
-  3: { name: 'Lifetime VIP Gold', amount: 25000, lifetime: true }
+  // Launch prices: an easy first try, a clear monthly saving, and no lifetime plan (a one-off
+  // payment can't cover a member's calls and media for ever). Lifetime members keep theirs.
+  1: { name: '1 Week VIP Gold', amount: 1500, days: 7 },
+  2: { name: '1 Month VIP Gold', amount: 4500, months: 1 },
+  3: { name: '3 Months VIP Gold', amount: 10500, months: 3 }
 };
 
 function expiryForTier(tier) {
