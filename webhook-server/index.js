@@ -1838,6 +1838,117 @@ app.post('/admin/verifications/decide', requireAuth, requireAdmin, async (req, r
   }
 });
 
+/*
+ * Invite friends, get Gold. Each member has a short invite code. When someone joins with it
+ * and finishes a real profile (with a photo), the inviter gets 7 days of Gold and the new
+ * member 3 days. Once per new account, never yourself, and only for accounts made in the
+ * last 7 days; at most 30 rewarded invites (210 days) per inviter.
+ */
+const REFERRAL_DAYS_INVITER = 7;
+const REFERRAL_DAYS_INVITEE = 3;
+const REFERRAL_MAX = 30;
+const REFERRAL_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'; // no 0/O/1/I
+function newReferralCode() {
+  const bytes = crypto.randomBytes(6);
+  return [...bytes].map(b => REFERRAL_ALPHABET[b % REFERRAL_ALPHABET.length]).join('');
+}
+function extendGold(userData, days) {
+  const now = Date.now();
+  const expiry = userData.vipExpiry?.toMillis ? userData.vipExpiry.toMillis() : 0;
+  const active = userData.isVip === true && expiry > now;
+  const level = active && VIP_RANK[userData.vipLevel] >= VIP_RANK.gold ? userData.vipLevel : 'gold';
+  return {
+    isVip: true,
+    vipLevel: level,
+    vipExpiry: admin.firestore.Timestamp.fromMillis(Math.max(now, expiry) + days * 24 * 3600 * 1000),
+    ...(active ? {} : { vipPlan: 'Invite reward', vipTier: 0 })
+  };
+}
+
+app.get('/referral', requireAuth, async (req, res) => {
+  try {
+    const uid = req.user.uid;
+    const userRef = db.collection('users').doc(uid);
+    let snap = await userRef.get();
+    let code = snap.exists ? String(snap.data().referralCode || '') : '';
+    if (!code) {
+      for (let i = 0; i < 5 && !code; i++) {
+        const candidate = newReferralCode();
+        const codeRef = db.collection('referral_codes').doc(candidate);
+        const ok = await db.runTransaction(async tx => {
+          const c = await tx.get(codeRef);
+          if (c.exists) return false;
+          tx.set(codeRef, { uid, createdAt: admin.firestore.FieldValue.serverTimestamp() });
+          tx.set(userRef, { referralCode: candidate }, { merge: true });
+          return true;
+        });
+        if (ok) code = candidate;
+      }
+      if (!code) return res.status(500).json({ success: false, error: 'Could not make your invite link.' });
+      snap = await userRef.get();
+    }
+    const d = snap.data() || {};
+    return res.json({ success: true, code, link: `https://hookmebysam.com/?ref=${code}`,
+      invited: Number(d.referralCount || 0), daysEarned: Number(d.referralDays || 0),
+      rewardDays: REFERRAL_DAYS_INVITER, friendDays: REFERRAL_DAYS_INVITEE });
+  } catch (err) {
+    console.error('referral error:', err.message);
+    return res.status(500).json({ success: false, error: 'Could not load your invite link.' });
+  }
+});
+
+app.post('/referral/claim', requireAuth, async (req, res) => {
+  try {
+    const uid = req.user.uid;
+    const code = String(req.body?.code || '').toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 12);
+    if (!code) return res.status(400).json({ success: false, code: 'bad_code', error: 'No invite code.' });
+    if (!(await persistentRateLimit('referral-claim:' + uid, 10, 24 * 3600 * 1000))) return res.status(429).json({ success: false, error: 'Please try again later.' });
+    const codeSnap = await db.collection('referral_codes').doc(code).get();
+    if (!codeSnap.exists) return res.status(404).json({ success: false, code: 'bad_code', error: 'That invite code doesn’t exist.' });
+    const inviter = String(codeSnap.data().uid || '');
+    if (!inviter || inviter === uid) return res.status(400).json({ success: false, code: 'own_code', error: 'You can’t use your own invite.' });
+    // Only new accounts, and only once they have a real profile.
+    const authUser = await admin.auth().getUser(uid);
+    const created = Date.parse(authUser.metadata?.creationTime || '') || 0;
+    if (!created || Date.now() - created > 7 * 24 * 3600 * 1000) return res.status(409).json({ success: false, code: 'not_new', error: 'Invites are for new accounts.' });
+    const pub = await db.collection('public_profiles').doc(uid).get();
+    const p = pub.exists ? pub.data() : {};
+    const hasPhoto = Boolean(p.image || p.avatar || (Array.isArray(p.photos) && p.photos.length));
+    if (!hasPhoto || p.active === false) return res.status(409).json({ success: false, code: 'not_ready', error: 'Finish your profile with a photo first.' });
+
+    const result = await db.runTransaction(async tx => {
+      const claimRef = db.collection('referrals').doc(uid);
+      const inviterRef = db.collection('users').doc(inviter);
+      const meRef = db.collection('users').doc(uid);
+      const [claim, inviterSnap, meSnap] = await Promise.all([tx.get(claimRef), tx.get(inviterRef), tx.get(meRef)]);
+      if (claim.exists) return { already: true };
+      if (!inviterSnap.exists || !meSnap.exists) return { missing: true };
+      const inv = inviterSnap.data() || {};
+      const rewardInviter = Number(inv.referralCount || 0) < REFERRAL_MAX && inv.suspended !== true;
+      tx.set(claimRef, { inviter, invitee: uid, code, rewarded: rewardInviter, at: admin.firestore.FieldValue.serverTimestamp() });
+      tx.set(meRef, { referredBy: inviter, ...extendGold(meSnap.data() || {}, REFERRAL_DAYS_INVITEE) }, { merge: true });
+      if (rewardInviter) {
+        tx.set(inviterRef, {
+          ...extendGold(inv, REFERRAL_DAYS_INVITER),
+          referralCount: Number(inv.referralCount || 0) + 1,
+          referralDays: Number(inv.referralDays || 0) + REFERRAL_DAYS_INVITER
+        }, { merge: true });
+      }
+      return { ok: true, rewardInviter };
+    });
+    if (result.already) return res.json({ success: true, already: true });
+    if (result.missing) return res.status(404).json({ success: false, error: 'Account not found.' });
+    // Tell the inviter (best effort).
+    if (result.rewardInviter) {
+      sendPushToUser(inviter, { title: 'Your friend joined Hook Me', body: `You got ${REFERRAL_DAYS_INVITER} days of Gold. Invite more to keep it going.`, data: { type: 'referral_reward' } }).catch(() => {});
+    }
+    return res.json({ success: true, days: REFERRAL_DAYS_INVITEE });
+  } catch (err) {
+    console.error('referral/claim error:', err.message);
+    return res.status(500).json({ success: false, error: 'Could not apply the invite.' });
+  }
+});
+
 /* FCM: all public trigger endpoints require a Firebase ID token. */
 async function assertActiveMatchAccess(uid, partnerId, matchId) {
   const matchRef = db.collection('matches').doc(String(matchId));

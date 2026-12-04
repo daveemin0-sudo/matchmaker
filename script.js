@@ -6246,6 +6246,120 @@ function removeChatCustomBackground(chatId) {
 }
 window.removeChatCustomBackground = removeChatCustomBackground;
 
+// ---------- Invite friends, get Gold ----------
+// ?ref=CODE on any link to the site is remembered for 14 days; once the new member has a
+// profile with a photo, the server rewards both sides (see /referral/claim).
+const REF_KEY = 'hmbs_ref';
+(function captureReferral() {
+  try {
+    const code = new URLSearchParams(location.search).get('ref');
+    if (code && /^[A-Za-z0-9]{4,12}$/.test(code)) {
+      localStorage.setItem(REF_KEY, JSON.stringify({ code: code.toUpperCase(), at: Date.now() }));
+      const url = new URL(location.href); url.searchParams.delete('ref');
+      history.replaceState(null, '', url.pathname + url.search + url.hash);
+    }
+  } catch (_) {}
+})();
+function pendingReferral() {
+  try {
+    const r = JSON.parse(localStorage.getItem(REF_KEY) || 'null');
+    if (r && r.code && Date.now() - r.at < 14 * 24 * 3600 * 1000) return r.code;
+  } catch (_) {}
+  return '';
+}
+let _refClaiming = false;
+let _refLastTry = 0;
+async function tryClaimReferral() {
+  const code = pendingReferral();
+  if (!code || _refClaiming || Date.now() - _refLastTry < 90 * 1000 || typeof fbAuth === 'undefined' || !fbAuth?.currentUser || typeof BACKEND_URL === 'undefined') return;
+  _refClaiming = true;
+  _refLastTry = Date.now();
+  try {
+    const headers = await getBackendAuthHeaders();
+    const res = await fetch(`${BACKEND_URL}/referral/claim`, { method: 'POST', headers, body: JSON.stringify({ code }) });
+    const data = await res.json().catch(() => ({}));
+    if (res.ok && data.success) {
+      localStorage.removeItem(REF_KEY);
+      if (!data.already) {
+        appState.isVip = true;
+        if (!appState.vipLevel) appState.vipLevel = 'gold';
+        showToast(`Welcome gift: ${data.days || 3} days of Gold, thanks to your friend.`, 'success');
+      }
+    } else if (['bad_code', 'own_code', 'not_new'].includes(data.code)) {
+      localStorage.removeItem(REF_KEY); // will never work: stop trying
+    } // 'not_ready': try again once the profile has a photo
+  } catch (_) {} finally { _refClaiming = false; }
+}
+window.tryClaimReferral = tryClaimReferral;
+document.addEventListener('DOMContentLoaded', () => { const w = document.getElementById('inviteWelcome'); if (w) w.hidden = !pendingReferral(); });
+
+let _inviteInfo = null;
+async function openInviteSheet() {
+  document.getElementById('inviteSheet')?.remove();
+  const ov = document.createElement('div');
+  ov.id = 'inviteSheet';
+  ov.className = 'sheet-overlay open';
+  ov.style.display = 'flex';
+  ov.innerHTML = `<div class="sheet" role="dialog" aria-modal="true" aria-labelledby="inviteTitle">
+      <div class="sheet-grabber" aria-hidden="true"></div>
+      <div class="sheet-head"><h2 class="sheet-title" id="inviteTitle">Invite friends, get Gold</h2>
+        <button type="button" class="btn btn-icon btn-ghost" data-act="close" aria-label="Close"><svg class="i" aria-hidden="true"><use href="#i-x"/></svg></button></div>
+      <div class="sheet-body invite-body">
+        <div class="invite-hero" aria-hidden="true"><svg class="i"><use href="#i-gift"/></svg></div>
+        <p>For every friend who joins with your link and finishes their profile, you get <b>7 days of Gold</b>. They get <b>3 days</b> too.</p>
+        <div class="invite-link" id="inviteLinkBox"><span>Getting your link…</span></div>
+        <div class="invite-stats" id="inviteStats"></div>
+      </div>
+      <div class="sheet-foot">
+        <button type="button" class="btn btn-secondary" data-act="copy" disabled>Copy link</button>
+        <button type="button" class="btn btn-primary" data-act="share" disabled>Share</button>
+      </div>
+    </div>`;
+  (document.querySelector('.app-shell') || document.body).appendChild(ov);
+  const linkBox = ov.querySelector('#inviteLinkBox');
+  const stats = ov.querySelector('#inviteStats');
+  const enable = () => ov.querySelectorAll('[data-act="copy"],[data-act="share"]').forEach(b => { b.disabled = false; });
+  const message = () => `Join me on Hook Me by Sam, the dating app made for Nigerians. Sign up with my link and get 3 days of Gold free: ${_inviteInfo.link}`;
+  ov.addEventListener('click', async (e) => {
+    if (e.target === ov || e.target.closest('[data-act="close"]')) { ov.remove(); return; }
+    if (!_inviteInfo) return;
+    if (e.target.closest('[data-act="copy"]')) {
+      try { await navigator.clipboard.writeText(_inviteInfo.link); showToast('Copied', 'success'); }
+      catch (_) { showToast(_inviteInfo.link, 'info'); }
+      return;
+    }
+    if (e.target.closest('[data-act="share"]')) {
+      const plugin = (typeof nativePushPlugin === 'function') ? nativePushPlugin() : null;
+      try {
+        if (plugin && typeof plugin.share === 'function') { await plugin.share({ text: message() }); return; }
+      } catch (_) {}
+      try {
+        if (navigator.share) { await navigator.share({ text: message() }); return; }
+      } catch (ex) { if (ex && ex.name === 'AbortError') return; }
+      try { await navigator.clipboard.writeText(message()); showToast('Invite message copied. Paste it anywhere.', 'success'); } catch (_) {}
+    }
+  });
+  const isDemo = String(currentUser?.id || '').startsWith('demo_guest_');
+  if (isDemo) { linkBox.innerHTML = '<span>Sign in to get your own invite link.</span>'; return; }
+  try {
+    const headers = await getBackendAuthHeaders();
+    const res = await fetch(`${BACKEND_URL}/referral`, { headers });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok || !data.success) throw new Error(data.error || 'failed');
+    _inviteInfo = data;
+    linkBox.innerHTML = `<span class="invite-link-url">${escHtml(data.link.replace(/^https:\/\//, ''))}</span>`;
+    stats.innerHTML = data.invited > 0
+      ? `<b>${data.invited}</b> ${data.invited === 1 ? 'friend has' : 'friends have'} joined · <b>${data.daysEarned}</b> days of Gold earned`
+      : 'No friends joined yet. Share your link on WhatsApp, Instagram or your status.';
+    const sub = document.getElementById('inviteCardSub');
+    if (sub && data.invited > 0) sub.textContent = `${data.invited} joined · ${data.daysEarned} days of Gold earned`;
+    enable();
+  } catch (_) {
+    linkBox.innerHTML = '<span>Couldn’t load your link. Check your connection and try again.</span>';
+  }
+}
+window.openInviteSheet = openInviteSheet;
+
 // ---------- Photo verification ----------
 const VERIFY_POSES = {
   thumbs_up: { emoji: '👍', text: 'Give a thumbs up next to your face' },

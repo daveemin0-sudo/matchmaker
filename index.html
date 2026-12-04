@@ -39,22 +39,22 @@
     <link rel="icon" type="image/png" href="favicon.png">
   <link rel="apple-touch-icon" href="apple-touch-icon.png">
   <link rel="manifest" href="manifest.json">
-  <link rel="stylesheet" href="style.css?v=90.0">
-  <link rel="stylesheet" href="premium.css?v=90.0">
+  <link rel="stylesheet" href="style.css?v=91.0">
+  <link rel="stylesheet" href="premium.css?v=91.0">
   <link rel="preload" href="fonts/plus-jakarta-sans-latin-wght-normal.woff2" as="font" type="font/woff2" crossorigin>
-  <link rel="stylesheet" href="css/tokens.css?v=90.0">
-  <link rel="stylesheet" href="css/base.css?v=90.0">
-  <link rel="stylesheet" href="css/components.css?v=90.0">
-  <link rel="stylesheet" href="css/shell.css?v=90.0">
-  <link rel="stylesheet" href="css/auth.css?v=90.0">
-  <link rel="stylesheet" href="css/discovery.css?v=90.0">
-  <link rel="stylesheet" href="css/matches.css?v=90.0">
-  <link rel="stylesheet" href="css/paywall.css?v=90.0">
-  <link rel="stylesheet" href="css/inbox.css?v=90.0">
-  <link rel="stylesheet" href="css/chat.css?v=90.0">
-  <link rel="stylesheet" href="css/call.css?v=90.0">
-  <link rel="stylesheet" href="css/account.css?v=90.0">
-  <link rel="stylesheet" href="css/theme-bold.css?v=90.0">
+  <link rel="stylesheet" href="css/tokens.css?v=91.0">
+  <link rel="stylesheet" href="css/base.css?v=91.0">
+  <link rel="stylesheet" href="css/components.css?v=91.0">
+  <link rel="stylesheet" href="css/shell.css?v=91.0">
+  <link rel="stylesheet" href="css/auth.css?v=91.0">
+  <link rel="stylesheet" href="css/discovery.css?v=91.0">
+  <link rel="stylesheet" href="css/matches.css?v=91.0">
+  <link rel="stylesheet" href="css/paywall.css?v=91.0">
+  <link rel="stylesheet" href="css/inbox.css?v=91.0">
+  <link rel="stylesheet" href="css/chat.css?v=91.0">
+  <link rel="stylesheet" href="css/call.css?v=91.0">
+  <link rel="stylesheet" href="css/account.css?v=91.0">
+  <link rel="stylesheet" href="css/theme-bold.css?v=91.0">
   <meta name="theme-color" content="#0A0710" id="metaThemeColor">
   <script>
     if ('serviceWorker' in navigator) {
@@ -251,6 +251,11 @@
               <h1 class="auth-title">Swipe. Match. <em>Vibe.</em></h1>
               <p class="auth-lede">Sign in to pick up your conversations and see who is new.</p>
             </div>
+          </div>
+
+          <div class="invite-welcome" id="inviteWelcome" hidden>
+            <svg class="i" aria-hidden="true"><use href="#i-gift"/></svg>
+            <span>A friend invited you. <b>Create an account</b> and finish your profile to get <b>3 days of Gold</b> free.</span>
           </div>
 
           <div class="notice notice-danger" id="loginRateLimitBanner" role="alert" style="display:none">
@@ -1097,6 +1102,12 @@
               <button type="button" class="btn btn-secondary btn-sm hk-strength-link" onclick="openEditProfileModal()">Complete profile</button>
             </div>
           </section>
+
+          <button type="button" class="invite-card" onclick="openInviteSheet()">
+            <span class="invite-card-icon" aria-hidden="true"><svg class="i"><use href="#i-gift"/></svg></span>
+            <span class="invite-card-body"><b>Invite friends, get Gold</b><span id="inviteCardSub">7 days of Gold for every friend who joins</span></span>
+            <svg class="i" aria-hidden="true"><use href="#i-chevron-right"/></svg>
+          </button>
 
           <section class="acct-group" aria-labelledby="profTrustTitle">
             <h2 class="section-label" id="profTrustTitle">Trust and membership</h2>
@@ -1986,10 +1997,10 @@
   <script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-storage-compat.js"></script>
 
   <!-- Firebase & Paystack Adapter Module -->
-  <script src="firebase-config.js?v=90.0"></script>
+  <script src="firebase-config.js?v=91.0"></script>
 
   <!-- Main Application Logic -->
-  <script src="script.js?v=90.0"></script>
+  <script src="script.js?v=91.0"></script>
 
     <!-- =====================================================
          MODAL: PREVIEW AS MATCH (Interactive Discovery Card Preview)
