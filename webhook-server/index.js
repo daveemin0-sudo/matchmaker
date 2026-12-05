@@ -1934,13 +1934,14 @@ function cleanAnnouncement(body = {}) {
 function announcementOut(d) {
   const v = d.data() || {};
   return { id: d.id, title: v.title || '', body: v.body || '', imageUrl: v.imageUrl || '', ctaLabel: v.ctaLabel || '', ctaAction: v.ctaAction || '', ctaUrl: v.ctaUrl || '',
-    createdAt: v.createdAt?.toMillis ? v.createdAt.toMillis() : Number(v.createdAtMs) || 0, notified: v.notified || 0 };
+    createdAt: Number(v.createdAtMs) || (v.createdAt?.toMillis ? v.createdAt.toMillis() : 0), notified: v.notified || 0 };
 }
 
 app.get('/announcements', requireAuth, async (req, res) => {
   try {
     const snap = await db.collection('announcements').orderBy('createdAtMs', 'desc').limit(30).get();
-    return res.json({ success: true, items: snap.docs.map(announcementOut) });
+    const items = snap.docs.map(announcementOut).sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
+    return res.json({ success: true, items });
   } catch (err) {
     console.error('announcements error:', err.message);
     return res.status(500).json({ success: false, error: 'Could not load messages.' });
@@ -1950,7 +1951,8 @@ app.get('/announcements', requireAuth, async (req, res) => {
 app.get('/admin/announcements', requireAuth, requireAdmin, async (_req, res) => {
   try {
     const snap = await db.collection('announcements').orderBy('createdAtMs', 'desc').limit(50).get();
-    return res.json({ success: true, items: snap.docs.map(announcementOut) });
+    const items = snap.docs.map(announcementOut).sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
+    return res.json({ success: true, items });
   } catch (err) {
     return res.status(500).json({ success: false, error: 'Could not load announcements.' });
   }
