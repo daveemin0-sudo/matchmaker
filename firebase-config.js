@@ -379,6 +379,7 @@ function listenToAuthChanges() {
              targetUser.photoVerification = docData.photoVerification || '';
              targetUser.photoVerificationNote = docData.photoVerificationNote || '';
              if (typeof renderVerificationStatus === 'function') { try { renderVerificationStatus(); } catch (_) {} }
+             if (typeof tryClaimReferral === 'function') tryClaimReferral();
              if (window.appState) {
                window.appState.isVip = vipActive;
              }

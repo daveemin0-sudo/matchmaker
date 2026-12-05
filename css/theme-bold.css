@@ -533,3 +533,21 @@ h1, h2, h3,
 .verify-checks li.ok { color: #4ade80; }
 .verify-checks li.bad { color: #f87171; }
 .verify-checks li.warn { color: #fbbf24; }
+
+/* ---------- Invite friends, get Gold ---------- */
+.invite-card { width: 100%; display: flex; align-items: center; gap: var(--s-3); margin: 0 0 var(--s-5); padding: var(--s-4); border-radius: 18px; text-align: left; color: var(--text);
+  border: 1px solid color-mix(in srgb, var(--gold, #f5c451) 45%, transparent);
+  background: linear-gradient(135deg, color-mix(in srgb, var(--gold, #f5c451) 16%, var(--surface)), var(--surface)); }
+.invite-card-icon { flex: 0 0 44px; width: 44px; height: 44px; border-radius: 14px; display: grid; place-items: center; background: var(--gold, #f5c451); color: #1a1300; }
+.invite-card-icon .i { width: 22px; height: 22px; }
+.invite-card-body { flex: 1; display: flex; flex-direction: column; gap: 2px; }
+.invite-card-body span { font-size: var(--fs-sm); color: var(--text-2); }
+.invite-body { display: flex; flex-direction: column; gap: var(--s-3); text-align: center; align-items: center; }
+.invite-body p { margin: 0; }
+.invite-hero { width: 72px; height: 72px; border-radius: 24px; display: grid; place-items: center; background: var(--gold, #f5c451); color: #1a1300; box-shadow: 0 14px 30px -12px var(--gold, #f5c451); }
+.invite-hero .i { width: 36px; height: 36px; }
+.invite-link { width: 100%; padding: 12px 14px; border-radius: 14px; border: 1px dashed var(--border-strong, rgba(255,255,255,0.25)); background: var(--surface-raised); font-weight: 700; overflow-wrap: anywhere; }
+.invite-stats { font-size: var(--fs-sm); color: var(--text-2); }
+.invite-welcome { display: flex; gap: 10px; align-items: flex-start; margin: 0 var(--s-5) var(--s-3); padding: 12px 14px; border-radius: 14px;
+  background: color-mix(in srgb, var(--gold, #f5c451) 14%, transparent); border: 1px solid color-mix(in srgb, var(--gold, #f5c451) 40%, transparent); font-size: var(--fs-sm); }
+.invite-welcome .i { width: 20px; height: 20px; flex: 0 0 20px; color: var(--gold, #f5c451); margin-top: 1px; }
