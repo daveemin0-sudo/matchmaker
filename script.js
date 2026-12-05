@@ -372,6 +372,20 @@ function isSampleProfileId(id) {
 }
 window.isSampleProfileId = isSampleProfileId;
 
+// ---------- Pictures that fail to load ----------
+// A photo that can't load (deleted, offline, bad link) never shows the browser's broken-image
+// icon: it quietly becomes a neutral placeholder. Applies to every <img> in the app.
+const BROKEN_IMG_PLACEHOLDER = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(
+  '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 160"><rect width="120" height="160" fill="#8f8389"/>' +
+  '<circle cx="60" cy="62" r="22" fill="#ffffff" fill-opacity=".55"/><path d="M20 140c4-26 22-40 40-40s36 14 40 40" fill="#ffffff" fill-opacity=".55"/></svg>');
+document.addEventListener('error', (e) => {
+  const img = e.target;
+  if (!img || img.tagName !== 'IMG' || img.dataset.fallback === '1') return;
+  img.dataset.fallback = '1';
+  img.classList.add('img-fallback');
+  img.src = BROKEN_IMG_PLACEHOLDER;
+}, true);
+
 function isRealUserLoggedIn() {
   return Boolean(
     (typeof fbAuth !== 'undefined' && fbAuth && fbAuth.currentUser) ||
@@ -13576,7 +13590,9 @@ function saveLikesYou() {
     const key = likesYouCacheKey();
     if (!key) return;
     const web = (u) => typeof u === 'string' && /^https:\/\//.test(u);
-    const likes = (_likesYou.likes || []).slice(0, 20).map(l => ({ id: l.id, name: l.name, age: l.age, image: web(l.image) ? l.image : '', superlike: Boolean(l.superlike), note: String(l.note || '').slice(0, 200) }));
+    // Photos saved as links; small inline photos (old accounts) are kept too, big ones skipped.
+    const keepImg = (u) => web(u) || (typeof u === 'string' && u.startsWith('data:image/') && u.length < 60000) ? u : '';
+    const likes = (_likesYou.likes || []).slice(0, 20).map(l => ({ id: l.id, name: l.name, age: l.age, image: keepImg(l.image), superlike: Boolean(l.superlike), note: String(l.note || '').slice(0, 200) }));
     localStorage.setItem(key, JSON.stringify({ count: _likesYou.count, locked: _likesYou.locked, likes }));
   } catch (_) {}
 }
@@ -13622,7 +13638,7 @@ function renderLikesYou() {
     return;
   }
   row.innerHTML = likes.map(l => `<button type="button" class="like-tile" role="listitem" data-uid="${escHtml(l.id)}" aria-label="${escHtml(l.name)}${l.age ? ', ' + l.age : ''} liked you">
-      <img src="${escHtml(l.image || '')}" alt="" loading="lazy">
+      ${l.image ? `<img src="${escHtml(l.image)}" alt="" decoding="async">` : `<span class="like-tile-initial" aria-hidden="true">${escHtml(String(l.name || '?').trim().charAt(0).toUpperCase() || '?')}</span>`}
       ${l.superlike ? `<span class="like-tile-star">${svgIcon('star')}</span>` : ''}
       <span class="like-tile-name">${escHtml(l.name)}${l.age ? ', ' + l.age : ''}</span>
       ${l.note ? `<span class="like-tile-note">“${escHtml(l.note)}”</span>` : ''}

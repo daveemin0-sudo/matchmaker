@@ -632,3 +632,8 @@ img { -webkit-user-drag: none; }
 .prose h3[id] { scroll-margin-top: 12px; }
 
 .convo-draft { color: var(--primary-text, var(--primary)); font-weight: 700; }
+
+/* Likes you: a soft gradient while the photo loads, and the first letter if there's no photo */
+.like-tile { background: linear-gradient(135deg, color-mix(in srgb, var(--primary) 55%, #000), color-mix(in srgb, var(--primary) 25%, var(--surface-raised))); }
+.like-tile-initial { position: absolute; inset: 0; display: grid; place-items: center; font-family: var(--font-heading); font-size: 3rem; font-weight: 800; color: rgba(255,255,255,0.9); }
+img.img-fallback { object-fit: cover; }
