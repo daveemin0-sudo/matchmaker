@@ -42,3 +42,13 @@ test('a swipe or request in the first second waits for sign-in instead of being 
   assert.match(fb, /async function getBackendAuthHeaders\(\) \{\s*if \(!fbAuth\?\.currentUser\) await waitForAuthUser\(\);/);
   assert.match(fb, /async function recordSwipeInBackend\([^)]*\) \{\s*if \(!fbAuth\?\.currentUser\) await waitForAuthUser\(\);/);
 });
+
+test('no broken-image icons: missing photos show a letter, failed photos a placeholder', () => {
+  const tile = app.slice(app.indexOf('function renderLikesYou() {'), app.indexOf('function openLikerProfile('));
+  assert.match(tile, /l\.image \? `<img src=/);
+  assert.match(tile, /like-tile-initial/);
+  assert.match(app, /document\.addEventListener\('error', \(e\) => \{\s*const img = e\.target;/);
+  assert.match(app, /img\.src = BROKEN_IMG_PLACEHOLDER;/);
+  const save = app.slice(app.indexOf('function saveLikesYou() {'), app.indexOf('async function refreshLikesYou'));
+  assert.match(save, /u\.length < 60000/, 'small inline photos survive a restart');
+});
