@@ -676,6 +676,8 @@ function applyMatchesUpdate(realMatches) {
   }
   updateMatchesNotificationBadge();
   saveToStorage();
+  clearTimeout(window._prefetchChatsTimer);
+  window._prefetchChatsTimer = setTimeout(() => { prefetchRecentChats(); }, 1200);
   if (hasNewIncomingMessage) {
     playNotificationSound();
     if (navigator.vibrate) {
@@ -1229,9 +1231,28 @@ async function restoreOfflineDataFromIndexedDB() {
   }
 }
 
+// Which signed-in account this cache belongs to, known even before Firebase finishes restoring
+// the session on a cold start (the owner stamp and the saved profile are written at sign-in).
+function resolveCacheUid(scopedUid) {
+  if (scopedUid) return scopedUid;
+  if (typeof fbAuth !== 'undefined' && fbAuth?.currentUser) return fbAuth.currentUser.uid;
+  if (window.__currentAuthUid) return window.__currentAuthUid;
+  try {
+    const owner = localStorage.getItem('hmbs_cache_owner');
+    if (owner) return owner;
+    const savedUser = JSON.parse(localStorage.getItem('hmbs_user') || 'null');
+    if (savedUser && savedUser.id) return savedUser.id;
+  } catch (_) {}
+  return (typeof currentUser !== 'undefined' && currentUser?.id) || null;
+}
+window.resolveCacheUid = resolveCacheUid;
+
 function loadFromStorage(scopedUid) {
   try {
-    const currentUid = scopedUid || (typeof fbAuth !== 'undefined' && fbAuth?.currentUser ? fbAuth.currentUser.uid : (currentUser?.id || window.__currentAuthUid || null));
+    const currentUid = resolveCacheUid(scopedUid);
+    // saveToStorage only overwrites the chat cache once it has been read for this account,
+    // so an early save can never replace a full cache with an empty one.
+    window.__convosLoadedFor = currentUid || 'guest';
     const convosKey = typeof getScopedStorageKey === 'function' ? getScopedStorageKey('convos', currentUid) : 'hmbs_convos';
     const matchesKey = typeof getScopedStorageKey === 'function' ? getScopedStorageKey('matches', currentUid) : 'hmbs_matches';
     const blockedKey = typeof getScopedStorageKey === 'function' ? getScopedStorageKey('blocked', currentUid) : 'hmbs_blocked';
@@ -1324,6 +1345,17 @@ function saveToStorage() {
     const convosKey = typeof getScopedStorageKey === 'function' ? getScopedStorageKey('convos', currentUid) : 'hmbs_convos';
     const matchesKey = typeof getScopedStorageKey === 'function' ? getScopedStorageKey('matches', currentUid) : 'hmbs_matches';
     const blockedKey = typeof getScopedStorageKey === 'function' ? getScopedStorageKey('blocked', currentUid) : 'hmbs_blocked';
+    if (window.__convosLoadedFor && window.__convosLoadedFor !== (currentUid || 'guest')) {
+      // The chats in memory were read from a different cache than the one we're about to write.
+      // If that cache already holds chats, writing now would wipe them, so wait for the real load.
+      let storedHasChats = false;
+      try {
+        const stored = JSON.parse(localStorage.getItem(convosKey) || 'null');
+        storedHasChats = Boolean(stored && Object.values(stored).some(c => Array.isArray(c?.messages) && c.messages.length));
+      } catch (_) {}
+      if (storedHasChats) return;
+      window.__convosLoadedFor = currentUid || 'guest';
+    }
     localStorage.setItem(matchesKey, JSON.stringify(matchedUsers));
     localStorage.setItem(blockedKey, JSON.stringify(blockedUsers));
 
@@ -4819,6 +4851,33 @@ function initUserPresenceTracking() {
 window.initUserPresenceTracking = initUserPresenceTracking;
 window.getUserOnlineStatus = getUserOnlineStatus;
 
+// The match document keeps a short summary of the newest message (lastMessage / lastSender /
+// lastUpdated). The inbox falls back to it whenever this phone has no local copy of the chat.
+function matchLastMessagePreview(u) {
+  const text = String((u && u.lastMessage) || '').trim();
+  if (!text) return null;
+  let at = 0;
+  const t = u.lastUpdated;
+  if (typeof t === 'number') at = t;
+  else if (t && typeof t.toMillis === 'function') at = t.toMillis();
+  else if (t && t.seconds) at = t.seconds * 1000;
+  // Respect "Clear chat" done on this phone.
+  let clearedAt = 0;
+  try { clearedAt = parseInt(localStorage.getItem('hmbs_cleared_' + u.id) || '0', 10) || 0; } catch (_) {}
+  if (clearedAt && (!at || at <= clearedAt)) return null;
+  const myUid = (typeof fbAuth !== 'undefined' && fbAuth && fbAuth.currentUser) ? fbAuth.currentUser.uid
+    : ((typeof currentUser !== 'undefined' && currentUser && currentUser.id) || window.__currentAuthUid || '');
+  const mine = Boolean(myUid && u.lastSender && u.lastSender === myUid);
+  let icon = '';
+  const low = text.toLowerCase();
+  if (/^(📷\s*)?photo$/.test(low)) icon = 'image';
+  else if (/^(🎥\s*|📹\s*)?video$/.test(low)) icon = 'video';
+  else if (/^(🎤\s*)?voice (note|message)$/.test(low)) icon = 'mic';
+  else if (/(voice|video) call/.test(low)) icon = /video/.test(low) ? 'video' : 'phone';
+  return { text: text.replace(/^(📷|🎥|📹|🎤|📞)\s*/u, ''), icon, mine, at };
+}
+window.matchLastMessagePreview = matchLastMessagePreview;
+
 function _buildConvoItemHtml(u, filterQuery) {
   const hist = conversations[u.id]?.messages || [];
   const last = hist[hist.length - 1];
@@ -4846,7 +4905,20 @@ function _buildConvoItemHtml(u, filterQuery) {
       lastMsgRaw = last.text || '';
     }
   }
-  const lastText = (last && last.sender === 'me' && !last.isCall) ? `You: ${lastMsgRaw}` : lastMsgRaw;
+  // No local copy yet (fresh install, cleared cache, or the chat was never opened on this phone):
+  // use the latest-message summary stored on the match itself, like WhatsApp does.
+  // Also when the match has a newer message than the saved copy (it arrived while the app was closed).
+  let matchPreview = matchLastMessagePreview(u);
+  if (matchPreview && last) {
+    const lastTs = typeof last.timestamp === 'number' ? last.timestamp : (last.timestamp?.toMillis ? last.timestamp.toMillis() : 0);
+    if (!(matchPreview.at > lastTs + 2000)) matchPreview = null;
+  }
+  if (matchPreview) {
+    lastMsgRaw = matchPreview.text;
+    previewIcon = matchPreview.icon;
+  }
+  const lastText = matchPreview ? (matchPreview.mine ? `You: ${lastMsgRaw}` : lastMsgRaw) : (last && last.sender === 'me' && !last.isCall)
+    ? `You: ${lastMsgRaw}` : lastMsgRaw;
 
   if (filterQuery) {
     const q = filterQuery.toLowerCase();
@@ -4873,6 +4945,13 @@ function _buildConvoItemHtml(u, filterQuery) {
     else timeDisplay = `${Math.floor(diffSec / 86400)}d`;
   } else if (hist.length > 0) {
     timeDisplay = 'Now';
+  }
+  if (matchPreview && matchPreview.at > 0) {
+    const diffSec = Math.max(0, Math.floor((Date.now() - matchPreview.at) / 1000));
+    if (diffSec < 60) timeDisplay = 'Now';
+    else if (diffSec < 3600) timeDisplay = `${Math.floor(diffSec / 60)}m`;
+    else if (diffSec < 86400) timeDisplay = `${Math.floor(diffSec / 3600)}h`;
+    else timeDisplay = `${Math.floor(diffSec / 86400)}d`;
   }
 
   const isArchived = Boolean(archivedChatIds.has(u.id));
@@ -5225,9 +5304,10 @@ function renderChatsInbox(filterQuery) {
   syncMatchedUsersFromConversations();
   sortMatchedUsersByLatest();
 
-  // --- SKELETON STATE: show shimmer while Firestore hasn't delivered the first batch yet ---
+  // --- SKELETON STATE: shimmer only on a first-ever load with nothing saved on this phone.
+  // When chats are saved, show them at once (like WhatsApp) and let the live data update them.
   const isRealUser = typeof isRealUserLoggedIn === 'function' ? isRealUserLoggedIn() : false;
-  if (isRealUser && !window._initialMatchesLoaded && !filterQuery) {
+  if (isRealUser && !window._initialMatchesLoaded && !filterQuery && matchedUsers.length === 0) {
     const col = document.getElementById('chatsConvoList');
     if (col && col.children.length === 0) {
       const skeletonItem = () => `
@@ -5785,6 +5865,145 @@ let currentEmojiCategory = 'smileys';
 // ==========================================================
 // CHAT NAVIGATION & HEADER (WhatsApp Style)
 // ==========================================================
+// Quietly fetch the newest messages of the top chats in the background, so opening a chat shows
+// the whole recent conversation straight away instead of waiting for the network (WhatsApp-style).
+// Only chats whose saved copy is behind the match's latest message are fetched, at most a few
+// at a time, so this stays light on data and on database reads.
+const PREFETCH_CHAT_LIMIT = 8;
+const PREFETCH_MESSAGES = 40;
+function chatNeedsPrefetch(u) {
+  if (!u || !u.id || !u.isRealUser) return false;
+  const preview = matchLastMessagePreview(u);
+  if (!preview) return false;
+  const msgs = conversations[u.id]?.messages || [];
+  const real = msgs.filter(m => m && !String(m.id || '').startsWith('remote_'));
+  if (real.length === 0) return true;
+  const lastLocal = real.reduce((max, m) => Math.max(max, Number(m.timestamp) || 0), 0);
+  return preview.at > lastLocal + 2000;
+}
+
+function mergePrefetchedMessages(profileId, remoteMsgs) {
+  const convo = conversations[profileId] || (conversations[profileId] = { messages: [] });
+  const local = Array.isArray(convo.messages) ? convo.messages : [];
+  const hadLocal = local.some(m => m && !String(m.id || '').startsWith('remote_'));
+  const lastLocal = local.reduce((max, m) => Math.max(max, Number(m?.timestamp) || 0), 0);
+  const lastRead = Number(convo.lastReadTimestamp) || 0;
+  const byId = new Map();
+  local.forEach(m => { if (m) byId.set(String(m.firestoreId || m.id || ('t' + m.timestamp)), m); });
+  let added = 0;
+  for (const rm of remoteMsgs) {
+    const key = String(rm.firestoreId || rm.id);
+    if (byId.has(key)) continue;
+    // A placeholder made from the match summary ("remote_<time>") stands for this same message.
+    let placeholderKey = null;
+    for (const [k, lm] of byId) {
+      if (!String(lm.id || '').startsWith('remote_') || lm.sender !== rm.sender) continue;
+      const near = Math.abs((lm.timestamp || 0) - (rm.timestamp || 0)) < 10000;
+      if ((rm.text && rm.text === lm.text) || (!rm.text && near)) { placeholderKey = k; break; }
+    }
+    const isNewSinceLastSeen = hadLocal && rm.timestamp > Math.max(lastLocal, lastRead);
+    const placeholder = placeholderKey ? byId.get(placeholderKey) : null;
+    if (placeholderKey) byId.delete(placeholderKey);
+    byId.set(key, {
+      ...rm,
+      read: rm.sender === 'me' ? true : (placeholder ? placeholder.read !== false : !isNewSinceLastSeen)
+    });
+    added++;
+  }
+  if (!added) return false;
+  convo.messages = Array.from(byId.values()).sort((a, b) => (a.timestamp || 0) - (b.timestamp || 0));
+  return true;
+}
+
+let _prefetchRunning = false;
+async function prefetchRecentChats() {
+  if (_prefetchRunning) return;
+  if (typeof fbDb === 'undefined' || !fbDb || typeof fbAuth === 'undefined' || !fbAuth?.currentUser) return;
+  if (navigator.connection && navigator.connection.saveData) return;
+  const uid = fbAuth.currentUser.uid;
+  const targets = matchedUsers.filter(chatNeedsPrefetch).slice(0, PREFETCH_CHAT_LIMIT);
+  if (!targets.length) return;
+  _prefetchRunning = true;
+  let changed = false;
+  try {
+    await Promise.all(targets.map(async (u) => {
+      if (appState.currentScreen === 'chat' && appState.currentChatId === u.id) return; // live listener has it
+      try {
+        const matchId = [uid, u.id].sort().join('_');
+        const snap = await fbDb.collection('matches').doc(matchId).collection('messages')
+          .orderBy('timestamp', 'asc').limitToLast(PREFETCH_MESSAGES).get();
+        if (fbAuth?.currentUser?.uid !== uid) return;
+        let clearedAt = 0;
+        try { clearedAt = parseInt(localStorage.getItem('hmbs_cleared_' + u.id) || '0', 10) || 0; } catch (_) {}
+        const msgs = snap.docs
+          .map(d => ({ id: d.id, ...d.data() }))
+          .filter(m => !m.deleted && m.timestamp) // skip half-written docs with no server time yet
+          .map(m => mapRemoteChatMessage(m, uid, u.id))
+          .filter(m => (m.timestamp || 0) > clearedAt && !m.hiddenForMe &&
+            !(typeof isMessageHiddenForMe === 'function' && isMessageHiddenForMe(m)));
+        if (msgs.length && mergePrefetchedMessages(u.id, msgs)) changed = true;
+      } catch (err) {
+        console.warn('[Prefetch] chat ' + u.id + ' skipped:', err.message);
+      }
+    }));
+  } finally {
+    _prefetchRunning = false;
+  }
+  if (!changed) return;
+  sortMatchedUsersByLatest();
+  if (appState.currentScreen === 'chatsList' && typeof renderChatsInbox === 'function') renderChatsInbox();
+  updateMatchesNotificationBadge();
+  saveToStorage();
+}
+window.prefetchRecentChats = prefetchRecentChats;
+
+function mapRemoteChatMessage(m, uid, profileId) {
+          const senderId = m.sender || m.senderId;
+            let isMe = false;
+            if (m.isCall) {
+              if (senderId) {
+                isMe = (senderId === uid);
+              } else if (m.recipientId) {
+                isMe = (m.recipientId !== uid);
+              } else if (m.sender === 'me') {
+                isMe = true;
+              } else if (m.sender === 'them') {
+                isMe = false;
+              } else if (m.callDirection) {
+                isMe = (m.callDirection === 'outgoing');
+              }
+            } else {
+              isMe = (senderId === uid) || (m.sender === 'me');
+            }
+            return {
+              id: m.id || null,
+              localId: m.localId || null,
+              sender: isMe ? 'me' : 'them',
+              senderId: senderId || (isMe ? uid : profileId),
+              recipientId: m.recipientId || (isMe ? profileId : uid),
+              text: m.text || '',
+              isVoice: m.isVoice || false,
+              isCall: m.isCall || false,
+              callType: m.callType || 'audio',
+              callDirection: isMe ? 'outgoing' : 'incoming',
+              callStatus: m.callStatus || 'completed',
+              replyTo: m.replyTo || null,
+              audioUrl: m.audioUrl || '',
+              imageUrl: m.imageUrl || '',
+              videoUrl: m.videoUrl || '',
+              isVideo: Boolean(m.isVideo || m.videoUrl),
+              duration: m.duration || '0:05',
+              durationSeconds: Number(m.durationSeconds) || 0,
+              callId: m.callId || '',
+              read: true,
+              timestamp: m.timestamp?.toMillis ? m.timestamp.toMillis() : (typeof m.timestamp === 'number' ? m.timestamp : Date.now()),
+              reactions: m.reactions || {},
+              firestoreId: m.id || null,
+              hiddenForMe: Array.isArray(m.hiddenFor) && m.hiddenFor.includes(uid)
+            };
+}
+window.mapRemoteChatMessage = mapRemoteChatMessage;
+
 function openChat(profileId, { fromHistory = false } = {}) {
   const _shield = document.getElementById('chatSafetyShieldBtn');
   if (_shield) {
@@ -5894,51 +6113,7 @@ function openChat(profileId, { fromHistory = false } = {}) {
     }
     if (typeof listenToRealtimeMessages === 'function') {
       activeRealtimeListener = listenToRealtimeMessages(matchId, (msgs) => {
-        const remoteMsgs = (msgs || []).map(m => {
-          const senderId = m.sender || m.senderId;
-            let isMe = false;
-            if (m.isCall) {
-              if (senderId) {
-                isMe = (senderId === uid);
-              } else if (m.recipientId) {
-                isMe = (m.recipientId !== uid);
-              } else if (m.sender === 'me') {
-                isMe = true;
-              } else if (m.sender === 'them') {
-                isMe = false;
-              } else if (m.callDirection) {
-                isMe = (m.callDirection === 'outgoing');
-              }
-            } else {
-              isMe = (senderId === uid) || (m.sender === 'me');
-            }
-            return {
-              id: m.id || null,
-              localId: m.localId || null,
-              sender: isMe ? 'me' : 'them',
-              senderId: senderId || (isMe ? uid : profileId),
-              recipientId: m.recipientId || (isMe ? profileId : uid),
-              text: m.text || '',
-              isVoice: m.isVoice || false,
-              isCall: m.isCall || false,
-              callType: m.callType || 'audio',
-              callDirection: isMe ? 'outgoing' : 'incoming',
-              callStatus: m.callStatus || 'completed',
-              replyTo: m.replyTo || null,
-              audioUrl: m.audioUrl || '',
-              imageUrl: m.imageUrl || '',
-              videoUrl: m.videoUrl || '',
-              isVideo: Boolean(m.isVideo || m.videoUrl),
-              duration: m.duration || '0:05',
-              durationSeconds: Number(m.durationSeconds) || 0,
-              callId: m.callId || '',
-              read: true,
-              timestamp: m.timestamp?.toMillis ? m.timestamp.toMillis() : (typeof m.timestamp === 'number' ? m.timestamp : Date.now()),
-              reactions: m.reactions || {},
-              firestoreId: m.id || null,
-              hiddenForMe: Array.isArray(m.hiddenFor) && m.hiddenFor.includes(uid)
-            };
-          });
+        const remoteMsgs = (msgs || []).map(m => mapRemoteChatMessage(m, uid, profileId));
 
         // Filter out any messages older than user's last chat clear timestamp,
         // and messages this person deleted "for me".
