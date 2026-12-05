@@ -106,7 +106,7 @@ function reviewMessage(reasons = []) {
 // ---------- Where photos may be fetched from (no fetching arbitrary URLs) ----------
 function allowedPhotoUrl(url, cloud) {
   const u = String(url || '');
-  if (/^data:image\/(jpeg|jpg|png);base64,/i.test(u)) return true;
+  if (/^data:image\/(jpeg|jpg|png|webp);base64,/i.test(u)) return true;
   if (cloud && u.startsWith(`https://res.cloudinary.com/${cloud}/image/upload/`)) return true;
   return /^https:\/\/(firebasestorage\.googleapis\.com|storage\.googleapis\.com|lh3\.googleusercontent\.com)\//.test(u);
 }
@@ -235,4 +235,4 @@ async function runVerification(job) {
   return decideVerification({ steps: job.steps, frames, profile, similarity });
 }
 
-module.exports = { MIN_TURN_SPREAD, headTurn, decideVerification, reviewMessage, allowedPhotoUrl, smallImageUrl, decodeRgb, runVerification, VERIFY_STEPS, THRESHOLDS };
+module.exports = { fetchImageBytes, MIN_TURN_SPREAD, headTurn, decideVerification, reviewMessage, allowedPhotoUrl, smallImageUrl, decodeRgb, runVerification, VERIFY_STEPS, THRESHOLDS };

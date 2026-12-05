@@ -663,9 +663,53 @@ function safePhotoUrl(value) {
   if (/^data:image\/(?:jpeg|png|webp);base64,[A-Za-z0-9+/]+=*$/.test(v)) return v.length <= MAX_PHOTO_DATA_URL ? v : '';
   let url;
   try { url = new URL(v); } catch (_) { return ''; }
-  return url.protocol === 'https:' && PHOTO_HOSTS.test(url.hostname) && v.length <= 2048 ? v : '';
+  // Our own Cloudinary account (where the app stores uploads) is allowed too, not anyone else's.
+  const ownCloudinary = CLOUDINARY && url.hostname === 'res.cloudinary.com' && url.pathname.startsWith(`/${CLOUDINARY.cloud}/image/upload/`);
+  return url.protocol === 'https:' && (PHOTO_HOSTS.test(url.hostname) || ownCloudinary) && v.length <= 2048 ? v : '';
 }
 const safePhotoList = (list) => (Array.isArray(list) ? list : []).map(safePhotoUrl).filter(Boolean).slice(0, 6);
+
+/*
+ * Nudity check for profile photos. A photo is published on someone's profile only after the
+ * server has checked it (photo_checks/{hash}, server-only). New photos are checked in the
+ * background, usually within seconds, then the profile is republished with the photos that
+ * passed. A photo that can't be checked (bad file, checker down) is allowed, so a fault never
+ * hides everyone's photos; reports still catch anything missed.
+ */
+const photoCheckId = (url) => crypto.createHash('sha1').update(String(url)).digest('hex');
+async function getPhotoChecks(urls) {
+  const out = {};
+  const uniq = [...new Set(urls.filter(Boolean))];
+  if (!uniq.length) return out;
+  const snaps = await Promise.all(uniq.map(u => db.collection('photo_checks').doc(photoCheckId(u)).get().catch(() => null)));
+  snaps.forEach((snap, i) => { if (snap && snap.exists) out[uniq[i]] = snap.data(); });
+  return out;
+}
+function passedPhotos(urls, checks) { return urls.filter(u => checks[u] && checks[u].explicit !== true); }
+const _photoChecksRunning = new Set();
+function checkPhotosInBackground(uid, urls, publish) {
+  const todo = urls.filter(u => !_photoChecksRunning.has(u));
+  if (!todo.length) return Promise.resolve();
+  todo.forEach(u => _photoChecksRunning.add(u));
+  return runPhotoCheck({ urls: todo, cloud: CLOUDINARY ? CLOUDINARY.cloud : '' }).catch(err => {
+    console.warn('photo check failed:', err.message);
+    return todo.map(url => ({ url, error: 'check failed' }));
+  }).then(async (results) => {
+    let blocked = 0;
+    for (const r of results) {
+      const explicit = r.explicit === true;
+      if (explicit) blocked += 1;
+      await db.collection('photo_checks').doc(photoCheckId(r.url)).set({
+        uid, explicit, scores: r.scores || null, error: r.error || null, checkedAt: admin.firestore.FieldValue.serverTimestamp()
+      }).catch(() => {});
+    }
+    if (blocked) {
+      await db.collection('users').doc(uid).set({ photoNotice: { blocked, atMs: Date.now() } }, { merge: true }).catch(() => {});
+      securityEvent('upload_rejected', { uid, detail: { reason: 'explicit_photo', count: blocked } });
+    }
+    await publish().catch(err => console.warn('republish after photo check failed:', err.message));
+  }).finally(() => todo.forEach(u => _photoChecksRunning.delete(u)));
+}
 
 app.post('/profiles/sync', requireAuth, async (req, res) => {
   try {
@@ -724,18 +768,39 @@ app.post('/profiles/sync', requireAuth, async (req, res) => {
     const publicName = String(d.displayName || d.name || body.displayName || body.name || 'User').slice(0,80);
     const modCase = await db.collection('moderation_cases').doc(uid).get().catch(() => null);
     const hiddenByModeration = Boolean(modCase && modCase.exists && modCase.data().hidden === true);
+    // Only photos that passed the nudity check are published; new ones are checked now.
+    const candidatePhotos = [...new Set([finalImage, ...finalPhotos].filter(Boolean))];
+    const checks = await getPhotoChecks(candidatePhotos);
+    const unchecked = candidatePhotos.filter(u => !checks[u]);
+    const publishPhotos = async (checkMap) => {
+      const ok = passedPhotos(candidatePhotos, checkMap);
+      const image = ok.includes(finalImage) ? finalImage : (ok[0] || '');
+      await db.collection('public_profiles').doc(uid).set({ image, photos: ok.length ? ok : (image ? [image] : []) }, { merge: true });
+    };
+    const okNow = passedPhotos(candidatePhotos, checks);
+    const imageNow = okNow.includes(finalImage) ? finalImage : (okNow[0] || '');
     await db.collection('public_profiles').doc(uid).set({
       id: uid, displayName: publicName, searchKeys: profileSearchKeys(publicName),
       age: Math.floor(age), gender: String(d.gender || body.gender || '').slice(0,40),
       bio: String(d.bio || body.bio || '').slice(0,1000),
       interests: Array.isArray(d.interests) ? d.interests.slice(0,30).map(v => String(v).slice(0,40)) : (Array.isArray(body.interests) ? body.interests.slice(0,30).map(v => String(v).slice(0,40)) : []),
-      image: finalImage,
-      photos: finalPhotos,
+      image: imageNow,
+      photos: okNow.length ? okNow : (imageNow ? [imageNow] : []),
       ...(city ? {city} : {}),
       active: d.accountStatus !== 'suspended' && d.accountStatus !== 'merged' && d.suspended !== true && !d.deletedAt && !d.mergedInto && !hiddenByModeration,
       updatedAt: admin.firestore.FieldValue.serverTimestamp()
     }, {merge:true});
-    res.json({success:true, profile: d});
+    let checking = 0;
+    if (unchecked.length) {
+      // Usually done in a moment: wait up to 4 s so new photos show straight away; otherwise
+      // the check finishes in the background and republishes.
+      const done = checkPhotosInBackground(uid, unchecked, async () => publishPhotos(await getPhotoChecks(candidatePhotos)));
+      const finished = await Promise.race([done.then(() => true), new Promise(r => setTimeout(() => r(false), 4000))]);
+      if (!finished) checking = unchecked.length;
+    }
+    const latest = unchecked.length ? await getPhotoChecks(candidatePhotos) : checks;
+    const blockedNow = candidatePhotos.filter(u => latest[u] && latest[u].explicit === true).length;
+    res.json({success:true, profile: d, photos: { published: passedPhotos(candidatePhotos, latest).length, checking, blocked: blockedNow }});
   } catch (err) {
     console.error('profile sync error:', err.message);
     res.status(500).json({success:false,error:'Could not sync profile.'});
@@ -1861,7 +1926,7 @@ app.post('/boost', requireAuth, async (req, res) => {
  *    What the phone reports about its own checks is stored for reviewers, never trusted.
  */
 const faceCheckLib = require('./face-check');
-const { runFaceCheck } = require('./face-check-runner');
+const { runFaceCheck, runPhotoCheck } = require('./face-check-runner');
 const VERIFY_CHALLENGE_TTL_MS = 15 * 60 * 1000;
 // Older app versions sent one selfie with a hand pose; those always go to a person.
 const LEGACY_VERIFY_POSES = ['thumbs_up', 'peace_sign', 'point_up', 'open_palm', 'hand_on_chin', 'wave', 'touch_ear'];

@@ -393,6 +393,15 @@ function listenToAuthChanges() {
              targetUser.isVerified = docData.isVerified === true;
              targetUser.photoVerification = docData.photoVerification || '';
              targetUser.photoVerificationNote = docData.photoVerificationNote || '';
+             // A profile photo held back by the nudity check: say so once.
+             try {
+               const pn = docData.photoNotice;
+               const seenKey = 'hmbs_photo_notice_seen_' + user.uid;
+               if (pn && Number(pn.atMs) > Number(localStorage.getItem(seenKey) || 0)) {
+                 localStorage.setItem(seenKey, String(pn.atMs));
+                 if (typeof showToast === 'function') showToast(pn.blocked > 1 ? `${pn.blocked} of your photos weren’t added to your profile because they may contain nudity.` : 'One of your photos wasn’t added to your profile because it may contain nudity.', 'error');
+               }
+             } catch (_) {}
              if (typeof renderVerificationStatus === 'function') { try { renderVerificationStatus(); } catch (_) {} }
              if (typeof tryClaimReferral === 'function') tryClaimReferral();
              if (window.appState) {
