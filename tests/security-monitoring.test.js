@@ -144,9 +144,23 @@ test('admin actions are an uncapped audit trail', async () => {
 test('the admin page shows alerts and events, escaping everything it renders', () => {
   const html = fs.readFileSync(path.join(__dirname, '..', 'admin.html'), 'utf8');
   assert.match(html, /api\("\/admin\/security\?minSeverity="/);
-  const renderer = html.slice(html.indexOf('async function loadSecurity'), html.indexOf('alertsBody.addEventListener'));
-  const interpolations = renderer.match(/' \+ (?!escapeHtml|sevPill)[^']+ \+ '/g) || [];
-  assert.deepEqual(interpolations, [], 'every value goes through escapeHtml');
+  const renderer = html.slice(html.indexOf('$("alertsBody").innerHTML'), html.indexOf('} catch (err) {', html.indexOf('$("alertsBody").innerHTML')));
+  const interpolations = (renderer.match(/\$\{[^}]*\}/g) || []).map(x => x.slice(2, -1).trim());
+  assert.ok(interpolations.length > 10);
+  const unsafe = interpolations.filter(x => !/^(esc|sevPill)\(/.test(x) && !/^e\.detail \? " · " \+ esc\(/.test(x));
+  assert.deepEqual(unsafe, [], 'every value goes through esc()');
+});
+
+test('admin photos open inside the page, small, never as a new tab', () => {
+  const html = fs.readFileSync(path.join(__dirname, '..', 'admin.html'), 'utf8');
+  assert.doesNotMatch(html, /target="_blank"/);
+  assert.match(html, /function openLightbox\(/);
+  assert.match(html, /c_fill,g_face,w_\$\{w\}/);
+  assert.match(html, /loading="lazy"/);
+  assert.doesNotMatch(html, /window\.(prompt|confirm|alert)\(/, 'in-page dialogs only');
+  assert.match(html, /hmbs_admin_theme/);
+  assert.match(html, /\[data-theme="light"\]/);
+  assert.match(html, /\[data-theme="dark"\]/);
 });
 
 test('the scheduled cleanup deletes security records older than 30 days and keeps newer ones', async () => {

@@ -1711,31 +1711,12 @@ window.applyThemePreference = applyThemePreference;
   } catch (_) {}
 })();
 
-// ---------- Font: the app's own font, or the phone's font ----------
-const FONT_PREF_KEY = 'hmbs_font_pref';
-function getFontPreference() {
-  let pref = null;
-  try { pref = localStorage.getItem(FONT_PREF_KEY); } catch (_) {}
-  return pref === 'system' ? 'system' : 'app';
-}
+// The "Phone font" option was removed: Android doesn't give apps like this one the font
+// chosen in Samsung's (or other) settings, so it only ever showed the plain Android font.
 function applyFontPreference() {
-  const pref = getFontPreference();
-  if (pref === 'system') document.documentElement.setAttribute('data-font', 'system');
-  else document.documentElement.removeAttribute('data-font');
-  document.querySelectorAll('[data-font-pref]').forEach(btn => {
-    const on = btn.getAttribute('data-font-pref') === pref;
-    btn.classList.toggle('active', on);
-    btn.setAttribute('aria-checked', on ? 'true' : 'false');
-  });
-  const label = document.getElementById('fontLabel');
-  if (label) label.textContent = pref === 'system' ? 'Uses your phone’s font' : 'Hook Me by Sam font';
+  document.documentElement.removeAttribute('data-font');
+  try { localStorage.removeItem('hmbs_font_pref'); } catch (_) {}
 }
-function setFontPreference(pref) {
-  try { localStorage.setItem(FONT_PREF_KEY, pref === 'system' ? 'system' : 'app'); } catch (_) {}
-  applyFontPreference();
-}
-window.getFontPreference = getFontPreference;
-window.setFontPreference = setFontPreference;
 window.applyFontPreference = applyFontPreference;
 
 function updateHeaderForAuth() {
@@ -6632,10 +6613,11 @@ const VERIFY_STEP_TEXT = {
 // Same geometry as the server (webhook-server/face-check.js), a little stricter so a photo the
 // phone accepts also passes there. Video frames are not mirrored: turning to your left moves
 // your nose to the image's right (turn > 0).
+// A natural, comfortable head turn (about 20–25°) is enough.
 const VERIFY_LIVE_RULES = {
-  center: (t) => Math.abs(t) <= 0.12,
-  left: (t) => t >= 0.27,
-  right: (t) => t <= -0.27
+  center: (t) => Math.abs(t) <= 0.10,
+  left: (t) => t >= 0.16,
+  right: (t) => t <= -0.16
 };
 function verifyHeadTurn(mesh) {
   if (!Array.isArray(mesh) || mesh.length < 264) return null;
@@ -6661,19 +6643,27 @@ function verifyGuidance(det, videoW, videoH) {
 window.verifyGuidance = verifyGuidance;
 
 // Face finder for the live guide (face only: quick, and no photo leaves the phone for it).
+// Loaded as soon as the verification screen opens (while the member reads it), so the
+// camera step starts straight away. Between frames the face box is reused and only the
+// face mesh runs, which is what makes each step quick.
 let _humanLive = null;
-async function _loadHumanLive() {
-  if (_humanLive) return _humanLive;
-  const { default: Human } = await import('/vendor/human/human.esm.js');
-  const h = new Human({
-    modelBasePath: '/vendor/human/models/', backend: 'webgl', debug: false, cacheSensitivity: 0,
-    face: { enabled: true, detector: { rotation: true, maxDetected: 3, minConfidence: 0.4 }, mesh: { enabled: true }, iris: { enabled: false }, description: { enabled: false }, emotion: { enabled: false }, antispoof: { enabled: false }, liveness: { enabled: false } },
-    hand: { enabled: false }, body: { enabled: false }, object: { enabled: false }, segmentation: { enabled: false }, gesture: { enabled: false }
-  });
-  await h.load();
-  try { await h.warmup(); } catch (_) {}
-  _humanLive = h;
-  return h;
+let _humanLivePromise = null;
+function _loadHumanLive() {
+  if (_humanLive) return Promise.resolve(_humanLive);
+  if (_humanLivePromise) return _humanLivePromise;
+  _humanLivePromise = (async () => {
+    const { default: Human } = await import('/vendor/human/human.esm.js');
+    const h = new Human({
+      modelBasePath: '/vendor/human/models/', backend: 'webgl', debug: false, cacheSensitivity: 0, warmup: 'face',
+      face: { enabled: true, detector: { rotation: false, maxDetected: 3, minConfidence: 0.4, skipFrames: 6, skipTime: 600 }, mesh: { enabled: true }, iris: { enabled: false }, description: { enabled: false }, emotion: { enabled: false }, antispoof: { enabled: false }, liveness: { enabled: false } },
+      hand: { enabled: false }, body: { enabled: false }, object: { enabled: false }, segmentation: { enabled: false }, gesture: { enabled: false }
+    });
+    await h.load();
+    try { await h.warmup(); } catch (_) {}
+    _humanLive = h;
+    return h;
+  })().catch((e) => { _humanLivePromise = null; throw e; });
+  return _humanLivePromise;
 }
 
 function verificationState() {
@@ -6737,6 +6727,7 @@ function openPhotoVerification() {
       <button type="button" class="btn btn-ghost btn-block" data-act="fallback" hidden>Having trouble? Send to a person instead</button>
     </div>`;
   (document.querySelector('.app-shell') || document.body).appendChild(ov);
+  _loadHumanLive().catch(() => {}); // get the face finder ready while they read
 
   const $ = (sel) => ov.querySelector(sel);
   const video = $('.verify-video');
@@ -6876,7 +6867,7 @@ function openPhotoVerification() {
       setText(undefined, '');
     }
     if (Date.now() - stepStarted > 20000) fallbackBtn.hidden = false;
-    loopTimer = setTimeout(() => loop(human), 90);
+    loopTimer = setTimeout(() => loop(human), 30);
   }
 
   // No face finder on this phone: count down each step and take the photo; the server decides.
@@ -6894,6 +6885,14 @@ function openPhotoVerification() {
   async function begin() {
     err.textContent = '';
     startBtn.disabled = true; startBtn.textContent = 'Starting…';
+    // Camera, server challenge and face finder all start at once.
+    const cameraReady = (async () => {
+      // Ask for the camera (the Android app asks the phone first).
+      try { const plugin = typeof nativePushPlugin === 'function' ? nativePushPlugin() : null; if (plugin && plugin.requestCallPermissions) await plugin.requestCallPermissions(); } catch (_) {}
+      return navigator.mediaDevices.getUserMedia({ video: { facingMode: 'user', width: { ideal: 720 }, height: { ideal: 960 } }, audio: false });
+    })();
+    cameraReady.catch(() => {});
+    const humanReady = _loadHumanLive().catch((e) => { console.warn('Live face guide unavailable:', e && e.message); return null; });
     try {
       const headers = await getBackendAuthHeaders();
       const res = await fetch(`${BACKEND_URL}/verification/start`, { method: 'POST', headers, body: '{}' });
@@ -6902,9 +6901,7 @@ function openPhotoVerification() {
       if (data.status === 'approved') return finish({ status: 'approved' });
       if (data.status === 'checking') { result('checking', 'Checking your photos…', 'Your last photos are still being checked.'); return poll(Date.now()); }
       challenge = data; steps = data.steps; frames = []; stepIndex = 0; okStreak = 0;
-      // Ask for the camera (the Android app asks the phone first).
-      try { const plugin = typeof nativePushPlugin === 'function' ? nativePushPlugin() : null; if (plugin && plugin.requestCallPermissions) await plugin.requestCallPermissions(); } catch (_) {}
-      stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'user', width: { ideal: 960 }, height: { ideal: 1280 } }, audio: false });
+      stream = await cameraReady;
       if (closed) return stopCamera();
       video.srcObject = stream;
       await video.play().catch(() => {});
@@ -6912,9 +6909,8 @@ function openPhotoVerification() {
       startBtn.hidden = true; startBtn.disabled = false;
       renderDots();
       stepStarted = Date.now();
-      setText(undefined, 'Getting ready…');
-      let human = null;
-      try { human = await _loadHumanLive(); } catch (e) { console.warn('Live face guide unavailable:', e && e.message); }
+      setText(undefined, _humanLive ? '' : 'Getting ready…');
+      const human = await humanReady;
       if (closed) return;
       if (human) loop(human); else timedSteps();
     } catch (ex) {

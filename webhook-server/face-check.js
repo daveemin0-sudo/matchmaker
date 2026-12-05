@@ -28,11 +28,14 @@ function headTurn(mesh) {
   return { turn: (nose[0] - midX) / eyeDist, pitch: (nose[1] - midY) / eyeDist, eyeDist };
 }
 
+// A natural head turn of about 20° gives |turn| ≈ 0.15–0.2. The left and right photos must
+// also be far apart from each other (MIN_TURN_SPREAD), so one slightly-angled photo can't pass as both.
 const STEP_RULES = {
   center: (t) => Math.abs(t.turn) <= 0.15,
-  left: (t) => t.turn >= 0.22,
-  right: (t) => t.turn <= -0.22
+  left: (t) => t.turn >= 0.12,
+  right: (t) => t.turn <= -0.12
 };
+const MIN_TURN_SPREAD = 0.28;
 const VERIFY_STEPS = Object.keys(STEP_RULES);
 
 const THRESHOLDS = {
@@ -67,6 +70,11 @@ function decideVerification({ steps, frames, profile, similarity }) {
     if (!reasons.length) reasons.push('no_front_frame');
     return { verdict: 'review', reasons, scores };
   }
+  const li = steps.indexOf('left'), ri = steps.indexOf('right');
+  if (li >= 0 && ri >= 0 && frames[li] && frames[ri] && typeof frames[li].turn === 'number' && typeof frames[ri].turn === 'number' &&
+      frames[li].turn - frames[ri].turn < MIN_TURN_SPREAD && !reasons.some(r => r.startsWith('pose_not_seen'))) {
+    reasons.push('turns_too_small');
+  }
   frames.forEach((f, i) => {
     if (steps[i] === 'center' || !f || !Array.isArray(f.embedding)) return;
     const s = similarity(center.embedding, f.embedding);
@@ -89,7 +97,7 @@ function round(n) { return Math.round(Number(n) * 100) / 100; }
 function reviewMessage(reasons = []) {
   const r = reasons.join(' ');
   if (/more_than_one_face/.test(r)) return 'We saw more than one face. A person will check it.';
-  if (/no_face|pose_not_seen|no_front_frame/.test(r)) return 'Some photos weren’t clear enough. A person will check it.';
+  if (/no_face|pose_not_seen|no_front_frame|turns_too_small/.test(r)) return 'Some photos weren’t clear enough. A person will check it.';
   if (/no_profile_face/.test(r)) return 'We couldn’t find your face in your profile photos. A person will check it.';
   if (/profile_mismatch|different_person/.test(r)) return 'We couldn’t confirm it matches your profile photos. A person will check it.';
   return 'A person will check it, usually within a day.';
@@ -227,4 +235,4 @@ async function runVerification(job) {
   return decideVerification({ steps: job.steps, frames, profile, similarity });
 }
 
-module.exports = { headTurn, decideVerification, reviewMessage, allowedPhotoUrl, smallImageUrl, decodeRgb, runVerification, VERIFY_STEPS, THRESHOLDS };
+module.exports = { MIN_TURN_SPREAD, headTurn, decideVerification, reviewMessage, allowedPhotoUrl, smallImageUrl, decodeRgb, runVerification, VERIFY_STEPS, THRESHOLDS };

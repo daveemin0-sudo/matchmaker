@@ -22,6 +22,11 @@ test('the same photo sent three times (no head turns) is not enough', () => {
   assert.deepEqual(r.reasons, ['pose_not_seen:left', 'pose_not_seen:right']);
 });
 
+test('two barely-turned photos are not enough: left and right must be clearly apart', () => {
+  assert.deepEqual(decide([face(1, 0), face(1, 0.13), face(1, -0.13)]).reasons, ['turns_too_small']);
+  assert.equal(decide([face(1, 0), face(1, 0.15), face(1, -0.15)]).verdict, 'approve');
+});
+
 test('turning the wrong way, or in the wrong order, is not enough', () => {
   assert.equal(decide([face(1, 0), face(1, -0.35), face(1, 0.35)]).verdict, 'review');
 });
