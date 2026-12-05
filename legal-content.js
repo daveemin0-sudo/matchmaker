@@ -3,7 +3,7 @@
    Plain language on purpose. Keep every statement true to how the app actually works; when a
    feature changes, update the matching section and LEGAL_UPDATED. */
 (function () {
-  var CONTACT = 'adenolaganiyuayomide@gmail.com';
+  var CONTACT = 'hookmebysam@gmail.com';
   var ADDRESS = 'Musheyo, Ibeju-Lekki, Lagos State, Nigeria';
   var UPDATED = '5 December 2026';
   var mail = function (subject) { return '<a href="mailto:' + CONTACT + (subject ? '?subject=' + encodeURIComponent(subject) : '') + '">' + CONTACT + '</a>'; };
