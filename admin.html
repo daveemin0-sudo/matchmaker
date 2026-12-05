@@ -383,11 +383,23 @@ alertsBody.addEventListener("click", async event => {
 secSeverity.addEventListener("change", loadSecurity);
 document.getElementById("secRefreshBtn").addEventListener("click", loadSecurity);
 
-const POSE_TEXT = { thumbs_up: '👍 Thumbs up', peace_sign: '✌️ Peace sign', hand_on_chin: '🤔 Hand on chin', point_up: '☝️ Finger up', open_palm: '✋ Open hand', wave: '👋 Open-hand wave', touch_ear: '👂 Touching ear' };
+const POSE_TEXT = { head_turns: 'Live check: front, left, right', thumbs_up: '👍 Thumbs up', peace_sign: '✌️ Peace sign', hand_on_chin: '🤔 Hand on chin', point_up: '☝️ Finger up', open_palm: '✋ Open hand', wave: '👋 Open-hand wave', touch_ear: '👂 Touching ear' };
+const REASON_TEXT = { no_face: 'no face', more_than_one_face: 'more than one face', pose_not_seen: 'turn not seen', different_person: 'looks like a different person', no_profile_face: 'no face in profile photos', profile_mismatch: 'doesn’t match profile photos', check_failed: 'server check failed', check_unfinished: 'server check didn’t finish', incomplete: 'missing photos', no_front_frame: 'no clear front photo' };
 function checksText(c) {
-  if (!c || !c.ran) return '<span class="sub">Phone check: not run</span>';
+  if (!c) return '<span class="sub">No automatic check</span>';
+  if (c.verdict) {
+    const s = c.scores || {};
+    const match = s.profileMatch == null ? 'no comparison' : Math.round(s.profileMatch * 100) + '% match with profile';
+    const why = (c.reasons || []).map(r => { const [k, step] = String(r).split(':'); return esc((REASON_TEXT[k] || k) + (step ? ` (${step})` : '')); }).join(', ');
+    return `<span class="sub">Server check: <b>${esc(match)}</b>${why ? ' · ' + why : ''}</span>`;
+  }
+  if (!c.ran) return '<span class="sub">Phone check: not run</span>';
   const sim = c.similarity == null ? 'no comparison' : Math.round(c.similarity * 100) + '% face match';
-  return `<span class="sub">Phone check: ${c.faces} face(s) · pose ${c.pose ? 'seen ✓' : 'not seen'} · <b>${sim}</b></span>`;
+  return `<span class="sub">Phone check (not trusted): ${c.faces} face(s) · pose ${c.pose ? 'seen' : 'not seen'} · ${sim}</span>`;
+}
+function selfiesHtml(v) {
+  const frames = (v.frames && v.frames.length ? v.frames : [v.selfieUrl]).filter(Boolean);
+  return `<div class="vPhotos">${frames.map((u, i) => `<a href="${esc(u)}" target="_blank" rel="noopener" title="${esc((v.steps || [])[i] || 'selfie')}"><img src="${esc(u)}" alt="${esc((v.steps || [])[i] || 'Selfie')}"></a>`).join('')}</div>`;
 }
 const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 async function loadVerifications() {
@@ -399,7 +411,7 @@ async function loadVerifications() {
     st.textContent = data.items.length + ' waiting';
     list.innerHTML = data.items.length ? data.items.map(v => `
       <div class="vItem" data-uid="${esc(v.uid)}">
-        <div><div class="sub">Selfie · pose: <b>${esc(POSE_TEXT[v.pose] || v.pose)}</b></div><a href="${esc(v.selfieUrl)}" target="_blank" rel="noopener"><img src="${esc(v.selfieUrl)}" alt="Selfie"></a></div>
+        <div><div class="sub">${esc(POSE_TEXT[v.pose] || v.pose)}</div>${selfiesHtml(v)}</div>
         <div><b>${esc(v.displayName || v.uid)}</b> <span class="sub">${v.submittedAt ? new Date(v.submittedAt).toLocaleString() : ''}</span><div>${checksText(v.checks)}</div>
           <div class="sub" style="margin:6px 0">Profile photos</div>
           <div class="vPhotos">${(v.profilePhotos || []).map(p => `<a href="${esc(p)}" target="_blank" rel="noopener"><img src="${esc(p)}" alt=""></a>`).join('') || '<span class="sub">No photos</span>'}</div>
@@ -409,7 +421,7 @@ async function loadVerifications() {
     const auto = data.autoApproved || [];
     if (auto.length) list.innerHTML += `<div class="sub" style="margin-top:8px"><b>Approved automatically</b>. Spot-check these; Revoke removes the badge.</div>` + auto.map(v => `
       <div class="vItem" data-uid="${esc(v.uid)}">
-        <div><a href="${esc(v.selfieUrl)}" target="_blank" rel="noopener"><img src="${esc(v.selfieUrl)}" alt="Selfie"></a></div>
+        <div>${selfiesHtml(v)}</div>
         <div><b>${esc(v.displayName || v.uid)}</b><div>${checksText(v.checks)}</div>
           <div class="vPhotos">${(v.profilePhotos || []).map(p => `<a href="${esc(p)}" target="_blank" rel="noopener"><img src="${esc(p)}" alt=""></a>`).join('')}</div>
           <div class="vActions"><button class="secondary" data-decide="reject">Revoke…</button></div>

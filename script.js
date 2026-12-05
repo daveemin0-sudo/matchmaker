@@ -6619,196 +6619,341 @@ async function openInviteSheet() {
 window.openInviteSheet = openInviteSheet;
 
 // ---------- Photo verification ----------
-const VERIFY_POSES = {
-  thumbs_up: { emoji: '👍', text: 'Give a thumbs up next to your face' },
-  peace_sign: { emoji: '✌️', text: 'Make a peace sign next to your face' },
-  point_up: { emoji: '☝️', text: 'Point one finger up next to your face' },
-  open_palm: { emoji: '✋', text: 'Show your open hand, fingers spread, next to your face' }
+// A short live check, like the big apps: look at the camera, then turn left and right in the
+// order the server asks. The phone only *guides* (face in the oval, closer, more light, turn
+// now) and takes one photo per step itself, inside the app, so the app never leaves for the
+// camera app (that used to reload it). The server then runs its own face check on those
+// photos against the profile photos and decides. Nothing the phone claims can verify anyone.
+const VERIFY_STEP_TEXT = {
+  center: { title: 'Look straight at the camera', short: 'Front' },
+  left: { title: 'Slowly turn your head to the left', short: 'Left' },
+  right: { title: 'Slowly turn your head to the right', short: 'Right' }
 };
+// Same geometry as the server (webhook-server/face-check.js), a little stricter so a photo the
+// phone accepts also passes there. Video frames are not mirrored: turning to your left moves
+// your nose to the image's right (turn > 0).
+const VERIFY_LIVE_RULES = {
+  center: (t) => Math.abs(t) <= 0.12,
+  left: (t) => t >= 0.27,
+  right: (t) => t <= -0.27
+};
+function verifyHeadTurn(mesh) {
+  if (!Array.isArray(mesh) || mesh.length < 264) return null;
+  const nose = mesh[1], a = mesh[33], b = mesh[263];
+  const eyeDist = Math.hypot(a[0] - b[0], a[1] - b[1]);
+  if (!(eyeDist > 4)) return null;
+  return { turn: (nose[0] - (a[0] + b[0]) / 2) / eyeDist, eyeDist };
+}
+window.verifyHeadTurn = verifyHeadTurn;
 
-// Checks run on the phone with an open-source face and hand model (Human, by Vladimir
-// Mandic), hosted with the app: no photo is sent anywhere for this. One face, the pose, and
-// how similar the selfie's face is to the profile photos (0 to 1). Loaded only when needed.
-let _human = null;
-async function _loadHuman(onStatus) {
-  if (_human) return _human;
-  onStatus && onStatus('Getting the face checker ready (first time only)…');
+// Guidance from one detection: what the member should do next (or null when all is well).
+function verifyGuidance(det, videoW, videoH) {
+  if (!det || det.faces === 0) return 'Fit your face inside the oval';
+  if (det.faces > 1) return 'Make sure only you are in the picture';
+  if (det.dark) return 'Find better light, facing a window or lamp';
+  const rel = det.eyeDist / Math.max(1, Math.min(videoW, videoH));
+  if (rel < 0.13) return 'Move a little closer';
+  if (rel > 0.42) return 'Move back a little';
+  const cx = det.cx / videoW, cy = det.cy / videoH;
+  if (cx < 0.3 || cx > 0.7 || cy < 0.25 || cy > 0.75) return 'Center your face in the oval';
+  return null;
+}
+window.verifyGuidance = verifyGuidance;
+
+// Face finder for the live guide (face only: quick, and no photo leaves the phone for it).
+let _humanLive = null;
+async function _loadHumanLive() {
+  if (_humanLive) return _humanLive;
   const { default: Human } = await import('/vendor/human/human.esm.js');
   const h = new Human({
     modelBasePath: '/vendor/human/models/', backend: 'webgl', debug: false, cacheSensitivity: 0,
-    face: { enabled: true, detector: { rotation: false, maxDetected: 5, minConfidence: 0.5 }, mesh: { enabled: true }, iris: { enabled: false }, description: { enabled: true }, emotion: { enabled: false }, antispoof: { enabled: false }, liveness: { enabled: false } },
-    hand: { enabled: true, maxDetected: 2, landmarks: true, minConfidence: 0.15, iouThreshold: 0.2, skipFrames: 0, skipTime: 0, rotation: true, detector: { modelPath: 'handtrack.json' }, skeleton: { modelPath: 'handlandmark-lite.json' } },
-    body: { enabled: false }, object: { enabled: false }, segmentation: { enabled: false }, gesture: { enabled: true }
+    face: { enabled: true, detector: { rotation: true, maxDetected: 3, minConfidence: 0.4 }, mesh: { enabled: true }, iris: { enabled: false }, description: { enabled: false }, emotion: { enabled: false }, antispoof: { enabled: false }, liveness: { enabled: false } },
+    hand: { enabled: false }, body: { enabled: false }, object: { enabled: false }, segmentation: { enabled: false }, gesture: { enabled: false }
   });
   await h.load();
   try { await h.warmup(); } catch (_) {}
-  _human = h;
+  _humanLive = h;
   return h;
 }
-function _loadImage(src) {
-  return new Promise((resolve, reject) => { const i = new Image(); i.crossOrigin = 'anonymous'; i.onload = () => resolve(i); i.onerror = reject; i.src = src; });
-}
-async function _imageFromUrl(url) {
-  if (/^(data:|blob:)/.test(url)) return _loadImage(url);
-  const res = await fetch(url, { mode: 'cors' });
-  if (!res.ok) throw new Error('photo');
-  return _loadImage(URL.createObjectURL(await res.blob()));
-}
-// Finger shapes from the hand model: curl 'none' = straight, 'half' / 'full' = bent.
-function poseMatches(poseKey, hands = [], gestures = []) {
-  const g = gestures.map(x => String(x.gesture || x).toLowerCase());
-  const straight = (f) => f && f.curl === 'none';
-  const bent = (f) => f && f.curl !== 'none';
-  const up = (f) => f && /up/i.test(String(f.direction || ''));
-  return hands.some(h => {
-    const L = h.landmarks || {};
-    if (poseKey === 'thumbs_up') return (straight(L.thumb) && up(L.thumb) && bent(L.index) && bent(L.middle) && bent(L.ring) && bent(L.pinky));
-    if (poseKey === 'peace_sign') return straight(L.index) && straight(L.middle) && bent(L.ring) && bent(L.pinky);
-    if (poseKey === 'point_up') return straight(L.index) && up(L.index) && bent(L.middle) && bent(L.ring) && bent(L.pinky);
-    if (poseKey === 'open_palm') return straight(L.index) && straight(L.middle) && straight(L.ring) && straight(L.pinky);
-    return false;
-  }) || (poseKey === 'thumbs_up' && g.some(x => x.includes('thumbs up'))) || (poseKey === 'peace_sign' && g.some(x => x.includes('victory')));
-}
-window.poseMatches = poseMatches;
 
-async function runVerificationChecks(file, poseKey, onStatus) {
-  const result = { ran: false, faces: 0, pose: false, profileFaces: 0, similarity: null };
-  try {
-    const human = await _loadHuman(onStatus);
-    onStatus && onStatus('Checking your selfie…');
-    const selfie = await _loadImage(URL.createObjectURL(file));
-    const r = await human.detect(selfie);
-    const faces = (r.face || []).filter(f => f.score >= 0.6);
-    result.faces = faces.length;
-    result.pose = poseMatches(poseKey, r.hand || [], r.gesture || []);
-    result.ran = true;
-    if (faces.length !== 1) return result;
-    const me = faces[0].embedding;
-    const photos = (Array.isArray(currentUser?.photos) ? currentUser.photos : []).concat([currentUser?.image, currentUser?.avatar]).filter(u => typeof u === 'string' && u).filter((u, i, a) => a.indexOf(u) === i).slice(0, 4);
-    let best = null;
-    for (const url of photos) {
-      try {
-        const pr = await human.detect(await _imageFromUrl(url));
-        const pf = (pr.face || []).filter(f => f.score >= 0.6).sort((a, b) => (b.box[2] * b.box[3]) - (a.box[2] * a.box[3]))[0];
-        if (!pf) continue;
-        result.profileFaces += 1;
-        const s = human.match.similarity(me, pf.embedding);
-        if (best === null || s > best) best = s;
-      } catch (_) { /* a photo that can't be read is skipped */ }
-    }
-    result.similarity = best === null ? null : Math.round(best * 100) / 100;
-  } catch (e) {
-    console.warn('Verification checks unavailable:', e && e.message);
-  }
-  return result;
-}
-window.runVerificationChecks = runVerificationChecks;
 function verificationState() {
   if (currentUser?.isVerified === true) return 'approved';
-  return ['pending', 'rejected'].includes(currentUser?.photoVerification) ? currentUser.photoVerification : 'none';
+  return ['checking', 'pending', 'rejected'].includes(currentUser?.photoVerification) ? currentUser.photoVerification : 'none';
 }
 function renderVerificationStatus() {
   const st = verificationState();
   const badge = document.getElementById('profileVerifiedBadge');
   if (badge) badge.hidden = st !== 'approved';
   const sub = document.getElementById('settingsVerifySub');
-  if (sub) sub.textContent = st === 'approved' ? 'Verified ✓' : st === 'pending' ? 'Under review, usually within a day' : st === 'rejected' ? 'Not approved. Tap to try again' : 'Get the blue Verified badge';
+  if (sub) sub.textContent = st === 'approved' ? 'Verified ✓' : st === 'checking' ? 'Checking your photos…' : st === 'pending' ? 'Under review, usually within a day' : st === 'rejected' ? 'Not approved. Tap to try again' : 'Get the blue Verified badge';
 }
 window.renderVerificationStatus = renderVerificationStatus;
 
 function openPhotoVerification() {
   const st = verificationState();
   if (st === 'approved') { showToast('Your photos are verified.', 'success'); return; }
-  if (st === 'pending') { showToast('Your selfie is being reviewed. We’ll show the badge once it’s approved.', 'info'); return; }
-  const keys = Object.keys(VERIFY_POSES);
-  const poseKey = keys[Math.floor(Math.random() * keys.length)];
-  const pose = VERIFY_POSES[poseKey];
+  if (st === 'pending') { showToast('Your photos are being reviewed. We’ll show the badge once they’re approved.', 'info'); return; }
   document.getElementById('verifySheet')?.remove();
   const ov = document.createElement('div');
   ov.id = 'verifySheet';
-  ov.className = 'sheet-overlay open';
-  ov.style.display = 'flex';
-  ov.innerHTML = `<div class="sheet" role="dialog" aria-modal="true" aria-labelledby="verifyTitle">
-      <div class="sheet-grabber" aria-hidden="true"></div>
-      <div class="sheet-head"><h2 class="sheet-title" id="verifyTitle">Get verified</h2>
-        <button type="button" class="btn btn-icon btn-ghost" data-act="close" aria-label="Close"><svg class="i" aria-hidden="true"><use href="#i-x"/></svg></button></div>
-      <div class="sheet-body verify-body">
-        ${st === 'rejected' && currentUser?.photoVerificationNote ? `<p class="verify-rejected">Last time: ${escHtml(currentUser.photoVerificationNote)}</p>` : ''}
-        <p>Take a selfie copying this pose. The app checks it matches your profile photos; if it’s clear you’re verified straight away, otherwise a person checks it.</p>
-        <div class="verify-pose"><span class="verify-pose-emoji" aria-hidden="true">${pose.emoji}</span><span>${escHtml(pose.text)}</span></div>
-        <img class="verify-preview" id="verifyPreview" alt="Your selfie" hidden>
-        <ul class="verify-checks" id="verifyChecks" hidden aria-live="polite"></ul>
-        <p class="field-hint">Only our review team sees this selfie. It isn’t shown on your profile.</p>
-        <input type="file" id="verifySelfieInput" accept="image/*" capture="user" hidden>
-        <div class="field-error" id="verifyError" role="alert"></div>
+  ov.className = 'verify-screen';
+  ov.setAttribute('role', 'dialog');
+  ov.setAttribute('aria-modal', 'true');
+  ov.setAttribute('aria-labelledby', 'verifyTitle');
+  ov.innerHTML = `
+    <div class="verify-top">
+      <button type="button" class="btn btn-icon btn-ghost" data-act="close" aria-label="Close"><svg class="i" aria-hidden="true"><use href="#i-x"/></svg></button>
+      <h2 id="verifyTitle">Get verified</h2><span class="verify-top-gap"></span>
+    </div>
+    <div class="verify-stage" data-stage="intro">
+      <div class="verify-hero" aria-hidden="true"><svg class="i"><use href="#i-badge-check"/></svg></div>
+      <h3>Show it’s really you</h3>
+      ${st === 'rejected' && currentUser?.photoVerificationNote ? `<p class="verify-rejected">Last time: ${escHtml(currentUser.photoVerificationNote)}</p>` : ''}
+      <ol class="verify-how">
+        <li><b>Look at the camera</b> with your face inside the oval.</li>
+        <li><b>Turn your head left and right</b> when asked. The app takes the photos for you.</li>
+        <li><b>We compare them with your profile photos.</b> A clear match is verified in about a minute.</li>
+      </ol>
+      <p class="verify-fine">Good light, no sunglasses or face covering. Only our safety team can see these photos; they aren’t shown on your profile.</p>
+    </div>
+    <div class="verify-stage" data-stage="camera" hidden>
+      <div class="verify-oval-wrap">
+        <video class="verify-video" playsinline muted autoplay></video>
+        <div class="verify-oval" aria-hidden="true"></div>
+        <div class="verify-arrow" aria-hidden="true"></div>
       </div>
-      <div class="sheet-foot">
-        <button type="button" class="btn btn-secondary" data-act="take">Take selfie</button>
-        <button type="button" class="btn btn-primary" data-act="send" disabled>Send for review</button>
-      </div>
+      <p class="verify-instruction" id="verifyInstruction" aria-live="polite">Starting the camera…</p>
+      <p class="verify-hint" id="verifyHint" aria-live="polite"></p>
+      <ol class="verify-dots" id="verifyDots"></ol>
+    </div>
+    <div class="verify-stage" data-stage="result" hidden>
+      <div class="verify-result-icon" id="verifyResultIcon" aria-hidden="true"></div>
+      <h3 id="verifyResultTitle"></h3>
+      <p id="verifyResultText"></p>
+    </div>
+    <div class="field-error verify-error" id="verifyError" role="alert"></div>
+    <div class="verify-foot">
+      <button type="button" class="btn btn-primary btn-block" data-act="start">Start</button>
+      <button type="button" class="btn btn-ghost btn-block" data-act="fallback" hidden>Having trouble? Send to a person instead</button>
     </div>`;
-  let file = null;
-  let checks = null;
-  const input = ov.querySelector('#verifySelfieInput');
-  const preview = ov.querySelector('#verifyPreview');
-  const sendBtn = ov.querySelector('[data-act="send"]');
-  const takeBtn = ov.querySelector('[data-act="take"]');
-  const err = ov.querySelector('#verifyError');
-  const status = ov.querySelector('#verifyChecks');
-  const line = (ok, text) => `<li class="${ok === true ? 'ok' : ok === false ? 'bad' : 'warn'}">${ok === true ? '✓' : ok === false ? '✕' : '!'} ${escHtml(text)}</li>`;
-  input.addEventListener('change', async () => {
-    file = input.files && input.files[0];
-    if (!file) return;
-    preview.src = URL.createObjectURL(file);
-    preview.hidden = false;
-    takeBtn.textContent = 'Retake';
-    sendBtn.disabled = true; err.textContent = '';
-    status.hidden = false;
-    status.innerHTML = `<li class="warn">… Checking</li>`;
-    checks = await runVerificationChecks(file, poseKey, (t) => { status.innerHTML = `<li class="warn">… ${escHtml(t)}</li>`; });
-    if (!checks.ran) {
-      status.innerHTML = line(null, 'Couldn’t run the automatic check on this phone. A person will review your selfie instead.');
-      sendBtn.disabled = false;
-      return;
-    }
-    if (checks.faces !== 1) {
-      status.innerHTML = line(false, checks.faces === 0 ? 'We couldn’t find a face. Face the camera in good light.' : 'More than one face. Take it on your own.');
-      return; // retake required
-    }
-    const same = checks.similarity;
-    status.innerHTML = [
-      line(true, 'One face found'),
-      line(checks.pose ? true : null, checks.pose ? `${pose.text.replace(/ next to your face$/, '')}: seen` : 'We couldn’t clearly see the pose. Retake, or send it for a person to check.'),
-      same === null ? line(null, 'Couldn’t compare with your profile photos. A person will check.')
-        : line(same >= 0.7 ? true : same >= 0.5 ? null : false, same >= 0.7 ? 'Matches your profile photos' : same >= 0.5 ? 'Might match your photos. A person will check.' : 'Doesn’t look like your profile photos.')
-    ].join('');
-    sendBtn.disabled = false;
-    sendBtn.textContent = (checks.pose && same !== null && same >= 0.7) ? 'Verify me' : 'Send for review';
-  });
-  ov.addEventListener('click', async (e) => {
-    if (e.target === ov || e.target.closest('[data-act="close"]')) { ov.remove(); return; }
-    if (e.target.closest('[data-act="take"]')) { input.click(); return; }
-    if (!e.target.closest('[data-act="send"]') || !file) return;
-    const label = sendBtn.textContent;
-    sendBtn.disabled = true; sendBtn.textContent = 'Sending…'; err.textContent = '';
-    try {
-      if (typeof uploadDirectToCloudinary !== 'function') throw new Error('Uploads are not available right now.');
-      const url = await uploadDirectToCloudinary(file, 'verification', 'image');
-      const headers = await getBackendAuthHeaders();
-      const res = await fetch(`${BACKEND_URL}/verification/submit`, { method: 'POST', headers, body: JSON.stringify({ selfieUrl: url, pose: poseKey, checks: checks || {} }) });
-      const data = await res.json().catch(() => ({}));
-      if (!res.ok || !data.success) throw new Error(data.error || 'Could not send your selfie.');
-      currentUser.photoVerification = data.status;
-      if (data.status === 'approved') currentUser.isVerified = true;
-      renderVerificationStatus();
-      ov.remove();
-      showToast(data.status === 'approved' ? 'You’re verified! The badge is on your profile.' : 'Thanks! A person will review your selfie, usually within a day.', 'success');
-    } catch (ex) {
-      err.textContent = (ex && ex.message && !/^HTTP|network|no_ticket/.test(ex.message)) ? ex.message : 'Could not send your selfie. Check your connection and try again.';
-      sendBtn.disabled = false; sendBtn.textContent = label;
-    }
-  });
   (document.querySelector('.app-shell') || document.body).appendChild(ov);
+
+  const $ = (sel) => ov.querySelector(sel);
+  const video = $('.verify-video');
+  const startBtn = $('[data-act="start"]');
+  const fallbackBtn = $('[data-act="fallback"]');
+  const err = $('#verifyError');
+  let stream = null, closed = false, steps = [], challenge = null, frames = [], stepIndex = 0, stepStarted = 0, okStreak = 0, pollTimer = null, loopTimer = null;
+  const lumaCanvas = document.createElement('canvas');
+  lumaCanvas.width = 24; lumaCanvas.height = 24;
+
+  const showStage = (name) => ov.querySelectorAll('.verify-stage').forEach(el => { el.hidden = el.dataset.stage !== name; });
+  const stopCamera = () => {
+    clearTimeout(loopTimer);
+    if (stream) stream.getTracks().forEach(t => { try { t.stop(); } catch (_) {} });
+    stream = null;
+  };
+  const close = () => { closed = true; stopCamera(); clearTimeout(pollTimer); ov.remove(); };
+  const setText = (instruction, hint) => {
+    if (instruction !== undefined) $('#verifyInstruction').textContent = instruction;
+    if (hint !== undefined) { $('#verifyHint').textContent = hint || ''; ov.classList.toggle('has-hint', Boolean(hint)); }
+  };
+  const renderDots = () => {
+    $('#verifyDots').innerHTML = steps.map((s, i) => `<li class="${i < stepIndex ? 'done' : i === stepIndex ? 'now' : ''}"><span>${i < stepIndex ? '✓' : i + 1}</span>${escHtml(VERIFY_STEP_TEXT[s].short)}</li>`).join('');
+    const step = steps[stepIndex];
+    ov.dataset.step = step || '';
+    if (step) setText(VERIFY_STEP_TEXT[step].title);
+  };
+  const result = (kind, title, text) => {
+    stopCamera();
+    showStage('result');
+    ov.dataset.result = kind;
+    $('#verifyResultIcon').innerHTML = kind === 'checking' ? '<span class="verify-spinner"></span>' : `<svg class="i"><use href="#i-${kind === 'approved' ? 'badge-check' : kind === 'pending' ? 'clock' : 'circle-alert'}"/></svg>`;
+    $('#verifyResultTitle').textContent = title;
+    $('#verifyResultText').textContent = text;
+    fallbackBtn.hidden = true;
+    startBtn.hidden = kind === 'checking';
+    startBtn.textContent = kind === 'error' ? 'Try again' : 'Done';
+    startBtn.dataset.mode = kind === 'error' ? 'retry' : 'done';
+  };
+  const captureFrame = () => new Promise((resolve) => {
+    const w = video.videoWidth, h = video.videoHeight;
+    const scale = Math.min(1, 960 / Math.max(w, h));
+    const c = document.createElement('canvas');
+    c.width = Math.round(w * scale); c.height = Math.round(h * scale);
+    c.getContext('2d').drawImage(video, 0, 0, c.width, c.height); // not mirrored: what the camera saw
+    c.toBlob(b => resolve(b), 'image/jpeg', 0.9);
+  });
+  const isDark = () => {
+    try {
+      const x = lumaCanvas.getContext('2d', { willReadFrequently: true });
+      x.drawImage(video, 0, 0, 24, 24);
+      const d = x.getImageData(0, 0, 24, 24).data;
+      let sum = 0;
+      for (let i = 0; i < d.length; i += 4) sum += 0.299 * d[i] + 0.587 * d[i + 1] + 0.114 * d[i + 2];
+      return sum / (d.length / 4) < 45;
+    } catch (_) { return false; }
+  };
+
+  async function submit() {
+    stopCamera();
+    result('checking', 'Checking your photos…', 'This usually takes under a minute. You can close this; we’ll show the badge when it’s done.');
+    try {
+      if (typeof uploadDirectToCloudinary !== 'function') throw new Error('Uploads aren’t available right now.');
+      const urls = await Promise.all(frames.map((blob, i) => {
+        const file = new File([blob], `step${i + 1}.jpg`, { type: 'image/jpeg' });
+        return uploadDirectToCloudinary(file, challenge.uploadPath, 'image');
+      }));
+      const headers = await getBackendAuthHeaders();
+      const res = await fetch(`${BACKEND_URL}/verification/submit`, { method: 'POST', headers, body: JSON.stringify({ challengeId: challenge.challengeId, frames: urls, checks: { client: 'live-v1', steps } }) });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data.success) throw Object.assign(new Error(data.error || 'Could not send your photos.'), { code: data.code });
+      currentUser.photoVerification = data.status;
+      renderVerificationStatus();
+      if (data.status === 'approved') return finish({ status: 'approved' });
+      poll(Date.now());
+    } catch (ex) {
+      const msg = (ex && ex.message && !/^HTTP|network|no_ticket|timeout/.test(ex.message)) ? ex.message : 'Couldn’t send your photos. Check your connection and try again.';
+      result('error', 'That didn’t go through', msg);
+    }
+  }
+  async function poll(startedAt) {
+    if (closed) return;
+    try {
+      const headers = await getBackendAuthHeaders();
+      const res = await fetch(`${BACKEND_URL}/verification/status`, { headers });
+      const data = await res.json().catch(() => ({}));
+      if (data && data.success && data.status !== 'checking') return finish(data);
+    } catch (_) {}
+    if (Date.now() - startedAt > 4 * 60 * 1000) return finish({ status: 'pending', note: 'It’s taking longer than usual. A person will check it if needed.' });
+    pollTimer = setTimeout(() => poll(startedAt), 2500);
+  }
+  function finish(data) {
+    if (data.status === 'approved') {
+      currentUser.isVerified = true; currentUser.photoVerification = 'approved';
+      renderVerificationStatus();
+      result('approved', 'You’re verified!', 'Your profile now shows the Verified badge.');
+      try { navigator.vibrate && navigator.vibrate([30, 60, 30]); } catch (_) {}
+    } else {
+      currentUser.photoVerification = data.status === 'rejected' ? 'rejected' : 'pending';
+      renderVerificationStatus();
+      result('pending', 'A person will check it', data.note || 'Usually within a day. We’ll show the badge as soon as it’s approved.');
+    }
+  }
+
+  async function loop(human) {
+    if (closed || !stream) return;
+    const step = steps[stepIndex];
+    let det = { faces: 0 };
+    try {
+      const r = await human.detect(video);
+      const faces = (r.face || []).filter(f => f.score >= 0.5).sort((x, y) => y.score - x.score);
+      const top = faces[0];
+      const geo = top ? verifyHeadTurn(top.mesh) : null;
+      det = top && geo ? { faces: faces.length, eyeDist: geo.eyeDist, turn: geo.turn, cx: top.box[0] + top.box[2] / 2, cy: top.box[1] + top.box[3] / 2, dark: isDark() } : { faces: faces.length, dark: isDark() };
+    } catch (_) {}
+    if (closed || !stream) return;
+    let hint = verifyGuidance(det, video.videoWidth, video.videoHeight);
+    // While turning, the face naturally moves off-centre: only ask to centre on the front step.
+    if (step !== 'center' && hint === 'Center your face in the oval') hint = null;
+    const posed = !hint && typeof det.turn === 'number' && VERIFY_LIVE_RULES[step](det.turn);
+    if (!hint && !posed && step !== 'center') {
+      const wrongWay = (step === 'left' && det.turn < -0.15) || (step === 'right' && det.turn > 0.15);
+      hint = wrongWay ? 'Other way' : 'Keep turning, slowly';
+    } else if (!hint && !posed) hint = 'Look straight ahead';
+    okStreak = posed ? okStreak + 1 : 0;
+    setText(undefined, posed ? 'Hold still…' : hint);
+    ov.classList.toggle('is-good', posed);
+    if (okStreak >= 2) {
+      okStreak = 0;
+      frames[stepIndex] = await captureFrame();
+      try { navigator.vibrate && navigator.vibrate(25); } catch (_) {}
+      stepIndex += 1;
+      ov.classList.remove('is-good');
+      if (stepIndex >= steps.length) { renderDots(); return submit(); }
+      stepStarted = Date.now();
+      renderDots();
+      setText(undefined, '');
+    }
+    if (Date.now() - stepStarted > 20000) fallbackBtn.hidden = false;
+    loopTimer = setTimeout(() => loop(human), 90);
+  }
+
+  // No face finder on this phone: count down each step and take the photo; the server decides.
+  async function timedSteps() {
+    for (; stepIndex < steps.length && !closed; ) {
+      renderDots();
+      for (let n = 3; n > 0 && !closed; n--) { setText(undefined, `Photo in ${n}…`); await new Promise(r => setTimeout(r, 1000)); }
+      if (closed || !stream) return;
+      frames[stepIndex] = await captureFrame();
+      stepIndex += 1;
+    }
+    if (!closed) submit();
+  }
+
+  async function begin() {
+    err.textContent = '';
+    startBtn.disabled = true; startBtn.textContent = 'Starting…';
+    try {
+      const headers = await getBackendAuthHeaders();
+      const res = await fetch(`${BACKEND_URL}/verification/start`, { method: 'POST', headers, body: '{}' });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data.success) throw new Error(data.error || 'Couldn’t start. Check your connection and try again.');
+      if (data.status === 'approved') return finish({ status: 'approved' });
+      if (data.status === 'checking') { result('checking', 'Checking your photos…', 'Your last photos are still being checked.'); return poll(Date.now()); }
+      challenge = data; steps = data.steps; frames = []; stepIndex = 0; okStreak = 0;
+      // Ask for the camera (the Android app asks the phone first).
+      try { const plugin = typeof nativePushPlugin === 'function' ? nativePushPlugin() : null; if (plugin && plugin.requestCallPermissions) await plugin.requestCallPermissions(); } catch (_) {}
+      stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'user', width: { ideal: 960 }, height: { ideal: 1280 } }, audio: false });
+      if (closed) return stopCamera();
+      video.srcObject = stream;
+      await video.play().catch(() => {});
+      showStage('camera');
+      startBtn.hidden = true; startBtn.disabled = false;
+      renderDots();
+      stepStarted = Date.now();
+      setText(undefined, 'Getting ready…');
+      let human = null;
+      try { human = await _loadHumanLive(); } catch (e) { console.warn('Live face guide unavailable:', e && e.message); }
+      if (closed) return;
+      if (human) loop(human); else timedSteps();
+    } catch (ex) {
+      stopCamera();
+      showStage('intro');
+      startBtn.hidden = false; startBtn.disabled = false; startBtn.textContent = 'Try again';
+      const denied = ex && (ex.name === 'NotAllowedError' || ex.name === 'SecurityError');
+      err.textContent = denied ? 'Camera access is off. Allow the camera for Hook Me by Sam in your phone settings, then try again.'
+        : (ex && ex.name === 'NotFoundError') ? 'We couldn’t find a front camera on this device.'
+        : (ex && ex.message) || 'Couldn’t start the camera. Please try again.';
+    }
+  }
+
+  ov.addEventListener('click', async (e) => {
+    if (e.target.closest('[data-act="close"]')) return close();
+    if (e.target.closest('[data-act="fallback"]')) {
+      // Take what we have now for the remaining steps; the server will pass it to a person.
+      fallbackBtn.hidden = true;
+      clearTimeout(loopTimer);
+      for (let i = stepIndex; i < steps.length; i++) frames[i] = await captureFrame();
+      stepIndex = steps.length;
+      return submit();
+    }
+    if (e.target.closest('[data-act="start"]')) {
+      if (startBtn.dataset.mode === 'done') return close();
+      delete startBtn.dataset.mode;
+      return begin();
+    }
+  });
+  // Camera stopped by the phone (another app took it, or the screen locked).
+  video.addEventListener('emptied', () => {});
+  document.addEventListener('visibilitychange', function onVis() {
+    if (closed) { document.removeEventListener('visibilitychange', onVis); return; }
+    if (document.hidden && stream) {
+      stopCamera();
+      showStage('intro');
+      startBtn.hidden = false; startBtn.textContent = 'Start again'; delete startBtn.dataset.mode;
+    }
+  });
 }
 window.openPhotoVerification = openPhotoVerification;
 
