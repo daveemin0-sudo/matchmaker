@@ -47,6 +47,7 @@ test('the legal documents are complete and say what the app really does', () => 
   for (const vendor of ['Firebase', 'Cloudinary', 'Paystack', 'Termii', 'Metered', 'Render']) assert.match(p, new RegExp(vendor));
   assert.match(p, /Nigeria Data Protection Commission/);
   assert.doesNotMatch(L.terms.body + L.privacy.body, /contact@hookmebysam\.com/, 'only the real contact address');
+  assert.match(L.privacy.body, /hookmebysam@gmail\.com/, 'the company address, not a personal one');
 });
 
 test('each document has public page (Google Play needs a privacy policy URL) and an in-app link', () => {
