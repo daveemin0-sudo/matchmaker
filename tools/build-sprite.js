@@ -16,7 +16,7 @@ const spritePath = path.join(root, 'icons/sprite.svg');
 const htmlPath = path.join(root, 'index.html');
 
 const ICONS = `arrow-left arrow-right chevron-left chevron-right chevron-down chevron-up x check check-check plus minus
-ellipsis ellipsis-vertical search sliders-horizontal settings bell bell-off info circle-help circle-alert triangle-alert
+ellipsis ellipsis-vertical search type sliders-horizontal settings bell bell-off info circle-help circle-alert triangle-alert
 circle-check loader-circle refresh-cw rotate-ccw undo-2 external-link heart heart-handshake star zap crown sparkles flame
 gem badge-check shield-check shield-alert shield eye eye-off lock lock-open ban flag user users user-plus user-x handshake
 gift rocket thumbs-up map-pin compass house message-circle message-square send paperclip image image-plus camera video

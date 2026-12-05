@@ -428,7 +428,8 @@ function bootApplication() {
   }
 
   loadFromStorage();
-  setTheme(localStorage.getItem('hookmebysam_theme') || 'dark');
+  applyThemePreference();
+  applyFontPreference();
 
   const isRedirecting = (typeof sessionStorage !== 'undefined') && sessionStorage.getItem('hmbs_google_redirecting') === 'true';
 
@@ -1637,8 +1638,6 @@ function setTheme(theme) {
   const darkBtn = document.getElementById('themeBtnDark');
   const lightBtn = document.getElementById('themeBtnLight');
   const themeLabel = document.getElementById('themeLabel');
-  const darkModeCheck = document.getElementById('toggleDarkModeCheck');
-  if (darkModeCheck) darkModeCheck.checked = theme === 'dark';
 
   if (darkBtn && lightBtn) {
     if (theme === 'light') {
@@ -1650,10 +1649,84 @@ function setTheme(theme) {
     }
   }
 
+  const pref = getThemePreference();
+  document.querySelectorAll('[data-theme-pref]').forEach(btn => {
+    const on = btn.getAttribute('data-theme-pref') === pref;
+    btn.classList.toggle('active', on);
+    btn.setAttribute('aria-checked', on ? 'true' : 'false');
+  });
   if (themeLabel) {
-    themeLabel.textContent = theme === 'light' ? 'Light mode is on' : 'Dark mode is on';
+    themeLabel.textContent = pref === 'system'
+      ? `Follows your phone · ${theme === 'light' ? 'light' : 'dark'} now`
+      : (theme === 'light' ? 'Always light' : 'Always dark');
   }
 }
+
+// ---------- Theme: Automatic (follows the phone's light/dark setting), Light or Dark ----------
+const THEME_PREF_KEY = 'hmbs_theme_pref';
+function getThemePreference() {
+  let pref = null;
+  try { pref = localStorage.getItem(THEME_PREF_KEY); } catch (_) {}
+  return pref === 'light' || pref === 'dark' ? pref : 'system';
+}
+function systemPrefersLight() {
+  try { return Boolean(window.matchMedia && window.matchMedia('(prefers-color-scheme: light)').matches); } catch (_) { return false; }
+}
+function resolveTheme(pref) {
+  const p = pref || getThemePreference();
+  if (p === 'system') return systemPrefersLight() ? 'light' : 'dark';
+  return p;
+}
+function applyThemePreference() {
+  setTheme(resolveTheme());
+}
+function setThemePreference(pref) {
+  if (pref !== 'light' && pref !== 'dark') pref = 'system';
+  try { localStorage.setItem(THEME_PREF_KEY, pref); } catch (_) {}
+  applyThemePreference();
+}
+window.getThemePreference = getThemePreference;
+window.setThemePreference = setThemePreference;
+window.applyThemePreference = applyThemePreference;
+// When the phone switches between day and night (or the user flips dark mode), follow it straight away.
+(function watchSystemTheme() {
+  try {
+    const mq = window.matchMedia && window.matchMedia('(prefers-color-scheme: light)');
+    if (!mq) return;
+    const onChange = () => { if (getThemePreference() === 'system') applyThemePreference(); };
+    if (typeof mq.addEventListener === 'function') mq.addEventListener('change', onChange);
+    else if (typeof mq.addListener === 'function') mq.addListener(onChange);
+    // Some Android WebViews only report the change once the app is back on screen.
+    document.addEventListener('visibilitychange', () => { if (!document.hidden) onChange(); });
+  } catch (_) {}
+})();
+
+// ---------- Font: the app's own font, or the phone's font ----------
+const FONT_PREF_KEY = 'hmbs_font_pref';
+function getFontPreference() {
+  let pref = null;
+  try { pref = localStorage.getItem(FONT_PREF_KEY); } catch (_) {}
+  return pref === 'system' ? 'system' : 'app';
+}
+function applyFontPreference() {
+  const pref = getFontPreference();
+  if (pref === 'system') document.documentElement.setAttribute('data-font', 'system');
+  else document.documentElement.removeAttribute('data-font');
+  document.querySelectorAll('[data-font-pref]').forEach(btn => {
+    const on = btn.getAttribute('data-font-pref') === pref;
+    btn.classList.toggle('active', on);
+    btn.setAttribute('aria-checked', on ? 'true' : 'false');
+  });
+  const label = document.getElementById('fontLabel');
+  if (label) label.textContent = pref === 'system' ? 'Uses your phone’s font' : 'Hook Me by Sam font';
+}
+function setFontPreference(pref) {
+  try { localStorage.setItem(FONT_PREF_KEY, pref === 'system' ? 'system' : 'app'); } catch (_) {}
+  applyFontPreference();
+}
+window.getFontPreference = getFontPreference;
+window.setFontPreference = setFontPreference;
+window.applyFontPreference = applyFontPreference;
 
 function updateHeaderForAuth() {
   const header = document.getElementById('appHeader');
@@ -7896,7 +7969,7 @@ function openImageLightbox(src, msgId, isVideo = false) {
   modal.style.display = 'flex';
 
   const replyInput = document.getElementById('lightboxReplyInput');
-  if (replyInput) replyInput.value = '';
+  if (replyInput) { replyInput.value = ''; lightboxReplyTyping(replyInput); }
 
   initLightboxSwipeGestures();
 }
@@ -8302,26 +8375,41 @@ function closeEmojiSheet() {
 window.openEmojiSheet = openEmojiSheet;
 window.closeEmojiSheet = closeEmojiSheet;
 
+function sendLightboxReply() {
+  const input = document.getElementById('lightboxReplyInput');
+  const text = input ? input.value.trim() : '';
+  if (!text) return;
+  if (_lightboxCurrentMsgId) {
+    startReplyToMessage(_lightboxCurrentMsgId);
+  }
+  if (input) { input.value = ''; lightboxReplyTyping(input); }
+  closeImageLightbox();
+  const chatField = document.getElementById('chatInput');
+  if (chatField) {
+    chatField.value = text;
+    sendMessage();
+  }
+}
+window.sendLightboxReply = sendLightboxReply;
+
 function handleLightboxReplyKeydown(event) {
   if (event.key === 'Enter') {
     event.preventDefault();
-    const input = document.getElementById('lightboxReplyInput');
-    const text = input ? input.value.trim() : '';
-    if (!text) return;
-
-    if (_lightboxCurrentMsgId) {
-      startReplyToMessage(_lightboxCurrentMsgId);
-    }
-    closeImageLightbox();
-
-    const chatField = document.getElementById('chatInput');
-    if (chatField) {
-      chatField.value = text;
-      sendMessage();
-    }
+    sendLightboxReply();
   }
 }
 window.handleLightboxReplyKeydown = handleLightboxReplyKeydown;
+
+// While typing, the quick reactions make way for a send button (like WhatsApp).
+function lightboxReplyTyping(input) {
+  const pill = input && input.closest('.lightbox-reply-pill');
+  if (!pill) return;
+  const typing = Boolean(input.value.trim());
+  pill.classList.toggle('is-typing', typing);
+  const send = document.getElementById('lightboxSendBtn');
+  if (send) send.hidden = !typing;
+}
+window.lightboxReplyTyping = lightboxReplyTyping;
 
 function compressImageForChat(file, maxWidth = 960, quality = 0.72) {
   return new Promise((resolve) => {
@@ -12148,8 +12236,8 @@ function renderSettingsScreen() {
   if (avatar) avatar.style.backgroundImage = settingsPhoto ? `url('${safeCssUrl(settingsPhoto)}')` : 'none';
   if (nameEl) nameEl.textContent = currentUser.name || currentUser.displayName || 'Your profile';
 
-  const currentTheme = localStorage.getItem('hookmebysam_theme') || 'dark';
-  setTheme(currentTheme);
+  applyThemePreference();
+  applyFontPreference();
 
   const distSlider = document.getElementById('distanceSlider');
   const distLabel = document.getElementById('distanceLabel');
