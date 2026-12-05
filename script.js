@@ -465,20 +465,26 @@ if (document.readyState === 'loading') {
   bootApplication();
 }
 
+// Runs at start-up from saved data, and again once Firebase has restored the session.
+// The second run must not blank anything the first one already showed (that was the
+// "loads, goes blank, loads again" effect), and one-time setup only happens once.
 function initMainApp() {
   if (typeof initUserPresenceTracking === 'function') initUserPresenceTracking();
+  const firstRun = !window.__mainAppStarted;
+  window.__mainAppStarted = true;
   if (isRealUserLoggedIn()) {
     // Purge any guest/demo dummy AI profiles so the logged-in user only interacts with 100% real users
     matchedUsers = (matchedUsers || []).filter(u => !DUMMY_USER_IDS.includes(u.id));
     DUMMY_USER_IDS.forEach(id => delete conversations[id]);
-    profileStack = [];
+    profileStack = (profileStack || []).filter(p => p && !DUMMY_USER_IDS.includes(p.id) && !PROFILES_DATA.some(d => d.id === p.id));
+    if (!profileStack.length) restoreDiscoveryCache();
     saveToStorage();
   } else {
     // Guest exploration mode: allow playing with demo profiles
     profileStack = [...PROFILES_DATA];
   }
 
-  renderCardStack();
+  if (firstRun || !document.querySelector('#cardStack .profile-card')) renderCardStack();
   renderMatchesView();
   renderProfileScreen();
   renderSettingsScreen();
@@ -496,6 +502,7 @@ function initMainApp() {
   if (typeof listenToUserMatches === 'function' && typeof fbAuth !== 'undefined' && fbAuth?.currentUser) {
     listenToUserMatches(applyMatchesUpdate);
   }
+  if (!firstRun) return; // the rest is one-time setup
 
   // Ask for notification permission after a short delay
   setTimeout(requestNotificationPermission, 3500);
@@ -848,25 +855,71 @@ function initPullToRefresh() {
   document.addEventListener('touchcancel', endPull, { passive: true });
 }
 
+// ---------- Discovery cards saved on the phone ----------
+// The cards left in the stack are saved, so after a restart Discover shows them at once
+// while fresh ones load. Only small fields and web photo links are kept.
+const DISCOVERY_CACHE_MAX = 30;
+function discoveryCacheKey() {
+  const uid = typeof resolveCacheUid === 'function' ? resolveCacheUid() : null;
+  return uid ? getScopedStorageKey('discovery', uid) : null;
+}
+let _discoverySaveTimer = null;
+function saveDiscoveryCache() {
+  clearTimeout(_discoverySaveTimer);
+  _discoverySaveTimer = setTimeout(() => {
+    try {
+      if (!isRealUserLoggedIn()) return;
+      const key = discoveryCacheKey();
+      if (!key) return;
+      const web = (u) => typeof u === 'string' && /^https:\/\//.test(u);
+      const keep = (profileStack || []).filter(p => p && p.id && !DUMMY_USER_IDS.includes(p.id)).slice(0, DISCOVERY_CACHE_MAX).map(p => {
+        const out = {};
+        ['id', 'name', 'displayName', 'age', 'gender', 'city', 'bio', 'intent', 'isVerified', 'isRealUser', 'distance', 'job', 'education', 'height', 'zodiac', 'lastActive'].forEach(k => { if (p[k] !== undefined && typeof p[k] !== 'object') out[k] = typeof p[k] === 'string' ? p[k].slice(0, 600) : p[k]; });
+        if (Array.isArray(p.tags)) out.tags = p.tags.slice(0, 12);
+        if (Array.isArray(p.interests)) out.interests = p.interests.slice(0, 12);
+        out.image = web(p.image) ? p.image : '';
+        out.photos = (Array.isArray(p.photos) ? p.photos : []).filter(web).slice(0, 6);
+        return out;
+      });
+      localStorage.setItem(key, JSON.stringify({ at: Date.now(), cards: keep }));
+    } catch (_) {}
+  }, 400);
+}
+function restoreDiscoveryCache() {
+  try {
+    const key = discoveryCacheKey();
+    const saved = key ? JSON.parse(localStorage.getItem(key) || 'null') : null;
+    if (!saved || !Array.isArray(saved.cards) || !saved.cards.length) return false;
+    if (Date.now() - Number(saved.at || 0) > 3 * 24 * 3600 * 1000) return false; // too old to be useful
+    const swiped = window._swipedProfileIds || new Set();
+    window._masterDiscoveryPool = saved.cards.filter(p => !swiped.has(p.id));
+    profileStack = window._masterDiscoveryPool.slice();
+    window.profileStack = profileStack;
+    return profileStack.length > 0;
+  } catch (_) { return false; }
+}
+window.saveDiscoveryCache = saveDiscoveryCache;
+window.restoreDiscoveryCache = restoreDiscoveryCache;
+
+let _discoveryLoading = null;
 async function loadProfilesForDiscovery() {
   if (isRealUserLoggedIn()) {
     // REAL LOGGED IN USER: ONLY fetch from Firestore, never fall back to dummy AI users
-    if (typeof fetchRealUsersFromFirestore === 'function' && typeof fbAuth !== 'undefined' && fbAuth?.currentUser) {
-      const realUsers = await fetchRealUsersFromFirestore();
-      if (realUsers && realUsers.length > 0) {
-        window._masterDiscoveryPool = [...realUsers];
-        console.log(`🔥 Discovery master pool updated with ${realUsers.length} real Firestore user(s)!`);
-      } else {
-        window._masterDiscoveryPool = [];
-        console.log("ℹ️ No other real Firestore users found in database yet. Waiting for new users to register.");
-      }
-    } else {
-      window._masterDiscoveryPool = [];
+    if (typeof fetchRealUsersFromFirestore !== 'function' || typeof fbAuth === 'undefined' || !fbAuth?.currentUser) {
+      // Still restoring the session: keep showing the saved cards (or the loading shimmer);
+      // this runs again once signed in, so there's no "nobody here" flash in between.
+      return;
     }
-  } else {
-    // GUEST DEMO MODE: load mock profiles into master discovery pool
-    window._masterDiscoveryPool = [...PROFILES_DATA];
+    if (_discoveryLoading) return _discoveryLoading;
+    _discoveryLoading = (async () => {
+      const realUsers = await fetchRealUsersFromFirestore();
+      window._masterDiscoveryPool = realUsers && realUsers.length ? [...realUsers] : [];
+      applyDiscoveryFilters({ keepTop: true });
+    })().finally(() => { _discoveryLoading = null; });
+    return _discoveryLoading;
   }
+  // GUEST DEMO MODE: load mock profiles into master discovery pool
+  window._masterDiscoveryPool = [...PROFILES_DATA];
   applyDiscoveryFilters();
 }
 
@@ -4214,10 +4267,12 @@ async function doSwipe(dir) {
     profileStack.shift();
     if (typeof updateEmptyStateFeedback === 'function') updateEmptyStateFeedback();
     renderCardStack();
+    saveDiscoveryCache();
   }, 260);
 
   // Record swipe through the authenticated backend so limits and blocks are enforced server-side.
-  if (typeof recordSwipeInBackend === 'function' && typeof fbAuth !== 'undefined' && fbAuth?.currentUser) {
+  // (A swipe in the first second after opening waits for the session to be restored.)
+  if (typeof recordSwipeInBackend === 'function' && typeof fbAuth !== 'undefined' && fbAuth && isRealUserLoggedIn()) {
     // A Platinum note travels with the like it was written for.
     const pendingNote = window._pendingLikeNote && window._pendingLikeNote.profileId === profile.id && dir === 'right' ? window._pendingLikeNote.note : '';
     window._pendingLikeNote = null;
@@ -13019,6 +13074,7 @@ function applyDiscoveryFilters(options = {}) {
 
   const curUser = (typeof currentUser !== 'undefined' ? currentUser : window.currentUser) || {};
   const currentUid = (typeof fbAuth !== 'undefined' && fbAuth?.currentUser?.uid) || curUser.id || window.__currentAuthUid;
+  const shownBefore = (profileStack || []).slice(0, 3).map(p => p && p.id);
 
   profileStack = pool.filter(p => {
     // Current user must NEVER see their own profile
@@ -13058,11 +13114,20 @@ function applyDiscoveryFilters(options = {}) {
 
     return true;
   });
+  // Fresh cards arriving: keep the cards already on screen in front, in the same order, so
+  // nothing changes under the member's finger. If those are unchanged, don't redraw at all.
+  if (options.keepTop && shownBefore.length) {
+    const front = shownBefore.map(id => profileStack.find(p => p.id === id)).filter(Boolean);
+    profileStack = front.concat(profileStack.filter(p => !shownBefore.includes(p.id)));
+  }
   window.profileStack = profileStack;
+  saveDiscoveryCache();
 
   updateFilterActiveDot();
   updateEmptyStateFeedback();
-  renderCardStack();
+  // Redrawing is synchronous (no blank frame). Never redraw under a finger mid-swipe; the
+  // swipe itself redraws from the updated stack when it finishes.
+  if (!(options.keepTop && appState.isDragging)) renderCardStack();
 }
 window.applyDiscoveryFilters = applyDiscoveryFilters;
 
@@ -13453,17 +13518,45 @@ window.selectVipLevel = selectVipLevel;
 // ---------- Likes you (Gold) ----------
 let _likesYou = { count: 0, locked: true, likes: [] };
 let _likesYouLoading = null;
+// Last answer saved on the phone, so the Matches tab shows it at once instead of popping in.
+function likesYouCacheKey() {
+  const uid = typeof resolveCacheUid === 'function' ? resolveCacheUid() : null;
+  return uid ? getScopedStorageKey('likes_you', uid) : null;
+}
+function restoreLikesYou() {
+  try {
+    const key = likesYouCacheKey();
+    const saved = key ? JSON.parse(localStorage.getItem(key) || 'null') : null;
+    if (saved && typeof saved.count === 'number') _likesYou = { count: saved.count, locked: Boolean(saved.locked), likes: Array.isArray(saved.likes) ? saved.likes : [] };
+  } catch (_) {}
+}
+function saveLikesYou() {
+  try {
+    const key = likesYouCacheKey();
+    if (!key) return;
+    const web = (u) => typeof u === 'string' && /^https:\/\//.test(u);
+    const likes = (_likesYou.likes || []).slice(0, 20).map(l => ({ id: l.id, name: l.name, age: l.age, image: web(l.image) ? l.image : '', superlike: Boolean(l.superlike), note: String(l.note || '').slice(0, 200) }));
+    localStorage.setItem(key, JSON.stringify({ count: _likesYou.count, locked: _likesYou.locked, likes }));
+  } catch (_) {}
+}
 async function refreshLikesYou() {
   const isDemo = String(currentUser?.id || '').startsWith('demo_guest_');
   if (isDemo) { renderLikesYou(); return; }
-  if (_likesYouLoading || typeof fbAuth === 'undefined' || !fbAuth?.currentUser || typeof BACKEND_URL === 'undefined') return;
+  if (!_likesYou.count && !(_likesYou.likes || []).length) { restoreLikesYou(); renderLikesYou(); }
+  if (_likesYouLoading || typeof fbAuth === 'undefined' || !fbAuth || typeof BACKEND_URL === 'undefined') return;
   _likesYouLoading = (async () => {
     try {
-      const headers = await getBackendAuthHeaders();
+      const headers = await getBackendAuthHeaders(); // waits for the session on a cold start
       const res = await fetch(`${BACKEND_URL}/likes/received`, { headers });
       const data = await res.json().catch(() => ({}));
-      if (res.ok && data.success) _likesYou = { count: data.count || 0, locked: Boolean(data.locked), likes: data.likes || [] };
-    } catch (_) {} finally { _likesYouLoading = null; renderLikesYou(); }
+      if (res.ok && data.success) {
+        const next = { count: data.count || 0, locked: Boolean(data.locked), likes: data.likes || [] };
+        const changed = JSON.stringify(next) !== JSON.stringify(_likesYou);
+        _likesYou = next;
+        saveLikesYou();
+        if (changed) renderLikesYou();
+      }
+    } catch (_) {} finally { _likesYouLoading = null; }
   })();
 }
 window.refreshLikesYou = refreshLikesYou;
@@ -16978,7 +17071,8 @@ window.showSkeletonCards = showSkeletonCards;
 // Patch loadProfilesForDiscovery to show skeletons first
 const _origLoadProfiles = window.loadProfilesForDiscovery;
 window.loadProfilesForDiscovery = async function() {
-  if (isRealUserLoggedIn()) {
+  // Shimmer only when there's nothing to show yet; saved cards stay on screen while fresh ones load.
+  if (isRealUserLoggedIn() && !(profileStack && profileStack.length) && !document.querySelector('#cardStack .profile-card')) {
     showSkeletonCards();
   }
   if (typeof _origLoadProfiles === 'function') {

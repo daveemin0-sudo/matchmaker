@@ -7,13 +7,12 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const read = (f) => fs.readFileSync(f, 'utf8');
 
-test('service worker controllerchange only reloads for updates, not on first install', () => {
+test('an app update never reloads the page (no double load): the service worker is network-first', () => {
   const html = read('index.html');
-  const block = html.match(/addEventListener\('controllerchange'[\s\S]*?\}\);/);
-  assert.ok(block, 'controllerchange listener missing');
-  assert.match(html, /var hadController = !!navigator\.serviceWorker\.controller/);
-  assert.match(block[0], /if \(!hadController\)/);
-  assert.match(block[0], /if \(reloading\) return/);
+  assert.doesNotMatch(html + read('script.js'), /addEventListener\('controllerchange'/);
+  const sw = read('sw.js');
+  assert.match(sw, /NETWORK-FIRST/);
+  assert.match(sw, /fetch\(req\)\s*\.then/);
 });
 
 test('auth screens scroll inside the screen so the form is never clipped on short phones', () => {
