@@ -192,6 +192,12 @@
     .toast.show { opacity: 1; transform: translateX(-50%) translateY(0); }
 
 
+    /* Report cases */
+    .case-thumb { width: 56px; aspect-ratio: 3 / 4; flex: none; }
+    .case-reports { display: grid; gap: 8px; }
+    .case-report { padding: 10px 12px; border-radius: 12px; background: var(--surface-2); font-size: .88rem; }
+    .case-report span { color: var(--text-2); }
+    .case-report .meta { margin-top: 4px; align-items: center; }
     /* Announcements */
     .ann-grid { display: grid; grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); gap: 18px; align-items: start; }
     .ann-form { display: grid; gap: 14px; }
@@ -309,7 +315,7 @@
             <div class="tools"><button class="btn btn-ghost btn-sm" data-refresh="all"><svg><use href="#ic-refresh"/></svg>Refresh</button></div></div>
           <div class="stats">
             <a class="card stat" href="#verify"><span class="ico"><svg><use href="#ic-badge"/></svg></span><span class="num" id="statVerify">–</span><span class="lbl">Selfies to review</span></a>
-            <a class="card stat" href="#reports"><span class="ico amber"><svg><use href="#ic-flag"/></svg></span><span class="num" id="statReports">–</span><span class="lbl">Open reports</span></a>
+            <a class="card stat" href="#reports"><span class="ico amber"><svg><use href="#ic-flag"/></svg></span><span class="num" id="statReports">–</span><span class="lbl">Reported people</span></a>
             <a class="card stat" href="#security"><span class="ico red"><svg><use href="#ic-shield"/></svg></span><span class="num" id="statAlerts">–</span><span class="lbl">Security alerts</span></a>
             <a class="card stat" href="#verify"><span class="ico green"><svg><use href="#ic-badge"/></svg></span><span class="num" id="statAuto">–</span><span class="lbl">Verified automatically</span></a>
           </div>
@@ -334,10 +340,10 @@
 
         <!-- Reports -->
         <section data-page="reports" hidden>
-          <div class="page-head"><div><h2>Reports</h2><p id="count">Loading…</p></div>
+          <div class="page-head"><div><h2>Reports</h2><p id="count">Loading…</p><p class="faint" style="margin:4px 0 0;font-size:.84rem">One card per reported person, most urgent first. People reported by several trusted members are hidden from Discover automatically until you decide.</p></div>
             <div class="tools">
               <div class="seg" id="statusFilter" role="group" aria-label="Status">
-                <button type="button" data-status="open" aria-pressed="true">Open</button><button type="button" data-status="reviewing">Reviewing</button><button type="button" data-status="resolved">Resolved</button><button type="button" data-status="dismissed">Dismissed</button><button type="button" data-status="">All</button>
+                <button type="button" data-status="open" aria-pressed="true">Open</button><button type="button" data-status="closed">Closed</button>
               </div>
               <button id="refreshBtn" class="btn btn-ghost btn-sm"><svg><use href="#ic-refresh"/></svg>Refresh</button>
             </div></div>
@@ -585,74 +591,74 @@ function setCount(name, n) {
   document.querySelectorAll(`[data-count="${name}"]`).forEach(el => { el.textContent = n > 0 ? (n > 99 ? "99+" : String(n)) : ""; });
 }
 
-// ---------- Reports ----------
+// ---------- Reports (one case per reported person) ----------
 let reportStatus = "open";
+const REASON_LABEL = { underage: "Under 18", violence: "Violence or threats", scam: "Scam or money", sexual: "Sexual content", harassment: "Harassment", fake: "Fake profile", inappropriate: "Inappropriate", spam: "Spam", other: "Other" };
+function priorityChip(score) {
+  if (score >= 15) return '<span class="chip red">Urgent</span>';
+  if (score >= 8) return '<span class="chip amber">High priority</span>';
+  return '<span class="chip">Normal</span>';
+}
+function trustLabel(t) {
+  if (t == null) return "";
+  if (t < 0.6) return '<span class="chip">low-trust reporter</span>';
+  if (t > 1.1) return '<span class="chip green">verified reporter</span>';
+  return "";
+}
+function caseCardHtml(c, i) {
+  const g = "r" + i;
+  groups[g] = (c.photos && c.photos.length ? c.photos : [c.image]).filter(Boolean).map((u, k) => ({ url: u, label: c.name + " · photo " + (k + 1) }));
+  const reasons = Object.entries(c.reasons || {}).sort((a, b) => b[1] - a[1]).map(([k, n]) => `<span class="chip brand">${esc(REASON_LABEL[k] || k)}${n > 1 ? " ×" + esc(n) : ""}</span>`).join("");
+  const closed = c.status === "closed";
+  return `<article class="card rcard" data-uid="${esc(c.uid)}">
+    <div class="rtop">
+      ${groups[g][0] ? `<button type="button" class="thumb case-thumb" data-group="${esc(g)}" data-index="0" aria-label="View photos"><img src="${esc(sized(groups[g][0].url, 120))}" alt="" loading="lazy"></button>` : '<span class="avatar"></span>'}
+      <div class="who"><b>${esc(c.name)}</b>${c.verified ? ' <span class="chip blue">Verified</span>' : ""}
+        <div class="meta"><code>${esc(c.uid)}</code><span>${esc(c.reporters)} ${c.reporters === 1 ? "person" : "people"} reported</span><span>${esc(timeAgo(c.lastReportAt))}</span></div></div>
+      ${closed ? `<span class="chip ${c.decision === "suspend" ? "red" : "green"}">${c.decision === "suspend" ? "Suspended" : "Restored"}</span>` : priorityChip(c.score)}
+      ${c.hidden && !closed ? '<span class="chip red">Hidden automatically</span>' : ""}
+    </div>
+    <div class="reasons">${reasons}</div>
+    <div class="case-reports">${(c.reports || []).map(r => `<div class="case-report"><b>${esc(REASON_LABEL[r.reason] || r.reason)}</b>${r.details ? ` <span>“${esc(r.details)}”</span>` : ""}
+      <div class="meta">${esc(timeAgo(r.createdAt))}${trustLabel(r.trust)}</div></div>`).join("") || '<span class="faint">No details.</span>'}</div>
+    ${closed ? "" : `<div class="ractions" style="justify-content:flex-end">
+      <button class="btn btn-ghost btn-sm" data-case="restore">${c.hidden ? "Restore profile" : "Dismiss reports"}</button>
+      <button class="btn btn-danger btn-sm" data-case="suspend">Suspend account</button></div>`}
+  </article>`;
+}
 async function loadReports() {
   const list = $("reportsList");
-  list.innerHTML = '<div class="skeleton" style="height:120px"></div>';
+  if (!list.children.length) list.innerHTML = '<div class="skeleton" style="height:140px"></div>';
   try {
-    const data = await api("/admin/reports?status=" + encodeURIComponent(reportStatus));
-    const reports = data.reports || [];
-    $("count").textContent = reports.length + " report" + (reports.length === 1 ? "" : "s") + (reportStatus ? " · " + reportStatus : "");
-    if (reportStatus === "open") { setCount("reports", reports.length); $("statReports").textContent = reports.length; }
-    list.innerHTML = reports.length ? reports.map(reportCardHtml).join("") : '<div class="card empty"><div class="big">🎉</div>No reports here.</div>';
+    const data = await api("/admin/report-cases?status=" + encodeURIComponent(reportStatus));
+    const cases = data.cases || [];
+    const hidden = cases.filter(c => c.hidden).length;
+    $("count").textContent = reportStatus === "open"
+      ? `${cases.length} ${cases.length === 1 ? "person" : "people"} to review${hidden ? ` · ${hidden} hidden automatically` : ""}`
+      : `${cases.length} closed`;
+    if (reportStatus === "open") { setCount("reports", cases.length); $("statReports").textContent = cases.length; }
+    list.innerHTML = cases.length ? cases.map(caseCardHtml).join("") : `<div class="card empty"><div class="big">🎉</div>${reportStatus === "open" ? "No reports to review." : "Nothing closed yet."}</div>`;
   } catch (err) {
     list.innerHTML = `<div class="card empty">${esc(err.message)}</div>`;
   }
 }
-const STATUS_CHIP = { open: "red", reviewing: "amber", resolved: "green", dismissed: "" };
-function reportCardHtml(r) {
-  const status = String(r.status || "open");
-  return `<article class="card rcard" data-report-id="${esc(r.id)}" data-user-id="${esc(r.reportedUserId)}">
-    <div class="rtop">
-      <div class="who"><b>${esc(r.reportedUserName || "User")}</b><div class="meta"><code>${esc(r.reportedUserId)}</code></div></div>
-      <span class="chip brand">${esc(r.reason)}</span>
-      <span class="chip ${esc(STATUS_CHIP[status] || "")}">${esc(status)}</span>
-    </div>
-    ${r.details ? `<p class="muted" style="margin:0">${esc(r.details)}</p>` : ""}
-    <div class="meta"><span>Reported by <code>${esc(r.reportedBy)}</code></span><span title="${esc(fmtTime(r.createdAt))}">${esc(timeAgo(r.createdAt) || "—")}</span></div>
-    <div class="ractions">
-      <button class="btn btn-ghost btn-sm" data-action="reviewing">Reviewing</button>
-      <button class="btn btn-ghost btn-sm" data-action="resolved">Resolve</button>
-      <button class="btn btn-ghost btn-sm" data-action="dismissed">Dismiss</button>
-      <button class="btn btn-danger btn-sm" data-action="suspend">Suspend</button>
-      <button class="btn btn-ghost btn-sm" data-action="unsuspend">Unsuspend</button>
-    </div>
-  </article>`;
-}
-async function updateReport(reportId, status, noteOverride) {
-  const note = noteOverride !== undefined ? noteOverride : await ask({ title: "Mark as " + status, text: "Optional note for the team.", input: true, confirm: "Save", placeholder: "Note (optional)" });
-  if (note === null) return;
+$("reportsList").addEventListener("click", async (e) => {
+  const b = e.target.closest("button[data-case]"); if (!b) return;
+  const card = b.closest("[data-uid]");
+  const uid = card.dataset.uid;
+  const action = b.dataset.case;
+  const name = card.querySelector(".who b")?.textContent || "this person";
+  const note = action === "suspend"
+    ? await ask({ title: `Suspend ${name}?`, text: "They’re signed out and can’t use the app. All their reports are marked resolved.", input: true, initial: "Scam or fraud", confirm: "Suspend", danger: true, choices: ["Scam or fraud", "Harassment", "Fake profile", "Sexual content", "Underage", "Violence or threats"] })
+    : await ask({ title: card.querySelector(".chip.red") && /Hidden/.test(card.textContent) ? `Restore ${name}?` : "Dismiss these reports?", text: "Their profile shows in Discover again and the reports are closed as no action needed.", confirm: "Restore" });
+  if (note === null || note === "" && action === "suspend") return;
+  card.querySelectorAll("button[data-case]").forEach(x => { x.disabled = true; });
   try {
-    await api("/admin/reports/update", { method: "POST", body: JSON.stringify({ reportId, status, adminNote: note || "" }) });
-    toast("Report " + status);
-    await loadReports();
-  } catch (err) { toast(err.message); }
-}
-async function suspendUser(userId, reportId) {
-  const reason = await ask({ title: "Suspend this account?", text: "They’re signed out and can’t use the app until you unsuspend them.", input: true, initial: "Policy violation", confirm: "Suspend", danger: true, choices: ["Policy violation", "Scam or fraud", "Harassment", "Fake profile", "Underage"] });
-  if (!reason) return;
-  try {
-    await api("/admin/users/suspend", { method: "POST", body: JSON.stringify({ userId, reason }) });
-    await updateReport(reportId, "resolved", "User suspended: " + reason);
-    toast("Account suspended");
-  } catch (err) { toast(err.message); }
-}
-async function unsuspendUser(userId, reportId) {
-  if (!(await ask({ title: "Unsuspend this account?", text: userId, confirm: "Unsuspend" }))) return;
-  try {
-    await api("/admin/users/unsuspend", { method: "POST", body: JSON.stringify({ userId }) });
-    toast("Account unsuspended");
-    if (reportId) await updateReport(reportId, "resolved", "User unsuspended by admin.");
-  } catch (err) { toast(err.message); }
-}
-$("reportsList").addEventListener("click", (e) => {
-  const b = e.target.closest("button[data-action]"); if (!b) return;
-  const card = b.closest("[data-report-id]");
-  const { reportId, userId } = card.dataset;
-  if (b.dataset.action === "suspend") suspendUser(userId, reportId);
-  else if (b.dataset.action === "unsuspend") unsuspendUser(userId, reportId);
-  else updateReport(reportId, b.dataset.action);
+    await api("/admin/report-cases/decide", { method: "POST", body: JSON.stringify({ uid, action, note: typeof note === "string" ? note : "" }) });
+    toast(action === "suspend" ? "Account suspended" : "Profile restored");
+    card.style.transition = "opacity .2s"; card.style.opacity = "0";
+    setTimeout(loadReports, 200);
+  } catch (err) { toast(err.message); card.querySelectorAll("button[data-case]").forEach(x => { x.disabled = false; }); }
 });
 $("statusFilter").addEventListener("click", (e) => {
   const b = e.target.closest("[data-status]"); if (!b) return;
@@ -677,6 +683,7 @@ const EVENT_LABELS = {
   upload_rejected: "Upload rejected",
   origin_blocked: "Request from a website that is not allowed",
   user_reported: "User reported",
+  auto_hidden: "Profile hidden automatically after several reports",
   suspended_access: "Suspended account tried to use the app",
   account_deleted: "Account deleted",
   server_error: "Server error",

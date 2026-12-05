@@ -214,6 +214,7 @@ const SECURITY_RULES = {
   upload_rejected:      { severity: 'medium',   threshold: 10, windowMs: 10 * 60 * 1000, by: 'uid' },
   origin_blocked:       { severity: 'low',      threshold: 50, windowMs: 10 * 60 * 1000, by: 'ip' },
   user_reported:        { severity: 'medium',   threshold: 3,  windowMs: 24 * 60 * 60 * 1000, by: 'target' },
+  auto_hidden:          { severity: 'high',     threshold: 1,  windowMs: 60 * 60 * 1000, by: 'target' },
   suspended_access:     { severity: 'medium',   threshold: 5,  windowMs: 60 * 60 * 1000, by: 'uid' },
   account_deleted:      { severity: 'info',     threshold: 0,  windowMs: 60 * 60 * 1000, by: 'uid', audit: true },
   server_error:         { severity: 'medium',   threshold: 20, windowMs: 10 * 60 * 1000, by: 'global' },
@@ -721,6 +722,8 @@ app.post('/profiles/sync', requireAuth, async (req, res) => {
         : (finalImage ? [finalImage] : []));
 
     const publicName = String(d.displayName || d.name || body.displayName || body.name || 'User').slice(0,80);
+    const modCase = await db.collection('moderation_cases').doc(uid).get().catch(() => null);
+    const hiddenByModeration = Boolean(modCase && modCase.exists && modCase.data().hidden === true);
     await db.collection('public_profiles').doc(uid).set({
       id: uid, displayName: publicName, searchKeys: profileSearchKeys(publicName),
       age: Math.floor(age), gender: String(d.gender || body.gender || '').slice(0,40),
@@ -729,7 +732,7 @@ app.post('/profiles/sync', requireAuth, async (req, res) => {
       image: finalImage,
       photos: finalPhotos,
       ...(city ? {city} : {}),
-      active: d.accountStatus !== 'suspended' && d.accountStatus !== 'merged' && d.suspended !== true && !d.deletedAt && !d.mergedInto,
+      active: d.accountStatus !== 'suspended' && d.accountStatus !== 'merged' && d.suspended !== true && !d.deletedAt && !d.mergedInto && !hiddenByModeration,
       updatedAt: admin.firestore.FieldValue.serverTimestamp()
     }, {merge:true});
     res.json({success:true, profile: d});
@@ -1230,6 +1233,78 @@ app.get('/discovery', requireAuth, async (req, res) => {
 // supports, so the default pre-checked radio option never 400s.
 const REPORT_REASONS = new Set(['inappropriate','spam','fake','harassment','scam','sexual','underage','violence','other']);
 
+/*
+ * Automatic report handling.
+ *
+ * Every report updates a "case" for the reported person (moderation_cases/{uid}, server-only):
+ *  - Each reporter counts once, at their most serious reason.
+ *  - Reasons are weighted by harm (underage and violence highest, "other" lowest).
+ *  - Reporters are weighted by trust: brand-new accounts, people who report lots of others in
+ *    a day, and people who are themselves hidden or suspended count for less; verified
+ *    members count for more. One angry person can't take anyone down.
+ *  - The case gets a priority score, so the admin page shows the most urgent first.
+ * When several trusted people report the same person (or one very serious, corroborated
+ * reason), the profile is hidden from Discover and search straight away (not suspended:
+ * existing chats keep working) until an admin suspends or restores them.
+ */
+const { REPORT_WEIGHTS, reporterTrustFrom, scoreReportCase } = require('./moderation');
+
+async function accountAgeMs(uid) {
+  try {
+    const u = await admin.auth().getUser(uid);
+    const created = Date.parse(u.metadata?.creationTime || '') || 0;
+    return created ? Date.now() - created : Infinity;
+  } catch (_) { return Infinity; }
+}
+
+async function reporterTrust(reporterId) {
+  const [userSnap, caseSnap, ageMs, recent] = await Promise.all([
+    db.collection('users').doc(reporterId).get(),
+    db.collection('moderation_cases').doc(reporterId).get(),
+    accountAgeMs(reporterId),
+    db.collection('reports').where('reporterId', '==', reporterId).limit(50).get().catch(() => ({ docs: [] }))
+  ]);
+  const u = userSnap.exists ? userSnap.data() : {};
+  const dayAgo = Date.now() - 24 * 3600 * 1000;
+  const reportsLast24h = recent.docs.filter(d => Number((d.data() || {}).createdAtMs) > dayAgo).length;
+  const flagged = u.suspended === true || (caseSnap.exists && caseSnap.data().hidden === true);
+  return reporterTrustFrom({ accountAgeMs: ageMs, verified: u.isVerified === true, reportsLast24h, flagged });
+}
+
+async function updateReportCase(targetUid, req) {
+  const caseRef = db.collection('moderation_cases').doc(targetUid);
+  const [caseSnap, reportsSnap, userSnap, ageMs] = await Promise.all([
+    caseRef.get(),
+    db.collection('reports').where('reportedUserId', '==', targetUid).limit(300).get(),
+    db.collection('users').doc(targetUid).get(),
+    accountAgeMs(targetUid)
+  ]);
+  const prev = caseSnap.exists ? caseSnap.data() : {};
+  const u = userSnap.exists ? userSnap.data() : {};
+  const reports = reportsSnap.docs.map(d => ({ id: d.id, ...d.data() }));
+  // A case an admin closed starts again from the next report.
+  const since = prev.status === 'closed' ? Number(prev.closedAtMs) || 0 : 0;
+  const summary = scoreReportCase(reports, { targetVerified: u.isVerified === true, targetAccountAgeMs: ageMs, since });
+  const isAdminTarget = u.role === 'admin';
+  const latest = reports.filter(r => (Number(r.createdAtMs) || 0) > since).sort((a, b) => (b.createdAtMs || 0) - (a.createdAtMs || 0));
+  const hideNow = summary.hide && !isAdminTarget && prev.hidden !== true && u.suspended !== true;
+  const update = {
+    uid: targetUid,
+    name: String(u.displayName || u.name || 'User').slice(0, 120),
+    score: summary.score, reporters: summary.reporters, trustedReporters: summary.trustedReporters, reasons: summary.reasons,
+    lastReportAtMs: latest[0] ? Number(latest[0].createdAtMs) || Date.now() : Date.now(),
+    status: latest.length ? 'open' : (prev.status || 'open'),
+    updatedAt: admin.firestore.FieldValue.serverTimestamp()
+  };
+  if (hideNow) Object.assign(update, { hidden: true, hiddenAtMs: Date.now(), hiddenBy: 'auto' });
+  await caseRef.set(update, { merge: true });
+  if (hideNow) {
+    await db.collection('public_profiles').doc(targetUid).set({ active: false }, { merge: true }).catch(() => {});
+    securityEvent('auto_hidden', { req, target: targetUid, detail: { reportedUserId: targetUid, score: summary.score, reporters: summary.reporters } });
+  }
+  return { ...summary, hidden: hideNow || prev.hidden === true };
+}
+
 app.post('/reports', requireAuth, async (req, res) => {
   const reporterId=req.user.uid, reportedUserId=String(req.body.reportedUserId||'').trim();
   const reason=String(req.body.reason||'other').trim().toLowerCase(), details=String(req.body.details||'').trim().slice(0,2000);
@@ -1242,6 +1317,7 @@ app.post('/reports', requireAuth, async (req, res) => {
     // reportedBy (not reporterId) is what GET /admin/reports reads back — keep
     // both in sync so the admin dashboard can actually show who filed it.
     const reportRef=db.collection('reports').doc(), blockRef=db.collection('blocks').doc(reporterId+'_'+reportedUserId), now=admin.firestore.FieldValue.serverTimestamp();
+    const trust = await reporterTrust(reporterId).catch(() => 1);
     await db.runTransaction(async tx => {
       tx.set(reportRef,{
         reportedBy: reporterId,
@@ -1251,12 +1327,16 @@ app.post('/reports', requireAuth, async (req, res) => {
         reason,
         ...(details?{details}:{}),
         status:'open',
-        createdAt:now
+        trust,
+        weight: REPORT_WEIGHTS[reason] || 1,
+        createdAt:now,
+        createdAtMs: Date.now()
       });
       tx.set(blockRef,{blockedBy:reporterId,blockedUserId:reportedUserId,createdAt:now},{merge:true});
     });
     // Several reports against one person in a day is a moderation signal worth surfacing.
     securityEvent('user_reported', { req, target: reportedUserId, detail: { reason, reportedUserId } });
+    await updateReportCase(reportedUserId, req).catch(err => console.error('report case update failed:', err.message));
     res.json({success:true,reportId:reportRef.id,blocked:true});
   } catch(err) {
     console.error('report error:',err.message);
@@ -2739,6 +2819,82 @@ app.get('/admin/reports', requireAuth, requireAdmin, async (req, res) => {
   } catch (err) {
     console.error('Admin report list error:', err.message);
     return res.status(500).json({ error: 'Could not load reports.' });
+  }
+});
+
+// Report cases, most urgent first: hidden-automatically ones, then by priority score.
+app.get('/admin/report-cases', requireAuth, requireAdmin, async (req, res) => {
+  try {
+    const status = String(req.query?.status || 'open');
+    if (status !== 'closed') {
+      // Reports filed before cases existed: build their cases now (a few at a time).
+      const openReports = await db.collection('reports').where('status', '==', 'open').limit(300).get().catch(() => ({ docs: [] }));
+      const targets = [...new Set(openReports.docs.map(d => (d.data() || {}).reportedUserId).filter(Boolean))];
+      const missing = [];
+      for (const t of targets) {
+        if (missing.length >= 30) break;
+        const c = await db.collection('moderation_cases').doc(t).get();
+        if (!c.exists) missing.push(t);
+      }
+      for (const t of missing) await updateReportCase(t, req).catch(() => {});
+    }
+    const snap = await db.collection('moderation_cases').where('status', '==', status === 'closed' ? 'closed' : 'open').limit(200).get();
+    const cases = snap.docs.map(d => ({ uid: d.id, ...d.data() }))
+      .sort((a, b) => (Number(b.hidden === true) - Number(a.hidden === true)) || (b.score || 0) - (a.score || 0) || (b.lastReportAtMs || 0) - (a.lastReportAtMs || 0))
+      .slice(0, 60);
+    // Recent reports and profile for each case, so the admin can decide in one look.
+    const out = await Promise.all(cases.map(async c => {
+      const [rs, pub] = await Promise.all([
+        db.collection('reports').where('reportedUserId', '==', c.uid).limit(50).get(),
+        db.collection('public_profiles').doc(c.uid).get()
+      ]);
+      const since = status === 'closed' ? 0 : Number(c.closedAtMs) || 0;
+      const reports = rs.docs.map(d => ({ id: d.id, ...d.data() }))
+        .filter(r => (Number(r.createdAtMs) || Date.now()) > since)
+        .sort((a, b) => (b.createdAtMs || 0) - (a.createdAtMs || 0)).slice(0, 8)
+        .map(r => ({ id: r.id, reason: r.reason, details: r.details || '', reporterId: r.reporterId || r.reportedBy || '', trust: r.trust ?? null, createdAt: Number(r.createdAtMs) || null, status: r.status }));
+      const p = pub.exists ? pub.data() : {};
+      return { uid: c.uid, name: c.name || p.displayName || 'User', image: p.image || '', photos: Array.isArray(p.photos) ? p.photos.slice(0, 3) : [],
+        verified: p.verified === true, score: c.score || 0, reporters: c.reporters || 0, reasons: c.reasons || {}, hidden: c.hidden === true,
+        hiddenBy: c.hiddenBy || null, lastReportAt: c.lastReportAtMs || null, status: c.status, decision: c.decision || null, reports };
+    }));
+    return res.json({ success: true, cases: out });
+  } catch (err) {
+    console.error('admin/report-cases error:', err.message);
+    return res.status(500).json({ success: false, error: 'Could not load reports.' });
+  }
+});
+
+// One decision closes the whole case: suspend the person, or restore them (reports dismissed).
+app.post('/admin/report-cases/decide', requireAuth, requireAdmin, async (req, res) => {
+  const uid = String(req.body?.uid || '');
+  const action = String(req.body?.action || '');
+  const note = String(req.body?.note || '').slice(0, 500);
+  if (!uid || uid === req.user.uid || !['suspend', 'restore'].includes(action)) return res.status(400).json({ success: false, error: 'Invalid decision.' });
+  if (!rateLimit('admin-case:' + req.user.uid, 120, 10 * 60 * 1000)) return res.status(429).json({ success: false, error: 'Too many requests.' });
+  try {
+    const caseRef = db.collection('moderation_cases').doc(uid);
+    const nowMs = Date.now();
+    if (action === 'suspend') {
+      await admin.auth().updateUser(uid, { disabled: true }).catch(() => {});
+      await admin.auth().revokeRefreshTokens(uid).catch(() => {});
+      await db.collection('users').doc(uid).set({ suspended: true, accountStatus: 'suspended', suspendedAt: admin.firestore.FieldValue.serverTimestamp(), suspensionReason: note || 'Community Guidelines violation' }, { merge: true });
+      await db.collection('public_profiles').doc(uid).set({ active: false }, { merge: true }).catch(() => {});
+    } else {
+      const u = await db.collection('users').doc(uid).get();
+      if (!(u.exists && u.data().suspended === true)) await db.collection('public_profiles').doc(uid).set({ active: true }, { merge: true }).catch(() => {});
+    }
+    await caseRef.set({ status: 'closed', closedAtMs: nowMs, hidden: false, decision: action, decidedBy: req.user.uid, note }, { merge: true });
+    const open = await db.collection('reports').where('reportedUserId', '==', uid).limit(300).get();
+    await Promise.all(open.docs.filter(d => ['open', 'reviewing'].includes((d.data() || {}).status)).map(d => d.ref.set({
+      status: action === 'suspend' ? 'resolved' : 'dismissed', adminNote: note || (action === 'suspend' ? 'Account suspended.' : 'No action needed.'),
+      reviewedBy: req.user.uid, reviewedAt: admin.firestore.FieldValue.serverTimestamp()
+    }, { merge: true })));
+    securityEvent('admin_action', { req, target: uid, detail: { action: 'report_case_' + action, targetUid: uid } });
+    return res.json({ success: true });
+  } catch (err) {
+    console.error('report-cases/decide error:', err.message);
+    return res.status(500).json({ success: false, error: 'Could not save the decision.' });
   }
 });
 
