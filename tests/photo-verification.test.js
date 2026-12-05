@@ -151,3 +151,25 @@ test('ADMIN_EMAILS lets the owner in with a verified email and records the admin
   state.idTokens.tok_fake = { uid: 'fake', email: 'second@gmail.com', email_verified: false };
   assert.equal((await h.request('GET', '/admin/verifications', undefined, { Authorization: 'Bearer tok_fake' })).status, 403, 'unverified email is not enough');
 });
+
+test('deleting an account also deletes verification selfies, referral records and the member\'s uploaded media', async () => {
+  const me = user('gone', { referralCode: 'ABC234' });
+  store.set('verifications/gone', { status: 'approved', frames: ['https://res.cloudinary.com/demo/image/upload/v1/hookme/verification/c1/gone/f0.jpg'] });
+  store.set('verification_challenges/gone', { challengeId: 'c1' });
+  store.set('referrals/gone', { inviter: 'x' });
+  store.set('referral_codes/ABC234', { uid: 'gone' });
+  state.fetchUrls = [];
+  const r = await h.request('POST', '/account/delete', {}, me);
+  assert.equal(r.status, 200, r.body);
+  for (const k of ['verifications/gone', 'verification_challenges/gone', 'referrals/gone', 'referral_codes/ABC234', 'users/gone']) assert.ok(!store.has(k), k);
+  assert.ok(state.fetchUrls.some(u => /resources\/image\/tags\/owner_gone/.test(u)), 'tagged images deleted');
+  assert.ok(state.fetchUrls.some(u => /resources\/video\/tags\/owner_gone/.test(u)), 'tagged videos deleted');
+  assert.ok(state.fetchUrls.some(u => /public_ids%5B%5D|public_ids\[\]=hookme%2Fverification%2Fc1%2Fgone%2Ff0/.test(u)), 'older selfies deleted by name');
+});
+
+test('every upload ticket tags the file with its owner (so it can be deleted with the account)', async () => {
+  const me = user('tagme');
+  const r = await h.request('POST', '/media/sign', { path: 'verification/c9', kind: 'image' }, me);
+  assert.equal(r.status, 200, r.body);
+  assert.equal(r.json.fields.tags, 'owner_tagme');
+});

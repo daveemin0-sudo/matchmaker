@@ -98,7 +98,6 @@
   border-radius: var(--r-md);
   font-size: var(--fs-base); line-height: var(--lh-snug);
   overflow-wrap: anywhere;
-  user-select: text; -webkit-user-select: text;
 }
 .msg-bubble.received { background: var(--surface-raised); color: var(--text); border: 1px solid var(--border); border-bottom-left-radius: var(--r-xs); }
 .msg-bubble.sent { background: var(--primary); color: var(--on-primary); border-bottom-right-radius: var(--r-xs); }

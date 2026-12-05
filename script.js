@@ -1474,6 +1474,10 @@ function showScreen(screenId, { fromHistory = false } = {}) {
   if (screenId === 'discovery' && typeof checkProfileCompletenessAndAlert === 'function') {
     checkProfileCompletenessAndAlert();
   }
+  // Coming back to the inbox: refresh it so drafts and the latest messages show.
+  if (screenId === 'chatsList' && appState.currentScreen !== 'chatsList' && typeof renderChatsInbox === 'function') {
+    try { renderChatsInbox(); } catch (_) {}
+  }
 
   const oldScreen = appState.currentScreen;
   appState.previousScreen = oldScreen;
@@ -5038,6 +5042,8 @@ function _buildConvoItemHtml(u, filterQuery) {
   }
   const lastText = matchPreview ? (matchPreview.mine ? `You: ${lastMsgRaw}` : lastMsgRaw) : (last && last.sender === 'me' && !last.isCall)
     ? `You: ${lastMsgRaw}` : lastMsgRaw;
+  // Unsent text for this chat shows as "Draft: …", like WhatsApp.
+  const draftText = getChatDraft(u.id).replace(/\s+/g, ' ').trim();
 
   if (filterQuery) {
     const q = filterQuery.toLowerCase();
@@ -5105,7 +5111,9 @@ function _buildConvoItemHtml(u, filterQuery) {
           </span>
           <span class="convo-body">
             <span class="convo-name ${isUnread ? 'convo-name-unread' : ''}">${escHtml(u.name)}</span>
-            <span class="convo-preview ${isUnread ? 'convo-preview-unread' : ''}">${previewIcon ? `<svg class="i" aria-hidden="true"><use href="#i-${previewIcon}"/></svg>` : ''}<span class="convo-preview-text">${escHtml(String(lastText).slice(0, 120))}</span></span>
+            ${draftText && !isUnread
+              ? `<span class="convo-preview"><span class="convo-preview-text"><b class="convo-draft">Draft:</b> ${escHtml(draftText.slice(0, 120))}</span></span>`
+              : `<span class="convo-preview ${isUnread ? 'convo-preview-unread' : ''}">${previewIcon ? `<svg class="i" aria-hidden="true"><use href="#i-${previewIcon}"/></svg>` : ''}<span class="convo-preview-text">${escHtml(String(lastText).slice(0, 120))}</span></span>`}
           </span>
           <span class="convo-meta">
             <span class="convo-time ${isUnread ? 'convo-time-unread' : ''}">${isMuted ? '<svg class="i" role="img" aria-label="Muted"><use href="#i-bell-off"/></svg>' : ''}${timeDisplay}</span>
@@ -6203,10 +6211,10 @@ function openChat(profileId, { fromHistory = false } = {}) {
     } catch (e) {}
   }
 
-  // Reset emoji panel and input
+  // Reset emoji panel; bring back any unsent text for this chat (like WhatsApp drafts)
   closeEmojiPicker();
   const chatInput = document.getElementById('chatInput');
-  if (chatInput) chatInput.value = '';
+  if (chatInput) chatInput.value = getChatDraft(profileId);
   onChatInputChange();
 
   // Ensure WhatsApp search bar and 3-dots menu are reset closed
@@ -7902,11 +7910,33 @@ function updateChatSearchCount() {
   }
 }
 
+// ---------- Drafts: unsent text stays with its chat ----------
+const DRAFTS_KEY = 'hmbs_chat_drafts';
+function _readDrafts() { try { return JSON.parse(localStorage.getItem(DRAFTS_KEY) || '{}') || {}; } catch (_) { return {}; } }
+function getChatDraft(chatId) { return (chatId && _readDrafts()[chatId]) || ''; }
+function setChatDraft(chatId, text) {
+  if (!chatId) return;
+  const all = _readDrafts();
+  const t = String(text || '');
+  if (t.trim()) all[chatId] = t.slice(0, 4000); else delete all[chatId];
+  try { localStorage.setItem(DRAFTS_KEY, JSON.stringify(all)); } catch (_) {}
+}
+window.getChatDraft = getChatDraft;
+window.setChatDraft = setChatDraft;
+
 function onChatInputChange() {
   const input = document.getElementById('chatInput');
   const sendBtn = document.getElementById('chatSendBtn');
   const micBtn = document.getElementById('micBtn');
   if (!input) return;
+  let editing = false;
+  try { editing = Boolean(_editingState); } catch (_) {} // declared further down the file
+  if (appState.currentChatId && !editing) {
+    const had = Boolean(getChatDraft(appState.currentChatId));
+    setChatDraft(appState.currentChatId, input.value);
+    // The inbox shows "Draft:" for this chat; refresh it when that starts or stops.
+    if (had !== Boolean(input.value.trim()) && typeof renderConversationList === 'function') renderConversationList();
+  }
 
   // Auto-grow textarea height like WhatsApp & Telegram
   input.style.height = 'auto';
@@ -10522,9 +10552,19 @@ window.addEventListener('beforeunload', () => {
   }
 });
 
+// Tapping Send (or the mic) must not take focus away from the message box, otherwise the
+// phone closes the keyboard after every message. The keyboard stays until the member taps
+// the chat, swipes down or closes it themselves, like WhatsApp.
+function keepComposerFocus(e) {
+  const input = document.getElementById('chatInput');
+  if (input && document.activeElement === input && e && e.cancelable) e.preventDefault();
+}
+window.keepComposerFocus = keepComposerFocus;
+
 function sendMessage() {
   const input = document.getElementById('chatInput');
   if (!input) return;
+  const hadFocus = document.activeElement === input;
   const text = input.value.trim();
   if (!text || !appState.currentChatId) return;
 
@@ -10593,6 +10633,7 @@ function sendMessage() {
   movePartnerToTop(appState.currentChatId);
   renderChatThread();
   renderConversationList();
+  if (hadFocus && document.activeElement !== input) { try { input.focus({ preventScroll: true }); } catch (_) { input.focus(); } }
   renderChatsInbox();
   updateMatchesNotificationBadge();
   saveToStorage();
@@ -16559,44 +16600,34 @@ async function handleStoryPhotoSelected(event) {
 // LEGAL MODALS: Terms, Privacy Policy, DMCA
 // ==========================================================
 
-const LEGAL_CONTENT = {
-  terms: {
-    title: 'Terms of Service',
-    body: `<p class="prose-meta">Effective January 2025</p>
-<h3>1. Eligibility</h3><p>You must be at least <strong>18 years old</strong> to use Hook Me by Sam. Underage accounts are terminated immediately.</p>
-<h3>2. Acceptable use</h3><p>No illegal, abusive, or harassing content. No spam. Violations result in a permanent ban.</p>
-<h3>3. VIP plans</h3><p>VIP Gold plans are <strong>one-time purchases and do not auto-renew</strong>. Refunds within 24 hours via <a href="mailto:contact@hookmebysam.com">contact@hookmebysam.com</a>.</p>
-<h3>4. Limitation of liability</h3><p>The app is provided as-is. We are not liable for damages from use of the app.</p>
-<p class="prose-meta">hookmebysam · Musheyo, Ibeju-Lekki, Lagos State, Nigeria · <a href="mailto:contact@hookmebysam.com">contact@hookmebysam.com</a></p>`
-  },
-  privacy: {
-    title: 'Privacy Policy',
-    body: `<p class="prose-meta">Aligned with NDPR and GDPR · Effective January 2025</p>
-<h3>What we collect</h3><p>Name, age, gender, photos, email, and messages between matched users.</p>
-<h3>What we do not do</h3><p>We do not use session-recording tools, sell your data, log keystrokes, or track location without your consent.</p>
-<h3>Payments</h3><p>Payments are processed by Paystack. Payment details are never stored on our servers.</p>
-<h3>Deleting your account</h3><p>Settings, then Delete account, removes your data within 30 days.</p>
-<h3>Unsubscribe</h3><p>Email <a href="mailto:contact@hookmebysam.com?subject=Unsubscribe">contact@hookmebysam.com</a> with the subject “Unsubscribe”.</p>
-<p class="prose-meta">hookmebysam · Musheyo, Ibeju-Lekki, Lagos State, Nigeria · contact@hookmebysam.com</p>`
-  },
-  dmca: {
-    title: 'DMCA takedown policy',
-    body: `<p>Hook Me by Sam complies with the DMCA. Our designated agent:</p>
-<div class="notice"><div><strong>DMCA agent: hookmebysam</strong><br>Email: <a href="mailto:contact@hookmebysam.com">contact@hookmebysam.com</a><br>Address: Musheyo, Ibeju-Lekki, Lagos State, Nigeria</div></div>
-<p>To file a notice, email the agent with: (1) a description of the infringing work, (2) the location of the content, (3) your contact information, (4) a good-faith statement, (5) an accuracy statement under penalty of perjury, and (6) your signature. We act promptly. Repeat infringers lose access.</p>`
-  }
-};
+// The documents themselves live in legal-content.js (shared with the public /terms,
+// /privacy, /guidelines and /copyright pages).
+function legalDoc(type) {
+  const all = window.HMBS_LEGAL || {};
+  return all[type] || all.terms || { title: 'Terms of Service', body: '<p>Loading…</p>' };
+}
 
 function showLegalModal(type) {
   const modal   = document.getElementById('legalModal');
   const titleEl = document.getElementById('legalModalTitle');
   const bodyEl  = document.getElementById('legalModalBody');
-  const content = LEGAL_CONTENT[type] || LEGAL_CONTENT.terms;
+  const content = legalDoc(type);
   if (!modal) return;
   if (titleEl) titleEl.textContent = content.title;
-  if (bodyEl)  { bodyEl.innerHTML = content.body; bodyEl.scrollTop = 0; }
+  if (bodyEl)  {
+    bodyEl.innerHTML = content.body;
+    bodyEl.scrollTop = 0;
+    // Contents links scroll inside the sheet; links to another document switch to it.
+    bodyEl.onclick = (e) => {
+      const other = e.target.closest('[data-legal]');
+      if (other) { e.preventDefault(); showLegalModal(other.dataset.legal); return; }
+      const jump = e.target.closest('a[href^="#s"]');
+      if (jump) { e.preventDefault(); const t = bodyEl.querySelector(jump.getAttribute('href')); if (t) t.scrollIntoView({ behavior: 'smooth', block: 'start' }); }
+    };
+  }
   modal.style.display = 'flex';
 }
+window.showLegalModal = showLegalModal;
 
 function closeLegalModal() {
   const modal = document.getElementById('legalModal');
