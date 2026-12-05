@@ -410,22 +410,7 @@ function bootApplication() {
       document.exitFullscreen().catch(() => {});
     }
   } catch (e) {}
-  // Immersive edge-to-edge configuration for Android / Capacitor
-  if (window.Capacitor && window.Capacitor.Plugins) {
-    try {
-      if (window.Capacitor.Plugins.StatusBar) {
-        window.Capacitor.Plugins.StatusBar.setOverlaysWebView({ overlay: false }).catch(() => {});
-        window.Capacitor.Plugins.StatusBar.show().catch(() => {});
-        const currentTheme = localStorage.getItem('hookmebysam_theme') || 'dark';
-        window.Capacitor.Plugins.StatusBar.setStyle({ style: currentTheme === 'light' ? 'DARK' : 'LIGHT' }).catch(() => {});
-        window.Capacitor.Plugins.StatusBar.setBackgroundColor({ color: currentTheme === 'light' ? '#FFFFFF' : '#0A0710' }).catch(() => {});
-      }
-      if (window.Capacitor.Plugins.NavigationBar) {
-        const isL = (currentTheme === 'light');
-        window.Capacitor.Plugins.NavigationBar.setColor({ color: isL ? '#FFFFFF' : '#0A0710', darkButtons: isL }).catch(() => {});
-      }
-    } catch (e) {}
-  }
+  // The phone's status and navigation bars are matched to the theme in setTheme() (syncSystemBars).
 
   loadFromStorage();
   applyThemePreference();
@@ -1606,6 +1591,39 @@ function setHeaderTitle(html) {
 // THEME SYSTEM — Dark / Light Mode
 // ==========================================================
 
+// Phone status bar (top) and navigation bar (bottom) in the Android app.
+// The page draws right up to the screen edges (viewport-fit=cover), so the bars show the app's own
+// background. Here we only pick dark or light icons so the clock, battery and buttons stay readable.
+// Older Android WebViews can't draw behind the bars; for those the app's window colour is set too.
+const SYSTEM_BAR_COLORS = { light: '#FAF6F3', dark: '#0F0F12' };
+function nativePlugin(name) {
+  const cap = window.Capacitor;
+  if (!cap || typeof cap.isNativePlatform !== 'function' || !cap.isNativePlatform()) return null;
+  if (cap.Plugins && cap.Plugins[name]) return cap.Plugins[name];
+  try { return typeof cap.registerPlugin === 'function' ? cap.registerPlugin(name) : null; } catch (_) { return null; }
+}
+function syncSystemBars(theme) {
+  const bars = nativePlugin('SystemBars');
+  const hook = nativePlugin('HookPush');
+  if (!bars && !hook) return;
+  const isLight = theme === 'light';
+  const setWindow = () => {
+    if (!hook || typeof hook.setWindowBackground !== 'function') return;
+    // Only in app builds that have it; older builds just say "not implemented", which is fine.
+    Promise.resolve().then(() => hook.setWindowBackground({ color: isLight ? SYSTEM_BAR_COLORS.light : SYSTEM_BAR_COLORS.dark })).catch(() => {});
+  };
+  try {
+    if (bars && typeof bars.setStyle === 'function') {
+      // Capacitor's names: LIGHT = light background with dark icons, DARK = dark background with light icons.
+      // setStyle also resets the window colour, so set ours once it has finished.
+      Promise.resolve().then(() => bars.setStyle({ style: isLight ? 'LIGHT' : 'DARK' })).then(setWindow, setWindow);
+    } else {
+      setWindow();
+    }
+  } catch (_) {}
+}
+window.syncSystemBars = syncSystemBars;
+
 function setTheme(theme) {
   if (theme !== 'dark' && theme !== 'light') theme = 'dark';
   appState.theme = theme;
@@ -1625,15 +1643,7 @@ function setTheme(theme) {
   const metaTheme = document.getElementById('metaThemeColor');
   if (metaTheme) metaTheme.setAttribute('content', theme === 'light' ? '#FAF5EC' : '#0A0710');
 
-  if (window.Capacitor && window.Capacitor.Plugins && window.Capacitor.Plugins.StatusBar) {
-    window.Capacitor.Plugins.StatusBar.setOverlaysWebView({ overlay: false }).catch(() => {});
-    window.Capacitor.Plugins.StatusBar.show().catch(() => {});
-    window.Capacitor.Plugins.StatusBar.setStyle({ style: theme === 'light' ? 'DARK' : 'LIGHT' }).catch(() => {});
-    window.Capacitor.Plugins.StatusBar.setBackgroundColor({ color: theme === 'light' ? '#FFFFFF' : '#0A0710' }).catch(() => {});
-    if (window.Capacitor.Plugins.NavigationBar) {
-      window.Capacitor.Plugins.NavigationBar.setColor({ color: theme === 'light' ? '#FFFFFF' : '#0A0710', darkButtons: theme === 'light' }).catch(() => {});
-    }
-  }
+  syncSystemBars(theme);
 
   const darkBtn = document.getElementById('themeBtnDark');
   const lightBtn = document.getElementById('themeBtnLight');

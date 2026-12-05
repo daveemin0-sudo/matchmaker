@@ -7,6 +7,8 @@
     <color name="brand_gold">#E0AC48</color>
     <color name="brand_cream">#FAF6F3</color>
     <color name="brand_night">#0A0710</color>
+    <!-- Behind the status/navigation bars: cream by day, night colour when the phone is dark (values-night). -->
+    <color name="window_bg">#FAF6F3</color>
     <color name="call_answer">#1FAA59</color>
     <color name="call_decline">#E5484D</color>
 </resources>

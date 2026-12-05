@@ -167,6 +167,28 @@ public class HookPushPlugin extends Plugin {
         call.resolve(r);
     }
 
+    /**
+     * The colour behind the phone's status and navigation bars, matched to the app theme.
+     * Only seen on older Android WebViews that can't draw the page behind the bars.
+     */
+    @PluginMethod
+    public void setWindowBackground(PluginCall call) {
+        String color = call.getString("color", "");
+        final int parsed;
+        try {
+            parsed = android.graphics.Color.parseColor(color);
+        } catch (IllegalArgumentException e) {
+            call.reject("Bad colour");
+            return;
+        }
+        getActivity().runOnUiThread(() -> {
+            if (getActivity().getWindow() != null) {
+                getActivity().getWindow().getDecorView().setBackgroundColor(parsed);
+            }
+            call.resolve();
+        });
+    }
+
     @PluginMethod
     public void checkPermission(PluginCall call) {
         call.resolve(status());
