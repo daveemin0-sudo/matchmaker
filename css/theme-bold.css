@@ -406,14 +406,21 @@ h1, h2, h3,
 #mediaSendPreview .mpx-bottom { position: absolute; left: 0; right: 0; bottom: 0; z-index: 2; background: linear-gradient(rgba(0,0,0,0), rgba(0,0,0,0.7)); }
 #mediaSendPreview .mpx-caption-input { background: rgba(20,20,24,0.78); border-color: rgba(255,255,255,0.18); color: #fff; }
 
-/* ---------- Media viewer: reactions row above the reply box ---------- */
-.lightbox-bottom-bar { flex-direction: column; align-items: stretch; gap: var(--s-2); background: linear-gradient(rgba(0,0,0,0), rgba(0,0,0,0.75)); box-shadow: none; }
-.lightbox-bottom-bar .input { width: 100%; background: rgba(28,28,34,0.9); border-color: rgba(255,255,255,0.16); color: #fff; }
-.lightbox-quick-emojis { justify-content: space-between; gap: 0; padding: 0 var(--s-1); }
-.lightbox-emoji-btn { width: 44px; height: 44px; font-size: 1.5rem; display: grid; place-items: center; transition: transform var(--dur-1); }
+/* ---------- Media viewer: one WhatsApp-style reply pill (two quick reactions + any emoji) ---------- */
+.lightbox-bottom-bar { flex-direction: column; align-items: stretch; gap: 0; background: linear-gradient(rgba(0,0,0,0), rgba(0,0,0,0.6)); box-shadow: none; }
+.lightbox-reply-pill { display: flex; align-items: center; gap: 2px; min-height: 52px; padding: 4px 6px 4px 18px; border-radius: 999px; background: rgba(32,32,38,0.92); border: 1px solid rgba(255,255,255,0.10); }
+.lightbox-reply-pill input { flex: 1; min-width: 0; height: 44px; border: 0; outline: 0; background: none; color: #fff; font: inherit; font-size: 1rem; }
+.lightbox-reply-pill input::placeholder { color: rgba(255,255,255,0.55); }
+.lightbox-quick-emojis { display: flex; align-items: center; gap: 0; padding: 0; flex-shrink: 0; }
+.lightbox-reply-pill.is-typing .lightbox-quick-emojis { display: none; }
+.lightbox-emoji-btn { position: relative; width: 44px; height: 44px; border: 0; border-radius: 50%; background: none; font-size: 1.45rem; line-height: 1; display: grid; place-items: center; color: #fff; transition: transform var(--dur-1); }
 .lightbox-emoji-btn:active { transform: scale(1.25); }
-.lightbox-emoji-more { background: rgba(255,255,255,0.14) !important; color: #fff; }
-.lightbox-emoji-more .i { width: 20px; height: 20px; }
+.lightbox-emoji-more { background: none !important; }
+.lightbox-emoji-more .i { width: 26px; height: 26px; }
+.lightbox-plus { position: absolute; top: 5px; right: 5px; font-size: 13px; font-weight: 800; line-height: 1; color: #fff; }
+.lightbox-send-btn { flex-shrink: 0; width: 44px; height: 44px; border: 0; border-radius: 50%; display: grid; place-items: center; background: var(--primary); color: var(--on-primary); }
+.lightbox-send-btn[hidden] { display: none; }
+.lightbox-send-btn .i { width: 20px; height: 20px; }
 
 /* Long-press menu: room for the "+" (any emoji) */
 .reaction-btn { width: 31px; }
@@ -551,3 +558,26 @@ h1, h2, h3,
 .invite-welcome { display: flex; gap: 10px; align-items: flex-start; margin: 0 var(--s-5) var(--s-3); padding: 12px 14px; border-radius: 14px;
   background: color-mix(in srgb, var(--gold, #f5c451) 14%, transparent); border: 1px solid color-mix(in srgb, var(--gold, #f5c451) 40%, transparent); font-size: var(--fs-sm); }
 .invite-welcome .i { width: 20px; height: 20px; flex: 0 0 20px; color: var(--gold, #f5c451); margin-top: 1px; }
+
+/* ---------- Settings: Theme (Automatic / Light / Dark) and Font (App / Phone) ---------- */
+.acct-card .row.row-stack { align-items: flex-start; cursor: default; }
+.row-stack .row-body { display: flex; flex-direction: column; min-width: 0; flex: 1; }
+.row-stack .row-icon { margin-top: 2px; }
+.settings-seg { margin-top: var(--s-2); width: 100%; }
+.settings-seg > button { min-height: 36px; font-size: 0.875rem; font-weight: 600; padding: 0 var(--s-2); white-space: nowrap; }
+
+/* Phone font: use whatever font the phone is set to, everywhere (headings too). */
+html[data-font="system"] {
+  --font-ui: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  --font-heading: var(--font-ui);
+  --font-display: var(--font-ui);
+  --font-body: var(--font-ui);
+  --font: var(--font-ui);
+}
+/* The viewer is always dark: keep the reply field see-through in light theme too. */
+#lightboxBottomBar .lightbox-reply-pill input,
+#lightboxBottomBar .lightbox-reply-pill input:focus {
+  background: transparent !important; border: 0 !important; box-shadow: none !important; outline: none !important;
+  padding: 0 !important; border-radius: 0 !important; color: #fff !important; min-height: 44px;
+}
+#lightboxBottomBar .lightbox-reply-pill:focus-within { border-color: rgba(255,255,255,0.28); }
