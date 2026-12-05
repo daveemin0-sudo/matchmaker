@@ -758,7 +758,7 @@ function getStorageBucket() {
   return admin.storage().bucket(resolveStorageBucketName());
 }
 
-const MEDIA_UPLOAD_ROOTS = new Set(['stories', 'voicenotes', 'chat_media', 'chat_images', 'chat_videos', 'verification']);
+const MEDIA_UPLOAD_ROOTS = new Set(['stories', 'voicenotes', 'chat_media', 'chat_images', 'chat_videos', 'verification', 'announcements']);
 
 // Cloudinary: media hosting without a Firebase Blaze plan (free tier, no card). Configure with
 // the single CLOUDINARY_URL value from the Cloudinary dashboard: cloudinary://KEY:SECRET@CLOUD.
@@ -1909,6 +1909,94 @@ app.get('/verification/status', requireAuth, async (req, res) => {
     return res.json({ success: true, status, note: String(u.photoVerificationNote || '') });
   } catch (err) {
     return res.status(500).json({ success: false, error: 'Could not check.' });
+  }
+});
+
+/*
+ * Official "Hook Me by Sam" channel: announcements from the team to every member, shown as a
+ * pinned, verified, read-only chat at the top of Messages (like WhatsApp's official account).
+ * Only admins can post; members can't reply, so nobody can pretend to be us in it.
+ */
+const ANNOUNCEMENT_ACTIONS = ['verify', 'upgrade', 'invite', 'discover', 'profile', 'url'];
+function cleanAnnouncement(body = {}) {
+  const title = String(body.title || '').trim().slice(0, 120);
+  const text = String(body.body || '').trim().slice(0, 2000);
+  const imageUrl = String(body.imageUrl || '').trim();
+  const ctaLabel = String(body.ctaLabel || '').trim().slice(0, 40);
+  const ctaAction = ANNOUNCEMENT_ACTIONS.includes(body.ctaAction) ? body.ctaAction : '';
+  const ctaUrl = String(body.ctaUrl || '').trim();
+  if (!text) return { error: 'Write a message.' };
+  if (imageUrl && !/^https:\/\/[^\s"'<>]+$/i.test(imageUrl)) return { error: 'The picture must be an https link.' };
+  if (ctaAction === 'url' && !/^https:\/\/[^\s"'<>]+$/i.test(ctaUrl)) return { error: 'The button link must start with https://' };
+  if (ctaAction && !ctaLabel) return { error: 'Give the button a label.' };
+  return { title, body: text, imageUrl, ctaLabel: ctaAction ? ctaLabel : '', ctaAction, ctaUrl: ctaAction === 'url' ? ctaUrl.slice(0, 500) : '' };
+}
+function announcementOut(d) {
+  const v = d.data() || {};
+  return { id: d.id, title: v.title || '', body: v.body || '', imageUrl: v.imageUrl || '', ctaLabel: v.ctaLabel || '', ctaAction: v.ctaAction || '', ctaUrl: v.ctaUrl || '',
+    createdAt: v.createdAt?.toMillis ? v.createdAt.toMillis() : Number(v.createdAtMs) || 0, notified: v.notified || 0 };
+}
+
+app.get('/announcements', requireAuth, async (req, res) => {
+  try {
+    const snap = await db.collection('announcements').orderBy('createdAtMs', 'desc').limit(30).get();
+    return res.json({ success: true, items: snap.docs.map(announcementOut) });
+  } catch (err) {
+    console.error('announcements error:', err.message);
+    return res.status(500).json({ success: false, error: 'Could not load messages.' });
+  }
+});
+
+app.get('/admin/announcements', requireAuth, requireAdmin, async (_req, res) => {
+  try {
+    const snap = await db.collection('announcements').orderBy('createdAtMs', 'desc').limit(50).get();
+    return res.json({ success: true, items: snap.docs.map(announcementOut) });
+  } catch (err) {
+    return res.status(500).json({ success: false, error: 'Could not load announcements.' });
+  }
+});
+
+app.post('/admin/announcements', requireAuth, requireAdmin, async (req, res) => {
+  try {
+    if (!rateLimit('admin-announce:' + req.user.uid, 10, 60 * 60 * 1000)) return res.status(429).json({ success: false, error: 'Too many announcements this hour.' });
+    const a = cleanAnnouncement(req.body || {});
+    if (a.error) return res.status(400).json({ success: false, error: a.error });
+    const notify = req.body?.notify === true;
+    const ref = db.collection('announcements').doc();
+    const nowMs = Date.now();
+    await ref.set({ ...a, createdAt: admin.firestore.FieldValue.serverTimestamp(), createdAtMs: nowMs, createdBy: req.user.uid, notified: 0 });
+    securityEvent('admin_action', { req, detail: { action: 'announcement', id: ref.id, notify } });
+    res.json({ success: true, id: ref.id });
+    if (!notify) return;
+    // Phone notifications go out after the reply, a few members at a time.
+    (async () => {
+      let sent = 0;
+      // fcm_tokens/{uid} only holds a sub-collection, so list the member ids rather than query.
+      const col = db.collection('fcm_tokens');
+      const users = typeof col.listDocuments === 'function' ? await col.listDocuments() : [];
+      const ids = users.map(u => u.id).slice(0, 20000);
+      for (let i = 0; i < ids.length; i += 20) {
+        const chunk = ids.slice(i, i + 20);
+        const results = await Promise.all(chunk.map(uid => sendPushToUser(uid, { title: a.title || 'Hook Me by Sam', body: a.body.slice(0, 180), data: { type: 'announcement', announcementId: ref.id } }).catch(() => null)));
+        sent += results.filter(r => r && r.sent > 0).length;
+      }
+      await ref.set({ notified: sent }, { merge: true });
+    })().catch(err => console.error('announcement push failed:', err.message));
+  } catch (err) {
+    console.error('admin/announcements error:', err.message);
+    if (!res.headersSent) return res.status(500).json({ success: false, error: 'Could not send the announcement.' });
+  }
+});
+
+app.post('/admin/announcements/delete', requireAuth, requireAdmin, async (req, res) => {
+  try {
+    const id = String(req.body?.id || '');
+    if (!/^[A-Za-z0-9_-]{4,64}$/.test(id)) return res.status(400).json({ success: false, error: 'Invalid id.' });
+    await db.collection('announcements').doc(id).delete();
+    securityEvent('admin_action', { req, detail: { action: 'announcement_delete', id } });
+    return res.json({ success: true });
+  } catch (err) {
+    return res.status(500).json({ success: false, error: 'Could not delete it.' });
   }
 });
 

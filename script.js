@@ -497,6 +497,7 @@ function initMainApp() {
 
   // Fetch real registered users from Firestore into the card stack
   loadProfilesForDiscovery();
+  if (typeof refreshOfficial === 'function') refreshOfficial(true);
 
   // Subscribe to real-time matches from Firestore
   if (typeof listenToUserMatches === 'function' && typeof fbAuth !== 'undefined' && fbAuth?.currentUser) {
@@ -1477,6 +1478,7 @@ function showScreen(screenId, { fromHistory = false } = {}) {
   // Coming back to the inbox: refresh it so drafts and the latest messages show.
   if (screenId === 'chatsList' && appState.currentScreen !== 'chatsList' && typeof renderChatsInbox === 'function') {
     try { renderChatsInbox(); } catch (_) {}
+    if (typeof refreshOfficial === 'function') refreshOfficial();
   }
 
   const oldScreen = appState.currentScreen;
@@ -4389,7 +4391,7 @@ function updateMatchesNotificationBadge() {
   // Unread messages are shown on the Messages tab only (the Matches tab used to
   // mirror the same number, which was confusing).
   const chatsBadge = document.getElementById('chatsNavBadge');
-  const count = getTotalUnreadCount();
+  const count = getTotalUnreadCount() + (typeof officialUnreadCount === 'function' ? officialUnreadCount() : 0);
   if (chatsBadge) {
     if (count > 0) {
       chatsBadge.textContent = count > 99 ? '99+' : count;
@@ -5465,7 +5467,7 @@ function renderChatsInbox(filterQuery) {
   if (!col) return;
 
   if (matchedUsers.length === 0) {
-    col.innerHTML = `
+    col.innerHTML = officialRowHtml(filterQuery || '') + `
       <div class="empty">
         <svg class="i" aria-hidden="true"><use href="#i-message-circle"/></svg>
         <div class="empty-title">No conversations yet</div>
@@ -5493,15 +5495,179 @@ function renderChatsInbox(filterQuery) {
   const rows = listToRender.map(u => _buildConvoItemHtml(u, filterQuery || '')).filter(Boolean);
 
   if (rows.length === 0 && !archivedBannerHtml) {
-    col.innerHTML = `
+    col.innerHTML = officialRowHtml(filterQuery || '') + `
       <div class="empty">
         <svg class="i" aria-hidden="true"><use href="#i-search"/></svg>
         <div class="empty-title">${filterQuery ? 'No conversations match your search' : 'Nothing here'}</div>
       </div>`;
   } else {
-    col.innerHTML = archivedBannerHtml + rows.join('');
+    col.innerHTML = officialRowHtml(filterQuery || '') + archivedBannerHtml + rows.join('');
   }
 }
+
+// ==========================================================
+// OFFICIAL "Hook Me by Sam" CHANNEL
+// A verified, read-only chat pinned at the top of Messages. The team posts announcements
+// (safety tips, new features, offers) from the admin page; members can read but not reply,
+// so nobody can pretend to be Hook Me in it.
+// ==========================================================
+// `var` (not const/let): start-up code can call these before this part of the file has run.
+var OFFICIAL_WELCOME = {
+  id: 'welcome', createdAt: 1,
+  title: 'Welcome to Hook Me by Sam 👋',
+  body: 'This is our official chat. We’ll post safety tips, new features and offers here.\n\nStaying safe:\n• Never send money, airtime or gift cards to someone you haven’t met.\n• Meet in a public place and tell a friend where you’re going.\n• Report anyone who makes you uncomfortable: open the chat, tap ⋮, then Report.\n\nWe will never ask for your password, codes or bank details. Anyone who does is not us.',
+  ctaLabel: 'Get verified', ctaAction: 'verify'
+};
+var _official = { items: [], loadedAt: 0 };
+function _officialKey(name) {
+  const uid = typeof resolveCacheUid === 'function' ? resolveCacheUid() : null;
+  return getScopedStorageKey(name, uid || 'guest');
+}
+function officialItems() {
+  if (!_official) _official = { items: [], loadedAt: 0 };
+  const list = (_official.items || []).slice().sort((a, b) => (a.createdAt || 0) - (b.createdAt || 0));
+  return OFFICIAL_WELCOME ? [OFFICIAL_WELCOME, ...list] : list;
+}
+function officialLastRead() {
+  try { return Number(localStorage.getItem(_officialKey('official_read')) || 0); } catch (_) { return 0; }
+}
+function officialUnreadCount() {
+  const read = officialLastRead();
+  return officialItems().filter(a => (a.createdAt || 0) > read).length;
+}
+function restoreOfficial() {
+  try {
+    const saved = JSON.parse(localStorage.getItem(_officialKey('official')) || 'null');
+    if (saved && Array.isArray(saved.items)) _official = { items: saved.items, loadedAt: 0 };
+  } catch (_) {}
+  try { updateMatchesNotificationBadge(); } catch (_) {}
+}
+async function refreshOfficial(force = false) {
+  if (!_official) _official = { items: [], loadedAt: 0 };
+  if (!_official.items.length) restoreOfficial();
+  if (!force && Date.now() - _official.loadedAt < 60 * 1000) return;
+  if (typeof isRealUserLoggedIn === 'function' && !isRealUserLoggedIn()) return;
+  if (typeof BACKEND_URL === 'undefined' || typeof getBackendAuthHeaders !== 'function') return;
+  try {
+    const headers = await getBackendAuthHeaders();
+    const res = await fetch(`${BACKEND_URL}/announcements`, { headers });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok || !data.success) return;
+    const before = JSON.stringify(_official.items);
+    _official = { items: Array.isArray(data.items) ? data.items : [], loadedAt: Date.now() };
+    try { localStorage.setItem(_officialKey('official'), JSON.stringify({ items: _official.items })); } catch (_) {}
+    if (JSON.stringify(_official.items) !== before) {
+      if (appState.currentScreen === 'chatsList' && typeof renderChatsInbox === 'function') renderChatsInbox();
+      if (document.getElementById('officialScreen')) renderOfficialThread();
+      updateMatchesNotificationBadge();
+    }
+  } catch (_) {}
+}
+window.refreshOfficial = refreshOfficial;
+
+function officialRowHtml(filterQuery) {
+  const items = officialItems();
+  if (!items.length) return '';
+  const last = items[items.length - 1];
+  const name = 'Hook Me by Sam';
+  if (filterQuery) {
+    const q = filterQuery.toLowerCase();
+    if (!name.toLowerCase().includes(q) && !items.some(a => `${a.title} ${a.body}`.toLowerCase().includes(q))) return '';
+  }
+  const unread = officialUnreadCount();
+  const preview = (last.title || last.body || '').replace(/\s+/g, ' ').slice(0, 120);
+  let when = '';
+  if (last.createdAt > 1) {
+    const d = new Date(last.createdAt), now = new Date();
+    when = d.toDateString() === now.toDateString() ? d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }) : d.toLocaleDateString([], { day: 'numeric', month: 'short' });
+  }
+  return `<button type="button" class="convo-item convo-official${unread ? ' is-unread' : ''}" onclick="openOfficialChannel()" aria-label="Hook Me by Sam, official account${unread ? `, ${unread} new` : ''}">
+      <span class="convo-official-avatar" aria-hidden="true"><img src="/icons/icon-192.png" alt=""></span>
+      <span class="convo-official-body">
+        <span class="convo-official-top"><b>${name}</b><svg class="i convo-official-badge" aria-label="Official"><use href="#i-badge-check"/></svg><span class="convo-official-time">${escHtml(when)}</span></span>
+        <span class="convo-official-bottom"><span class="convo-official-preview">${escHtml(preview)}</span>${unread ? `<span class="count-badge">${unread}</span>` : ''}</span>
+      </span>
+    </button>`;
+}
+
+function runOfficialAction(action, url) {
+  closeOfficialChannel();
+  if (action === 'verify' && typeof openPhotoVerification === 'function') return openPhotoVerification();
+  if (action === 'upgrade' && typeof openPaywall === 'function') return openPaywall('announcement');
+  if (action === 'invite' && typeof openInviteSheet === 'function') return openInviteSheet();
+  if (action === 'discover' && typeof switchTab === 'function') return switchTab('discovery');
+  if (action === 'profile') return showScreen('profile');
+  if (action === 'url' && /^https:\/\//.test(url || '')) window.open(url, '_blank', 'noopener');
+}
+window.runOfficialAction = runOfficialAction;
+
+function renderOfficialThread() {
+  const list = document.querySelector('#officialScreen .official-thread');
+  if (!list) return;
+  let lastDay = '';
+  list.innerHTML = officialItems().map(a => {
+    const t = a.createdAt > 1 ? new Date(a.createdAt) : null;
+    const day = t ? t.toLocaleDateString([], { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' }) : '';
+    const sep = day && day !== lastDay ? `<div class="official-day"><span>${escHtml(day)}</span></div>` : '';
+    if (day) lastDay = day;
+    const time = t ? t.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }) : '';
+    return `${sep}<article class="official-card">
+        <div class="official-from">Hook Me by Sam <svg class="i" aria-hidden="true"><use href="#i-badge-check"/></svg></div>
+        ${a.imageUrl ? `<img class="official-img" src="${escHtml(a.imageUrl)}" alt="" loading="lazy">` : ''}
+        ${a.title ? `<h3>${escHtml(a.title)}</h3>` : ''}
+        <p>${escHtml(a.body || '')}</p>
+        ${time ? `<span class="official-time">${escHtml(time)}</span>` : ''}
+        ${a.ctaAction && a.ctaLabel ? `<button type="button" class="official-cta" data-action="${escHtml(a.ctaAction)}" data-url="${escHtml(a.ctaUrl || '')}">${escHtml(a.ctaLabel)}</button>` : ''}
+      </article>`;
+  }).join('');
+}
+
+function openOfficialChannel() {
+  document.getElementById('officialScreen')?.remove();
+  const ov = document.createElement('div');
+  ov.id = 'officialScreen';
+  ov.className = 'official-screen';
+  ov.setAttribute('role', 'dialog');
+  ov.setAttribute('aria-modal', 'true');
+  ov.setAttribute('aria-label', 'Hook Me by Sam, official account');
+  ov.innerHTML = `<header class="official-head">
+      <button type="button" class="btn btn-icon btn-ghost" data-act="close" aria-label="Back"><svg class="i" aria-hidden="true"><use href="#i-arrow-left"/></svg></button>
+      <span class="convo-official-avatar" aria-hidden="true"><img src="/icons/icon-192.png" alt=""></span>
+      <span class="official-head-text"><b>Hook Me by Sam <svg class="i convo-official-badge" aria-hidden="true"><use href="#i-badge-check"/></svg></b><span>Official account</span></span>
+    </header>
+    <div class="official-thread" aria-live="polite"></div>
+    <footer class="official-foot">Only Hook Me by Sam can send messages</footer>`;
+  (document.querySelector('.app-shell') || document.body).appendChild(ov);
+  renderOfficialThread();
+  const thread = ov.querySelector('.official-thread');
+  // Open at the newest message, also once pictures have loaded and changed the height.
+  const toEnd = () => { thread.scrollTop = thread.scrollHeight; };
+  requestAnimationFrame(toEnd);
+  thread.querySelectorAll('img').forEach(img => img.addEventListener('load', toEnd, { once: true }));
+  ov.addEventListener('click', (e) => {
+    if (e.target.closest('[data-act="close"]')) return closeOfficialChannel();
+    const cta = e.target.closest('.official-cta');
+    if (cta) runOfficialAction(cta.dataset.action, cta.dataset.url);
+  });
+  // Opened = read.
+  const newest = Math.max(...officialItems().map(a => a.createdAt || 0));
+  try { localStorage.setItem(_officialKey('official_read'), String(newest)); } catch (_) {}
+  updateMatchesNotificationBadge();
+  if (typeof renderChatsInbox === 'function') renderChatsInbox();
+  try { history.pushState({ screen: 'official' }, '', '#official'); } catch (_) {}
+  refreshOfficial(true);
+}
+function closeOfficialChannel() {
+  const ov = document.getElementById('officialScreen');
+  if (!ov) return;
+  ov.remove();
+  if (location.hash === '#official') { try { history.back(); } catch (_) {} }
+}
+window.openOfficialChannel = openOfficialChannel;
+window.closeOfficialChannel = closeOfficialChannel;
+window.addEventListener('popstate', () => { if (location.hash !== '#official') document.getElementById('officialScreen')?.remove(); });
+setInterval(() => { if (!document.hidden) refreshOfficial(); }, 10 * 60 * 1000);
+document.addEventListener('visibilitychange', () => { if (!document.hidden) refreshOfficial(); });
 
 function filterChatsInbox(query) {
   renderChatsInbox(query);
