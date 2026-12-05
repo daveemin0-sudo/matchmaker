@@ -39,22 +39,22 @@
     <link rel="icon" type="image/png" href="favicon.png">
   <link rel="apple-touch-icon" href="apple-touch-icon.png">
   <link rel="manifest" href="manifest.json">
-  <link rel="stylesheet" href="style.css?v=97.0">
-  <link rel="stylesheet" href="premium.css?v=97.0">
+  <link rel="stylesheet" href="style.css?v=98.0">
+  <link rel="stylesheet" href="premium.css?v=98.0">
   <link rel="preload" href="fonts/plus-jakarta-sans-latin-wght-normal.woff2" as="font" type="font/woff2" crossorigin>
-  <link rel="stylesheet" href="css/tokens.css?v=97.0">
-  <link rel="stylesheet" href="css/base.css?v=97.0">
-  <link rel="stylesheet" href="css/components.css?v=97.0">
-  <link rel="stylesheet" href="css/shell.css?v=97.0">
-  <link rel="stylesheet" href="css/auth.css?v=97.0">
-  <link rel="stylesheet" href="css/discovery.css?v=97.0">
-  <link rel="stylesheet" href="css/matches.css?v=97.0">
-  <link rel="stylesheet" href="css/paywall.css?v=97.0">
-  <link rel="stylesheet" href="css/inbox.css?v=97.0">
-  <link rel="stylesheet" href="css/chat.css?v=97.0">
-  <link rel="stylesheet" href="css/call.css?v=97.0">
-  <link rel="stylesheet" href="css/account.css?v=97.0">
-  <link rel="stylesheet" href="css/theme-bold.css?v=97.0">
+  <link rel="stylesheet" href="css/tokens.css?v=98.0">
+  <link rel="stylesheet" href="css/base.css?v=98.0">
+  <link rel="stylesheet" href="css/components.css?v=98.0">
+  <link rel="stylesheet" href="css/shell.css?v=98.0">
+  <link rel="stylesheet" href="css/auth.css?v=98.0">
+  <link rel="stylesheet" href="css/discovery.css?v=98.0">
+  <link rel="stylesheet" href="css/matches.css?v=98.0">
+  <link rel="stylesheet" href="css/paywall.css?v=98.0">
+  <link rel="stylesheet" href="css/inbox.css?v=98.0">
+  <link rel="stylesheet" href="css/chat.css?v=98.0">
+  <link rel="stylesheet" href="css/call.css?v=98.0">
+  <link rel="stylesheet" href="css/account.css?v=98.0">
+  <link rel="stylesheet" href="css/theme-bold.css?v=98.0">
   <meta name="theme-color" content="#0A0710" id="metaThemeColor">
   <!-- No automatic reload when an app update arrives: the service worker fetches the page,
        scripts and styles from the network first, so the app already opened on the newest code.
@@ -147,7 +147,7 @@
         <button type="button" id="ageGateConfirmBtn" class="btn btn-primary btn-lg btn-block" onclick="confirmAgeGate()">I am 18 or older</button>
         <button type="button" class="btn btn-ghost btn-block" onclick="rejectAgeGate()">I am under 18</button>
       </div>
-      <p class="gate-foot">Questions? <a href="mailto:contact@hookmebysam.com">contact@hookmebysam.com</a></p>
+      <p class="gate-foot">Questions? <a href="/contact">Contact us</a></p>
     </div>
   </div>
   <script>
@@ -820,7 +820,7 @@
             </button>
             <input type="file" id="chatImageInput" accept="image/*,video/*" hidden onchange="sendImageMessage(event)">
           </div>
-          <button type="button" class="chat-send-btn" id="chatSendBtn" onclick="sendMessage()" aria-label="Send message" style="display:none">
+          <button type="button" class="chat-send-btn" id="chatSendBtn" onpointerdown="keepComposerFocus(event)" onmousedown="keepComposerFocus(event)" onclick="sendMessage()" aria-label="Send message" style="display:none">
             <svg class="i" aria-hidden="true"><use href="#i-send"/></svg>
           </button>
           <div class="voice-floating-lock" id="voiceFloatingLock" style="display:none" aria-hidden="true">
@@ -1429,6 +1429,16 @@
                 <span class="row-body"><span class="row-title">Blocked people</span><span class="row-sub" id="settingsBlockedCountSub">0 blocked</span></span>
                 <svg class="i row-trail" aria-hidden="true"><use href="#i-chevron-right"/></svg>
               </button>
+              <button type="button" class="row" onclick="showLegalModal('privacy')">
+                <span class="row-icon"><svg class="i" aria-hidden="true"><use href="#i-lock"/></svg></span>
+                <span class="row-body"><span class="row-title">Privacy Policy</span><span class="row-sub">What we collect and your rights</span></span>
+                <svg class="i row-trail" aria-hidden="true"><use href="#i-chevron-right"/></svg>
+              </button>
+              <button type="button" class="row" onclick="showLegalModal('terms')">
+                <span class="row-icon"><svg class="i" aria-hidden="true"><use href="#i-file"/></svg></span>
+                <span class="row-body"><span class="row-title">Terms and Community Guidelines</span><span class="row-sub">The rules for using Hook Me</span></span>
+                <svg class="i row-trail" aria-hidden="true"><use href="#i-chevron-right"/></svg>
+              </button>
             </div>
           </section>
 
@@ -1445,7 +1455,8 @@
             <nav class="acct-foot-links" aria-label="Legal">
               <button type="button" class="link-btn" onclick="showLegalModal('terms')">Terms</button>
               <button type="button" class="link-btn" onclick="showLegalModal('privacy')">Privacy</button>
-              <button type="button" class="link-btn" onclick="showLegalModal('dmca')">DMCA</button>
+              <button type="button" class="link-btn" onclick="showLegalModal('guidelines')">Community Guidelines</button>
+              <button type="button" class="link-btn" onclick="showLegalModal('copyright')">Copyright</button>
               <a class="link-btn" href="/contact">Contact</a>
             </nav>
             <p>© 2026 Hook Me by Sam</p>
@@ -1983,6 +1994,7 @@
   <script src="https://js.paystack.co/v1/inline.js"></script>
 
   <!-- Firebase v9 Compat SDKs (Auth, Firestore, Storage) -->
+  <script src="legal-content.js?v=98.0" defer></script>
   <script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-app-compat.js"></script>
   <script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-auth-compat.js"></script>
   <script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-firestore-compat.js"></script>
@@ -1990,10 +2002,10 @@
   <script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-storage-compat.js"></script>
 
   <!-- Firebase & Paystack Adapter Module -->
-  <script src="firebase-config.js?v=97.0"></script>
+  <script src="firebase-config.js?v=98.0"></script>
 
   <!-- Main Application Logic -->
-  <script src="script.js?v=97.0"></script>
+  <script src="script.js?v=98.0"></script>
 
     <!-- =====================================================
          MODAL: PREVIEW AS MATCH (Interactive Discovery Card Preview)

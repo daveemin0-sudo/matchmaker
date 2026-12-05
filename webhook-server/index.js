@@ -772,16 +772,38 @@ const CLOUDINARY = (() => {
   return cloud && key && secret ? { key, secret, cloud } : null;
 })();
 
+// Every upload is tagged with its owner, so deleting an account can delete their media too.
+function ownerTag(uid) { return 'owner_' + String(uid).replace(/[^a-zA-Z0-9_-]/g, ''); }
+// Cloudinary Admin API: remove everything tagged with this owner, plus any listed public ids.
+async function deleteCloudinaryMediaOf(uid, extraUrls = []) {
+  if (!CLOUDINARY) return;
+  const auth = 'Basic ' + Buffer.from(`${CLOUDINARY.key}:${CLOUDINARY.secret}`).toString('base64');
+  const base = `https://api.cloudinary.com/v1_1/${CLOUDINARY.cloud}/resources`;
+  const tag = encodeURIComponent(ownerTag(uid));
+  for (const type of ['image', 'video']) {
+    await fetch(`${base}/${type}/tags/${tag}`, { method: 'DELETE', headers: { Authorization: auth } }).catch(() => {});
+  }
+  // Older uploads (before tagging) that we can still name, e.g. verification selfies.
+  const prefix = `https://res.cloudinary.com/${CLOUDINARY.cloud}/image/upload/`;
+  const ids = extraUrls.map(String).filter(u => u.startsWith(prefix))
+    .map(u => u.slice(prefix.length).replace(/^v\d+\//, '').replace(/\.[a-z0-9]+$/i, '')).filter(Boolean).slice(0, 100);
+  if (ids.length) {
+    const qs = ids.map(id => 'public_ids[]=' + encodeURIComponent(id)).join('&');
+    await fetch(`${base}/image/upload?${qs}`, { method: 'DELETE', headers: { Authorization: auth } }).catch(() => {});
+  }
+}
+
 async function uploadToCloudinary(buffer, contentType, folder) {
   const timestamp = Math.floor(Date.now() / 1000);
-  const params = { folder, timestamp };
+  const ownerUid = String(folder).split('/').filter(Boolean).pop() || '';
+  const params = { folder, timestamp, ...(ownerUid ? { tags: ownerTag(ownerUid) } : {}) };
   const toSign = Object.keys(params).sort().map(k => `${k}=${params[k]}`).join('&');
   const signature = crypto.createHash('sha1').update(toSign + CLOUDINARY.secret).digest('hex');
   // Cloudinary files audio under "video".
   const resourceType = contentType.startsWith('image/') ? 'image' : 'video';
   const body = new URLSearchParams({
     file: `data:${contentType};base64,${buffer.toString('base64')}`,
-    api_key: CLOUDINARY.key, timestamp: String(timestamp), folder, signature
+    api_key: CLOUDINARY.key, timestamp: String(timestamp), folder, signature, ...(params.tags ? { tags: params.tags } : {})
   });
   const res = await fetch(`https://api.cloudinary.com/v1_1/${CLOUDINARY.cloud}/${resourceType}/upload`, {
     method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body: body.toString()
@@ -853,6 +875,7 @@ app.post('/media/sign', requireAuth, async (req, res) => {
     const params = {
       allowed_formats: kind === 'image' ? 'jpg,jpeg,png,webp,heic' : 'mp4,mov,webm,m4v,3gp,mkv',
       folder: `hookme/${safePath}/${uid}`,
+      tags: ownerTag(uid),
       timestamp: Math.floor(Date.now() / 1000)
     };
     const toSign = Object.keys(params).sort().map(k => `${k}=${params[k]}`).join('&');
@@ -2503,6 +2526,19 @@ app.post('/account/delete', requireAuth, async (req, res) => {
     const ownTokens = await db.collection('fcm_tokens').doc(uid).collection('tokens').get();
     await Promise.all(ownTokens.docs.map(d => db.collection('fcm_devices').doc(d.id).delete().catch(() => {})));
     await deleteQueryDocs(db.collection('fcm_tokens').doc(uid).collection('tokens'));
+
+    // Verification selfies, the referral records and the member's media on Cloudinary.
+    const [verSnap, userSnapForDelete] = await Promise.all([db.collection('verifications').doc(uid).get(), db.collection('users').doc(uid).get()]);
+    const ver = verSnap.exists ? verSnap.data() : {};
+    const selfieUrls = [].concat(ver.frames || [], ver.selfieUrl || []).filter(Boolean);
+    const myCode = userSnapForDelete.exists ? String((userSnapForDelete.data() || {}).referralCode || '') : '';
+    await Promise.all([
+      db.collection('verifications').doc(uid).delete().catch(() => {}),
+      db.collection('verification_challenges').doc(uid).delete().catch(() => {}),
+      db.collection('referrals').doc(uid).delete().catch(() => {}),
+      myCode ? db.collection('referral_codes').doc(myCode).delete().catch(() => {}) : null,
+      deleteCloudinaryMediaOf(uid, selfieUrls).catch(err => console.warn('Cloudinary cleanup failed:', err.message))
+    ]);
 
     const matches = await db.collection('matches').where('users', 'array-contains', uid).get();
     const matchMediaPrefixes = matches.docs.map(match => `chat_media/${match.id}/`);
