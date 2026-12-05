@@ -633,6 +633,39 @@ img { -webkit-user-drag: none; }
 
 .convo-draft { color: var(--primary-text, var(--primary)); font-weight: 700; }
 
+/* ---------- Official Hook Me by Sam channel ---------- */
+.convo-official { width: 100%; gap: var(--s-3); padding: var(--s-3) var(--s-4); border: 0; border-bottom: 1px solid var(--border); text-align: left; color: var(--text); cursor: pointer; background: color-mix(in srgb, var(--primary) 5%, var(--bg)); }
+.convo-official-avatar { width: 52px; height: 52px; flex: none; border-radius: 50%; overflow: hidden; background: var(--surface-raised); box-shadow: 0 0 0 2px color-mix(in srgb, var(--primary) 35%, transparent); }
+.convo-official-avatar img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.convo-official-body { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 3px; }
+.convo-official-top { display: flex; align-items: center; gap: 4px; }
+.convo-official-top b { font-weight: 800; }
+.convo-official-badge { width: 18px; height: 18px; color: #fff; fill: #1d9bf0; stroke: #fff; flex: none; }
+.convo-official-time { margin-left: auto; font-size: var(--fs-sm); color: var(--text-3); }
+.convo-official.is-unread .convo-official-time { color: var(--primary-text); font-weight: 700; }
+.convo-official-bottom { display: flex; align-items: center; gap: var(--s-2); }
+.convo-official-preview { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-2); font-size: var(--fs-sm); }
+.convo-official.is-unread .convo-official-preview { color: var(--text); font-weight: 600; }
+
+.official-screen { position: fixed; inset: 0; z-index: var(--z-modal); display: flex; flex-direction: column; background: var(--bg); }
+.official-head { display: flex; align-items: center; gap: var(--s-3); padding: calc(var(--safe-top) + 8px) var(--s-3) 8px var(--s-2); background: var(--surface); border-bottom: 1px solid var(--border); }
+.official-head .convo-official-avatar { width: 42px; height: 42px; }
+.official-head-text { display: flex; flex-direction: column; min-width: 0; }
+.official-head-text b { display: inline-flex; align-items: center; gap: 4px; font-size: 1.05rem; }
+.official-head-text span { font-size: var(--fs-sm); color: var(--text-3); }
+.official-thread { flex: 1; overflow-y: auto; padding: var(--s-4) var(--s-3) var(--s-5); display: flex; flex-direction: column; gap: var(--s-3); }
+.official-day { display: flex; justify-content: center; flex-shrink: 0; }
+.official-day span { padding: 4px 12px; border-radius: 999px; background: var(--surface); border: 1px solid var(--border); font-size: .76rem; font-weight: 700; color: var(--text-2); }
+.official-card { position: relative; flex-shrink: 0; align-self: flex-start; width: min(100%, 440px); background: var(--surface); border: 1px solid var(--border); border-radius: 18px; border-top-left-radius: 6px; overflow: hidden; box-shadow: 0 1px 2px rgba(0,0,0,.06); }
+.official-from { display: flex; align-items: center; gap: 4px; padding: 10px 14px 0; font-size: .82rem; font-weight: 800; color: var(--primary-text); }
+.official-from .i { width: 16px; height: 16px; fill: #1d9bf0; stroke: #fff; }
+.official-img { display: block; width: calc(100% - 12px); margin: 8px 6px 0; border-radius: 12px; max-height: 320px; object-fit: cover; background: var(--surface-raised); }
+.official-card h3 { margin: 10px 14px 0; font-size: 1rem; font-weight: 800; color: var(--text); }
+.official-card p { margin: 6px 14px 0; white-space: pre-line; color: var(--text); line-height: 1.45; -webkit-user-select: text; user-select: text; }
+.official-time { display: block; text-align: right; padding: 4px 12px 10px; font-size: .72rem; color: var(--text-3); }
+.official-cta { display: block; width: 100%; border: 0; border-top: 1px solid var(--border); background: transparent; padding: 13px; font-weight: 800; color: var(--primary-text); cursor: pointer; }
+.official-cta:active { background: var(--surface-raised); }
+.official-foot { padding: 12px 16px calc(12px + var(--safe-bottom)); text-align: center; font-size: var(--fs-sm); color: var(--text-3); background: var(--surface); border-top: 1px solid var(--border); }
 /* Likes you: a soft gradient while the photo loads, and the first letter if there's no photo */
 .like-tile { background: linear-gradient(135deg, color-mix(in srgb, var(--primary) 55%, #000), color-mix(in srgb, var(--primary) 25%, var(--surface-raised))); }
 .like-tile-initial { position: absolute; inset: 0; display: grid; place-items: center; font-family: var(--font-heading); font-size: 3rem; font-weight: 800; color: rgba(255,255,255,0.9); }
