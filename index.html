@@ -1429,6 +1429,11 @@
                 <span class="row-body"><span class="row-title">Blocked people</span><span class="row-sub" id="settingsBlockedCountSub">0 blocked</span></span>
                 <svg class="i row-trail" aria-hidden="true"><use href="#i-chevron-right"/></svg>
               </button>
+              <label class="row" for="toggleBlurExplicit">
+                <span class="row-icon"><svg class="i" aria-hidden="true"><use href="#i-eye-off"/></svg></span>
+                <span class="row-body"><span class="row-title">Blur explicit photos</span><span class="row-sub">Photos that may contain nudity are blurred until you tap to view</span></span>
+                <span class="switch"><input type="checkbox" id="toggleBlurExplicit" checked onchange="setNsfwBlurEnabled(this.checked)" aria-label="Blur explicit photos"><span class="track"></span></span>
+              </label>
               <button type="button" class="row" onclick="showLegalModal('privacy')">
                 <span class="row-icon"><svg class="i" aria-hidden="true"><use href="#i-lock"/></svg></span>
                 <span class="row-body"><span class="row-title">Privacy Policy</span><span class="row-sub">What we collect and your rights</span></span>

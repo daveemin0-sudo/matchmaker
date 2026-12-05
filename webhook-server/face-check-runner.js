@@ -26,4 +26,7 @@ function runFaceCheck(job) {
   return next;
 }
 
-module.exports = { runFaceCheck };
+// Same worker and queue for the photo nudity check.
+function runPhotoCheck(job) { return runFaceCheck({ ...job, kind: 'photos' }); }
+
+module.exports = { runFaceCheck, runPhotoCheck };
