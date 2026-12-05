@@ -33,7 +33,22 @@ const BACKEND_URL = (
   ? `http://${window.location.hostname || '127.0.0.1'}:3001`
   : 'https://matchmaker-viwb.onrender.com';
 
+// On a cold start the app shows saved data straight away while Firebase restores the
+// session (usually 1–2 s). Anything that needs the server waits for that instead of failing.
+function waitForAuthUser(timeoutMs = 10000) {
+  if (fbAuth?.currentUser) return Promise.resolve(fbAuth.currentUser);
+  if (!fbAuth || typeof fbAuth.onAuthStateChanged !== 'function') return Promise.resolve(null);
+  return new Promise((resolve) => {
+    let done = false;
+    const finish = (u) => { if (done) return; done = true; clearTimeout(t); try { unsub && unsub(); } catch (_) {} resolve(u || null); };
+    const t = setTimeout(() => finish(fbAuth.currentUser), timeoutMs);
+    const unsub = fbAuth.onAuthStateChanged((u) => { if (u) finish(u); });
+  });
+}
+window.waitForAuthUser = waitForAuthUser;
+
 async function getBackendAuthHeaders() {
+  if (!fbAuth?.currentUser) await waitForAuthUser();
   if (!fbAuth?.currentUser) throw new Error('Sign in required.');
   const token = await fbAuth.currentUser.getIdToken();
   return { 'Content-Type': 'application/json', Authorization: 'Bearer ' + token };
@@ -550,6 +565,7 @@ function listenToAuthChanges() {
 // ----------------------------------------------------------
 
 async function recordSwipeInBackend(targetUserId, action, note = '') {
+  if (!fbAuth?.currentUser) await waitForAuthUser();
   if (!fbAuth?.currentUser) return { success: false, matched: false, error: 'Sign in required.' };
 
   try {
