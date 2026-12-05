@@ -429,6 +429,7 @@ function bootApplication() {
   loadFromStorage();
   applyThemePreference();
   applyFontPreference();
+  try { const bt = document.getElementById('toggleBlurExplicit'); if (bt) bt.checked = nsfwBlurEnabled(); } catch (_) {}
 
   const isRedirecting = (typeof sessionStorage !== 'undefined') && sessionStorage.getItem('hmbs_google_redirecting') === 'true';
 
@@ -5682,6 +5683,117 @@ window.closeOfficialChannel = closeOfficialChannel;
 window.addEventListener('popstate', () => { if (location.hash !== '#official') document.getElementById('officialScreen')?.remove(); });
 setInterval(() => { if (!document.hidden) refreshOfficial(); }, 10 * 60 * 1000);
 document.addEventListener('visibilitychange', () => { if (!document.hidden) refreshOfficial(); });
+
+// ==========================================================
+// NUDITY PROTECTION (on this phone)
+// Photos you receive in chats and stories are checked on your phone with an open-source
+// model (NSFWJS, MIT). A photo that looks explicit is blurred with "May contain nudity ·
+// Tap to view", so you choose whether to look, like Bumble's Private Detector. Nothing is
+// sent anywhere for this. Profile photos are also checked on the server before they're shown.
+// ==========================================================
+var NSFW_BLUR_AT = 0.5;      // chats/stories: blur (cheap to undo)
+var NSFW_BLOCK_AT = 0.7;     // posting a story: refuse
+var NSFW_CACHE_KEY = 'hmbs_nsfw_v1';
+var _nsfwModelPromise = null;
+function nsfwBlurEnabled() { try { return localStorage.getItem('hmbs_blur_explicit') !== '0'; } catch (_) { return true; } }
+function setNsfwBlurEnabled(on) {
+  try { localStorage.setItem('hmbs_blur_explicit', on ? '1' : '0'); } catch (_) {}
+  const sw = document.getElementById('toggleBlurExplicit'); if (sw) sw.checked = on;
+  if (!on) document.querySelectorAll('.nsfw-blurred, .nsfw-checking').forEach(el => el.classList.remove('nsfw-blurred', 'nsfw-checking'));
+  else scanForExplicitPhotos(document);
+}
+window.setNsfwBlurEnabled = setNsfwBlurEnabled;
+function _nsfwKey(url) { let h = 0; const s = String(url); for (let i = 0; i < s.length; i++) h = (h * 31 + s.charCodeAt(i)) | 0; return String(h) + ':' + s.length; }
+function _nsfwCache() { try { return JSON.parse(localStorage.getItem(NSFW_CACHE_KEY) || '{}') || {}; } catch (_) { return {}; } }
+function nsfwCachedScore(url) { const v = _nsfwCache()[_nsfwKey(url)]; return typeof v === 'number' ? v : null; }
+function _nsfwRemember(url, score) {
+  const c = _nsfwCache(); c[_nsfwKey(url)] = Math.round(score * 1000) / 1000;
+  const keys = Object.keys(c); if (keys.length > 400) keys.slice(0, keys.length - 400).forEach(k => delete c[k]);
+  try { localStorage.setItem(NSFW_CACHE_KEY, JSON.stringify(c)); } catch (_) {}
+}
+function loadNsfwModel() {
+  if (_nsfwModelPromise) return _nsfwModelPromise;
+  _nsfwModelPromise = (async () => {
+    if (!window.tf) {
+      await new Promise((resolve, reject) => {
+        const sc = document.createElement('script');
+        sc.src = '/vendor/tfjs/tf.es2017.min.js'; sc.async = true; sc.onload = resolve; sc.onerror = () => reject(new Error('tfjs'));
+        document.head.appendChild(sc);
+      });
+    }
+    const tf = window.tf;
+    try { await tf.setBackend('webgl'); } catch (_) { await tf.setBackend('cpu'); }
+    await tf.ready();
+    const model = await tf.loadLayersModel('/vendor/nsfw/model.json');
+    tf.tidy(() => model.predict(tf.zeros([1, 224, 224, 3])));
+    return { tf, model };
+  })().catch((e) => { _nsfwModelPromise = null; throw e; });
+  return _nsfwModelPromise;
+}
+// Porn + Hentai probability for a photo (0 to 1).
+async function nsfwScore(url) {
+  const cached = nsfwCachedScore(url);
+  if (cached !== null) return cached;
+  const { tf, model } = await loadNsfwModel();
+  const img = await new Promise((resolve, reject) => {
+    const i = new Image();
+    if (!/^(data:|blob:)/.test(url)) i.crossOrigin = 'anonymous';
+    i.onload = () => resolve(i); i.onerror = () => reject(new Error('image'));
+    i.src = url;
+  });
+  const out = tf.tidy(() => model.predict(tf.expandDims(tf.image.resizeBilinear(tf.div(tf.cast(tf.browser.fromPixels(img), 'float32'), 255), [224, 224], true), 0)));
+  const p = await out.data(); out.dispose();
+  const score = (p[1] || 0) + (p[3] || 0); // Hentai + Porn
+  _nsfwRemember(url, score);
+  return score;
+}
+window.nsfwScore = nsfwScore;
+
+function _revealedSet() { try { return new Set(JSON.parse(sessionStorage.getItem('hmbs_nsfw_revealed') || '[]')); } catch (_) { return new Set(); } }
+function _rememberRevealed(url) { const s = _revealedSet(); s.add(_nsfwKey(url)); try { sessionStorage.setItem('hmbs_nsfw_revealed', JSON.stringify([...s].slice(-200))); } catch (_) {} }
+function _blurBox(box, url) {
+  box.classList.remove('nsfw-checking');
+  if (_revealedSet().has(_nsfwKey(url))) return;
+  box.classList.add('nsfw-blurred');
+  if (!box.querySelector('.nsfw-cover') && !(box.parentElement && box.parentElement.querySelector(':scope > .nsfw-cover'))) {
+    const cover = document.createElement('button');
+    cover.type = 'button';
+    cover.className = 'nsfw-cover';
+    cover.innerHTML = '<svg class="i" aria-hidden="true"><use href="#i-eye-off"/></svg><b>May contain nudity</b><span>Tap to view</span>';
+    cover.addEventListener('click', (e) => {
+      e.stopPropagation(); e.preventDefault();
+      box.classList.remove('nsfw-blurred'); cover.remove(); _rememberRevealed(url);
+    });
+    // A photo element gets the cover inside it; a background-image element (story) next to it,
+    // so the cover itself isn't blurred.
+    (box.querySelector('img, video') ? box : (box.parentElement || box)).appendChild(cover);
+  }
+}
+// Check every received photo in an area of the page (chat thread, story viewer).
+function scanForExplicitPhotos(root) {
+  if (!nsfwBlurEnabled() || !root) return;
+  root.querySelectorAll('.msg-image-card-container.received img.msg-chat-img:not([data-nsfw])').forEach(img => {
+    const url = img.currentSrc || img.src;
+    const box = img.closest('.msg-image-wrap');
+    if (!url || !box) return;
+    img.dataset.nsfw = '1';
+    const cached = nsfwCachedScore(url);
+    if (cached !== null) { if (cached >= NSFW_BLUR_AT) _blurBox(box, url); return; }
+    box.classList.add('nsfw-checking');   // soft blur for the moment it takes
+    nsfwScore(url).then(score => { if (score >= NSFW_BLUR_AT) _blurBox(box, url); else box.classList.remove('nsfw-checking'); })
+      .catch(() => box.classList.remove('nsfw-checking')); // can't check: show it (reports still work)
+  });
+}
+window.scanForExplicitPhotos = scanForExplicitPhotos;
+(function watchChatForPhotos() {
+  const start = () => {
+    const el = document.getElementById('chatMessages');
+    if (!el) return;
+    let t = null;
+    new MutationObserver(() => { clearTimeout(t); t = setTimeout(() => scanForExplicitPhotos(el), 60); }).observe(el, { childList: true, subtree: true });
+  };
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', start); else start();
+})();
 
 function filterChatsInbox(query) {
   renderChatsInbox(query);
@@ -14425,6 +14537,18 @@ function showStoryAtIndex(idx) {
     if (bgImg) {
       bgImg.style.display = 'block';
       bgImg.style.backgroundImage = `url('${story.image}')`;
+      bgImg.classList.remove('nsfw-blurred', 'nsfw-checking');
+      bgImg.parentElement?.querySelectorAll(':scope > .nsfw-cover').forEach(c => c.remove());
+      if (!isOwn && story.image && nsfwBlurEnabled()) {
+        const cached = nsfwCachedScore(story.image);
+        if (cached !== null) { if (cached >= NSFW_BLUR_AT) _blurBox(bgImg, story.image); }
+        else {
+          bgImg.classList.add('nsfw-checking');
+          const shown = story.image;
+          nsfwScore(shown).then(sc => { if (bgImg.style.backgroundImage.includes(shown) && sc >= NSFW_BLUR_AT) _blurBox(bgImg, shown); else bgImg.classList.remove('nsfw-checking'); })
+            .catch(() => bgImg.classList.remove('nsfw-checking'));
+        }
+      }
     }
   }
 
@@ -16655,6 +16779,19 @@ async function handleStoryPhotoSelected(event) {
   if (isVideo && file.size > 30 * 1024 * 1024) {
     showToast('Video exceeds 30MB limit. Please choose a shorter video.', 'error');
     return;
+  }
+
+  // Photo stories are checked on the phone first; explicit ones aren't posted.
+  if (!isVideo) {
+    try {
+      const probe = URL.createObjectURL(file);
+      const score = await nsfwScore(probe);
+      URL.revokeObjectURL(probe);
+      if (score >= NSFW_BLOCK_AT) {
+        showToast('This photo can’t be posted because it may contain nudity.', 'error');
+        return;
+      }
+    } catch (_) { /* checker unavailable: post as normal; viewers' phones still blur */ }
   }
 
   // 1. Instantly start circular progress loader across the status card!

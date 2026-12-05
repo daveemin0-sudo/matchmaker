@@ -670,3 +670,16 @@ img { -webkit-user-drag: none; }
 .like-tile { background: linear-gradient(135deg, color-mix(in srgb, var(--primary) 55%, #000), color-mix(in srgb, var(--primary) 25%, var(--surface-raised))); }
 .like-tile-initial { position: absolute; inset: 0; display: grid; place-items: center; font-family: var(--font-heading); font-size: 3rem; font-weight: 800; color: rgba(255,255,255,0.9); }
 img.img-fallback { object-fit: cover; }
+
+/* ---------- Nudity protection: blurred photos with "Tap to view" ---------- */
+.msg-image-wrap { position: relative; }
+.nsfw-checking > img, .nsfw-checking > video, .story-bg-img.nsfw-checking { filter: blur(14px); }
+.nsfw-blurred > img, .nsfw-blurred > video, .story-bg-img.nsfw-blurred { filter: blur(36px) saturate(0.6); transform: scale(1.06); }
+.msg-image-wrap.nsfw-checking, .msg-image-wrap.nsfw-blurred { overflow: hidden; }
+.nsfw-cover { position: absolute; inset: 0; z-index: 3; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px;
+  border: 0; padding: 12px; background: rgba(0,0,0,0.38); color: #fff; text-align: center; cursor: pointer; font: inherit; }
+.nsfw-cover .i { width: 26px; height: 26px; margin-bottom: 2px; }
+.nsfw-cover b { font-size: .95rem; }
+.nsfw-cover span { font-size: .8rem; opacity: .85; }
+.story-viewer-overlay > .nsfw-cover { z-index: 4; background: rgba(0,0,0,0.25); }
+.story-viewer-overlay > .nsfw-cover b { font-size: 1.15rem; }

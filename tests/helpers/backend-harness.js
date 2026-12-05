@@ -12,7 +12,7 @@ const SERVER_FILE = path.resolve(__dirname, '../../webhook-server/index.js');
 function createHarness({ port, env = {} }) {
   const store = new Map(); // "collection/doc" -> data
   const state = {
-    faceJobs: [], faceCheck: null,
+    faceJobs: [], faceCheck: null, photoJobs: [], explicitUrls: null,
     paystackVerifyResponse: null,
     fetchUrls: [],
     authUsers: {},   // uid -> user record
@@ -175,7 +175,11 @@ function createHarness({ port, env = {} }) {
       if (request === 'node-fetch') return async (url) => { state.fetchUrls.push(String(url)); return { ok: true, json: async () => state.paystackVerifyResponse }; };
       if (request === 'dotenv') return { config: () => {} };
       // The real face check runs models in a child process; tests decide its result.
-      if (request === './face-check-runner') return { runFaceCheck: (job) => { state.faceJobs.push(job); return state.faceCheck ? state.faceCheck(job) : Promise.resolve({ verdict: 'review', reasons: ['stub'], scores: {} }); } };
+      if (request === './face-check-runner') return {
+        runFaceCheck: (job) => { state.faceJobs.push(job); return state.faceCheck ? state.faceCheck(job) : Promise.resolve({ verdict: 'review', reasons: ['stub'], scores: {} }); },
+        // Photo nudity check: everything passes unless a test says otherwise.
+        runPhotoCheck: (job) => { state.photoJobs.push(job); return Promise.resolve((job.urls || []).map(url => ({ url, scores: { neutral: 1 }, explicit: Boolean(state.explicitUrls && state.explicitUrls.has(url)) }))); }
+      };
       return realLoad.apply(this, arguments);
     };
     // Make sure nothing from the developer's shell leaks into the server.
@@ -201,7 +205,7 @@ function createHarness({ port, env = {} }) {
     });
   }
 
-  const reset = () => { state.faceJobs = []; state.faceCheck = null; store.clear(); state.paystackVerifyResponse = null; state.fetchUrls = []; state.authUsers = {}; state.idTokens = {}; state.authCalls = []; state.storageSaves = []; state.pushes = []; state.pushFail = null; state.defaultBucketConfigured = false; state.bucketMissing = false; };
+  const reset = () => { state.faceJobs = []; state.faceCheck = null; state.photoJobs = []; state.explicitUrls = null; store.clear(); state.paystackVerifyResponse = null; state.fetchUrls = []; state.authUsers = {}; state.idTokens = {}; state.authCalls = []; state.storageSaves = []; state.pushes = []; state.pushFail = null; state.defaultBucketConfigured = false; state.bucketMissing = false; };
   const stop = () => setTimeout(() => process.exit(0), 50).unref();
 
   return { store, state, start, request, reset, stop };
