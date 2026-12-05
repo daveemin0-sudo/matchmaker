@@ -603,14 +603,6 @@ h1, h2, h3,
 .settings-seg { margin-top: var(--s-2); width: 100%; }
 .settings-seg > button { min-height: 36px; font-size: 0.875rem; font-weight: 600; padding: 0 var(--s-2); white-space: nowrap; }
 
-/* Phone font: use whatever font the phone is set to, everywhere (headings too). */
-html[data-font="system"] {
-  --font-ui: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
-  --font-heading: var(--font-ui);
-  --font-display: var(--font-ui);
-  --font-body: var(--font-ui);
-  --font: var(--font-ui);
-}
 /* The viewer is always dark: keep the reply field see-through in light theme too. */
 #lightboxBottomBar .lightbox-reply-pill input,
 #lightboxBottomBar .lightbox-reply-pill input:focus {

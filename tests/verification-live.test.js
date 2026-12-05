@@ -33,10 +33,29 @@ test('phone and server read the head turn the same way; the phone is a little st
     for (const step of ['center', 'left', 'right']) {
       if (rules[step](turn)) assert.ok(server.decideVerification({ steps: [step], frames: [{ faces: 1, score: 0.9, eyeDist: 90, turn, embedding: [1] }], profile: [{ embedding: [1] }], similarity: () => 1 }).verdict === 'approve' || step !== 'center', `${step} ${turn}`);
     }
-    if (rules.left(turn)) assert.ok(turn >= 0.22);
-    if (rules.right(turn)) assert.ok(turn <= -0.22);
+    if (rules.left(turn)) assert.ok(turn >= 0.12);
+    if (rules.right(turn)) assert.ok(turn <= -0.12);
     if (rules.center(turn)) assert.ok(Math.abs(turn) <= 0.15);
   }
+});
+
+test('a comfortable head turn is enough, and the phone\'s weakest pass still clears the server', () => {
+  const rules = vm.runInContext('VERIFY_LIVE_RULES', ctx);
+  assert.equal(rules.left(0.18), true, 'about a 20 degree turn');
+  assert.equal(rules.right(-0.18), true);
+  // Smallest turns the phone accepts, on both sides: the server must approve them too.
+  const r = server.decideVerification({ steps: ['center', 'left', 'right'],
+    frames: [{ faces: 1, score: 0.9, eyeDist: 90, turn: 0.1, embedding: [1] }, { faces: 1, score: 0.9, eyeDist: 90, turn: 0.16, embedding: [1] }, { faces: 1, score: 0.9, eyeDist: 90, turn: -0.16, embedding: [1] }],
+    profile: [{ embedding: [1] }], similarity: () => 1 });
+  assert.equal(r.verdict, 'approve', JSON.stringify(r));
+});
+
+test('the face finder is loaded while the member reads the intro, and the camera starts in parallel', () => {
+  const fn = between('function openPhotoVerification(', 'window.openPhotoVerification');
+  assert.match(fn, /appendChild\(ov\);\s*_loadHumanLive\(\)\.catch/);
+  assert.match(fn, /const cameraReady = /);
+  assert.match(fn, /const humanReady = _loadHumanLive\(\)/);
+  assert.match(app, /skipFrames: 6, skipTime: 600/);
 });
 
 test('clear guidance for the common problems', () => {

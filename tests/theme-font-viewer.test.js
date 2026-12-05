@@ -34,20 +34,18 @@ test('the app re-checks the phone theme when it changes or comes back on screen'
   assert.match(w, /getThemePreference\(\) === 'system'/);
 });
 
-test('first paint already uses the right theme and font (no flash)', () => {
+test('first paint already uses the right theme (no flash)', () => {
   assert.match(html, /localStorage\.getItem\('hmbs_theme_pref'\) \|\| 'system'/);
   assert.match(html, /prefers-color-scheme: light/);
-  assert.match(html, /hmbs_font_pref'\) === 'system'\) document\.documentElement\.setAttribute\('data-font', 'system'\)/);
 });
 
-test('settings offer Automatic / Light / Dark and App font / Phone font', () => {
+test('settings offer Automatic / Light / Dark; the phone-font option is gone (Android can\'t share Samsung fonts)', () => {
   for (const p of ['system', 'light', 'dark']) assert.match(html, new RegExp(`setThemePreference\\('${p}'\\)`));
   assert.match(html, />Automatic</);
-  assert.match(html, /setFontPreference\('app'\)/);
-  assert.match(html, /setFontPreference\('system'\)/);
+  assert.doesNotMatch(html, /setFontPreference|settingsFontRow/);
   assert.doesNotMatch(html, /toggleDarkModeCheck/);
-  assert.match(css, /html\[data-font="system"\] \{[^}]*--font-ui: system-ui/);
-  assert.match(css, /html\[data-font="system"\] \{[^}]*--font-heading: var\(--font-ui\)/);
+  assert.doesNotMatch(css, /html\[data-font="system"\]/);
+  assert.match(app, /localStorage\.removeItem\('hmbs_font_pref'\)/, 'anyone who picked it goes back to the app font');
 });
 
 test('media viewer: one reply pill with two quick reactions and a smiley for every emoji', () => {

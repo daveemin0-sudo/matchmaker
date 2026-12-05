@@ -2,130 +2,358 @@
 <html lang="en">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width,initial-scale=1">
-  <title>hookmebysam — Admin Moderation</title>
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+  <meta name="robots" content="noindex,nofollow">
+  <title>Hook Me Admin</title>
+  <link rel="icon" href="/icons/mark.svg" type="image/svg+xml">
+  <script>
+    // Theme before first paint: Auto (follows the device), Light or Dark.
+    (function () {
+      var pref = 'auto';
+      try { pref = localStorage.getItem('hmbs_admin_theme') || 'auto'; } catch (_) {}
+      var dark = pref === 'dark' || (pref === 'auto' && window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches);
+      document.documentElement.setAttribute('data-theme', dark ? 'dark' : 'light');
+      document.documentElement.setAttribute('data-theme-pref', pref);
+    })();
+  </script>
   <script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-app-compat.js"></script>
   <script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-auth-compat.js"></script>
   <style>
-    :root{color-scheme:dark;--bg:#0b0710;--card:#17101c;--line:#2b2032;--txt:#f6eef8;--muted:#aaa0b0;--accent:#ff2e70;--gold:#f4c15d;--danger:#ff5a64}
-    *{box-sizing:border-box}body{margin:0;background:linear-gradient(180deg,#0b0710,#110912);color:var(--txt);font-family:Inter,system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif}
-    .wrap{max-width:1200px;margin:0 auto;padding:24px}.top{display:flex;justify-content:space-between;align-items:center;gap:16px;margin-bottom:22px}
-    h1{font-size:1.35rem;margin:0}.sub{color:var(--muted);font-size:.9rem;margin-top:4px}.card{background:rgba(23,16,28,.96);border:1px solid var(--line);border-radius:18px;padding:18px;box-shadow:0 18px 50px rgba(0,0,0,.2)}
-    input,select,textarea{width:100%;background:#0f0a14;color:var(--txt);border:1px solid var(--line);border-radius:10px;padding:11px 12px;font:inherit}
-    button{border:0;border-radius:10px;padding:10px 14px;font:inherit;font-weight:700;cursor:pointer}
-    .primary{background:var(--accent);color:white}.secondary{background:#251a2c;color:var(--txt)}.danger{background:var(--danger);color:white}.gold{background:var(--gold);color:#1a1000}
-    .grid{display:grid;grid-template-columns:320px 1fr;gap:18px}.stack{display:grid;gap:12px}.hidden{display:none}.status{padding:9px 12px;border-radius:10px;background:#100b15;color:var(--muted);font-size:.88rem}
-    table{width:100%;border-collapse:collapse}.tableWrap{overflow:auto;border:1px solid var(--line);border-radius:14px}th,td{padding:11px 12px;text-align:left;border-bottom:1px solid var(--line);vertical-align:top;font-size:.86rem}th{color:var(--muted);font-weight:700;position:sticky;top:0;background:#17101c}
-    .pill{display:inline-block;padding:4px 8px;border-radius:999px;background:#241a2a;color:#d8cddd;font-size:.76rem}.actions{display:flex;flex-wrap:wrap;gap:7px}.empty{padding:30px;text-align:center;color:var(--muted)}
-    .row{display:flex;gap:8px;align-items:center}.row>*{flex:1}.dangerText{color:#ff8a90}.ok{color:#8de5aa}
-    .sev{display:inline-block;padding:3px 8px;border-radius:999px;font-size:.74rem;font-weight:700}.sev-high{background:#4a1218;color:#ff9aa0}.sev-medium{background:#47320d;color:#f4c15d}.sev-low{background:#1d2633;color:#9cc3ff}.sev-info{background:#241a2a;color:#d8cddd}
-    code{font-size:.78rem;color:#d8cddd}.secCard{margin-top:18px}
-    @media(max-width:860px){.grid{grid-template-columns:1fr}.wrap{padding:14px}.top{align-items:flex-start;flex-direction:column}}
-    .verifyList{display:grid;gap:14px}.vItem{display:grid;grid-template-columns:160px 1fr;gap:14px;align-items:start;border:1px solid var(--line);border-radius:14px;padding:12px}
-    .vItem img{width:100%;border-radius:10px;object-fit:cover;aspect-ratio:3/4;background:#000}.vPhotos{display:flex;gap:8px;flex-wrap:wrap}.vPhotos img{width:90px}
-    .vActions{display:flex;gap:8px;flex-wrap:wrap;margin-top:10px}@media(max-width:600px){.vItem{grid-template-columns:1fr}}
-    /* Phones: nothing wider than the screen; tables become stacked cards */
-    .grid>*,.card{min-width:0}.row{flex-wrap:wrap}.row>*{min-width:0}
-    .secHead{display:flex;flex-wrap:wrap;gap:10px;align-items:center;justify-content:space-between;margin-bottom:12px}
-    .secHead .tools{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
-    .vItem>div:first-child img{max-width:240px}
-    @media(max-width:640px){
-      .wrap{padding:12px}.card{padding:14px;border-radius:16px}h1{font-size:1.15rem}
-      .tableWrap{border:0;overflow:visible}
-      table,thead,tbody,tr,td{display:block;width:100%}thead{display:none}
-      tr{border:1px solid var(--line);border-radius:14px;padding:6px 12px;margin-bottom:10px;background:#120c17}
-      td{border:0;padding:6px 0;display:flex;gap:10px;justify-content:space-between;align-items:flex-start;text-align:right;overflow-wrap:anywhere}
-      td::before{content:attr(data-label);color:var(--muted);font-weight:700;font-size:.78rem;text-align:left;flex:0 0 38%}
-      td.empty{display:block;text-align:center}td.empty::before{content:none}
-      td .actions{justify-content:flex-end}
-      .vItem{grid-template-columns:1fr}.vItem>div:first-child img{max-width:100%;max-height:60vh}
-      .vPhotos img{width:calc(33% - 6px)}
-      .secHead .tools{width:100%}.secHead .tools select{flex:1}
+    @font-face { font-family: "Plus Jakarta Sans"; src: url("/fonts/plus-jakarta-sans-latin-wght-normal.woff2") format("woff2"); font-weight: 200 800; font-display: swap; }
+    @font-face { font-family: "Bricolage Grotesque"; src: url("/fonts/bricolage-grotesque-latin-wght-normal.woff2") format("woff2"); font-weight: 200 800; font-display: swap; }
+    :root {
+      --font: "Plus Jakarta Sans", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+      --font-head: "Bricolage Grotesque", var(--font);
+      --r-lg: 20px; --r-md: 14px; --r-sm: 10px;
+      --brand: #C42A50; --on-brand: #fff; --gold: #E0AC48;
+      --green: #16a34a; --green-bg: rgba(22,163,74,.12); --amber: #b45309; --amber-bg: rgba(217,119,6,.13); --red: #dc2626; --red-bg: rgba(220,38,38,.11); --blue: #2563eb; --blue-bg: rgba(37,99,235,.11);
+      --safe-b: env(safe-area-inset-bottom, 0px);
     }
+    [data-theme="light"] {
+      color-scheme: light;
+      --bg: #FAF6F3; --surface: #FFFFFF; --surface-2: #F3ECE8; --line: #E8DDD7; --text: #1F1418; --text-2: #5E4E55; --text-3: #8A7980;
+      --shadow: 0 1px 2px rgba(60,20,30,.05), 0 8px 24px rgba(60,20,30,.06);
+      --chip: #F3ECE8; --brand-soft: rgba(196,42,80,.09);
+    }
+    [data-theme="dark"] {
+      color-scheme: dark;
+      --bg: #0F0F12; --surface: #18181D; --surface-2: #222229; --line: #2C2C35; --text: #F4F2F5; --text-2: #C4C3CC; --text-3: #8E8D99;
+      --shadow: 0 1px 2px rgba(0,0,0,.3), 0 10px 30px rgba(0,0,0,.25);
+      --chip: #26262E; --brand-soft: rgba(232,72,112,.14); --brand: #E84870;
+      --green: #4ade80; --amber: #fbbf24; --red: #f87171; --blue: #93c5fd;
+    }
+    * { box-sizing: border-box; }
+    html, body { margin: 0; background: var(--bg); color: var(--text); font-family: var(--font); -webkit-font-smoothing: antialiased; }
+    body { min-height: 100dvh; }
+    h1, h2, h3 { font-family: var(--font-head); margin: 0; letter-spacing: -0.01em; }
+    button, input, select, textarea { font: inherit; color: inherit; }
+    img { display: block; }
+    .hidden, [hidden] { display: none !important; }
+    .muted { color: var(--text-2); } .faint { color: var(--text-3); }
+    .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
+
+    /* Buttons */
+    .btn { display: inline-flex; align-items: center; justify-content: center; gap: 8px; min-height: 40px; padding: 0 16px; border-radius: 999px; border: 1px solid transparent; font-weight: 700; font-size: .9rem; cursor: pointer; transition: transform .08s, background .15s, opacity .15s; white-space: nowrap; }
+    .btn:active { transform: scale(.97); }
+    .btn:disabled { opacity: .5; cursor: default; }
+    .btn-primary { background: var(--brand); color: var(--on-brand); }
+    .btn-approve { background: var(--green); color: #fff; }
+    [data-theme="dark"] .btn-approve { color: #052e12; }
+    .btn-ghost { background: transparent; border-color: var(--line); color: var(--text); }
+    .btn-ghost:hover { background: var(--surface-2); }
+    .btn-danger { background: var(--red-bg); color: var(--red); }
+    .btn-sm { min-height: 34px; padding: 0 12px; font-size: .82rem; }
+    .icon-btn { width: 40px; height: 40px; border-radius: 50%; display: inline-grid; place-items: center; border: 1px solid var(--line); background: var(--surface); cursor: pointer; }
+    .icon-btn svg, .btn svg, .nav a svg, .stat svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; flex: none; }
+    input, select, textarea { width: 100%; background: var(--surface); border: 1px solid var(--line); border-radius: var(--r-sm); padding: 11px 12px; outline: none; }
+    input:focus, select:focus, textarea:focus { border-color: var(--brand); box-shadow: 0 0 0 3px var(--brand-soft); }
+    :focus-visible { outline: 3px solid var(--brand-soft); outline-offset: 2px; }
+
+    /* Chips */
+    .chip { display: inline-flex; align-items: center; gap: 6px; padding: 4px 10px; border-radius: 999px; background: var(--chip); color: var(--text-2); font-size: .76rem; font-weight: 700; white-space: nowrap; }
+    .chip.green { background: var(--green-bg); color: var(--green); } .chip.amber { background: var(--amber-bg); color: var(--amber); }
+    .chip.red { background: var(--red-bg); color: var(--red); } .chip.blue { background: var(--blue-bg); color: var(--blue); }
+    .chip.brand { background: var(--brand-soft); color: var(--brand); }
+
+    /* Sign in */
+    .login { min-height: 100dvh; display: grid; place-items: center; padding: 24px; }
+    .login-card { width: 100%; max-width: 400px; background: var(--surface); border: 1px solid var(--line); border-radius: 24px; padding: 28px; box-shadow: var(--shadow); display: grid; gap: 12px; }
+    .login-card .brand { display: flex; align-items: center; gap: 10px; margin-bottom: 6px; }
+    .login-card .brand img { width: 40px; height: 40px; border-radius: 12px; }
+    .login-card h1 { font-size: 1.5rem; }
+    .login-card .btn { width: 100%; min-height: 46px; }
+    .note { padding: 10px 12px; border-radius: var(--r-sm); background: var(--surface-2); color: var(--text-2); font-size: .86rem; line-height: 1.4; }
+
+    /* Shell */
+    .shell { display: grid; grid-template-columns: 240px minmax(0, 1fr); min-height: 100dvh; }
+    .side { position: sticky; top: 0; height: 100dvh; padding: 20px 14px; border-right: 1px solid var(--line); background: var(--surface); display: flex; flex-direction: column; gap: 18px; }
+    .side .brand { display: flex; align-items: center; gap: 10px; padding: 4px 8px; }
+    .side .brand img { width: 34px; height: 34px; border-radius: 10px; }
+    .side .brand b { font-family: var(--font-head); font-size: 1.1rem; }
+    .nav { display: grid; gap: 4px; }
+    .nav a { display: flex; align-items: center; gap: 12px; padding: 11px 12px; border-radius: 12px; color: var(--text-2); text-decoration: none; font-weight: 700; font-size: .92rem; }
+    .nav a:hover { background: var(--surface-2); color: var(--text); }
+    .nav a[aria-current="page"] { background: var(--brand-soft); color: var(--brand); }
+    .nav .count { margin-left: auto; min-width: 22px; height: 22px; padding: 0 7px; border-radius: 999px; background: var(--brand); color: var(--on-brand); font-size: .72rem; display: grid; place-items: center; }
+    .nav .count:empty { display: none; }
+    .side-foot { margin-top: auto; display: grid; gap: 10px; }
+    .me { display: flex; align-items: center; gap: 10px; padding: 10px; border-radius: 12px; background: var(--surface-2); font-size: .82rem; min-width: 0; }
+    .me span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .theme-seg { display: grid; grid-template-columns: repeat(3, 1fr); gap: 2px; padding: 3px; border-radius: 999px; background: var(--surface-2); }
+    .theme-seg button { border: 0; background: transparent; border-radius: 999px; padding: 7px 0; font-size: .78rem; font-weight: 700; color: var(--text-2); cursor: pointer; }
+    .theme-seg button[aria-pressed="true"] { background: var(--surface); color: var(--text); box-shadow: var(--shadow); }
+    main.content { padding: 28px clamp(16px, 3vw, 40px) 40px; max-width: 1180px; width: 100%; }
+    .page-head { display: flex; align-items: flex-end; justify-content: space-between; gap: 16px; flex-wrap: wrap; margin-bottom: 20px; }
+    .page-head h2 { font-size: 1.7rem; }
+    .page-head p { margin: 4px 0 0; color: var(--text-2); }
+    .tools { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+    .mobile-bar { display: none; }
+
+    /* Cards */
+    .card { background: var(--surface); border: 1px solid var(--line); border-radius: var(--r-lg); box-shadow: var(--shadow); }
+    .stats { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 14px; margin-bottom: 20px; }
+    .stat { padding: 18px; display: grid; gap: 10px; text-decoration: none; color: inherit; transition: transform .12s, border-color .15s; }
+    .stat:hover { transform: translateY(-2px); border-color: var(--brand); }
+    .stat .ico { width: 40px; height: 40px; border-radius: 12px; display: grid; place-items: center; background: var(--brand-soft); color: var(--brand); }
+    .stat .ico.green { background: var(--green-bg); color: var(--green); } .stat .ico.amber { background: var(--amber-bg); color: var(--amber); } .stat .ico.red { background: var(--red-bg); color: var(--red); }
+    .stat .num { font-family: var(--font-head); font-size: 2rem; font-weight: 800; line-height: 1; }
+    .stat .lbl { color: var(--text-2); font-weight: 600; font-size: .88rem; }
+    .panel { padding: 20px; }
+    .panel + .panel { margin-top: 16px; }
+    .panel h3 { font-size: 1.1rem; margin-bottom: 4px; }
+    .list { display: grid; gap: 14px; }
+    .empty { padding: 48px 20px; text-align: center; color: var(--text-2); }
+    .empty .big { font-size: 2.2rem; margin-bottom: 6px; }
+    .skeleton { height: 220px; border-radius: var(--r-lg); background: linear-gradient(90deg, var(--surface-2), var(--surface), var(--surface-2)); background-size: 200% 100%; animation: shimmer 1.2s linear infinite; }
+    @keyframes shimmer { to { background-position: -200% 0; } }
+
+    /* Verification card */
+    .vcard { padding: 18px; display: grid; gap: 16px; }
+    .vhead { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+    .avatar { width: 44px; height: 44px; border-radius: 50%; object-fit: cover; background: var(--surface-2); flex: none; }
+    .vhead .who { min-width: 0; flex: 1; }
+    .vhead .who b { display: block; font-size: 1.02rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .vhead .who span { font-size: .8rem; color: var(--text-3); }
+    .compare { display: grid; grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); gap: 16px; }
+    .compare h4 { margin: 0 0 8px; font-size: .78rem; text-transform: uppercase; letter-spacing: .06em; color: var(--text-3); }
+    .thumbs { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+    .thumb { position: relative; padding: 0; border: 0; border-radius: 12px; overflow: hidden; background: var(--surface-2); aspect-ratio: 3 / 4; cursor: zoom-in; }
+    .thumb img { width: 100%; height: 100%; object-fit: cover; }
+    .thumb .tag { position: absolute; left: 6px; bottom: 6px; padding: 2px 8px; border-radius: 999px; background: rgba(0,0,0,.6); color: #fff; font-size: .7rem; font-weight: 700; }
+    .reasons { display: flex; flex-wrap: wrap; gap: 6px; }
+    .vfoot { display: flex; gap: 10px; justify-content: flex-end; flex-wrap: wrap; border-top: 1px solid var(--line); padding-top: 14px; }
+    .vfoot .btn { min-width: 120px; }
+    .mini { display: flex; align-items: center; gap: 12px; padding: 12px 14px; }
+    .mini .faces { display: flex; gap: 6px; }
+    .mini .faces .thumb { width: 44px; border-radius: 10px; }
+    .mini .who { flex: 1; min-width: 0; }
+    .mini .who b { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+    /* Reports */
+    .seg { display: inline-flex; gap: 4px; padding: 4px; border-radius: 999px; background: var(--surface-2); flex-wrap: wrap; }
+    .seg button { border: 0; background: transparent; padding: 7px 14px; border-radius: 999px; font-weight: 700; font-size: .84rem; color: var(--text-2); cursor: pointer; }
+    .seg button[aria-pressed="true"] { background: var(--surface); color: var(--text); box-shadow: var(--shadow); }
+    .rcard { padding: 16px 18px; display: grid; gap: 12px; }
+    .rtop { display: flex; gap: 12px; align-items: flex-start; flex-wrap: wrap; }
+    .rtop .who { flex: 1; min-width: 180px; }
+    .rtop .who b { font-size: 1rem; }
+    .meta { display: flex; flex-wrap: wrap; gap: 6px 14px; font-size: .8rem; color: var(--text-3); }
+    .meta code { font-size: .76rem; }
+    .ractions { display: flex; gap: 8px; flex-wrap: wrap; }
+
+    /* Security */
+    .alert { display: grid; grid-template-columns: 6px minmax(0, 1fr) auto; gap: 14px; padding: 14px 16px 14px 0; overflow: hidden; align-items: center; }
+    .alert .bar { align-self: stretch; border-radius: 0 6px 6px 0; background: var(--text-3); }
+    .alert.high .bar { background: var(--red); } .alert.medium .bar { background: var(--amber); } .alert.low .bar { background: var(--blue); }
+    .alert b { display: block; }
+    .events { display: grid; }
+    .ev { display: grid; grid-template-columns: 130px 80px minmax(0, 1fr); gap: 12px; padding: 11px 16px; border-top: 1px solid var(--line); font-size: .85rem; align-items: start; }
+    .ev:first-child { border-top: 0; }
+    .ev .what { min-width: 0; overflow-wrap: anywhere; }
+    .ev .what .faint { font-size: .78rem; }
+    .sev { font-size: .7rem; }
+
+    /* Dialog, lightbox, toast */
+    dialog { border: 0; padding: 0; border-radius: 22px; background: var(--surface); color: var(--text); width: min(440px, calc(100vw - 32px)); box-shadow: 0 30px 80px rgba(0,0,0,.35); }
+    dialog::backdrop { background: rgba(10,6,10,.55); backdrop-filter: blur(2px); }
+    .dlg { padding: 22px; display: grid; gap: 14px; }
+    .dlg h3 { font-size: 1.2rem; }
+    .dlg .chips { display: flex; flex-wrap: wrap; gap: 8px; }
+    .dlg .chips button { border: 1px solid var(--line); background: var(--surface); border-radius: 999px; padding: 8px 12px; font-size: .84rem; font-weight: 600; cursor: pointer; }
+    .dlg .chips button[aria-pressed="true"] { border-color: var(--brand); background: var(--brand-soft); color: var(--brand); }
+    .dlg .row { display: flex; gap: 10px; justify-content: flex-end; }
+    .lightbox { position: fixed; inset: 0; z-index: 50; background: rgba(0,0,0,.92); display: grid; grid-template-rows: auto minmax(0, 1fr) auto; }
+    .lightbox header { display: flex; justify-content: space-between; align-items: center; padding: 12px 14px; color: #fff; font-weight: 700; }
+    .lightbox .stage { display: grid; place-items: center; min-height: 0; padding: 0 12px; }
+    .lightbox .stage img { max-width: 100%; max-height: 100%; object-fit: contain; border-radius: 10px; }
+    .lightbox nav { display: flex; justify-content: center; gap: 12px; padding: 12px 12px calc(12px + var(--safe-b)); }
+    .lightbox .icon-btn { background: rgba(255,255,255,.12); border-color: transparent; color: #fff; }
+    .toast { position: fixed; left: 50%; bottom: calc(24px + var(--safe-b)); transform: translateX(-50%) translateY(20px); opacity: 0; transition: .2s; background: var(--text); color: var(--bg); padding: 12px 18px; border-radius: 999px; font-weight: 700; font-size: .9rem; z-index: 60; pointer-events: none; max-width: calc(100vw - 32px); text-align: center; }
+    .toast.show { opacity: 1; transform: translateX(-50%) translateY(0); }
+
+    /* Phones and tablets */
+    @media (max-width: 960px) { .stats { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+    @media (max-width: 820px) {
+      .shell { grid-template-columns: minmax(0, 1fr); }
+      .side { display: none; }
+      .mobile-bar { display: flex; align-items: center; gap: 10px; position: sticky; top: 0; z-index: 10; padding: 10px 14px; background: color-mix(in srgb, var(--bg) 88%, transparent); backdrop-filter: blur(10px); border-bottom: 1px solid var(--line); }
+      .mobile-bar img { width: 30px; height: 30px; border-radius: 9px; }
+      .mobile-bar b { font-family: var(--font-head); font-size: 1.05rem; flex: 1; }
+      .tabbar { position: fixed; left: 0; right: 0; bottom: 0; z-index: 10; display: grid; grid-template-columns: repeat(4, 1fr); background: var(--surface); border-top: 1px solid var(--line); padding: 6px 6px calc(6px + var(--safe-b)); }
+      .tabbar a { position: relative; display: grid; justify-items: center; gap: 3px; padding: 6px 0; text-decoration: none; color: var(--text-3); font-size: .7rem; font-weight: 700; border-radius: 12px; }
+      .tabbar a svg { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+      .tabbar a[aria-current="page"] { color: var(--brand); }
+      .tabbar .count { position: absolute; top: 2px; left: calc(50% + 6px); min-width: 18px; height: 18px; padding: 0 5px; border-radius: 999px; background: var(--brand); color: var(--on-brand); font-size: .66rem; display: grid; place-items: center; }
+      .tabbar .count:empty { display: none; }
+      main.content { padding: 18px 14px calc(96px + var(--safe-b)); }
+      .page-head h2 { font-size: 1.4rem; }
+      .compare { grid-template-columns: minmax(0, 1fr); }
+      .ev { grid-template-columns: minmax(0, 1fr) auto; }
+      .ev .when { grid-column: 1 / -1; color: var(--text-3); font-size: .76rem; }
+      .vfoot .btn { flex: 1; }
+      .alert { grid-template-columns: 6px minmax(0, 1fr); }
+      .alert > .btn { grid-column: 2; justify-self: start; }
+    }
+    @media (min-width: 821px) { .tabbar { display: none; } }
+    @media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }
   </style>
 </head>
 <body>
-  <main class="wrap">
-    <div class="top">
-      <div><h1>hookmebysam Admin Moderation</h1><div class="sub">Restricted to users with <b>role: admin</b> in Firestore.</div></div>
-      <button id="signOutBtn" class="secondary hidden">Sign out</button>
+  <svg width="0" height="0" style="position:absolute" aria-hidden="true">
+    <symbol id="ic-home" viewBox="0 0 24 24"><path d="M3 10.5 12 3l9 7.5V20a1 1 0 0 1-1 1h-5v-6h-6v6H4a1 1 0 0 1-1-1z"/></symbol>
+    <symbol id="ic-badge" viewBox="0 0 24 24"><path d="M3.85 8.62a4 4 0 0 1 4.78-4.77 4 4 0 0 1 6.74 0 4 4 0 0 1 4.78 4.78 4 4 0 0 1 0 6.74 4 4 0 0 1-4.77 4.78 4 4 0 0 1-6.75 0 4 4 0 0 1-4.78-4.77 4 4 0 0 1 0-6.76Z"/><path d="m9 12 2 2 4-4"/></symbol>
+    <symbol id="ic-flag" viewBox="0 0 24 24"><path d="M4 22V4a1 1 0 0 1 .4-.8A6 6 0 0 1 8 2c3 0 5 2 7.33 2q2 0 3.67-.8a1 1 0 0 1 1.4.92v9.36a1 1 0 0 1-.6.92A8 8 0 0 1 15.33 16c-2.33 0-4.33-2-7.33-2a6 6 0 0 0-4 1.5"/></symbol>
+    <symbol id="ic-shield" viewBox="0 0 24 24"><path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z"/><path d="M12 8v4"/><path d="M12 16h.01"/></symbol>
+    <symbol id="ic-refresh" viewBox="0 0 24 24"><path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/><path d="M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16"/><path d="M8 16H3v5"/></symbol>
+    <symbol id="ic-x" viewBox="0 0 24 24"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></symbol>
+    <symbol id="ic-left" viewBox="0 0 24 24"><path d="m15 18-6-6 6-6"/></symbol>
+    <symbol id="ic-right" viewBox="0 0 24 24"><path d="m9 18 6-6-6-6"/></symbol>
+    <symbol id="ic-sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/></symbol>
+    <symbol id="ic-moon" viewBox="0 0 24 24"><path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/></symbol>
+    <symbol id="ic-auto" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 3v18" /><path d="M12 3a9 9 0 0 1 0 18" fill="currentColor" stroke="none"/></symbol>
+    <symbol id="ic-out" viewBox="0 0 24 24"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><path d="m16 17 5-5-5-5"/><path d="M21 12H9"/></symbol>
+    <symbol id="ic-clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></symbol>
+  </svg>
+
+  <!-- Sign in -->
+  <section id="loginCard" class="login">
+    <div class="login-card">
+      <div class="brand"><img src="/icons/icon-192.png" alt=""><h1>Hook Me Admin</h1></div>
+      <p class="muted" style="margin:0 0 6px">Sign in with the account you use in the app. Only admin accounts get in.</p>
+      <input id="email" type="email" autocomplete="username" placeholder="Admin email">
+      <input id="password" type="password" autocomplete="current-password" placeholder="Password">
+      <button id="loginBtn" class="btn btn-primary">Sign in</button>
+      <button id="googleBtn" class="btn btn-ghost">Continue with Google</button>
+      <button id="forgotBtn" class="btn btn-ghost" type="button">Forgot password?</button>
+      <div id="loginStatus" class="note" role="status">Moderation actions are recorded on the server.</div>
     </div>
+  </section>
 
-    <section id="loginCard" class="card">
-      <div class="stack">
-        <input id="email" type="email" autocomplete="username" placeholder="Admin email">
-        <input id="password" type="password" autocomplete="current-password" placeholder="Password">
-        <button id="loginBtn" class="primary">Sign in</button>
-        <button id="googleBtn" class="secondary">Sign in with Google</button>
-        <button id="forgotBtn" class="secondary" type="button">Forgot password?</button>
-        <div id="loginStatus" class="status">Use the same account you use in the Hook Me by Sam app. Only accounts with the admin role get in.</div>
+  <!-- App -->
+  <div id="app" class="shell hidden">
+    <aside class="side">
+      <div class="brand"><img src="/icons/icon-192.png" alt=""><b>Hook Me Admin</b></div>
+      <nav class="nav" aria-label="Sections">
+        <a href="#overview" data-view="overview"><svg><use href="#ic-home"/></svg>Overview</a>
+        <a href="#verify" data-view="verify"><svg><use href="#ic-badge"/></svg>Verification<span class="count" data-count="verify"></span></a>
+        <a href="#reports" data-view="reports"><svg><use href="#ic-flag"/></svg>Reports<span class="count" data-count="reports"></span></a>
+        <a href="#security" data-view="security"><svg><use href="#ic-shield"/></svg>Security<span class="count" data-count="security"></span></a>
+      </nav>
+      <div class="side-foot">
+        <div class="theme-seg" role="group" aria-label="Theme">
+          <button type="button" data-theme-set="auto">Auto</button><button type="button" data-theme-set="light">Light</button><button type="button" data-theme-set="dark">Dark</button>
+        </div>
+        <div class="me"><span id="adminStatus">Signed out</span></div>
+        <button id="signOutBtn" class="btn btn-ghost btn-sm"><svg><use href="#ic-out"/></svg>Sign out</button>
       </div>
-    </section>
+    </aside>
 
-    <section id="app" class="hidden">
-      <div class="grid">
-        <aside class="card stack">
-          <div class="status" id="adminStatus">Signed out</div>
-          <label>Status
-            <select id="statusFilter">
-              <option value="">All</option>
-              <option value="open" selected>Open</option>
-              <option value="reviewing">Reviewing</option>
-              <option value="resolved">Resolved</option>
-              <option value="dismissed">Dismissed</option>
-            </select>
-          </label>
-          <button id="refreshBtn" class="primary">Refresh reports</button>
-          <button id="migrateBtn" class="secondary">Migrate existing profiles</button>
-          <div class="status">Moderation actions are recorded server-side. Do not expose service-account credentials in this page.</div>
-        </aside>
+    <div>
+      <div class="mobile-bar">
+        <img src="/icons/icon-192.png" alt=""><b>Hook Me Admin</b>
+        <button class="icon-btn" id="themeCycle" type="button" aria-label="Theme"><svg><use href="#ic-auto"/></svg></button>
+        <button class="icon-btn" id="signOutBtnMobile" type="button" aria-label="Sign out"><svg><use href="#ic-out"/></svg></button>
+      </div>
 
-        <section class="card">
-          <div class="secHead"><div><b>Reports</b><div id="count" class="sub">0</div></div><div class="tools"><span id="loadStatus" class="status">Ready</span></div></div>
-          <div class="tableWrap">
-            <table>
-              <thead><tr><th>Reported user</th><th>Reason</th><th>Reporter</th><th>Status</th><th>Created</th><th>Actions</th></tr></thead>
-              <tbody id="reportsBody"><tr><td colspan="6" class="empty">No reports loaded.</td></tr></tbody>
-            </table>
+      <main class="content">
+        <!-- Overview -->
+        <section data-page="overview">
+          <div class="page-head"><div><h2 id="hello">Overview</h2><p>What needs your attention today.</p></div>
+            <div class="tools"><button class="btn btn-ghost btn-sm" data-refresh="all"><svg><use href="#ic-refresh"/></svg>Refresh</button></div></div>
+          <div class="stats">
+            <a class="card stat" href="#verify"><span class="ico"><svg><use href="#ic-badge"/></svg></span><span class="num" id="statVerify">–</span><span class="lbl">Selfies to review</span></a>
+            <a class="card stat" href="#reports"><span class="ico amber"><svg><use href="#ic-flag"/></svg></span><span class="num" id="statReports">–</span><span class="lbl">Open reports</span></a>
+            <a class="card stat" href="#security"><span class="ico red"><svg><use href="#ic-shield"/></svg></span><span class="num" id="statAlerts">–</span><span class="lbl">Security alerts</span></a>
+            <a class="card stat" href="#verify"><span class="ico green"><svg><use href="#ic-badge"/></svg></span><span class="num" id="statAuto">–</span><span class="lbl">Verified automatically</span></a>
+          </div>
+          <div class="card panel">
+            <h3>Tools</h3>
+            <p class="muted" style="margin:0 0 12px">Rebuilds the public profile cards Discover uses from existing accounts. Safe to run again.</p>
+            <button id="migrateBtn" class="btn btn-ghost btn-sm">Migrate existing profiles</button>
+            <span id="loadStatus" class="faint" style="margin-left:8px;font-size:.85rem"></span>
           </div>
         </section>
-      </div>
 
-      <section class="card secCard" aria-labelledby="verifyTitle">
-        <div class="secHead"><div><b id="verifyTitle">Photo verification</b><div class="sub">Approve only if the selfie is the same person as the profile photos and copies the pose.</div></div><div class="tools"><span id="verifyStatus" class="status"></span><button id="verifyRefreshBtn" class="secondary">Refresh</button></div></div>
-        <div id="verifyList" class="verifyList"><div class="empty">No selfies loaded.</div></div>
-      </section>
-
-      <section class="card secCard" aria-labelledby="secTitle">
-        <div class="secHead">
-          <div><b id="secTitle">Suspicious activity</b><div class="sub" id="secCount">Not loaded</div></div>
-          <div class="tools">
-            <select id="secSeverity" aria-label="Minimum severity" style="width:auto">
-              <option value="low">Low and above</option>
-              <option value="medium">Medium and above</option>
-              <option value="high">High only</option>
-              <option value="info">Everything (incl. admin actions)</option>
-            </select>
-            <button id="secRefreshBtn" class="secondary">Refresh</button>
+        <!-- Verification -->
+        <section data-page="verify" hidden>
+          <div class="page-head"><div><h2 id="verifyTitle">Photo verification</h2><p>Approve when the live photos are clearly the same person as the profile photos.</p></div>
+            <div class="tools"><span id="verifyStatus" class="faint"></span><button id="verifyRefreshBtn" class="btn btn-ghost btn-sm"><svg><use href="#ic-refresh"/></svg>Refresh</button></div></div>
+          <div id="verifyList" class="list"></div>
+          <div id="autoWrap" hidden>
+            <div class="page-head" style="margin-top:28px"><div><h2 style="font-size:1.2rem">Verified automatically</h2><p>Spot-check these. Revoke removes the badge.</p></div></div>
+            <div id="autoList" class="list"></div>
           </div>
-        </div>
-        <div class="sub" style="margin-bottom:8px"><b>Open alerts</b>: bursts that crossed a threshold (failed sign-ins, OTP abuse, bad webhook signatures, payment mismatches, repeated reports against one person).</div>
-        <div class="tableWrap" style="margin-bottom:16px">
-          <table>
-            <thead><tr><th>Severity</th><th>What happened</th><th>Where</th><th>Who</th><th>Last seen</th><th></th></tr></thead>
-            <tbody id="alertsBody"><tr><td colspan="6" class="empty">No alerts loaded.</td></tr></tbody>
-          </table>
-        </div>
-        <div class="sub" style="margin-bottom:8px"><b>Recent events</b>. IPs are shown as salted hashes; records are kept for 30 days.</div>
-        <div class="tableWrap">
-          <table>
-            <thead><tr><th>Time</th><th>Severity</th><th>Event</th><th>Path</th><th>User</th><th>IP hash</th><th>Detail</th></tr></thead>
-            <tbody id="eventsBody"><tr><td colspan="7" class="empty">No events loaded.</td></tr></tbody>
-          </table>
-        </div>
-      </section>
-    </section>
-  </main>
+        </section>
+
+        <!-- Reports -->
+        <section data-page="reports" hidden>
+          <div class="page-head"><div><h2>Reports</h2><p id="count">Loading…</p></div>
+            <div class="tools">
+              <div class="seg" id="statusFilter" role="group" aria-label="Status">
+                <button type="button" data-status="open" aria-pressed="true">Open</button><button type="button" data-status="reviewing">Reviewing</button><button type="button" data-status="resolved">Resolved</button><button type="button" data-status="dismissed">Dismissed</button><button type="button" data-status="">All</button>
+              </div>
+              <button id="refreshBtn" class="btn btn-ghost btn-sm"><svg><use href="#ic-refresh"/></svg>Refresh</button>
+            </div></div>
+          <div id="reportsList" class="list"></div>
+        </section>
+
+        <!-- Security -->
+        <section data-page="security" hidden>
+          <div class="page-head"><div><h2 id="secTitle">Security</h2><p id="secCount">Not loaded</p></div>
+            <div class="tools">
+              <select id="secSeverity" aria-label="Minimum severity" style="width:auto">
+                <option value="low">Low and above</option><option value="medium">Medium and above</option><option value="high">High only</option><option value="info">Everything (incl. admin actions)</option>
+              </select>
+              <button id="secRefreshBtn" class="btn btn-ghost btn-sm"><svg><use href="#ic-refresh"/></svg>Refresh</button>
+            </div></div>
+          <div class="card panel">
+            <h3>Open alerts</h3>
+            <p class="muted" style="margin:0 0 12px;font-size:.88rem">Bursts that crossed a threshold: failed sign-ins, SMS abuse, bad payment signatures, repeated reports against one person.</p>
+            <div id="alertsBody" class="list"></div>
+          </div>
+          <div class="card" style="margin-top:16px">
+            <div class="panel" style="padding-bottom:8px"><h3>Recent events</h3><p class="muted" style="margin:0;font-size:.88rem">IPs are salted hashes; records are kept for 30 days.</p></div>
+            <div id="eventsBody" class="events"></div>
+          </div>
+        </section>
+      </main>
+    </div>
+
+    <nav class="tabbar" aria-label="Sections">
+      <a href="#overview" data-view="overview"><svg><use href="#ic-home"/></svg>Overview</a>
+      <a href="#verify" data-view="verify"><svg><use href="#ic-badge"/></svg>Verify<span class="count" data-count="verify"></span></a>
+      <a href="#reports" data-view="reports"><svg><use href="#ic-flag"/></svg>Reports<span class="count" data-count="reports"></span></a>
+      <a href="#security" data-view="security"><svg><use href="#ic-shield"/></svg>Security<span class="count" data-count="security"></span></a>
+    </nav>
+  </div>
+
+  <dialog id="dlg"><form method="dialog" class="dlg" id="dlgForm"></form></dialog>
+  <div id="lightbox" class="lightbox" hidden role="dialog" aria-modal="true" aria-label="Photo">
+    <header><span id="lbTitle"></span><button class="icon-btn" type="button" data-lb="close" aria-label="Close"><svg><use href="#ic-x"/></svg></button></header>
+    <div class="stage"><img id="lbImg" alt=""></div>
+    <nav><button class="icon-btn" type="button" data-lb="prev" aria-label="Previous"><svg><use href="#ic-left"/></svg></button><button class="icon-btn" type="button" data-lb="next" aria-label="Next"><svg><use href="#ic-right"/></svg></button></nav>
+  </div>
+  <div id="toast" class="toast" role="status" aria-live="polite"></div>
 
 <script>
 const firebaseConfig = {
@@ -148,173 +376,227 @@ const BACKEND_URL = (
 
 firebase.initializeApp(firebaseConfig);
 const auth = firebase.auth();
+const $ = (id) => document.getElementById(id);
+const loginCard = $("loginCard"), app = $("app"), loginStatus = $("loginStatus"), adminStatus = $("adminStatus");
 
-const loginCard = document.getElementById("loginCard");
-const app = document.getElementById("app");
-const signOutBtn = document.getElementById("signOutBtn");
-const loginStatus = document.getElementById("loginStatus");
-const adminStatus = document.getElementById("adminStatus");
-const loadStatus = document.getElementById("loadStatus");
-const reportsBody = document.getElementById("reportsBody");
-const count = document.getElementById("count");
-const statusFilter = document.getElementById("statusFilter");
+// Everything rendered into the page goes through esc().
+function escapeHtml(value) {
+  return String(value ?? "").replace(/[&<>"']/g, ch => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[ch]));
+}
+const esc = escapeHtml;
 
 async function api(path, options = {}) {
   if (!auth.currentUser) throw new Error("Not signed in.");
   const token = await auth.currentUser.getIdToken();
-  const headers = Object.assign({
-    "Content-Type": "application/json",
-    "Authorization": "Bearer " + token
-  }, options.headers || {});
+  const headers = Object.assign({ "Content-Type": "application/json", "Authorization": "Bearer " + token }, options.headers || {});
   const res = await fetch(BACKEND_URL + path, Object.assign({}, options, { headers }));
   const data = await res.json().catch(() => ({}));
   if (!res.ok) throw new Error(data.error || "Request failed.");
   return data;
 }
 
+// ---------- Small helpers ----------
+let toastTimer = null;
+function toast(text) {
+  const t = $("toast");
+  t.textContent = text; t.classList.add("show");
+  clearTimeout(toastTimer); toastTimer = setTimeout(() => t.classList.remove("show"), 2600);
+}
+function timeAgo(ms) {
+  if (!ms) return "";
+  const s = Math.max(0, (Date.now() - ms) / 1000);
+  if (s < 60) return "just now";
+  if (s < 3600) return Math.floor(s / 60) + " min ago";
+  if (s < 86400) return Math.floor(s / 3600) + " h ago";
+  if (s < 7 * 86400) return Math.floor(s / 86400) + " d ago";
+  return new Date(ms).toLocaleDateString();
+}
+const fmtTime = (ms) => ms ? new Date(ms).toLocaleString() : "—";
+// Small, face-centred previews from Cloudinary instead of full-size photos (fast; no crashes on phones).
+function sized(url, w) {
+  const u = String(url || "");
+  const m = u.match(/^(https:\/\/res\.cloudinary\.com\/[^/]+\/image\/upload\/)(.*)$/);
+  if (!m) return u;
+  const h = Math.round(w * 4 / 3);
+  return m[1] + `c_fill,g_face,w_${w},h_${h},f_auto,q_auto/` + m[2];
+}
+function bigSized(url) {
+  const u = String(url || "");
+  const m = u.match(/^(https:\/\/res\.cloudinary\.com\/[^/]+\/image\/upload\/)(.*)$/);
+  return m ? m[1] + "c_limit,w_1400,h_1400,f_auto,q_auto/" + m[2] : u;
+}
+// Data-URL photos (old accounts) can be megabytes; show them only inside the page.
+function thumbHtml(url, label, group, index) {
+  return `<button type="button" class="thumb" data-group="${esc(group)}" data-index="${esc(index)}" aria-label="View ${esc(label || "photo")}"><img src="${esc(sized(url, 300))}" alt="" loading="lazy" decoding="async">${label ? `<span class="tag">${esc(label)}</span>` : ""}</button>`;
+}
+
+// ---------- Dialog (instead of the browser's prompt/confirm) ----------
+function ask({ title, text = "", confirm = "OK", danger = false, choices = null, input = false, placeholder = "", initial = "" }) {
+  return new Promise((resolve) => {
+    const d = $("dlg"), f = $("dlgForm");
+    f.innerHTML = `<h3>${esc(title)}</h3>${text ? `<p class="muted" style="margin:0">${esc(text)}</p>` : ""}
+      ${choices ? `<div class="chips">${choices.map(c => `<button type="button" data-choice="${esc(c)}" aria-pressed="${c === initial ? "true" : "false"}">${esc(c)}</button>`).join("")}</div>` : ""}
+      ${input ? `<textarea id="dlgInput" rows="2" maxlength="200" placeholder="${esc(placeholder)}">${esc(initial)}</textarea>` : ""}
+      <div class="row"><button type="button" class="btn btn-ghost" value="cancel" data-close>Cancel</button><button type="submit" class="btn ${danger ? "btn-danger" : "btn-primary"}" value="ok">${esc(confirm)}</button></div>`;
+    const field = f.querySelector("#dlgInput");
+    f.onclick = (e) => {
+      const c = e.target.closest("[data-choice]");
+      if (c) { f.querySelectorAll("[data-choice]").forEach(b => b.setAttribute("aria-pressed", b === c ? "true" : "false")); if (field) field.value = c.dataset.choice; }
+      if (e.target.closest("[data-close]")) d.close("cancel");
+    };
+    d.onclose = () => resolve(d.returnValue === "ok" ? (field ? field.value.trim() : true) : null);
+    d.returnValue = "";
+    d.showModal();
+    (field || f.querySelector('[type="submit"]')).focus();
+  });
+}
+
+// ---------- Lightbox (photos open inside the page, never in a new tab) ----------
+const groups = {};
+let lb = { group: null, index: 0 };
+function openLightbox(group, index) {
+  const g = groups[group]; if (!g || !g.length) return;
+  lb = { group, index: Math.max(0, Math.min(g.length - 1, index)) };
+  showLightbox();
+  $("lightbox").hidden = false;
+  document.body.style.overflow = "hidden";
+}
+function showLightbox() {
+  const g = groups[lb.group]; const item = g[lb.index];
+  $("lbImg").src = bigSized(item.url);
+  $("lbTitle").textContent = (item.label || "Photo") + " · " + (lb.index + 1) + " of " + g.length;
+}
+function closeLightbox() { $("lightbox").hidden = true; $("lbImg").removeAttribute("src"); document.body.style.overflow = ""; }
+$("lightbox").addEventListener("click", (e) => {
+  const b = e.target.closest("[data-lb]");
+  if (!b) { if (e.target.id === "lightbox" || e.target.classList.contains("stage")) closeLightbox(); return; }
+  const g = groups[lb.group] || [];
+  if (b.dataset.lb === "close") return closeLightbox();
+  lb.index = (lb.index + (b.dataset.lb === "next" ? 1 : -1) + g.length) % g.length;
+  showLightbox();
+});
+document.addEventListener("keydown", (e) => {
+  if ($("lightbox").hidden) return;
+  if (e.key === "Escape") closeLightbox();
+  if (e.key === "ArrowRight" || e.key === "ArrowLeft") { const g = groups[lb.group] || []; lb.index = (lb.index + (e.key === "ArrowRight" ? 1 : -1) + g.length) % g.length; showLightbox(); }
+});
+document.addEventListener("click", (e) => {
+  const t = e.target.closest(".thumb[data-group]");
+  if (t) openLightbox(t.dataset.group, Number(t.dataset.index));
+});
+
+// ---------- Theme: Auto / Light / Dark ----------
+const THEME_ICONS = { auto: "ic-auto", light: "ic-sun", dark: "ic-moon" };
+function applyTheme(pref) {
+  try { localStorage.setItem("hmbs_admin_theme", pref); } catch (_) {}
+  const dark = pref === "dark" || (pref === "auto" && window.matchMedia("(prefers-color-scheme: dark)").matches);
+  document.documentElement.setAttribute("data-theme", dark ? "dark" : "light");
+  document.documentElement.setAttribute("data-theme-pref", pref);
+  document.querySelectorAll("[data-theme-set]").forEach(b => b.setAttribute("aria-pressed", b.dataset.themeSet === pref ? "true" : "false"));
+  $("themeCycle").innerHTML = `<svg><use href="#${THEME_ICONS[pref]}"/></svg>`;
+  $("themeCycle").setAttribute("aria-label", "Theme: " + pref);
+}
+document.querySelectorAll("[data-theme-set]").forEach(b => b.addEventListener("click", () => applyTheme(b.dataset.themeSet)));
+$("themeCycle").addEventListener("click", () => {
+  const order = ["auto", "light", "dark"];
+  const cur = document.documentElement.getAttribute("data-theme-pref") || "auto";
+  const next = order[(order.indexOf(cur) + 1) % order.length];
+  applyTheme(next); toast("Theme: " + next[0].toUpperCase() + next.slice(1));
+});
+window.matchMedia("(prefers-color-scheme: dark)").addEventListener("change", () => { if ((document.documentElement.getAttribute("data-theme-pref") || "auto") === "auto") applyTheme("auto"); });
+applyTheme(document.documentElement.getAttribute("data-theme-pref") || "auto");
+
+// ---------- Navigation ----------
+const VIEWS = ["overview", "verify", "reports", "security"];
+function showView() {
+  const v = VIEWS.includes(location.hash.slice(1)) ? location.hash.slice(1) : "overview";
+  document.querySelectorAll("[data-page]").forEach(s => { s.hidden = s.dataset.page !== v; });
+  document.querySelectorAll("[data-view]").forEach(a => { if (a.dataset.view === v) a.setAttribute("aria-current", "page"); else a.removeAttribute("aria-current"); });
+  window.scrollTo(0, 0);
+}
+window.addEventListener("hashchange", showView);
+function setCount(name, n) {
+  document.querySelectorAll(`[data-count="${name}"]`).forEach(el => { el.textContent = n > 0 ? (n > 99 ? "99+" : String(n)) : ""; });
+}
+
+// ---------- Reports ----------
+let reportStatus = "open";
 async function loadReports() {
-  loadStatus.textContent = "Loading…";
+  const list = $("reportsList");
+  list.innerHTML = '<div class="skeleton" style="height:120px"></div>';
   try {
-    const filter = encodeURIComponent(statusFilter.value);
-    const data = await api("/admin/reports?status=" + filter);
+    const data = await api("/admin/reports?status=" + encodeURIComponent(reportStatus));
     const reports = data.reports || [];
-    count.textContent = reports.length + " report" + (reports.length === 1 ? "" : "s");
-    if (!reports.length) {
-      reportsBody.innerHTML = '<tr><td colspan="6" class="empty">No reports match this filter.</td></tr>';
-      loadStatus.textContent = "Up to date";
-      return;
-    }
-    reportsBody.innerHTML = reports.map(r => {
-      const created = r.createdAt ? new Date(r.createdAt).toLocaleString() : "—";
-      const status = String(r.status || "open");
-      return '<tr>' +
-        '<td><b>' + escapeHtml(r.reportedUserName || "User") + '</b><div class="sub">' + escapeHtml(r.reportedUserId) + '</div></td>' +
-        '<td><span class="pill">' + escapeHtml(r.reason) + '</span></td>' +
-        '<td><div class="sub">' + escapeHtml(r.reportedBy) + '</div></td>' +
-        '<td><span class="pill">' + escapeHtml(status) + '</span></td>' +
-        '<td>' + escapeHtml(created) + '</td>' +
-        '<td><div class="actions">' +
-          '<button class="secondary" data-action="reviewing" data-report-id="' + escapeHtml(r.id) + '">Review</button>' +
-          '<button class="gold" data-action="resolved" data-report-id="' + escapeHtml(r.id) + '">Resolve</button>' +
-          '<button class="secondary" data-action="dismissed" data-report-id="' + escapeHtml(r.id) + '">Dismiss</button>' +
-          '<button class="danger" data-action="suspend" data-report-id="' + escapeHtml(r.id) + '" data-user-id="' + escapeHtml(r.reportedUserId) + '">Suspend</button>' +
-          '<button class="secondary" style="color:#8de5aa;border:1px solid #1c4b2a;" data-action="unsuspend" data-report-id="' + escapeHtml(r.id) + '" data-user-id="' + escapeHtml(r.reportedUserId) + '">Unsuspend</button>' +
-        '</div></td>' +
-      '</tr>';
-    }).join("");
-    loadStatus.textContent = "Up to date";
+    $("count").textContent = reports.length + " report" + (reports.length === 1 ? "" : "s") + (reportStatus ? " · " + reportStatus : "");
+    if (reportStatus === "open") { setCount("reports", reports.length); $("statReports").textContent = reports.length; }
+    list.innerHTML = reports.length ? reports.map(reportCardHtml).join("") : '<div class="card empty"><div class="big">🎉</div>No reports here.</div>';
   } catch (err) {
-    loadStatus.textContent = err.message;
+    list.innerHTML = `<div class="card empty">${esc(err.message)}</div>`;
   }
 }
-
+const STATUS_CHIP = { open: "red", reviewing: "amber", resolved: "green", dismissed: "" };
+function reportCardHtml(r) {
+  const status = String(r.status || "open");
+  return `<article class="card rcard" data-report-id="${esc(r.id)}" data-user-id="${esc(r.reportedUserId)}">
+    <div class="rtop">
+      <div class="who"><b>${esc(r.reportedUserName || "User")}</b><div class="meta"><code>${esc(r.reportedUserId)}</code></div></div>
+      <span class="chip brand">${esc(r.reason)}</span>
+      <span class="chip ${esc(STATUS_CHIP[status] || "")}">${esc(status)}</span>
+    </div>
+    ${r.details ? `<p class="muted" style="margin:0">${esc(r.details)}</p>` : ""}
+    <div class="meta"><span>Reported by <code>${esc(r.reportedBy)}</code></span><span title="${esc(fmtTime(r.createdAt))}">${esc(timeAgo(r.createdAt) || "—")}</span></div>
+    <div class="ractions">
+      <button class="btn btn-ghost btn-sm" data-action="reviewing">Reviewing</button>
+      <button class="btn btn-ghost btn-sm" data-action="resolved">Resolve</button>
+      <button class="btn btn-ghost btn-sm" data-action="dismissed">Dismiss</button>
+      <button class="btn btn-danger btn-sm" data-action="suspend">Suspend</button>
+      <button class="btn btn-ghost btn-sm" data-action="unsuspend">Unsuspend</button>
+    </div>
+  </article>`;
+}
 async function updateReport(reportId, status, noteOverride) {
-  const note = noteOverride !== undefined ? noteOverride : (window.prompt("Optional moderation note:", "") ?? "");
+  const note = noteOverride !== undefined ? noteOverride : await ask({ title: "Mark as " + status, text: "Optional note for the team.", input: true, confirm: "Save", placeholder: "Note (optional)" });
+  if (note === null) return;
   try {
-    await api("/admin/reports/update", {
-      method: "POST",
-      body: JSON.stringify({ reportId, status, adminNote: note })
-    });
+    await api("/admin/reports/update", { method: "POST", body: JSON.stringify({ reportId, status, adminNote: note || "" }) });
+    toast("Report " + status);
     await loadReports();
-  } catch (err) {
-    window.alert(err.message);
-  }
+  } catch (err) { toast(err.message); }
 }
-
 async function suspendUser(userId, reportId) {
-  const reason = window.prompt("Suspension reason:", "Policy violation");
-  if (reason === null) return;
+  const reason = await ask({ title: "Suspend this account?", text: "They’re signed out and can’t use the app until you unsuspend them.", input: true, initial: "Policy violation", confirm: "Suspend", danger: true, choices: ["Policy violation", "Scam or fraud", "Harassment", "Fake profile", "Underage"] });
+  if (!reason) return;
   try {
-    await api("/admin/users/suspend", {
-      method: "POST",
-      body: JSON.stringify({ userId, reason })
-    });
+    await api("/admin/users/suspend", { method: "POST", body: JSON.stringify({ userId, reason }) });
     await updateReport(reportId, "resolved", "User suspended: " + reason);
-  } catch (err) {
-    window.alert(err.message);
-  }
+    toast("Account suspended");
+  } catch (err) { toast(err.message); }
 }
-
 async function unsuspendUser(userId, reportId) {
-  if (!window.confirm("Are you sure you want to unsuspend user " + userId + "?")) return;
+  if (!(await ask({ title: "Unsuspend this account?", text: userId, confirm: "Unsuspend" }))) return;
   try {
-    await api("/admin/users/unsuspend", {
-      method: "POST",
-      body: JSON.stringify({ userId })
-    });
-    window.alert("User successfully unsuspended!");
+    await api("/admin/users/unsuspend", { method: "POST", body: JSON.stringify({ userId }) });
+    toast("Account unsuspended");
     if (reportId) await updateReport(reportId, "resolved", "User unsuspended by admin.");
-  } catch (err) {
-    window.alert(err.message);
-  }
+  } catch (err) { toast(err.message); }
 }
-
-function escapeHtml(value) {
-  return String(value ?? "").replace(/[&<>"']/g, ch => ({
-    "&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"
-  }[ch]));
-}
-
-document.getElementById("loginBtn").addEventListener("click", async () => {
-  loginStatus.textContent = "Signing in…";
-  try {
-    await auth.signInWithEmailAndPassword(
-      document.getElementById("email").value.trim(),
-      document.getElementById("password").value
-    );
-  } catch (err) {
-    loginStatus.textContent = err.message;
-  }
+$("reportsList").addEventListener("click", (e) => {
+  const b = e.target.closest("button[data-action]"); if (!b) return;
+  const card = b.closest("[data-report-id]");
+  const { reportId, userId } = card.dataset;
+  if (b.dataset.action === "suspend") suspendUser(userId, reportId);
+  else if (b.dataset.action === "unsuspend") unsuspendUser(userId, reportId);
+  else updateReport(reportId, b.dataset.action);
 });
-
-// Same accounts as the app: Google sign-in, or a reset link for email/password accounts.
-document.getElementById("googleBtn").addEventListener("click", async () => {
-  loginStatus.textContent = "Opening Google…";
-  try {
-    await auth.signInWithPopup(new firebase.auth.GoogleAuthProvider());
-  } catch (err) {
-    loginStatus.textContent = err.code === "auth/popup-closed-by-user" ? "Google sign-in was closed." : err.message;
-  }
+$("statusFilter").addEventListener("click", (e) => {
+  const b = e.target.closest("[data-status]"); if (!b) return;
+  reportStatus = b.dataset.status;
+  $("statusFilter").querySelectorAll("button").forEach(x => x.setAttribute("aria-pressed", x === b ? "true" : "false"));
+  loadReports();
 });
-document.getElementById("forgotBtn").addEventListener("click", async () => {
-  const email = document.getElementById("email").value.trim();
-  if (!email) { loginStatus.textContent = "Type your admin email above first, then tap Forgot password."; return; }
-  try {
-    await auth.sendPasswordResetEmail(email);
-    loginStatus.textContent = "If that email has an account, a reset link is on its way. Check inbox and spam.";
-  } catch (err) {
-    loginStatus.textContent = err.code === "auth/invalid-email" ? "That email doesn't look right." : "If that email has an account, a reset link is on its way. Check inbox and spam.";
-  }
-});
+$("refreshBtn").addEventListener("click", loadReports);
 
-reportsBody.addEventListener("click", event => {
-  const button = event.target.closest("button[data-action]");
-  if (!button) return;
-  const action = button.dataset.action;
-  const reportId = button.dataset.reportId;
-  if (action === "suspend") {
-    suspendUser(button.dataset.userId, reportId);
-  } else if (action === "unsuspend") {
-    unsuspendUser(button.dataset.userId, reportId);
-  } else {
-    updateReport(reportId, action);
-  }
-});
-
-signOutBtn.addEventListener("click", () => auth.signOut());
-statusFilter.addEventListener("change", loadReports);
-document.getElementById("refreshBtn").addEventListener("click", loadReports);
-document.getElementById("migrateBtn").addEventListener("click", async () => {
-  if (!window.confirm("Create/update public matchmaking profiles from existing user accounts?")) return;
-  loadStatus.textContent = "Migrating…";
-  try {
-    const data = await api("/admin/migrate-public-profiles", { method: "POST" });
-    loadStatus.textContent = "Migrated " + (data.migrated || 0) + " profiles";
-  } catch (err) {
-    loadStatus.textContent = err.message;
-  }
-});
-
+// ---------- Security ----------
 const EVENT_LABELS = {
   unauthenticated: "Request with a missing or invalid sign-in",
   forbidden: "Request to something the user may not access",
@@ -333,141 +615,191 @@ const EVENT_LABELS = {
   account_deleted: "Account deleted",
   server_error: "Server error",
 };
-const secBody = document.getElementById("eventsBody");
-const alertsBody = document.getElementById("alertsBody");
-const secCount = document.getElementById("secCount");
-const secSeverity = document.getElementById("secSeverity");
-const fmtTime = (ms) => ms ? new Date(ms).toLocaleString() : "—";
-const sevPill = (s) => '<span class="sev sev-' + escapeHtml(s) + '">' + escapeHtml(s) + '</span>';
+const SEV_CHIP = { high: "red", medium: "amber", low: "blue", info: "" };
+const sevPill = (s) => `<span class="chip sev ${esc(SEV_CHIP[s] || "")}">${esc(s)}</span>`;
 const detailText = (d) => Object.entries(d || {}).map(([k, v]) => k + "=" + v).join(", ");
-
 async function loadSecurity() {
-  secCount.textContent = "Loading…";
+  $("secCount").textContent = "Loading…";
   try {
-    const data = await api("/admin/security?minSeverity=" + encodeURIComponent(secSeverity.value));
+    const data = await api("/admin/security?minSeverity=" + encodeURIComponent($("secSeverity").value));
     const alerts = data.alerts || [], events = data.events || [];
-    secCount.textContent = alerts.length + " open alert" + (alerts.length === 1 ? "" : "s") + " · " + events.length + " recent events";
-    alertsBody.innerHTML = alerts.length ? alerts.map(a =>
-      '<tr><td>' + sevPill(a.severity) + '</td>' +
-      '<td><b>' + escapeHtml(EVENT_LABELS[a.type] || a.type) + '</b><div class="sub">' + escapeHtml(a.summary || "") + '</div></td>' +
-      '<td><code>' + escapeHtml((a.method || "") + " " + (a.path || "")) + '</code></td>' +
-      '<td><div class="sub">' + escapeHtml(a.uid || "signed out") + '</div><div class="sub">ip ' + escapeHtml(a.ipHash || "—") + '</div></td>' +
-      '<td>' + escapeHtml(fmtTime(a.lastSeenAt || a.firstSeenAt)) + '</td>' +
-      '<td><button class="secondary" data-ack="' + escapeHtml(a.id) + '">Acknowledge</button></td></tr>'
-    ).join("") : '<tr><td colspan="6" class="empty">No open alerts.</td></tr>';
-    secBody.innerHTML = events.length ? events.map(e =>
-      '<tr><td>' + escapeHtml(fmtTime(e.createdAt)) + '</td><td>' + sevPill(e.severity) + '</td>' +
-      '<td>' + escapeHtml(EVENT_LABELS[e.type] || e.type) + '</td>' +
-      '<td><code>' + escapeHtml((e.method || "") + " " + (e.path || "")) + '</code></td>' +
-      '<td class="sub">' + escapeHtml(e.uid || "—") + '</td><td class="sub">' + escapeHtml(e.ipHash || "—") + '</td>' +
-      '<td class="sub">' + escapeHtml(detailText(e.detail)) + '</td></tr>'
-    ).join("") : '<tr><td colspan="7" class="empty">Nothing recorded at this level.</td></tr>';
+    $("secCount").textContent = `${alerts.length} open alert${alerts.length === 1 ? "" : "s"} · ${events.length} recent events`;
+    setCount("security", alerts.length); $("statAlerts").textContent = alerts.length;
+    $("alertsBody").innerHTML = alerts.length ? alerts.map(a => `
+      <div class="card alert ${esc(a.severity)}"><span class="bar"></span>
+        <div><b>${esc(EVENT_LABELS[a.type] || a.type)}</b><div class="muted" style="font-size:.86rem">${esc(a.summary || "")}</div>
+          <div class="meta" style="margin-top:6px">${sevPill(a.severity)}<code>${esc((a.method || "") + " " + (a.path || ""))}</code><span>${esc(a.uid || "signed out")}</span><span>ip ${esc(a.ipHash || "—")}</span><span>${esc(timeAgo(a.lastSeenAt || a.firstSeenAt))}</span></div></div>
+        <button class="btn btn-ghost btn-sm" data-ack="${esc(a.id)}">Acknowledge</button>
+      </div>`).join("") : '<div class="empty" style="padding:24px"><div class="big">🛡️</div>No open alerts.</div>';
+    $("eventsBody").innerHTML = events.length ? events.map(e => `
+      <div class="ev"><span class="when faint">${esc(fmtTime(e.createdAt))}</span>${sevPill(e.severity)}
+        <div class="what"><b>${esc(EVENT_LABELS[e.type] || e.type)}</b> <code class="faint">${esc((e.method || "") + " " + (e.path || ""))}</code>
+          <div class="faint">${esc(e.uid || "—")} · ip ${esc(e.ipHash || "—")}${e.detail ? " · " + esc(detailText(e.detail)) : ""}</div></div></div>`).join("")
+      : '<div class="empty" style="padding:24px">Nothing recorded at this level.</div>';
   } catch (err) {
-    secCount.textContent = err.message;
+    $("secCount").textContent = err.message;
   }
 }
-
-alertsBody.addEventListener("click", async event => {
+$("alertsBody").addEventListener("click", async event => {
   const button = event.target.closest("button[data-ack]");
   if (!button) return;
   button.disabled = true;
   try {
     await api("/admin/security/alerts/ack", { method: "POST", body: JSON.stringify({ alertId: button.dataset.ack }) });
+    toast("Alert acknowledged");
     await loadSecurity();
-    loadVerifications().catch(() => {});
   } catch (err) {
     button.disabled = false;
-    window.alert(err.message);
+    toast(err.message);
   }
 });
-secSeverity.addEventListener("change", loadSecurity);
-document.getElementById("secRefreshBtn").addEventListener("click", loadSecurity);
+$("secSeverity").addEventListener("change", loadSecurity);
+$("secRefreshBtn").addEventListener("click", loadSecurity);
 
-const POSE_TEXT = { head_turns: 'Live check: front, left, right', thumbs_up: '👍 Thumbs up', peace_sign: '✌️ Peace sign', hand_on_chin: '🤔 Hand on chin', point_up: '☝️ Finger up', open_palm: '✋ Open hand', wave: '👋 Open-hand wave', touch_ear: '👂 Touching ear' };
-const REASON_TEXT = { no_face: 'no face', more_than_one_face: 'more than one face', pose_not_seen: 'turn not seen', different_person: 'looks like a different person', no_profile_face: 'no face in profile photos', profile_mismatch: 'doesn’t match profile photos', check_failed: 'server check failed', check_unfinished: 'server check didn’t finish', incomplete: 'missing photos', no_front_frame: 'no clear front photo' };
-function checksText(c) {
-  if (!c) return '<span class="sub">No automatic check</span>';
+// ---------- Verification ----------
+const STEP_LABEL = { center: "Front", left: "Left", right: "Right" };
+const REASON_TEXT = { no_face: "No face", more_than_one_face: "More than one face", pose_not_seen: "Turn not seen", different_person: "Different person", no_profile_face: "No face in profile photos", profile_mismatch: "Doesn’t match profile", check_failed: "Server check failed", check_unfinished: "Check didn’t finish", incomplete: "Missing photos", no_front_frame: "No clear front photo", stub: "Not checked" };
+function matchChip(c) {
+  if (!c) return '<span class="chip">Not checked</span>';
   if (c.verdict) {
-    const s = c.scores || {};
-    const match = s.profileMatch == null ? 'no comparison' : Math.round(s.profileMatch * 100) + '% match with profile';
-    const why = (c.reasons || []).map(r => { const [k, step] = String(r).split(':'); return esc((REASON_TEXT[k] || k) + (step ? ` (${step})` : '')); }).join(', ');
-    return `<span class="sub">Server check: <b>${esc(match)}</b>${why ? ' · ' + why : ''}</span>`;
+    const m = c.scores && c.scores.profileMatch;
+    if (m == null) return '<span class="chip amber">No comparison</span>';
+    const pct = Math.round(m * 100);
+    return `<span class="chip ${pct >= 70 ? "green" : pct >= 50 ? "amber" : "red"}">${esc(pct)}% match</span>`;
   }
-  if (!c.ran) return '<span class="sub">Phone check: not run</span>';
-  const sim = c.similarity == null ? 'no comparison' : Math.round(c.similarity * 100) + '% face match';
-  return `<span class="sub">Phone check (not trusted): ${c.faces} face(s) · pose ${c.pose ? 'seen' : 'not seen'} · ${sim}</span>`;
+  return '<span class="chip">Older app · phone check only</span>';
 }
-function selfiesHtml(v) {
+function reasonChips(c) {
+  const rs = (c && c.reasons) || [];
+  return rs.length ? `<div class="reasons">${rs.map(r => { const [k, step] = String(r).split(":"); return `<span class="chip amber">${esc((REASON_TEXT[k] || k) + (step ? " · " + (STEP_LABEL[step] || step) : ""))}</span>`; }).join("")}</div>` : "";
+}
+function verificationCardHtml(v, i) {
   const frames = (v.frames && v.frames.length ? v.frames : [v.selfieUrl]).filter(Boolean);
-  return `<div class="vPhotos">${frames.map((u, i) => `<a href="${esc(u)}" target="_blank" rel="noopener" title="${esc((v.steps || [])[i] || 'selfie')}"><img src="${esc(u)}" alt="${esc((v.steps || [])[i] || 'Selfie')}"></a>`).join('')}</div>`;
+  const selfGroup = "s" + i, profGroup = "p" + i;
+  groups[selfGroup] = frames.map((u, k) => ({ url: u, label: STEP_LABEL[(v.steps || [])[k]] || "Selfie" }));
+  groups[profGroup] = (v.profilePhotos || []).map((u, k) => ({ url: u, label: "Profile photo " + (k + 1) }));
+  const avatar = (v.profilePhotos || [])[0];
+  return `<article class="card vcard" data-uid="${esc(v.uid)}">
+    <div class="vhead">
+      ${avatar ? `<img class="avatar" src="${esc(sized(avatar, 96))}" alt="" loading="lazy">` : '<span class="avatar"></span>'}
+      <div class="who"><b>${esc(v.displayName || v.uid)}</b><span>${esc(timeAgo(v.submittedAt))}</span></div>
+      ${matchChip(v.checks)}
+    </div>
+    ${reasonChips(v.checks)}
+    <div class="compare">
+      <div><h4>Live check</h4><div class="thumbs">${groups[selfGroup].map((f, k) => thumbHtml(f.url, f.label, selfGroup, k)).join("")}</div></div>
+      <div><h4>Profile photos</h4><div class="thumbs">${groups[profGroup].slice(0, 3).map((f, k) => thumbHtml(f.url, "", profGroup, k)).join("") || '<span class="faint">No photos</span>'}</div></div>
+    </div>
+    <div class="vfoot"><button class="btn btn-ghost" data-decide="reject">Reject</button><button class="btn btn-approve" data-decide="approve">Approve</button></div>
+  </article>`;
 }
-const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+function autoCardHtml(v, i) {
+  const frames = (v.frames && v.frames.length ? v.frames : [v.selfieUrl]).filter(Boolean);
+  const g = "a" + i;
+  groups[g] = frames.map((u, k) => ({ url: u, label: STEP_LABEL[(v.steps || [])[k]] || "Selfie" })).concat((v.profilePhotos || []).map((u, k) => ({ url: u, label: "Profile photo " + (k + 1) })));
+  return `<article class="card mini" data-uid="${esc(v.uid)}">
+    <div class="faces">${thumbHtml(frames[0], "", g, 0)}${(v.profilePhotos || [])[0] ? thumbHtml(v.profilePhotos[0], "", g, frames.length) : ""}</div>
+    <div class="who"><b>${esc(v.displayName || v.uid)}</b><span class="faint" style="font-size:.8rem">${esc(timeAgo(v.submittedAt))}</span></div>
+    ${matchChip(v.checks)}
+    <button class="btn btn-ghost btn-sm" data-decide="reject">Revoke</button>
+  </article>`;
+}
 async function loadVerifications() {
-  const list = document.getElementById('verifyList');
-  const st = document.getElementById('verifyStatus');
-  st.textContent = 'Loading…';
+  const list = $("verifyList");
+  const st = $("verifyStatus");
+  if (!list.children.length) list.innerHTML = '<div class="skeleton"></div>';
+  st.textContent = "Loading…";
   try {
-    const data = await api('/admin/verifications');
-    st.textContent = data.items.length + ' waiting';
-    list.innerHTML = data.items.length ? data.items.map(v => `
-      <div class="vItem" data-uid="${esc(v.uid)}">
-        <div><div class="sub">${esc(POSE_TEXT[v.pose] || v.pose)}</div>${selfiesHtml(v)}</div>
-        <div><b>${esc(v.displayName || v.uid)}</b> <span class="sub">${v.submittedAt ? new Date(v.submittedAt).toLocaleString() : ''}</span><div>${checksText(v.checks)}</div>
-          <div class="sub" style="margin:6px 0">Profile photos</div>
-          <div class="vPhotos">${(v.profilePhotos || []).map(p => `<a href="${esc(p)}" target="_blank" rel="noopener"><img src="${esc(p)}" alt=""></a>`).join('') || '<span class="sub">No photos</span>'}</div>
-          <div class="vActions"><button class="primary" data-decide="approve">Approve</button><button class="secondary" data-decide="reject">Reject…</button></div>
-        </div>
-      </div>`).join('') : '<div class="empty">Nothing waiting. 🎉</div>';
-    const auto = data.autoApproved || [];
-    if (auto.length) list.innerHTML += `<div class="sub" style="margin-top:8px"><b>Approved automatically</b>. Spot-check these; Revoke removes the badge.</div>` + auto.map(v => `
-      <div class="vItem" data-uid="${esc(v.uid)}">
-        <div>${selfiesHtml(v)}</div>
-        <div><b>${esc(v.displayName || v.uid)}</b><div>${checksText(v.checks)}</div>
-          <div class="vPhotos">${(v.profilePhotos || []).map(p => `<a href="${esc(p)}" target="_blank" rel="noopener"><img src="${esc(p)}" alt=""></a>`).join('')}</div>
-          <div class="vActions"><button class="secondary" data-decide="reject">Revoke…</button></div>
-        </div>
-      </div>`).join('');
-  } catch (e) { st.textContent = e.message; }
+    const data = await api("/admin/verifications");
+    const items = data.items || [], auto = (data.autoApproved || []);
+    st.textContent = items.length + " waiting";
+    setCount("verify", items.length); $("statVerify").textContent = items.length; $("statAuto").textContent = auto.length;
+    list.innerHTML = items.length ? items.map(verificationCardHtml).join("") : '<div class="card empty"><div class="big">🎉</div>Nothing waiting. New selfies show up here.</div>';
+    $("autoWrap").hidden = !auto.length;
+    $("autoList").innerHTML = auto.map(autoCardHtml).join("");
+  } catch (e) { st.textContent = e.message; if (list.querySelector(".skeleton")) list.innerHTML = `<div class="card empty">${esc(e.message)}</div>`; }
 }
-document.getElementById('verifyRefreshBtn').addEventListener('click', loadVerifications);
-document.getElementById('verifyList').addEventListener('click', async (e) => {
-  const btn = e.target.closest('[data-decide]');
+$("verifyRefreshBtn").addEventListener("click", loadVerifications);
+async function decideVerification(e) {
+  const btn = e.target.closest("[data-decide]");
   if (!btn) return;
-  const uid = btn.closest('.vItem').dataset.uid;
-  const approve = btn.dataset.decide === 'approve';
-  let reason = '';
-  if (!approve) { reason = prompt('Why? The member sees this (e.g. "Face not clear", "Pose not copied", "Not the same person").', 'Pose not copied') || ''; if (!reason) return; }
-  btn.disabled = true;
-  try { await api('/admin/verifications/decide', { method: 'POST', body: JSON.stringify({ uid, approve, reason }) }); btn.closest('.vItem').remove(); }
-  catch (err) { alert(err.message); btn.disabled = false; }
-});
-
-function labelTableCells(table) {
-  const heads = [...table.querySelectorAll('thead th')].map(th => th.textContent.trim());
-  table.querySelectorAll('tbody tr').forEach(tr => [...tr.children].forEach((td, i) => { if (heads[i] && !td.hasAttribute('data-label')) td.setAttribute('data-label', heads[i]); }));
+  const card = btn.closest("[data-uid]");
+  const uid = card.dataset.uid;
+  const approve = btn.dataset.decide === "approve";
+  let reason = "";
+  if (!approve) {
+    reason = await ask({ title: card.classList.contains("mini") ? "Revoke the badge?" : "Reject this selfie?", text: "The member sees this reason and can try again.", input: true, initial: "Not the same person as the profile photos", confirm: card.classList.contains("mini") ? "Revoke" : "Reject", danger: true,
+      choices: ["Not the same person as the profile photos", "Face not clear", "Photos look edited or screenshotted", "Profile photos don’t show your face"] });
+    if (!reason) return;
+  }
+  card.querySelectorAll("[data-decide]").forEach(b => { b.disabled = true; });
+  try {
+    await api("/admin/verifications/decide", { method: "POST", body: JSON.stringify({ uid, approve, reason }) });
+    card.style.transition = "opacity .2s, transform .2s"; card.style.opacity = "0"; card.style.transform = "scale(.98)";
+    setTimeout(() => { card.remove(); loadVerifications(); }, 200);
+    toast(approve ? "Approved: badge is live" : (card.classList.contains("mini") ? "Badge revoked" : "Rejected"));
+  } catch (err) { toast(err.message); card.querySelectorAll("[data-decide]").forEach(b => { b.disabled = false; }); }
 }
-document.querySelectorAll('table').forEach(t => {
-  labelTableCells(t);
-  new MutationObserver(() => labelTableCells(t)).observe(t.querySelector('tbody'), { childList: true, subtree: true });
+$("verifyList").addEventListener("click", decideVerification);
+$("autoList").addEventListener("click", decideVerification);
+
+// ---------- Overview & sign-in ----------
+$("migrateBtn").addEventListener("click", async () => {
+  if (!(await ask({ title: "Migrate existing profiles?", text: "Creates or updates the public profile cards from existing accounts.", confirm: "Migrate" }))) return;
+  $("loadStatus").textContent = "Migrating…";
+  try {
+    const data = await api("/admin/migrate-public-profiles", { method: "POST" });
+    $("loadStatus").textContent = "Migrated " + (data.migrated || 0) + " profiles";
+  } catch (err) { $("loadStatus").textContent = err.message; }
 });
+function loadAll() { return Promise.allSettled([loadVerifications(), loadReports(), loadSecurity()]); }
+document.querySelectorAll('[data-refresh="all"]').forEach(b => b.addEventListener("click", () => { loadAll().then(() => toast("Up to date")); }));
+
+$("loginBtn").addEventListener("click", async () => {
+  loginStatus.textContent = "Signing in…";
+  try {
+    await auth.signInWithEmailAndPassword($("email").value.trim(), $("password").value);
+  } catch (err) { loginStatus.textContent = err.message; }
+});
+$("password").addEventListener("keydown", (e) => { if (e.key === "Enter") $("loginBtn").click(); });
+// Same accounts as the app: Google sign-in, or a reset link for email/password accounts.
+$("googleBtn").addEventListener("click", async () => {
+  loginStatus.textContent = "Opening Google…";
+  try {
+    await auth.signInWithPopup(new firebase.auth.GoogleAuthProvider());
+  } catch (err) {
+    loginStatus.textContent = err.code === "auth/popup-closed-by-user" ? "Google sign-in was closed." : err.message;
+  }
+});
+$("forgotBtn").addEventListener("click", async () => {
+  const email = $("email").value.trim();
+  if (!email) { loginStatus.textContent = "Type your admin email above first, then tap Forgot password."; return; }
+  try {
+    await auth.sendPasswordResetEmail(email);
+    loginStatus.textContent = "If that email has an account, a reset link is on its way. Check inbox and spam.";
+  } catch (err) {
+    loginStatus.textContent = err.code === "auth/invalid-email" ? "That email doesn't look right." : "If that email has an account, a reset link is on its way. Check inbox and spam.";
+  }
+});
+$("signOutBtn").addEventListener("click", () => auth.signOut());
+$("signOutBtnMobile").addEventListener("click", () => auth.signOut());
 
 auth.onAuthStateChanged(async user => {
   if (!user) {
     loginCard.classList.remove("hidden");
     app.classList.add("hidden");
-    signOutBtn.classList.add("hidden");
     return;
   }
+  loginStatus.textContent = "Checking admin access…";
   try {
-    const me = await api("/admin/reports?status=open");
+    await api("/admin/reports?status=open");
     loginCard.classList.add("hidden");
     app.classList.remove("hidden");
-    signOutBtn.classList.remove("hidden");
-    adminStatus.textContent = "Authenticated admin: " + user.email;
-    count.textContent = (me.reports || []).length + " open reports";
-    await loadReports();
-    await loadSecurity();
-    loadVerifications().catch(() => {});
+    adminStatus.textContent = user.email || "Admin";
+    const first = (user.displayName || "").split(" ")[0];
+    $("hello").textContent = first ? `Hi, ${first}` : "Overview";
+    showView();
+    loadAll();
   } catch (err) {
     const email = user.email || "This account";
     await auth.signOut();
