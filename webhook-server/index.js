@@ -1745,72 +1745,154 @@ app.post('/boost', requireAuth, async (req, res) => {
 });
 
 /*
- * Photo verification: the member takes a selfie copying a random pose; a person on the team
- * compares it with their profile photos in the admin page and approves or rejects it.
- * Approval puts the "Verified" badge on their profile everywhere.
+ * Photo verification.
+ *
+ * 1. POST /verification/start gives the member a one-time challenge: look straight at the
+ *    camera, then turn left and right in a random order. It expires after 15 minutes.
+ * 2. The phone guides them live (no photo is taken until the face is in place) and uploads
+ *    one frame per step into a folder named after the challenge.
+ * 3. POST /verification/submit hands those frames to the server's own face check
+ *    (face-check.js). Only that check can verify someone: it needs exactly one face in
+ *    every frame, the right head turn in each, the same person in all of them, and a strong
+ *    match with a profile photo. Anything less goes to a person in the admin page.
+ *    What the phone reports about its own checks is stored for reviewers, never trusted.
  */
-const VERIFY_POSES = ['thumbs_up', 'peace_sign', 'point_up', 'open_palm', 'hand_on_chin', 'wave', 'touch_ear'];
-// The phone runs face and hand checks before sending (see runVerificationChecks in the app).
-// A clear result is approved straight away; anything unclear goes to a person. The checks run
-// on the member's phone, so the team can revoke any automatic approval from the admin page.
-const AUTO_APPROVE_SIMILARITY = 0.7;
-function autoVerdict(checks = {}) {
-  const faces = Number(checks.faces);
-  const similarity = Number(checks.similarity);
-  const ok = faces === 1 && checks.pose === true && Number(checks.profileFaces) >= 1 && Number.isFinite(similarity) && similarity >= AUTO_APPROVE_SIMILARITY && similarity <= 1;
-  return ok ? 'approve' : 'review';
+const faceCheckLib = require('./face-check');
+const { runFaceCheck } = require('./face-check-runner');
+const VERIFY_CHALLENGE_TTL_MS = 15 * 60 * 1000;
+// Older app versions sent one selfie with a hand pose; those always go to a person.
+const LEGACY_VERIFY_POSES = ['thumbs_up', 'peace_sign', 'point_up', 'open_palm', 'hand_on_chin', 'wave', 'touch_ear'];
+
+function verificationFolder() {
+  return CLOUDINARY ? `https://res.cloudinary.com/${CLOUDINARY.cloud}/image/upload/` : null;
 }
+function profilePhotosOf(pub = {}) {
+  return (Array.isArray(pub.photos) && pub.photos.length ? pub.photos : [pub.image].filter(Boolean)).filter(u => typeof u === 'string').slice(0, 6);
+}
+async function approveVerification(uid, extra = {}) {
+  const now = admin.firestore.FieldValue.serverTimestamp();
+  await db.collection('verifications').doc(uid).set({ status: 'approved', autoApproved: true, decidedAt: now, ...extra }, { merge: true });
+  await db.collection('users').doc(uid).set({ isVerified: true, photoVerification: 'approved', photoVerificationNote: '' }, { merge: true });
+  await db.collection('public_profiles').doc(uid).set({ verified: true }, { merge: true });
+}
+// A check that never finished (server restarted mid-check) goes to a person after 10 minutes.
+async function settleStaleCheck(uid, userData) {
+  if (!userData || userData.photoVerification !== 'checking') return userData;
+  const v = await db.collection('verifications').doc(uid).get();
+  const at = v.exists && v.data().submittedAt?.toMillis ? v.data().submittedAt.toMillis() : 0;
+  if (at && Date.now() - at < 10 * 60 * 1000) return userData;
+  const note = 'A person will check it, usually within a day.';
+  await sendVerificationToReview(uid, note, { autoCheck: { verdict: 'error', reasons: ['check_unfinished'], at: Date.now() } });
+  return { ...userData, photoVerification: 'pending', photoVerificationNote: note };
+}
+async function sendVerificationToReview(uid, note, extra = {}) {
+  await db.collection('verifications').doc(uid).set({ status: 'pending', ...extra }, { merge: true });
+  await db.collection('users').doc(uid).set({ photoVerification: 'pending', photoVerificationNote: note || '' }, { merge: true });
+}
+
+app.post('/verification/start', requireAuth, async (req, res) => {
+  try {
+    const uid = req.user.uid;
+    if (!(await persistentRateLimit('verify-start:' + uid, 12, 24 * 3600 * 1000))) return res.status(429).json({ success: false, error: 'Too many tries today. Please try again tomorrow.' });
+    if (!CLOUDINARY) return res.status(503).json({ success: false, error: 'Verification isn’t available right now.' });
+    const userSnap = await db.collection('users').doc(uid).get();
+    if (!userSnap.exists) return res.status(404).json({ success: false, error: 'Account not found.' });
+    const u = await settleStaleCheck(uid, userSnap.data() || {});
+    if (u.isVerified === true) return res.json({ success: true, status: 'approved' });
+    if (u.photoVerification === 'checking') return res.json({ success: true, status: 'checking' });
+    const challengeId = crypto.randomBytes(12).toString('hex');
+    const turns = crypto.randomInt(2) ? ['left', 'right'] : ['right', 'left'];
+    const steps = ['center', ...turns];
+    await db.collection('verification_challenges').doc(uid).set({ challengeId, steps, expiresAt: Date.now() + VERIFY_CHALLENGE_TTL_MS, used: false, createdAt: admin.firestore.FieldValue.serverTimestamp() });
+    return res.json({ success: true, challengeId, steps, uploadPath: `verification/${challengeId}` });
+  } catch (err) {
+    console.error('verification/start error:', err.message);
+    return res.status(500).json({ success: false, error: 'Could not start verification. Please try again.' });
+  }
+});
+
 app.post('/verification/submit', requireAuth, async (req, res) => {
   try {
     const uid = req.user.uid;
-    if (!(await persistentRateLimit('verify-submit:' + uid, 5, 24 * 3600 * 1000))) return res.status(429).json({ success: false, error: 'Too many tries today. Please try again tomorrow.' });
-    const selfieUrl = String(req.body?.selfieUrl || '');
-    const pose = String(req.body?.pose || '');
-    // Only a selfie this member uploaded through the app's own media folder is accepted.
-    const ownFolder = CLOUDINARY ? `https://res.cloudinary.com/${CLOUDINARY.cloud}/image/upload/` : null;
-    if (!VERIFY_POSES.includes(pose) || !ownFolder || !selfieUrl.startsWith(ownFolder) || !selfieUrl.includes(`/hookme/verification/${uid}/`)) {
-      return res.status(400).json({ success: false, error: 'Invalid selfie.' });
-    }
+    if (!(await persistentRateLimit('verify-submit:' + uid, 10, 24 * 3600 * 1000))) return res.status(429).json({ success: false, error: 'Too many tries today. Please try again tomorrow.' });
+    const base = verificationFolder();
+    if (!base) return res.status(503).json({ success: false, error: 'Verification isn’t available right now.' });
     const [userSnap, pubSnap] = await Promise.all([db.collection('users').doc(uid).get(), db.collection('public_profiles').doc(uid).get()]);
     if (!userSnap.exists) return res.status(404).json({ success: false, error: 'Account not found.' });
     if ((userSnap.data() || {}).isVerified === true) return res.json({ success: true, status: 'approved' });
     const pub = pubSnap.exists ? pubSnap.data() : {};
     const now = admin.firestore.FieldValue.serverTimestamp();
     const raw = req.body?.checks && typeof req.body.checks === 'object' ? req.body.checks : {};
-    const checks = {
-      faces: Math.max(0, Math.min(20, Number(raw.faces) || 0)),
-      pose: raw.pose === true,
-      profileFaces: Math.max(0, Math.min(10, Number(raw.profileFaces) || 0)),
-      similarity: Number.isFinite(Number(raw.similarity)) ? Math.round(Number(raw.similarity) * 100) / 100 : null,
-      ran: raw.ran === true
-    };
-    if (autoVerdict(checks) === 'approve') {
-      await db.collection('verifications').doc(uid).set({
-        uid, selfieUrl, pose, checks, status: 'approved', autoApproved: true, submittedAt: now, decidedAt: now,
-        displayName: String(pub.displayName || '').slice(0, 80),
-        profilePhotos: (Array.isArray(pub.photos) && pub.photos.length ? pub.photos : [pub.image].filter(Boolean)).slice(0, 6)
-      });
-      await db.collection('users').doc(uid).set({ isVerified: true, photoVerification: 'approved', photoVerificationNote: '' }, { merge: true });
-      await db.collection('public_profiles').doc(uid).set({ verified: true }, { merge: true });
-      return res.json({ success: true, status: 'approved' });
+    let phoneChecks = {};
+    try {
+      const text = JSON.stringify(raw, (k, v) => (typeof v === 'string' ? v.slice(0, 80) : v));
+      if (text && text.length <= 2000) phoneChecks = JSON.parse(text);
+    } catch (_) { phoneChecks = {}; }
+    const common = { uid, submittedAt: now, displayName: String(pub.displayName || '').slice(0, 80), profilePhotos: profilePhotosOf(pub), phoneChecks, autoApproved: false };
+
+    // Older app: one selfie with a hand pose. A person decides.
+    if (!req.body?.challengeId) {
+      const selfieUrl = String(req.body?.selfieUrl || '');
+      const pose = String(req.body?.pose || '');
+      if (!LEGACY_VERIFY_POSES.includes(pose) || !selfieUrl.startsWith(base) || !selfieUrl.includes(`/hookme/verification/${uid}/`)) {
+        return res.status(400).json({ success: false, error: 'Invalid selfie.' });
+      }
+      await db.collection('verifications').doc(uid).set({ ...common, selfieUrl, frames: [selfieUrl], pose, status: 'pending' });
+      await db.collection('users').doc(uid).set({ photoVerification: 'pending', photoVerificationNote: '' }, { merge: true });
+      return res.json({ success: true, status: 'pending' });
     }
-    await db.collection('verifications').doc(uid).set({
-      uid, selfieUrl, pose, checks, status: 'pending', submittedAt: now,
-      displayName: String(pub.displayName || '').slice(0, 80),
-      profilePhotos: (Array.isArray(pub.photos) && pub.photos.length ? pub.photos : [pub.image].filter(Boolean)).slice(0, 6)
+
+    // Current app: the frames of a live challenge.
+    const challengeId = String(req.body.challengeId || '');
+    const chRef = db.collection('verification_challenges').doc(uid);
+    const chSnap = await chRef.get();
+    const ch = chSnap.exists ? chSnap.data() : null;
+    if (!ch || ch.challengeId !== challengeId || ch.used === true || !(Number(ch.expiresAt) > Date.now())) {
+      return res.status(400).json({ success: false, error: 'This check has expired. Please start again.', code: 'expired' });
+    }
+    const frames = Array.isArray(req.body.frames) ? req.body.frames.map(String) : [];
+    const folder = `/hookme/verification/${challengeId}/${uid}/`;
+    if (frames.length !== ch.steps.length || frames.some(f => !f.startsWith(base) || !f.includes(folder) || f.length > 500) || new Set(frames).size !== frames.length) {
+      return res.status(400).json({ success: false, error: 'Invalid selfie.' });
+    }
+    await chRef.set({ used: true }, { merge: true });
+    const frontUrl = frames[ch.steps.indexOf('center')] || frames[0];
+    await db.collection('verifications').doc(uid).set({ ...common, selfieUrl: frontUrl, frames, steps: ch.steps, pose: 'head_turns', status: 'checking', autoCheck: null });
+    await db.collection('users').doc(uid).set({ photoVerification: 'checking', photoVerificationNote: '' }, { merge: true });
+    res.json({ success: true, status: 'checking' });
+
+    // The check runs after the reply (it can take a little while on a small server);
+    // the app shows "Checking…" and asks /verification/status until it's done.
+    const job = { steps: ch.steps, frameUrls: frames, profileUrls: profilePhotosOf(pub), cloud: CLOUDINARY.cloud };
+    runFaceCheck(job).then(async (result) => {
+      const autoCheck = { verdict: result.verdict, reasons: result.reasons, scores: result.scores, at: Date.now() };
+      if (result.verdict === 'approve') await approveVerification(uid, { autoCheck });
+      else await sendVerificationToReview(uid, faceCheckLib.reviewMessage(result.reasons), { autoCheck });
+    }).catch(async (err) => {
+      console.error('verification check failed:', err.message);
+      await sendVerificationToReview(uid, 'A person will check it, usually within a day.', { autoCheck: { verdict: 'error', reasons: ['check_failed'], at: Date.now() } }).catch(() => {});
     });
-    await db.collection('users').doc(uid).set({ photoVerification: 'pending', photoVerificationNote: '' }, { merge: true });
-    return res.json({ success: true, status: 'pending' });
   } catch (err) {
     console.error('verification/submit error:', err.message);
-    return res.status(500).json({ success: false, error: 'Could not send your selfie. Please try again.' });
+    if (!res.headersSent) return res.status(500).json({ success: false, error: 'Could not send your selfie. Please try again.' });
+  }
+});
+
+app.get('/verification/status', requireAuth, async (req, res) => {
+  try {
+    const snap = await db.collection('users').doc(req.user.uid).get();
+    const u = await settleStaleCheck(req.user.uid, snap.exists ? snap.data() : {});
+    const status = u.isVerified === true ? 'approved' : (['checking', 'pending', 'rejected'].includes(u.photoVerification) ? u.photoVerification : 'none');
+    return res.json({ success: true, status, note: String(u.photoVerificationNote || '') });
+  } catch (err) {
+    return res.status(500).json({ success: false, error: 'Could not check.' });
   }
 });
 
 app.get('/admin/verifications', requireAuth, requireAdmin, async (_req, res) => {
   try {
     const snap = await db.collection('verifications').where('status', '==', 'pending').limit(50).get();
-    const map = d => { const v = d.data() || {}; return { uid: d.id, displayName: v.displayName || '', pose: v.pose, selfieUrl: v.selfieUrl, profilePhotos: v.profilePhotos || [], checks: v.checks || null, submittedAt: v.submittedAt?.toMillis ? v.submittedAt.toMillis() : null }; };
+    const map = d => { const v = d.data() || {}; return { uid: d.id, displayName: v.displayName || '', pose: v.pose, selfieUrl: v.selfieUrl, frames: v.frames || [v.selfieUrl].filter(Boolean), steps: v.steps || null, profilePhotos: v.profilePhotos || [], checks: v.autoCheck || v.checks || null, submittedAt: v.submittedAt?.toMillis ? v.submittedAt.toMillis() : null }; };
     const auto = await db.collection('verifications').where('autoApproved', '==', true).limit(50).get().catch(() => ({ docs: [] }));
     return res.json({ success: true, items: snap.docs.map(map), autoApproved: auto.docs.filter(d => (d.data() || {}).status === 'approved').map(map) });
   } catch (err) {

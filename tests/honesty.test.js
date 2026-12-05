@@ -141,7 +141,7 @@ test('nothing lets a user grant themselves a verification badge', () => {
   // Sample profiles must not claim a verification the app cannot perform.
   const demo = js.slice(js.indexOf('const PROFILES_DATA'), js.indexOf('const PROFILES_DATA') + 12000);
   assert.doesNotMatch(demo, /isVerified:\s*true/);
-  assert.match(js, /if \(data\.status === 'approved'\) currentUser\.isVerified = true;/, 'the app only shows the badge after the server approved');
+  assert.match(js, /function finish\(data\) \{\s*if \(data\.status === 'approved'\) \{\s*currentUser\.isVerified = true;/, 'the app only shows the badge after the server approved');
 });
 
 test('report/block dialog never interpolates names into inline JavaScript', () => {

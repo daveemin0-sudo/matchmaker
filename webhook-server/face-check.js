@@ -1,0 +1,230 @@
+'use strict';
+/*
+ * Server-side photo verification.
+ *
+ * The phone only guides the member (face in the oval, turn left, turn right). Whether they
+ * are verified is decided here, on the server, from the frames they uploaded. Nothing the
+ * phone *says* about its own checks can approve an account.
+ *
+ * Uses Human (https://github.com/vladmandic/human, MIT) on TensorFlow.js' WebAssembly
+ * backend. It runs in a short-lived child process (face-check-worker.js), so the memory
+ * goes back as soon as a check finishes and a crash can't take the API down.
+ */
+const path = require('node:path');
+const fs = require('node:fs');
+
+// ---------- Decisions (pure; unit-tested without the models) ----------
+
+// Head turn from the face mesh: where the nose tip sits between the outer eye corners,
+// in units of the eye distance. Frames are raw (not mirrored) camera images, so when a
+// member turns to THEIR left their nose moves to the image's right: turn > 0.
+function headTurn(mesh) {
+  if (!Array.isArray(mesh) || mesh.length < 264) return null;
+  const nose = mesh[1], a = mesh[33], b = mesh[263];
+  if (!nose || !a || !b) return null;
+  const eyeDist = Math.hypot(a[0] - b[0], a[1] - b[1]);
+  if (!(eyeDist > 4)) return null;
+  const midX = (a[0] + b[0]) / 2, midY = (a[1] + b[1]) / 2;
+  return { turn: (nose[0] - midX) / eyeDist, pitch: (nose[1] - midY) / eyeDist, eyeDist };
+}
+
+const STEP_RULES = {
+  center: (t) => Math.abs(t.turn) <= 0.15,
+  left: (t) => t.turn >= 0.22,
+  right: (t) => t.turn <= -0.22
+};
+const VERIFY_STEPS = Object.keys(STEP_RULES);
+
+const THRESHOLDS = {
+  faceScore: 0.6,          // a face this sure counts
+  otherFaceScore: 0.5,     // anyone else this visible means "more than one person"
+  minEyeDistPx: 40,        // face big enough to judge
+  sameAcrossFrames: 0.5,   // the turned frames are the same person as the front one
+  matchProfile: 0.7        // the front frame matches a profile photo
+};
+
+// frames: [{ step, faces, score, eyeDist, turn, embedding }]; profile: [{ embedding }]
+// similarity(a, b) -> 0..1.  Returns { verdict: 'approve' | 'review', reasons: [], scores }.
+function decideVerification({ steps, frames, profile, similarity }) {
+  const reasons = [];
+  const scores = { frames: [], profileMatch: null, profileFaces: 0 };
+  if (!Array.isArray(steps) || !Array.isArray(frames) || frames.length !== steps.length) {
+    return { verdict: 'review', reasons: ['incomplete'], scores };
+  }
+  let center = null;
+  frames.forEach((f, i) => {
+    const step = steps[i];
+    const rule = STEP_RULES[step];
+    const ok = Boolean(f && f.faces === 1 && f.score >= THRESHOLDS.faceScore && f.eyeDist >= THRESHOLDS.minEyeDistPx &&
+      typeof f.turn === 'number' && rule && rule({ turn: f.turn }) && Array.isArray(f.embedding));
+    scores.frames.push({ step, faces: f ? f.faces : 0, score: f ? round(f.score) : 0, turn: f && typeof f.turn === 'number' ? round(f.turn) : null, ok });
+    if (!f || f.faces === 0) reasons.push(`no_face:${step}`);
+    else if (f.faces > 1) reasons.push(`more_than_one_face:${step}`);
+    else if (!ok) reasons.push(`pose_not_seen:${step}`);
+    if (step === 'center' && ok) center = f;
+  });
+  if (!center) {
+    if (!reasons.length) reasons.push('no_front_frame');
+    return { verdict: 'review', reasons, scores };
+  }
+  frames.forEach((f, i) => {
+    if (steps[i] === 'center' || !f || !Array.isArray(f.embedding)) return;
+    const s = similarity(center.embedding, f.embedding);
+    scores.frames[i].sameAsFront = round(s);
+    if (!(s >= THRESHOLDS.sameAcrossFrames)) reasons.push(`different_person:${steps[i]}`);
+  });
+  const prof = (profile || []).filter(p => p && Array.isArray(p.embedding));
+  scores.profileFaces = prof.length;
+  if (!prof.length) reasons.push('no_profile_face');
+  else {
+    const best = Math.max(...prof.map(p => similarity(center.embedding, p.embedding)));
+    scores.profileMatch = round(best);
+    if (!(best >= THRESHOLDS.matchProfile)) reasons.push('profile_mismatch');
+  }
+  return { verdict: reasons.length ? 'review' : 'approve', reasons, scores };
+}
+function round(n) { return Math.round(Number(n) * 100) / 100; }
+
+// What the member sees when a person has to look instead.
+function reviewMessage(reasons = []) {
+  const r = reasons.join(' ');
+  if (/more_than_one_face/.test(r)) return 'We saw more than one face. A person will check it.';
+  if (/no_face|pose_not_seen|no_front_frame/.test(r)) return 'Some photos weren’t clear enough. A person will check it.';
+  if (/no_profile_face/.test(r)) return 'We couldn’t find your face in your profile photos. A person will check it.';
+  if (/profile_mismatch|different_person/.test(r)) return 'We couldn’t confirm it matches your profile photos. A person will check it.';
+  return 'A person will check it, usually within a day.';
+}
+
+// ---------- Where photos may be fetched from (no fetching arbitrary URLs) ----------
+function allowedPhotoUrl(url, cloud) {
+  const u = String(url || '');
+  if (/^data:image\/(jpeg|jpg|png);base64,/i.test(u)) return true;
+  if (cloud && u.startsWith(`https://res.cloudinary.com/${cloud}/image/upload/`)) return true;
+  return /^https:\/\/(firebasestorage\.googleapis\.com|storage\.googleapis\.com|lh3\.googleusercontent\.com)\//.test(u);
+}
+// Ask Cloudinary for a small JPEG: quick to fetch, simple to decode.
+function smallImageUrl(url, cloud) {
+  const base = cloud ? `https://res.cloudinary.com/${cloud}/image/upload/` : null;
+  if (base && url.startsWith(base)) return base + 'f_jpg,q_85,w_720,h_720,c_limit/' + url.slice(base.length);
+  return url;
+}
+
+// ---------- Image decoding ----------
+const MAX_BYTES = 8 * 1024 * 1024;
+const MAX_SIDE = 720;
+async function fetchImageBytes(url, cloud) {
+  if (url.startsWith('data:')) return Buffer.from(url.slice(url.indexOf(',') + 1), 'base64');
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), 15000);
+  try {
+    const res = await fetch(smallImageUrl(url, cloud), { signal: ctrl.signal, redirect: 'error' });
+    if (!res.ok) throw new Error('HTTP ' + res.status);
+    const len = Number(res.headers.get('content-length') || 0);
+    if (len > MAX_BYTES) throw new Error('too big');
+    const buf = Buffer.from(await res.arrayBuffer());
+    if (buf.length > MAX_BYTES) throw new Error('too big');
+    return buf;
+  } finally { clearTimeout(timer); }
+}
+function decodeRgb(buf) {
+  let width, height, data, channels;
+  if (buf[0] === 0xff && buf[1] === 0xd8) {
+    const jpeg = require('jpeg-js');
+    const img = jpeg.decode(buf, { useTArray: true, formatAsRGBA: false, maxResolutionInMP: 40, maxMemoryUsageInMB: 256 });
+    ({ width, height, data } = img); channels = 3;
+  } else if (buf[0] === 0x89 && buf[1] === 0x50) {
+    const { PNG } = require('pngjs');
+    const img = PNG.sync.read(buf);
+    ({ width, height, data } = img); channels = 4;
+  } else {
+    throw new Error('unsupported image');
+  }
+  // Downscale (box filter) so big photos stay quick and small in memory.
+  const scale = Math.min(1, MAX_SIDE / Math.max(width, height));
+  const w = Math.max(1, Math.round(width * scale)), h = Math.max(1, Math.round(height * scale));
+  const out = new Int32Array(w * h * 3);
+  for (let y = 0; y < h; y++) {
+    const y0 = Math.floor(y / scale), y1 = Math.max(y0 + 1, Math.min(height, Math.floor((y + 1) / scale)));
+    for (let x = 0; x < w; x++) {
+      const x0 = Math.floor(x / scale), x1 = Math.max(x0 + 1, Math.min(width, Math.floor((x + 1) / scale)));
+      let r = 0, g = 0, b = 0, n = 0;
+      for (let yy = y0; yy < y1; yy += 1) for (let xx = x0; xx < x1; xx += 1) {
+        const i = (yy * width + xx) * channels; r += data[i]; g += data[i + 1]; b += data[i + 2]; n++;
+      }
+      const o = (y * w + x) * 3; out[o] = r / n; out[o + 1] = g / n; out[o + 2] = b / n;
+    }
+  }
+  return { width: w, height: h, data: out };
+}
+
+// ---------- The model (only loaded inside the worker process) ----------
+let _human = null;
+async function loadHuman() {
+  if (_human) return _human;
+  // The package's "exports" map doesn't expose the WebAssembly build, so locate it next to the main file.
+  const humanDir = path.resolve(path.dirname(require.resolve('@vladmandic/human')), '..');
+  const humanEntry = path.join(humanDir, 'dist', 'human.node-wasm.js');
+  const wasmDir = path.dirname(require.resolve('@tensorflow/tfjs-backend-wasm/dist/tfjs-backend-wasm.wasm'));
+  // Human loads models with fetch(); serve file:// from disk for it.
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = async (input, opts) => {
+    const u = String(input && input.url ? input.url : input);
+    if (u.startsWith('file://')) {
+      const file = new URL(u);
+      return new Response(fs.readFileSync(file), { status: 200, headers: { 'content-type': u.endsWith('.json') ? 'application/json' : 'application/octet-stream' } });
+    }
+    return realFetch(input, opts);
+  };
+  const H = require(humanEntry);
+  const Human = H.Human || H.default;
+  const human = new Human({
+    modelBasePath: 'file://' + path.join(humanDir, 'models') + '/',
+    wasmPath: 'file://' + wasmDir + '/',
+    backend: 'wasm', debug: false, cacheSensitivity: 0, warmup: 'none',
+    face: { enabled: true, detector: { rotation: true, maxDetected: 4, minConfidence: 0.4 }, mesh: { enabled: true }, iris: { enabled: false },
+      description: { enabled: true }, emotion: { enabled: false }, antispoof: { enabled: false }, liveness: { enabled: false } },
+    hand: { enabled: false }, body: { enabled: false }, object: { enabled: false }, segmentation: { enabled: false }, gesture: { enabled: false }
+  });
+  await human.load();
+  _human = human;
+  return human;
+}
+
+async function analyzeImage(human, buf) {
+  const img = decodeRgb(buf);
+  const tensor = human.tf.tensor4d(img.data, [1, img.height, img.width, 3], 'int32');
+  try {
+    const r = await human.detect(tensor);
+    const faces = (r.face || []).filter(f => f.score >= THRESHOLDS.otherFaceScore).sort((a, b) => b.score - a.score);
+    const top = faces[0];
+    const geo = top ? headTurn(top.mesh) : null;
+    return {
+      faces: faces.length,
+      score: top ? top.score : 0,
+      eyeDist: geo ? geo.eyeDist : 0,
+      turn: geo ? geo.turn : null,
+      embedding: top && Array.isArray(top.embedding) && top.embedding.length ? Array.from(top.embedding) : null
+    };
+  } finally { tensor.dispose(); }
+}
+
+// job: { steps, frameUrls, profileUrls, cloud }
+async function runVerification(job) {
+  const human = await loadHuman();
+  const frames = [];
+  for (const url of job.frameUrls) {
+    try { frames.push(await analyzeImage(human, await fetchImageBytes(url, job.cloud))); }
+    catch (e) { frames.push({ faces: 0, score: 0, error: String(e.message || e) }); }
+  }
+  const profile = [];
+  for (const url of (job.profileUrls || []).filter(u => allowedPhotoUrl(u, job.cloud)).slice(0, 4)) {
+    try {
+      const a = await analyzeImage(human, await fetchImageBytes(url, job.cloud));
+      if (a.faces >= 1 && a.embedding) profile.push(a);
+    } catch (_) { /* unreadable photo: skipped */ }
+  }
+  const similarity = (a, b) => human.match.similarity(a, b);
+  return decideVerification({ steps: job.steps, frames, profile, similarity });
+}
+
+module.exports = { headTurn, decideVerification, reviewMessage, allowedPhotoUrl, smallImageUrl, decodeRgb, runVerification, VERIFY_STEPS, THRESHOLDS };
