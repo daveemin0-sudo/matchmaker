@@ -5506,7 +5506,18 @@ function renderChatsInbox(filterQuery) {
   }
 
   const listToRender = filterQuery ? matchedUsers : unarchivedUsers;
-  const rows = listToRender.map(u => _buildConvoItemHtml(u, filterQuery || '')).filter(Boolean);
+  // The official Hook Me by Sam chat isn't pinned: like any chat (and WhatsApp's official
+  // account), it sits by the time of its newest message.
+  const officialRow = officialRowHtml(filterQuery || '');
+  const officialAt = officialLatestAt();
+  const rows = [];
+  let officialPlaced = !officialRow;
+  for (const u of listToRender) {
+    if (!officialPlaced && officialAt >= getLatestChatTimestamp(u)) { rows.push(officialRow); officialPlaced = true; }
+    const html = _buildConvoItemHtml(u, filterQuery || '');
+    if (html) rows.push(html);
+  }
+  if (!officialPlaced) rows.push(officialRow);
 
   if (rows.length === 0 && !archivedBannerHtml) {
     col.innerHTML = officialRowHtml(filterQuery || '') + `
@@ -5515,7 +5526,7 @@ function renderChatsInbox(filterQuery) {
         <div class="empty-title">${filterQuery ? 'No conversations match your search' : 'Nothing here'}</div>
       </div>`;
   } else {
-    col.innerHTML = officialRowHtml(filterQuery || '') + archivedBannerHtml + rows.join('');
+    col.innerHTML = archivedBannerHtml + rows.join('');
   }
 }
 
@@ -5544,6 +5555,10 @@ function officialItems() {
 }
 function officialLastRead() {
   try { return Number(localStorage.getItem(_officialKey('official_read')) || 0); } catch (_) { return 0; }
+}
+// Time of the newest official message (the built-in welcome counts as very old).
+function officialLatestAt() {
+  return Math.max(0, ...officialItems().map(a => Number(a.createdAt) || 0));
 }
 function officialUnreadCount() {
   const read = officialLastRead();
