@@ -24,7 +24,8 @@
     },
     "SystemBars": {
       "insetsHandling": "css",
-      "style": "DARK"
+      "style": "DEFAULT",
+      "initialViewportFitValueHint": "cover"
     }
   }
 }
