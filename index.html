@@ -39,22 +39,22 @@
     <link rel="icon" type="image/png" href="favicon.png">
   <link rel="apple-touch-icon" href="apple-touch-icon.png">
   <link rel="manifest" href="manifest.json">
-  <link rel="stylesheet" href="style.css?v=104.0">
-  <link rel="stylesheet" href="premium.css?v=104.0">
+  <link rel="stylesheet" href="style.css?v=105.0">
+  <link rel="stylesheet" href="premium.css?v=105.0">
   <link rel="preload" href="fonts/plus-jakarta-sans-latin-wght-normal.woff2" as="font" type="font/woff2" crossorigin>
-  <link rel="stylesheet" href="css/tokens.css?v=104.0">
-  <link rel="stylesheet" href="css/base.css?v=104.0">
-  <link rel="stylesheet" href="css/components.css?v=104.0">
-  <link rel="stylesheet" href="css/shell.css?v=104.0">
-  <link rel="stylesheet" href="css/auth.css?v=104.0">
-  <link rel="stylesheet" href="css/discovery.css?v=104.0">
-  <link rel="stylesheet" href="css/matches.css?v=104.0">
-  <link rel="stylesheet" href="css/paywall.css?v=104.0">
-  <link rel="stylesheet" href="css/inbox.css?v=104.0">
-  <link rel="stylesheet" href="css/chat.css?v=104.0">
-  <link rel="stylesheet" href="css/call.css?v=104.0">
-  <link rel="stylesheet" href="css/account.css?v=104.0">
-  <link rel="stylesheet" href="css/theme-bold.css?v=104.0">
+  <link rel="stylesheet" href="css/tokens.css?v=105.0">
+  <link rel="stylesheet" href="css/base.css?v=105.0">
+  <link rel="stylesheet" href="css/components.css?v=105.0">
+  <link rel="stylesheet" href="css/shell.css?v=105.0">
+  <link rel="stylesheet" href="css/auth.css?v=105.0">
+  <link rel="stylesheet" href="css/discovery.css?v=105.0">
+  <link rel="stylesheet" href="css/matches.css?v=105.0">
+  <link rel="stylesheet" href="css/paywall.css?v=105.0">
+  <link rel="stylesheet" href="css/inbox.css?v=105.0">
+  <link rel="stylesheet" href="css/chat.css?v=105.0">
+  <link rel="stylesheet" href="css/call.css?v=105.0">
+  <link rel="stylesheet" href="css/account.css?v=105.0">
+  <link rel="stylesheet" href="css/theme-bold.css?v=105.0">
   <meta name="theme-color" content="#0A0710" id="metaThemeColor">
   <!-- No automatic reload when an app update arrives: the service worker fetches the page,
        scripts and styles from the network first, so the app already opened on the newest code.
@@ -1394,6 +1394,16 @@
                   </span>
                 </span>
               </div>
+              <div class="row row-stack" id="settingsDataSaverRow">
+                <span class="row-icon"><svg class="i" aria-hidden="true"><use href="#i-wifi-off"/></svg></span>
+                <span class="row-body"><span class="row-title" id="dataSaverTitle">Data saver</span><span class="row-sub" id="dataSaverLabel">Turns on by itself when the connection is slow</span>
+                  <span class="seg settings-seg" role="radiogroup" aria-labelledby="dataSaverTitle">
+                    <button type="button" role="radio" class="active" data-saver-pref="auto" aria-checked="true" onclick="setDataSaverPreference('auto')">Automatic</button>
+                    <button type="button" role="radio" data-saver-pref="on" aria-checked="false" onclick="setDataSaverPreference('on')">On</button>
+                    <button type="button" role="radio" data-saver-pref="off" aria-checked="false" onclick="setDataSaverPreference('off')">Off</button>
+                  </span>
+                </span>
+              </div>
               <button type="button" class="row" id="settingsNotifRow" onclick="handleNotifRowClick()">
                 <span class="row-icon"><svg class="i" aria-hidden="true"><use href="#i-bell"/></svg></span>
                 <span class="row-body"><span class="row-title">Notifications</span><span class="row-sub" id="settingsNotifSub">Checking…</span></span>
@@ -2015,10 +2025,10 @@
   <script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-storage-compat.js"></script>
 
   <!-- Firebase & Paystack Adapter Module -->
-  <script src="firebase-config.js?v=104.0"></script>
+  <script src="firebase-config.js?v=105.0"></script>
 
   <!-- Main Application Logic -->
-  <script src="script.js?v=104.0"></script>
+  <script src="script.js?v=105.0"></script>
 
     <!-- =====================================================
          MODAL: PREVIEW AS MATCH (Interactive Discovery Card Preview)
