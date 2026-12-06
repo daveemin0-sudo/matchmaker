@@ -12,6 +12,9 @@ const ALLOWED_ORIGINS = (process.env.ALLOWED_ORIGINS || FRONTEND_URL)
   .split(',').map(v => v.trim()).filter(Boolean);
 
 const TERMII_API_KEY = (process.env.TERMII_API_KEY || '').trim().replace(/[\r\n\t]/g, '');
+// Phone sign-in is offered in the app only once SMS_SIGNIN=on is set. The key alone isn't enough:
+// Termii won't deliver codes in Nigeria until the sender ID is approved (needs a CAC certificate).
+const SMS_SIGNIN_ON = String(process.env.SMS_SIGNIN || '').trim().toLowerCase() === 'on';
 const TERMII_SENDER_ID = (process.env.TERMII_SENDER_ID || 'N-Alert').trim().replace(/[\r\n\t]/g, '');
 // Most Nigerian lines are on DND, and the "generic" route cannot reach them; codes are
 // transactional, so the "dnd" route is the default. Newer Termii accounts get their own
@@ -3108,6 +3111,7 @@ app.get('/health', async (req, res) => {
         firebase: true,
         paystack: Boolean(PAYSTACK_SECRET_KEY),
         termii: Boolean(TERMII_API_KEY),
+        sms: Boolean(TERMII_API_KEY) && SMS_SIGNIN_ON,
         termiiChannel: TERMII_CHANNEL,
         storage: Boolean(FIREBASE_STORAGE_BUCKET),
         mediaHost: FIREBASE_STORAGE_BUCKET ? 'firebase' : (CLOUDINARY ? 'cloudinary' : 'none'),
