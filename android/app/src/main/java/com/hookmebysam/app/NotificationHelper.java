@@ -26,7 +26,10 @@ import java.util.concurrent.ConcurrentHashMap;
 public final class NotificationHelper {
 
     static final String CH_CALLS = "hmbs_calls";
-    static final String CH_MESSAGES = "hmbs_messages";
+    // A channel's importance can't be raised after it exists, and phones that installed an
+    // early build kept "hmbs_messages" without pop-ups. A new id gets pop-up banners everywhere.
+    static final String CH_MESSAGES = "hmbs_messages_v2";
+    static final String CH_MESSAGES_OLD = "hmbs_messages";
     static final String CH_GENERAL = "hmbs_general";
 
     /** "open" (tap a notification), "answer" (answer a call), "incoming" (the call screen). */
@@ -62,10 +65,17 @@ public final class NotificationHelper {
         channels.add(calls);
 
         NotificationChannel messages = new NotificationChannel(CH_MESSAGES, "Messages", NotificationManager.IMPORTANCE_HIGH);
-        messages.setDescription("New messages and missed calls from your matches.");
+        messages.setDescription("New messages and missed calls from your matches. Pops up on screen, like WhatsApp.");
         messages.enableVibration(true);
+        messages.enableLights(true);
+        messages.setShowBadge(true);
+        messages.setSound(RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION), new AudioAttributes.Builder()
+                .setUsage(AudioAttributes.USAGE_NOTIFICATION_COMMUNICATION_INSTANT)
+                .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                .build());
         messages.setLockscreenVisibility(Notification.VISIBILITY_PRIVATE);
         channels.add(messages);
+        if (nm.getNotificationChannel(CH_MESSAGES_OLD) != null) nm.deleteNotificationChannel(CH_MESSAGES_OLD);
 
         NotificationChannel general = new NotificationChannel(CH_GENERAL, "Matches and likes", NotificationManager.IMPORTANCE_DEFAULT);
         general.setDescription("New matches, likes and account notices.");

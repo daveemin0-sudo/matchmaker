@@ -232,22 +232,28 @@ body.keyboard-open .bottom-nav,
 .toast-notification.leaving { transition: opacity 160ms ease, transform 200ms ease-in; }
 .toast-notification.dragging { transition: none; }
 .toast-icon {
-  flex: 0 0 auto; display: grid; place-items: center;
-  width: 30px; height: 30px; border-radius: 50%;
-  background: var(--toast-accent); color: #fff;
-  box-shadow: 0 0 0 4px color-mix(in srgb, var(--toast-accent) 22%, transparent);
+  position: relative; flex: 0 0 auto; display: grid; place-items: center;
+  width: 32px; height: 32px;
 }
-.toast-icon svg { width: 17px; height: 17px; stroke: currentColor; fill: none; stroke-width: 2.6; stroke-linecap: round; stroke-linejoin: round; }
+/* The Hook Me logo (like WhatsApp's banner), with a small coloured badge only for problems. */
+.toast-logo { width: 32px; height: 32px; border-radius: 9px; display: block; box-shadow: 0 1px 3px rgba(0,0,0,0.25); }
+.toast-badge {
+  position: absolute; right: -4px; bottom: -4px; width: 16px; height: 16px; border-radius: 50%;
+  display: none; place-items: center; background: var(--toast-accent); color: #fff;
+  box-shadow: 0 0 0 2px var(--surface-raised, #222);
+}
+.toast-error .toast-badge, .toast-warning .toast-badge { display: grid; }
+.toast-icon svg { width: 10px; height: 10px; stroke: currentColor; fill: none; stroke-width: 3.2; stroke-linecap: round; stroke-linejoin: round; }
 .toast-text { min-width: 0; overflow-wrap: anywhere; }
-.toast-notification.visible .toast-icon svg { animation: toast-pop 420ms 90ms cubic-bezier(0.2, 1.5, 0.4, 1) both; }
-@keyframes toast-pop { from { transform: scale(0.3) rotate(-25deg); opacity: 0; } to { transform: none; opacity: 1; } }
+.toast-notification.visible .toast-logo { animation: toast-pop 420ms 90ms cubic-bezier(0.2, 1.5, 0.4, 1) both; }
+@keyframes toast-pop { from { transform: scale(0.6); opacity: 0; } to { transform: none; opacity: 1; } }
 .toast-neutral { --toast-accent: var(--brand, #e11d48); }
 .toast-success { --toast-accent: #16a34a; }
 .toast-info    { --toast-accent: #3b82f6; }
 .toast-warning { --toast-accent: #f59e0b; }
 .toast-error   { --toast-accent: #ef4444; }
 @media (prefers-reduced-motion: reduce) {
-  .toast-notification, .toast-notification.visible .toast-icon svg { transition: opacity 150ms ease; animation: none; }
+  .toast-notification, .toast-notification.visible .toast-logo { transition: opacity 150ms ease; animation: none; }
 }
 
 /* ==========================================================================

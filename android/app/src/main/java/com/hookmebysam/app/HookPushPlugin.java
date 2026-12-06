@@ -263,6 +263,16 @@ public class HookPushPlugin extends Plugin {
         call.resolve(r);
     }
 
+    /** The chat is open on screen: clear its notifications from the panel, like WhatsApp. */
+    @PluginMethod
+    public void cancelChatNotifications(PluginCall call) {
+        com.getcapacitor.JSArray keys = call.getArray("keys");
+        try {
+            if (keys != null) for (int i = 0; i < keys.length(); i++) NotificationHelper.cancelChat(getContext(), keys.getString(i));
+        } catch (Exception ignored) {}
+        call.resolve();
+    }
+
     /** View once: no screenshots or screen recording while it is open (like banking apps). */
     @PluginMethod
     public void setSecure(PluginCall call) {

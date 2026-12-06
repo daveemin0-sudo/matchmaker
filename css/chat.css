@@ -464,3 +464,15 @@ html[data-wallpaper="plain"] .chat-messages-area { background-image: none; }
 .vo-media img, .vo-media video { max-width: 100%; max-height: calc(100vh - 140px); object-fit: contain; pointer-events: auto; }
 .vo-media img { pointer-events: none; }
 .vo-note { margin: 0; padding: var(--s-2) var(--s-3) calc(var(--s-3) + var(--safe-bottom, 0px)); text-align: center; font-size: var(--fs-sm); color: rgba(255,255,255,0.7); }
+
+/* Full emoji keyboard: taller panel like WhatsApp, empty search state, search in the reaction sheet */
+.emoji-picker-panel { height: 320px; }
+.emoji-grid { grid-template-columns: repeat(auto-fill, minmax(42px, 1fr)); }
+.emoji-cell { font-size: 1.55rem; line-height: 1; }
+.emoji-empty { grid-column: 1 / -1; padding: var(--s-6) var(--s-3); text-align: center; color: var(--text-3); font-size: var(--fs-sm); }
+.emoji-sheet-search { margin: 0 var(--s-3) var(--s-2); }
+
+/* Message info */
+.msg-info-ic .msg-receipt-ticks { opacity: 0.8; color: var(--text-2); display: inline-flex; }
+.msg-info-ic .msg-receipt-ticks .i { width: 20px; height: 20px; }
+.msg-info-ic.is-read .msg-receipt-ticks { opacity: 1; color: #E0A92E; }
