@@ -5178,6 +5178,7 @@ function initUserPresenceTracking() {
       if (chatOpen && fbAuth?.currentUser && typeof markMessagesReadInFirestore === 'function') {
         markMessagesReadInFirestore([fbAuth.currentUser.uid, appState.currentChatId].sort().join('_'));
       }
+      if (chatOpen) clearChatNotifications(appState.currentChatId);
     } else {
       updateUserPresence(false);
     }
@@ -6499,7 +6500,7 @@ const EMOJI_KEYWORDS = {
 const SMILEY_SVG = `<svg class="i" aria-hidden="true"><use href="#i-smile"/></svg>`;
 const KEYBOARD_SVG = `<svg class="i" aria-hidden="true"><use href="#i-keyboard"/></svg>`;
 
-let currentEmojiCategory = 'smileys';
+let currentEmojiCategory = 'recent';
 
 // ==========================================================
 // CHAT NAVIGATION & HEADER (WhatsApp Style)
@@ -6612,13 +6613,52 @@ function messageReceiptState(msg, hist) {
 }
 function messageReceiptHtml(msg, hist) {
   const st = messageReceiptState(msg, hist);
+  const tap = msg && msg.id ? ` onclick="event.stopPropagation();showMessageInfo('${String(msg.id).replace(/[^A-Za-z0-9_.-]/g, '')}')"` : '';
   if (st === 'pending') return `<span class="msg-receipt-ticks msg-receipt-pending" role="img" aria-label="Sending"><svg class="i" viewBox="0 0 24 24" aria-hidden="true" style="fill:none;stroke:currentColor;stroke-width:2"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg></span>`;
-  if (st === 'sent') return `<span class="msg-receipt-ticks" role="img" aria-label="Sent"><svg class="i" aria-hidden="true"><use href="#i-check"/></svg></span>`;
-  if (st === 'delivered') return `<span class="msg-receipt-ticks" role="img" aria-label="Delivered"><svg class="i" aria-hidden="true"><use href="#i-check-check"/></svg></span>`;
-  if (st === 'read') return `<span class="msg-receipt-ticks read" role="img" aria-label="Read"><svg class="i" aria-hidden="true"><use href="#i-check-check"/></svg></span>`;
+  if (st === 'sent') return `<span class="msg-receipt-ticks" role="img" aria-label="Sent"${tap}><svg class="i" aria-hidden="true"><use href="#i-check"/></svg></span>`;
+  if (st === 'delivered') return `<span class="msg-receipt-ticks" role="img" aria-label="Delivered"${tap}><svg class="i" aria-hidden="true"><use href="#i-check-check"/></svg></span>`;
+  if (st === 'read') return `<span class="msg-receipt-ticks read" role="img" aria-label="Read"${tap}><svg class="i" aria-hidden="true"><use href="#i-check-check"/></svg></span>`;
   return '';
 }
 window.messageReceiptState = messageReceiptState;
+
+// Message info, like WhatsApp: when it was sent, reached their phone, and was read.
+function showMessageInfo(msgId) {
+  const pid = appState.currentChatId;
+  const hist = (pid && conversations[pid]?.messages) || [];
+  const msg = hist.find(m => m.id === msgId || m.firestoreId === msgId);
+  if (!msg) return;
+  const st = messageReceiptState(msg, hist);
+  const when = (ms) => {
+    if (!ms) return '';
+    const d = new Date(ms); const today = new Date();
+    const time = d.toLocaleTimeString('en-NG', { hour: 'numeric', minute: '2-digit', hour12: true });
+    if (d.toDateString() === today.toDateString()) return 'Today, ' + time;
+    const y = new Date(today); y.setDate(today.getDate() - 1);
+    if (d.toDateString() === y.toDateString()) return 'Yesterday, ' + time;
+    return d.toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: d.getFullYear() === today.getFullYear() ? undefined : 'numeric' }) + ', ' + time;
+  };
+  const mineOn = readReceiptsEnabled();
+  const readLine = st === 'read' ? (when(msg.readAtMs) || 'Yes') : (!mineOn ? 'Hidden: your read receipts are off' : 'Not yet');
+  const delivered = st === 'read' || st === 'delivered';
+  const deliveredLine = delivered ? (when(msg.deliveredAtMs) || (msg.readAtMs ? when(msg.readAtMs) : 'Yes')) : (st === 'pending' ? 'Not yet' : 'Not yet: their phone hasn’t received it');
+  const sentLine = st === 'pending' ? 'Waiting for a connection…' : when(msg.timestamp) || 'Yes';
+  const row = (icon, cls, label, value) => `<div class="row msg-info-row"><span class="row-icon msg-info-ic ${cls}">${icon}</span><span class="row-body"><span class="row-title">${label}</span><span class="row-sub">${escHtml(value)}</span></span></div>`;
+  const tick = (n, cls = '') => `<span class="msg-receipt-ticks ${cls}"><svg class="i" aria-hidden="true"><use href="#i-${n}"/></svg></span>`;
+  const preview = msg.viewOnce ? 'View once ' + (msg.viewOnceKind === 'video' ? 'video' : 'photo') : msg.isVoice ? 'Voice note' : (msg.text || (msg.videoUrl ? 'Video' : msg.imageUrl ? 'Photo' : ''));
+  openSheetDialog({
+    id: 'msgInfoSheet',
+    title: 'Message info',
+    sub: preview.length > 80 ? preview.slice(0, 80) + '…' : preview,
+    body: `<div class="list">
+      ${row(tick('check-check', 'read'), 'is-read', 'Read', readLine)}
+      ${row(tick('check-check'), '', 'Delivered', deliveredLine)}
+      ${row(st === 'pending' ? tick('clock') : tick('check'), '', 'Sent', sentLine)}
+    </div>`,
+    foot: '<button type="button" class="btn btn-secondary btn-block" data-sheet-close>Done</button>'
+  });
+}
+window.showMessageInfo = showMessageInfo;
 
 // Two grey ticks for the sender: tell the server which chats have new messages on this phone.
 var _deliveredQueue = new Set();
@@ -6700,6 +6740,8 @@ function mapRemoteChatMessage(m, uid, profileId) {
               read: isMe ? m.read === true : true,
               delivered: isMe ? Boolean(m.deliveredAt || m.read === true) : true,
               pending: Boolean(m._pending),
+              deliveredAtMs: m.deliveredAt?.toMillis ? m.deliveredAt.toMillis() : (typeof m.deliveredAt === 'number' ? m.deliveredAt : 0),
+              readAtMs: m.readAt?.toMillis ? m.readAt.toMillis() : (typeof m.readAt === 'number' ? m.readAt : 0),
               viewOnce: m.viewOnce === true,
               viewOnceId: m.viewOnceId || '',
               viewOnceKind: m.viewOnceKind || '',
@@ -6712,6 +6754,31 @@ function mapRemoteChatMessage(m, uid, profileId) {
             };
 }
 window.mapRemoteChatMessage = mapRemoteChatMessage;
+
+// Opening a chat clears its notifications from the phone's notification panel, like WhatsApp:
+// the Android app's own ones, and browser ones on the website.
+function clearChatNotifications(partnerId) {
+  if (!partnerId) return;
+  const uid = (typeof fbAuth !== 'undefined' && fbAuth?.currentUser?.uid) || '';
+  const matchId = uid ? [uid, partnerId].sort().join('_') : '';
+  const keys = [matchId, partnerId].filter(Boolean);
+  try {
+    const p = typeof nativePushPlugin === 'function' ? nativePushPlugin() : null;
+    if (p && typeof p.cancelChatNotifications === 'function') p.cancelChatNotifications({ keys }).catch?.(() => {});
+  } catch (_) {}
+  try {
+    if (navigator.serviceWorker && navigator.serviceWorker.getRegistrations) {
+      navigator.serviceWorker.getRegistrations().then(regs => regs.forEach(reg => {
+        if (!reg.getNotifications) return;
+        reg.getNotifications().then(list => list.forEach(n => {
+          const d = n.data || {};
+          if (keys.includes(n.tag) || keys.includes(d.matchId) || keys.includes(d.callerId) || (d.FCM_MSG && d.FCM_MSG.data && keys.includes(d.FCM_MSG.data.matchId))) n.close();
+        })).catch(() => {});
+      })).catch(() => {});
+    }
+  } catch (_) {}
+}
+window.clearChatNotifications = clearChatNotifications;
 
 function openChat(profileId, { fromHistory = false } = {}) {
   const _shield = document.getElementById('chatSafetyShieldBtn');
@@ -6728,6 +6795,7 @@ function openChat(profileId, { fromHistory = false } = {}) {
   }
   appState.currentChatId = profileId;
   showScreen('chat', { fromHistory });
+  clearChatNotifications(profileId);
 
   // Mark all incoming messages in this chat as read and refresh badge
   markConversationAsRead(profileId);
@@ -8593,6 +8661,7 @@ function openEmojiPicker() {
     toggleBtn.setAttribute('aria-label', 'Keyboard');
   }
   renderEmojiCategory(currentEmojiCategory);
+  loadEmojiData();
 }
 window.openEmojiPicker = openEmojiPicker;
 
@@ -8620,13 +8689,64 @@ function switchEmojiCategory(cat, btn) {
 }
 window.switchEmojiCategory = switchEmojiCategory;
 
+// ---------- Emoji keyboard ----------
+// The full Unicode list (about 1,800, Emoji 13.1 and older so they show on most phones) loads
+// the first time the keyboard opens. Recently used come first, like WhatsApp.
+var EMOJI_TABS = [['recent', '🕘', 'Recently used'], ['smileys', '😀', 'Smileys and emotion'], ['people', '👋', 'People and body'],
+  ['animals', '🐶', 'Animals and nature'], ['food', '🍔', 'Food and drink'], ['travel', '✈️', 'Travel and places'],
+  ['activities', '⚽', 'Activities'], ['objects', '💡', 'Objects'], ['symbols', '❤️', 'Symbols'], ['flags', '🏁', 'Flags']];
+var _emojiDataPromise = null;
+function loadEmojiData() {
+  if (window.HM_EMOJI) return Promise.resolve(window.HM_EMOJI);
+  if (_emojiDataPromise) return _emojiDataPromise;
+  _emojiDataPromise = new Promise((resolve) => {
+    const sc = document.createElement('script');
+    sc.src = '/vendor/emoji-data.js?v=1';
+    sc.async = true;
+    sc.onload = () => resolve(window.HM_EMOJI || null);
+    sc.onerror = () => { _emojiDataPromise = null; resolve(null); };
+    document.head.appendChild(sc);
+  });
+  return _emojiDataPromise;
+}
+function getRecentEmojis() {
+  try { const r = JSON.parse(localStorage.getItem('hmbs_emoji_recent') || '[]'); if (Array.isArray(r) && r.length) return r; } catch (_) {}
+  return ['😂', '❤️', '😍', '🥰', '😊', '🙏', '😘', '🔥', '👍', '😭', '🥺', '😁', '💯', '🤣', '😉', '💕'];
+}
+function rememberEmoji(e) {
+  if (!e) return;
+  const list = [e, ...getRecentEmojis().filter(x => x !== e)].slice(0, 32);
+  try { localStorage.setItem('hmbs_emoji_recent', JSON.stringify(list)); } catch (_) {}
+}
+// [[emoji, name], ...] for a tab. Falls back to the small built-in list if the full one can't load.
+function emojiListFor(cat) {
+  if (cat === 'recent') {
+    const names = {};
+    (window.HM_EMOJI || []).forEach(g => g.e.forEach(([e, n]) => { names[e] = n; }));
+    return getRecentEmojis().map(e => [e, names[e] || '']);
+  }
+  const group = (window.HM_EMOJI || []).find(g => g.k === cat);
+  if (group) return group.e;
+  const old = { people: 'gestures', symbols: 'love', travel: 'objects', flags: 'symbols' }[cat] || cat;
+  return (CATEGORIZED_EMOJIS[old] || CATEGORIZED_EMOJIS.smileys).map(e => [e, '']);
+}
+function emojiButtonsHtml(list, cls, attr) {
+  return list.map(([e, n]) => `<button type="button" class="${cls}" ${attr(e)} title="${escHtml(n || e)}" aria-label="${escHtml(n || e)}">${e}</button>`).join('');
+}
+function renderEmojiTabs() {
+  const tabs = document.getElementById('emojiCategoryTabs');
+  if (!tabs || tabs.dataset.full === '1') return;
+  tabs.dataset.full = '1';
+  tabs.innerHTML = EMOJI_TABS.map(([k, e, label]) =>
+    `<button type="button" class="emoji-cat-btn${k === currentEmojiCategory ? ' active' : ''}" role="tab" aria-selected="${k === currentEmojiCategory}" onclick="switchEmojiCategory('${k}', this)" aria-label="${label}">${e}</button>`).join('');
+}
 function renderEmojiCategory(cat) {
   const grid = document.getElementById('emojiGrid');
   if (!grid) return;
-  const emojis = CATEGORIZED_EMOJIS[cat] || CATEGORIZED_EMOJIS.smileys;
-  grid.innerHTML = emojis.map(e => `
-    <button type="button" class="emoji-cell" onclick="insertEmoji('${e}')" title="${e}">${e}</button>
-  `).join('');
+  renderEmojiTabs();
+  grid.innerHTML = emojiButtonsHtml(emojiListFor(cat), 'emoji-cell', (e) => `onclick="insertEmoji('${e}')"`);
+  grid.scrollTop = 0;
+  if (!window.HM_EMOJI) loadEmojiData().then(d => { if (d && currentEmojiCategory === cat) renderEmojiCategory(cat); });
 }
 window.renderEmojiCategory = renderEmojiCategory;
 
@@ -8634,49 +8754,27 @@ function searchEmojis(query) {
   const q = (query || '').trim().toLowerCase();
   const grid = document.getElementById('emojiGrid');
   if (!grid) return;
-
-  if (!q) {
-    // Restore current category when search is cleared
-    renderEmojiCategory(currentEmojiCategory);
-    return;
-  }
-
-  // Clear active highlight on category buttons while search is active
+  if (!q) { renderEmojiCategory(currentEmojiCategory); return; }
   document.querySelectorAll('.emoji-cat-btn').forEach(b => b.classList.remove('active'));
-
-  const all = Object.values(CATEGORIZED_EMOJIS).flat();
-  const unique = Array.from(new Set(all));
-
-  const results = unique.filter(emoji => {
-    // 1. Direct emoji character match
-    if (emoji.includes(q)) return true;
-    // 2. Keyword dictionary lookup (word prefix or exact token match)
-    const kw = (typeof EMOJI_KEYWORDS !== 'undefined' && EMOJI_KEYWORDS[emoji]) || '';
-    if (kw) {
-      const words = kw.toLowerCase().split(/\s+/);
-      if (words.some(w => w.startsWith(q) || (q.length >= 4 && w.includes(q)) || w === q)) return true;
-    }
-    // 3. Category name match
-    for (const [catName, catEmojis] of Object.entries(CATEGORIZED_EMOJIS)) {
-      if (catName.toLowerCase().startsWith(q) && catEmojis.includes(emoji)) return true;
-    }
-    return false;
-  });
-
-  if (results.length === 0) {
-    grid.innerHTML = `
-      <div style="grid-column: 1 / -1; padding: 28px 12px; text-align: center; color: var(--txt-muted); font-size: 0.82rem;">
-        <div style="font-size: 1.6rem; margin-bottom: 8px;">🔍</div>
-        <div style="font-weight: 600; color: var(--txt-primary);">No emojis found for "${escHtml(q)}"</div>
-        <div style="font-size: 0.76rem; opacity: 0.7; margin-top: 4px;">Try searching for heart, smile, love, laugh, dog, fire, food, car...</div>
-      </div>
-    `;
+  const results = searchEmojiList(q);
+  if (!results.length) {
+    grid.innerHTML = `<div class="emoji-empty">No emoji found for “${escHtml(q)}”. Try heart, laugh, kiss, fire, food…</div>`;
     return;
   }
-
-  grid.innerHTML = results.map(e => `
-    <button type="button" class="emoji-cell" onclick="insertEmoji('${e}')" title="${e}">${e}</button>
-  `).join('');
+  grid.innerHTML = emojiButtonsHtml(results, 'emoji-cell', (e) => `onclick="insertEmoji('${e}')"`);
+}
+// Matches the start of any word in the emoji's name ("heart" finds ❤️ 💔 😍…), plus the old keyword list.
+function searchEmojiList(q) {
+  const out = []; const seen = new Set();
+  const add = (e, n) => { if (!seen.has(e)) { seen.add(e); out.push([e, n]); } };
+  (window.HM_EMOJI || []).forEach(g => g.e.forEach(([e, n]) => {
+    const words = n.toLowerCase().split(/[\s:,-]+/);
+    if (words.some(w => w.startsWith(q)) || (q.length >= 4 && n.toLowerCase().includes(q))) add(e, n);
+  }));
+  if (typeof EMOJI_KEYWORDS !== 'undefined') {
+    for (const [e, kw] of Object.entries(EMOJI_KEYWORDS)) if (String(kw).toLowerCase().split(/\s+/).some(w => w.startsWith(q))) add(e, '');
+  }
+  return out.slice(0, 240);
 }
 window.searchEmojis = searchEmojis;
 
@@ -8686,6 +8784,7 @@ function insertEmoji(emoji) {
   const start = input.selectionStart ?? input.value.length;
   const end = input.selectionEnd ?? input.value.length;
   input.setRangeText(emoji, start, end, 'end');
+  rememberEmoji(emoji);
   onChatInputChange();
 }
 window.insertEmoji = insertEmoji;
@@ -9185,36 +9284,41 @@ let _emojiSheetPick = null;
 function openEmojiSheet(onPick) {
   closeEmojiSheet();
   _emojiSheetPick = typeof onPick === 'function' ? onPick : null;
-  const cats = [['smileys', '😀', 'Smileys'], ['gestures', '👋', 'Gestures'], ['love', '❤️', 'Love'], ['animals', '🐶', 'Animals'],
-    ['food', '🍕', 'Food'], ['activities', '⚽', 'Activities'], ['objects', '💡', 'Objects'], ['symbols', '🔣', 'Symbols']]
-    .filter(([k]) => CATEGORIZED_EMOJIS[k]);
   const ov = document.createElement('div');
   ov.id = 'emojiSheet';
   ov.className = 'emoji-sheet-overlay';
   ov.innerHTML = `
     <div class="emoji-sheet" role="dialog" aria-modal="true" aria-label="Choose an emoji">
       <div class="sheet-grabber" aria-hidden="true"></div>
-      <div class="emoji-sheet-tabs" role="tablist">${cats.map(([k, e, label], i) =>
+      <div class="input-wrap emoji-sheet-search"><svg class="i" aria-hidden="true"><use href="#i-search"/></svg><input class="input" type="search" placeholder="Search emoji" aria-label="Search emoji"></div>
+      <div class="emoji-sheet-tabs" role="tablist">${EMOJI_TABS.map(([k, e, label], i) =>
         `<button type="button" class="emoji-sheet-tab${i === 0 ? ' active' : ''}" data-cat="${k}" role="tab" aria-selected="${i === 0}" aria-label="${label}">${e}</button>`).join('')}</div>
       <div class="emoji-sheet-grid" id="emojiSheetGrid"></div>
     </div>`;
   const grid = ov.querySelector('#emojiSheetGrid');
-  const show = (cat) => {
-    grid.innerHTML = (CATEGORIZED_EMOJIS[cat] || []).map(e => `<button type="button" class="emoji-sheet-btn" data-emoji="${e}">${e}</button>`).join('');
-    grid.scrollTop = 0;
-  };
-  show(cats[0][0]);
+  let current = 'recent';
+  const btns = (list) => emojiButtonsHtml(list, 'emoji-sheet-btn', (e) => `data-emoji="${e}"`);
+  const show = (cat) => { current = cat; grid.innerHTML = btns(emojiListFor(cat)); grid.scrollTop = 0; };
+  show('recent');
+  loadEmojiData().then(() => { if (document.body.contains(ov) && !ov.querySelector('.emoji-sheet-search input').value) show(current); });
+  ov.querySelector('.emoji-sheet-search input').addEventListener('input', (ev) => {
+    const q = ev.target.value.trim().toLowerCase();
+    if (!q) { show(current); return; }
+    grid.innerHTML = btns(searchEmojiList(q)) || '<div class="emoji-empty">No emoji found.</div>';
+  });
   ov.addEventListener('click', (ev) => {
     if (ev.target === ov) { closeEmojiSheet(); return; }
     const tab = ev.target.closest('.emoji-sheet-tab');
     if (tab) {
       ov.querySelectorAll('.emoji-sheet-tab').forEach(t => { t.classList.toggle('active', t === tab); t.setAttribute('aria-selected', String(t === tab)); });
+      ov.querySelector('.emoji-sheet-search input').value = '';
       show(tab.dataset.cat);
       return;
     }
     const btn = ev.target.closest('.emoji-sheet-btn');
     if (btn) {
       const pick = _emojiSheetPick;
+      rememberEmoji(btn.dataset.emoji);
       closeEmojiSheet();
       if (pick) pick(btn.dataset.emoji);
     }
@@ -14695,7 +14799,8 @@ function showToast(msg, type = 'gold') {
   if (!toast) {
     toast = document.createElement('div');
     toast.id = 'toastNotification';
-    toast.innerHTML = '<span class="toast-icon" aria-hidden="true"><svg viewBox="0 0 24 24"></svg></span><span class="toast-text"></span>';
+    // The app's logo, like WhatsApp's banner, with a small badge for the kind of message.
+    toast.innerHTML = '<span class="toast-icon" aria-hidden="true"><img class="toast-logo" src="/icons/icon-192.png" alt=""><span class="toast-badge"><svg viewBox="0 0 24 24"></svg></span></span><span class="toast-text"></span>';
     (document.querySelector('.app-shell') || document.body).appendChild(toast);
     _wireToastGestures(toast);
   }
@@ -16720,6 +16825,11 @@ function showReactionPicker(event, matchId, msgId) {
   if (isSent && isText) {
     actionsHtml += `
       <button type="button" class="menu-item" role="menuitem" onclick="event.stopPropagation();startEditMessage('${matchId}','${msgId}');closeReactionPicker();">${ic('pencil')}Edit message</button>`;
+  }
+
+  if (isSent && msg && !msg.isCall) {
+    actionsHtml += `
+      <button type="button" class="menu-item" role="menuitem" onclick="event.stopPropagation();closeReactionPicker();showMessageInfo('${msgId}');">${ic('info')}Info</button>`;
   }
 
   actionsHtml += `
