@@ -100,7 +100,9 @@ public class CallNotificationTest {
         assertEquals(Notification.CATEGORY_CALL, n.category);
         assertEquals(2, n.actions.length);
         assertEquals("Decline", n.actions[0].title.toString());
-        assertEquals("Answer", n.actions[1].title.toString());
+        // Android's call style labels the answer button "Video" for a video call.
+        String answer = n.actions[1].title.toString();
+        assertTrue("answer button, was " + answer, answer.equals("Answer") || answer.equals("Video"));
         assertEquals("Ada", n.extras.getCharSequence(Notification.EXTRA_TITLE).toString());
         assertEquals("on", NotificationHelper.channelState(ctx, NotificationHelper.CH_CALLS));
     }
