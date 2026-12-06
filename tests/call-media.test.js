@@ -36,7 +36,12 @@ function sandbox({ relay = false } = {}) {
     _turnRelayLoaded: relay,
     getVideoCallConstraints: () => ({}),
     setCallMediaStream() {},
+    watchMicTrack() {}, tuneVideoSender() {}, showVideoCallUi() {},
+    activeCallType: 'audio', activeCallDirection: 'outgoing',
+    restarts: 0, notes: [],
   };
+  ctx.renegotiateCall = async (why) => { if (why === 'ice') ctx.restarts++; };
+  ctx.setCallStatusNote = (t) => ctx.notes.push(t);
   ctx.updateCallUi = (type, st) => ctx.uiStates.push(st);
   ctx.showToast = (msg, kind) => ctx.toasts.push({ msg, kind });
   ctx.endCall = (toast, status) => { ctx.endCalls.push(status || null); ctx.activePeerConnection = null; };
@@ -101,14 +106,27 @@ test('a call whose media connects is not ended by the timer', async () => {
   assert.deepEqual(ctx.endCalls, []);
 });
 
-test('a connected call that later drops keeps its duration (not logged as failed)', async () => {
+test('a connected call that drops reconnects (ICE restart) instead of going silent or hanging up', async () => {
   const ctx = sandbox();
   const pc = await wiredCall(ctx);
   pc.set('checking');
   pc.set('connected');
   pc.set('disconnected');
-  pc.set('failed');
-  ctx.advance(20000);
+  ctx.advance(2500);
+  assert.equal(ctx.restarts, 1, 'the caller restarts the connection');
+  assert.equal(ctx.notes.at(-1), 'Reconnecting…');
+  pc.set('connected');
+  assert.equal(ctx.notes.at(-1), '', 'back to normal');
+  assert.deepEqual(ctx.endCalls, []);
+});
+
+test('a connected call that never comes back ends after a few tries, keeping its duration', async () => {
+  const ctx = sandbox();
+  const pc = await wiredCall(ctx);
+  pc.set('checking');
+  pc.set('connected');
+  for (let i = 0; i < 6; i++) { pc.set('failed'); ctx.advance(5000); }
+  assert.equal(ctx.restarts, 4);
   assert.equal(ctx.uiStates.at(-1), 'Connection lost');
   assert.deepEqual(ctx.endCalls, [null]);
 });

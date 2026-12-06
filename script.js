@@ -6807,6 +6807,12 @@ function clearChatNotifications(partnerId) {
 window.clearChatNotifications = clearChatNotifications;
 
 function openChat(profileId, { fromHistory = false } = {}) {
+  // Message notifications carry the chat's id ("uidA_uidB"); a chat is opened by the other person's id.
+  if (typeof profileId === 'string' && profileId.includes('_')) {
+    const me = (typeof fbAuth !== 'undefined' && fbAuth?.currentUser?.uid) || currentUser?.id || '';
+    const parts = profileId.split('_');
+    if (me && parts.length === 2 && parts.includes(me)) profileId = parts.find(x => x !== me) || profileId;
+  }
   const _shield = document.getElementById('chatSafetyShieldBtn');
   if (_shield) {
     _shield.style.setProperty('display', 'none', 'important');
@@ -6822,6 +6828,8 @@ function openChat(profileId, { fromHistory = false } = {}) {
   appState.currentChatId = profileId;
   showScreen('chat', { fromHistory });
   clearChatNotifications(profileId);
+  // Have call servers ready before a call is started from this chat.
+  try { if (typeof _cachedTurn === 'function' && !_cachedTurn()) prefetchTurnCredentials(); } catch (_) {}
 
   // Mark all incoming messages in this chat as read and refresh badge
   markConversationAsRead(profileId);
@@ -10389,8 +10397,10 @@ function setCallMediaStream(stream, type) {
   if (type === 'video') {
     const video = ensureRemoteVideoElement();
     if (video) {
-      video.srcObject = stream;
-      video.play?.().catch(() => {});
+      video.__remote = stream;
+      video.muted = true; // sound plays through the audio element only (no double audio)
+      if (typeof bindCallVideos === 'function') bindCallVideos(true);
+      else { video.srcObject = stream; video.play?.().catch(() => {}); }
     }
     const audio = ensureRemoteAudioElement();
     if (audio) {
@@ -10424,13 +10434,11 @@ function startCallTimer(type) {
   activeCallTimerInterval = setInterval(() => {
     activeCallSeconds++;
     const timeStr = formatCallClock(activeCallSeconds);
-    if (type === 'video') {
-      const el = document.getElementById('videoCallTimer');
-      if (el) el.textContent = timeStr;
-    } else {
-      const el = document.getElementById('callLiveTimer');
-      if (el) el.textContent = timeStr;
-    }
+    // Both screens, so the time is right after switching a voice call to video.
+    const vEl = document.getElementById('videoCallTimer');
+    if (vEl && !(activePeerConnection && activePeerConnection.__reconnecting)) vEl.textContent = timeStr;
+    const aEl = document.getElementById('callLiveTimer');
+    if (aEl) aEl.textContent = timeStr;
     const fcbTimer = document.getElementById('fcbTimer');
     if (fcbTimer) fcbTimer.textContent = timeStr;
   }, 1000);
@@ -10464,8 +10472,26 @@ function getVideoCallConstraints(facingMode = 'user') {
 }
 window.getVideoCallConstraints = getVideoCallConstraints;
 
-async function wireCallPeerConnection(type, pc, callRef) {
-  let stream = null;
+// Starts the microphone/camera right away, so it runs while the call document and TURN servers
+// load instead of after them (faster connecting).
+function startCallMedia(type) {
+  const gum = (constraints) => Promise.race([
+    navigator.mediaDevices.getUserMedia(constraints),
+    new Promise((_, reject) => setTimeout(() => {
+      const e = new Error('The microphone did not start. Allow the microphone for Hook Me by Sam and try again.');
+      e.name = 'MediaTimeout';
+      reject(e);
+    }, 15000))
+  ]);
+  const audio = { echoCancellation: true, noiseSuppression: true, autoGainControl: true };
+  if (type !== 'video') return gum({ audio });
+  return gum({ video: getVideoCallConstraints(currentFacingMode || 'user'), audio })
+    .catch(() => gum({ video: { facingMode: currentFacingMode || 'user', width: { ideal: 1280 }, height: { ideal: 720 } }, audio }))
+    .catch(() => gum({ video: true, audio: true }));
+}
+
+async function wireCallPeerConnection(type, pc, callRef, streamPromise) {
+  let stream = streamPromise ? await streamPromise : null;
   // A microphone/camera request that is never answered (e.g. hidden behind the lock screen)
   // must not leave the call on "Connecting…" forever.
   const gum = (constraints) => Promise.race([
@@ -10476,7 +10502,9 @@ async function wireCallPeerConnection(type, pc, callRef) {
       reject(e);
     }, 15000))
   ]);
-  if (type === 'video') {
+  if (stream) {
+    // started earlier by startCallMedia
+  } else if (type === 'video') {
     const videoCons = getVideoCallConstraints(currentFacingMode || 'user');
     const audioCons = {
       echoCancellation: true,
@@ -10505,23 +10533,9 @@ async function wireCallPeerConnection(type, pc, callRef) {
   activeMediaStream = stream;
   activeMediaStream.getTracks().forEach(track => pc.addTrack(track, activeMediaStream));
 
-  // Configure high-definition video encoding parameters if supported
-  if (type === 'video' && pc.getSenders) {
-    const quality = localStorage.getItem('videoCallQuality') || '1080p';
-    const maxBitrate = quality === '1080p' ? 2500000 : (quality === '720p' ? 1200000 : 500000);
-    pc.getSenders().forEach(sender => {
-      if (sender.track && sender.track.kind === 'video') {
-        try {
-          const params = sender.getParameters();
-          if (!params.encodings || params.encodings.length === 0) {
-            params.encodings = [{}];
-          }
-          params.encodings[0].maxBitrate = maxBitrate;
-          sender.setParameters(params).catch(() => {});
-        } catch (_) {}
-      }
-    });
-  }
+  // Sharper video: a higher bitrate ceiling, and keep resolution and frame rate balanced.
+  if (type === 'video' && pc.getSenders) pc.getSenders().forEach(tuneVideoSender);
+  watchMicTrack();
 
   const localVideo = document.getElementById('myVideoStream');
   const pipCamOff = document.getElementById('pipCamOff');
@@ -10549,8 +10563,15 @@ async function wireCallPeerConnection(type, pc, callRef) {
   };
 
   pc.ontrack = event => {
-    const stream = event.streams?.[0];
-    if (stream) setCallMediaStream(stream, type);
+    const stream = event.streams?.[0] || new MediaStream([event.track]);
+    if (event.track && event.track.kind === 'video' && activeCallType !== 'video') {
+      // They switched the voice call to video.
+      activeCallType = 'video';
+      showVideoCallUi();
+      const name = document.getElementById('callName')?.textContent || 'They';
+      showToast(`${name} turned on their camera. Tap Camera to turn on yours.`, 'info', 5000);
+    }
+    setCallMediaStream(stream, activeCallType === 'video' ? 'video' : type);
   };
 
   // The call can be "answered" (signalling goes through Firestore) while no audio or video ever
@@ -10571,6 +10592,19 @@ async function wireCallPeerConnection(type, pc, callRef) {
     } else if (st === 'connected' || st === 'completed') {
       mediaEverConnected = true;
       clearTimeout(mediaTimer);
+      if (pc.__reconnecting) { pc.__reconnecting = false; pc.__restarts = 0; setCallStatusNote(''); }
+    } else if ((st === 'disconnected' || st === 'failed') && activePeerConnection === pc && mediaEverConnected) {
+      // A network blip (switching Wi-Fi/data, weak signal): reconnect instead of going silent
+      // or hanging up. The caller restarts first; the other side only if that doesn't come.
+      clearTimeout(pc.__iceTimer);
+      pc.__iceTimer = setTimeout(() => {
+        if (activePeerConnection !== pc || ['connected', 'completed'].includes(pc.iceConnectionState)) return;
+        pc.__restarts = (pc.__restarts || 0) + 1;
+        if (pc.__restarts > 4) { failCallMedia(activeCallType || type, pc, true); return; }
+        pc.__reconnecting = true;
+        setCallStatusNote('Reconnecting…');
+        renegotiateCall('ice').catch(() => {});
+      }, st === 'failed' ? 300 : (activeCallDirection === 'outgoing' ? 2000 : 4500));
     } else if (st === 'failed' && activePeerConnection === pc) {
       clearTimeout(mediaTimer);
       console.warn('Call ICE failed. relay servers:', _turnRelayLoaded, 'had connected:', mediaEverConnected);
@@ -10669,6 +10703,8 @@ async function startPeerCall(type) {
       return;
     }
 
+    const mediaPromise = startCallMedia(type);
+    mediaPromise.catch(() => {}); // handled where it's awaited
     await refreshTurnCredentials();
     let matchDoc = await fbDb.collection('matches').doc(matchId).get();
     if (!matchDoc.exists) {
@@ -10697,9 +10733,11 @@ async function startPeerCall(type) {
     activeCallDirection = 'outgoing';
     pendingRemoteCandidates = [];
 
-    await wireCallPeerConnection(type, pc, callRef);
+    await wireCallPeerConnection(type, pc, callRef, mediaPromise);
+    resetCallExtras(type);
 
     const offer = await pc.createOffer();
+    offer.sdp = tuneCallSdp(offer.sdp);
     await pc.setLocalDescription(offer);
     await callRef.set({
       users: [uid, partner.id].sort(),
@@ -10751,6 +10789,8 @@ async function startPeerCall(type) {
         endCall(true, 'declined');
       } else if (data.status === 'ended') {
         endCall(false);
+      } else {
+        handleCallDocUpdate(data);
       }
     }, err => console.warn('Call listener error:', err.message));
 
@@ -10846,6 +10886,8 @@ async function acceptIncomingCall(incomingOverride) {
   }
 
   try {
+    const mediaPromise = startCallMedia(type);
+    mediaPromise.catch(() => {});
     await refreshTurnCredentials();
     const callRef = fbDb.collection('matches').doc(incoming.matchId).collection('calls').doc(incoming.callId);
     const pc = new RTCPeerConnection(peerConnectionConfig);
@@ -10872,11 +10914,13 @@ async function acceptIncomingCall(incomingOverride) {
     // The app's own call screen is up: remove the phone's "Connecting…" cover.
     if (typeof nativeHideConnecting === 'function') nativeHideConnecting();
 
-    await wireCallPeerConnection(type, pc, callRef);
+    await wireCallPeerConnection(type, pc, callRef, mediaPromise);
+    resetCallExtras(type);
     await pc.setRemoteDescription(new RTCSessionDescription(incoming.offer));
     await flushPendingRemoteCandidates(pc);
 
     const answer = await pc.createAnswer();
+    answer.sdp = tuneCallSdp(answer.sdp);
     await pc.setLocalDescription(answer);
     await callRef.update({
       answer: { type: answer.type, sdp: answer.sdp },
@@ -10884,7 +10928,10 @@ async function acceptIncomingCall(incomingOverride) {
     });
 
     activeCallListener = callRef.onSnapshot(snap => {
-      if (snap.exists && snap.data()?.status === 'ended') endCall(false);
+      if (!snap.exists) return;
+      const d = snap.data() || {};
+      if (d.status === 'ended') endCall(false);
+      else handleCallDocUpdate(d);
     }, err => console.warn('Call listener error:', err.message));
 
     updateCallUi(type, 'Connected');
@@ -11168,6 +11215,14 @@ function endCall(showToastMessage = true, explicitStatus = null) {
   isAudioMuted = false;
   isVideoMuted = false;
   currentFacingMode = 'user';
+  try { const p = typeof nativePushPlugin === 'function' ? nativePushPlugin() : null; if (p && typeof p.setSpeaker === 'function') p.setSpeaker({ on: false, done: true }); } catch (_) {}
+  isSpeakerOn = false;
+  if (typeof updateSpeakerButton === 'function') updateSpeakerButton();
+  _pipSwapped = false;
+  if (typeof setPeerNote === 'function') setPeerNote('');
+  document.getElementById('videoRemoteBg')?.classList.remove('remote-cam-off');
+  const rv = document.getElementById('remoteVideoStream'); if (rv) rv.__remote = null;
+  const pipEl = document.getElementById('myVideoPip'); if (pipEl) { pipEl.style.left = ''; pipEl.style.top = ''; pipEl.style.right = ''; pipEl.style.bottom = ''; }
 
   const callMuteBtn = document.getElementById('callMuteBtn');
   if (callMuteBtn) {
@@ -11243,6 +11298,7 @@ function toggleCallMute() {
 
   const fcbMute = document.getElementById('fcbMuteBtn');
   if (fcbMute) { fcbMute.classList.toggle('muted', isAudioMuted); fcbMute.setAttribute('aria-pressed', String(isAudioMuted)); }
+  publishMyCallState();
 }
 
 function toggleVideoMute() {
@@ -11250,6 +11306,8 @@ function toggleVideoMute() {
 }
 
 function toggleCamera() {
+  // No camera yet (a voice call they switched to video): turn ours on.
+  if (activePeerConnection && activeMediaStream && !activeMediaStream.getVideoTracks().length) { switchCallToVideo(); return; }
   isVideoMuted = !isVideoMuted;
   if (activeMediaStream) {
     activeMediaStream.getVideoTracks().forEach(track => {
@@ -11273,6 +11331,7 @@ function toggleCamera() {
     const label = document.getElementById('videoCamLabel') || camBtn.parentElement?.querySelector('span');
     if (label) label.textContent = isVideoMuted ? 'Turn on' : 'Camera';
   }
+  publishMyCallState();
 }
 
 async function flipCamera() {
@@ -11393,16 +11452,8 @@ async function flipCamera() {
         }
       }
 
-      // Re-bind to local video element so mobile browser refreshes the video source
-      const localVideo = document.getElementById('myVideoStream');
-      if (localVideo) {
-        localVideo.srcObject = null;
-        localVideo.srcObject = activeMediaStream;
-        localVideo.style.transform = currentFacingMode === 'user' ? 'scaleX(-1)' : 'scaleX(1)';
-        try {
-          await localVideo.play();
-        } catch (_) {}
-      }
+      // Re-bind so the phone refreshes the picture (respecting a swapped big/small view).
+      bindCallVideos(true);
 
     }
   } catch (err) {
@@ -11418,29 +11469,311 @@ async function flipCamera() {
 }
 
 async function toggleSpeaker() {
-  // Browsers can only switch the audio output where setSinkId and a second output device exist.
+  const next = !isSpeakerOn;
+  // The Android app switches between the earpiece and the loudspeaker itself.
+  if (await setCallSpeaker(next)) {
+    showToast(next ? 'Speaker on' : 'Speaker off: using the earpiece', 'info', 1800);
+    return;
+  }
+  // Browsers can only switch where setSinkId and a second output device exist.
   const audio = document.getElementById('remoteCallAudio');
   let speakers = [];
   if (audio && typeof audio.setSinkId === 'function') {
-    try {
-      speakers = (await navigator.mediaDevices.enumerateDevices()).filter(d => d.kind === 'audiooutput');
-    } catch (_) {}
+    try { speakers = (await navigator.mediaDevices.enumerateDevices()).filter(d => d.kind === 'audiooutput'); } catch (_) {}
   }
   if (speakers.length < 2) {
-    showToast('Your phone controls the speaker. Use the volume buttons.', 'info');
+    showToast('On this browser your device chooses the speaker. Use the volume buttons.', 'info');
     return;
   }
-  const next = !isSpeakerOn;
-  try {
-    await audio.setSinkId(next ? speakers[1].deviceId : speakers[0].deviceId);
-  } catch (_) {
-    showToast('Could not switch the speaker.', 'warning');
-    return;
-  }
+  try { await audio.setSinkId(next ? speakers[1].deviceId : speakers[0].deviceId); }
+  catch (_) { showToast('Could not switch the speaker.', 'warning'); return; }
   isSpeakerOn = next;
-  const btn = document.getElementById('callSpeakerBtn');
-  if (btn) { btn.classList.toggle('muted', isSpeakerOn); btn.setAttribute('aria-pressed', String(isSpeakerOn)); }
+  updateSpeakerButton();
 }
+function updateSpeakerButton() {
+  document.querySelectorAll('#callSpeakerBtn, #videoSpeakerBtn').forEach(btn => {
+    btn.classList.toggle('is-on', isSpeakerOn);
+    btn.setAttribute('aria-pressed', String(isSpeakerOn));
+    const label = btn.parentElement?.querySelector('span');
+    if (label) label.textContent = isSpeakerOn ? 'Speaker on' : 'Speaker';
+  });
+}
+// Returns true when the Android app handled it.
+async function setCallSpeaker(on) {
+  try {
+    const p = typeof nativePushPlugin === 'function' ? nativePushPlugin() : null;
+    if (!p || typeof p.setSpeaker !== 'function') return false;
+    await p.setSpeaker({ on: Boolean(on) });
+    isSpeakerOn = Boolean(on);
+    updateSpeakerButton();
+    return true;
+  } catch (_) { return false; }
+}
+
+// ---------- In-call extras: switch to video, mute/camera notes, renegotiation, big/small swap ----------
+var _renegHandled = 0;
+var _renegPending = 0;
+var _pipSwapped = false;
+var _lastPeerState = {};
+
+function resetCallExtras(type) {
+  _renegHandled = 0; _renegPending = 0; _pipSwapped = false; _lastPeerState = {};
+  setCallStatusNote('');
+  setPeerNote('');
+  bindCallVideos();
+  // Like WhatsApp: voice calls start on the earpiece, video calls on the loudspeaker.
+  setCallSpeaker(type === 'video');
+}
+
+// Faster start and a sharper picture: Chrome-based WebViews otherwise begin around 300 kbps
+// and take a while to climb, which looks blurry at the start of every video call.
+function tuneCallSdp(sdp) {
+  if (!sdp || typeof sdp !== 'string') return sdp;
+  const quality = localStorage.getItem('videoCallQuality') || '1080p';
+  const max = quality === '1080p' ? 2500 : (quality === '720p' ? 1500 : 600);
+  const start = Math.min(1200, max);
+  const lines = sdp.split('\r\n');
+  const videoPts = new Set();
+  let inVideo = false;
+  lines.forEach(l => {
+    if (l.startsWith('m=')) inVideo = l.startsWith('m=video');
+    const m = inVideo && l.match(/^a=rtpmap:(\d+) (VP8|VP9|H264|AV1)\//i);
+    if (m) videoPts.add(m[1]);
+  });
+  return lines.map(l => {
+    const f = l.match(/^a=fmtp:(\d+) (.*)$/);
+    if (f && videoPts.has(f[1]) && !/x-google-start-bitrate/.test(l)) return `${l};x-google-start-bitrate=${start};x-google-max-bitrate=${max}`;
+    return l;
+  }).join('\r\n');
+}
+
+function tuneVideoSender(sender) {
+  if (!sender || !sender.track || sender.track.kind !== 'video') return;
+  const quality = localStorage.getItem('videoCallQuality') || '1080p';
+  const maxBitrate = quality === '1080p' ? 2500000 : (quality === '720p' ? 1500000 : 600000);
+  try {
+    const params = sender.getParameters();
+    if (!params.encodings || !params.encodings.length) params.encodings = [{}];
+    params.encodings[0].maxBitrate = maxBitrate;
+    params.encodings[0].maxFramerate = 30;
+    params.encodings[0].scaleResolutionDownBy = 1;
+    params.degradationPreference = 'balanced';
+    sender.setParameters(params).catch(() => {});
+  } catch (_) {}
+}
+
+// If the microphone stops (a phone call, Bluetooth switching), get it back instead of going silent.
+function watchMicTrack() {
+  const track = activeMediaStream && activeMediaStream.getAudioTracks()[0];
+  if (!track) return;
+  track.onended = async () => {
+    if (!activePeerConnection) return;
+    try {
+      const fresh = (await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } })).getAudioTracks()[0];
+      if (!fresh) return;
+      fresh.enabled = !isAudioMuted;
+      activeMediaStream.removeTrack(track);
+      activeMediaStream.addTrack(fresh);
+      const sender = activePeerConnection.getSenders().find(s => s.track === track || (s.track && s.track.kind === 'audio')) || activePeerConnection.getSenders().find(s => !s.track);
+      if (sender) await sender.replaceTrack(fresh);
+      watchMicTrack();
+    } catch (_) {}
+  };
+}
+
+// Offer/answer again on the same call: to reconnect after a network change (ICE restart) or to
+// add video to a voice call. Goes through the call document, like the first offer.
+async function renegotiateCall(reason) {
+  const pc = activePeerConnection, ref = activeCallDocRef, uid = fbAuth?.currentUser?.uid;
+  if (!pc || !ref || !uid || pc.signalingState !== 'stable') return;
+  const offer = await pc.createOffer(reason === 'ice' ? { iceRestart: true } : {});
+  offer.sdp = tuneCallSdp(offer.sdp);
+  await pc.setLocalDescription(offer);
+  const seq = Date.now();
+  _renegPending = seq;
+  await ref.update({ reneg: { from: uid, seq, sdp: offer.sdp, reason: reason || '' } });
+}
+
+async function handleCallDocUpdate(data) {
+  const pc = activePeerConnection, ref = activeCallDocRef, uid = fbAuth?.currentUser?.uid;
+  if (!pc || !ref || !uid || !data) return;
+  try {
+    const r = data.reneg;
+    if (r && r.from !== uid && r.seq > _renegHandled && r.sdp) {
+      _renegHandled = r.seq;
+      if (pc.signalingState === 'have-local-offer') {
+        // Both started at once: the caller's offer wins.
+        if (activeCallDirection === 'outgoing') return;
+        await pc.setLocalDescription({ type: 'rollback' });
+        _renegPending = 0;
+      }
+      await pc.setRemoteDescription({ type: 'offer', sdp: r.sdp });
+      await flushPendingRemoteCandidates(pc);
+      const answer = await pc.createAnswer();
+      answer.sdp = tuneCallSdp(answer.sdp);
+      await pc.setLocalDescription(answer);
+      await ref.update({ renegAnswer: { from: uid, seq: r.seq, sdp: answer.sdp } });
+    }
+    const a = data.renegAnswer;
+    if (a && a.from !== uid && a.seq === _renegPending && pc.signalingState === 'have-local-offer' && a.sdp) {
+      _renegPending = 0;
+      await pc.setRemoteDescription({ type: 'answer', sdp: a.sdp });
+      await flushPendingRemoteCandidates(pc);
+    }
+  } catch (err) {
+    console.warn('Renegotiation error:', err && err.message);
+  }
+  // What the other person did: muted, camera off.
+  const theirs = data.peerState && activeCallPartnerId ? data.peerState[activeCallPartnerId] : null;
+  if (theirs && (theirs.muted !== _lastPeerState.muted || theirs.camOff !== _lastPeerState.camOff)) {
+    _lastPeerState = { ...theirs };
+    showPeerState(theirs);
+  }
+}
+
+// Tell the other person when you mute or turn your camera off, so they know it isn't the network.
+function publishMyCallState() {
+  const ref = activeCallDocRef, uid = fbAuth?.currentUser?.uid;
+  if (!ref || !uid) return;
+  const camOff = activeCallType === 'video' && (isVideoMuted || !(activeMediaStream && activeMediaStream.getVideoTracks().length));
+  ref.update({ [`peerState.${uid}`]: { muted: Boolean(isAudioMuted), camOff: Boolean(camOff), at: Date.now() } }).catch(() => {});
+}
+
+function showPeerState(st) {
+  const name = (document.getElementById(activeCallType === 'video' ? 'videoCallName' : 'callName')?.textContent || 'They').split(' ')[0];
+  const notes = [];
+  if (st.muted) notes.push(`${name} muted their microphone`);
+  if (st.camOff && activeCallType === 'video') notes.push(`${name} turned their camera off`);
+  setPeerNote(notes.join(' · '));
+  const bg = document.getElementById('videoRemoteBg');
+  if (bg) bg.classList.toggle('remote-cam-off', Boolean(st.camOff));
+}
+function setPeerNote(text) {
+  document.querySelectorAll('.call-peer-note').forEach(el => { el.textContent = text; el.hidden = !text; });
+}
+function setCallStatusNote(text) {
+  const v = document.getElementById('videoCallTimer');
+  if (text) {
+    if (v) v.textContent = text;
+    const st = document.getElementById('callStatusText');
+    if (st) st.textContent = text;
+  } else {
+    const st = document.getElementById('callStatusText');
+    if (st && /Reconnecting/.test(st.textContent)) st.textContent = 'Connected';
+  }
+}
+
+function showVideoCallUi() {
+  const voice = document.getElementById('voiceCallOverlay');
+  const video = document.getElementById('videoCallOverlay');
+  const name = document.getElementById('callName')?.textContent || '';
+  const vName = document.getElementById('videoCallName');
+  if (vName && name) vName.textContent = name;
+  if (!isCallMinimized) {
+    if (voice) voice.style.display = 'none';
+    if (video) video.style.display = 'flex';
+  }
+  bindCallVideos();
+  const pipCamOff = document.getElementById('pipCamOff');
+  if (pipCamOff) pipCamOff.style.display = (activeMediaStream && activeMediaStream.getVideoTracks().length && !isVideoMuted) ? 'none' : 'flex';
+  setCallSpeaker(true);
+}
+
+// Voice call → video call, without hanging up.
+async function switchCallToVideo() {
+  const pc = activePeerConnection;
+  if (!pc || !activeMediaStream) return;
+  if (activeMediaStream.getVideoTracks().length) { activeCallType = 'video'; showVideoCallUi(); return; }
+  let track;
+  try {
+    const s = await navigator.mediaDevices.getUserMedia({ video: getVideoCallConstraints(currentFacingMode || 'user') })
+      .catch(() => navigator.mediaDevices.getUserMedia({ video: { facingMode: 'user' } }));
+    track = s.getVideoTracks()[0];
+  } catch (_) {
+    showToast('Could not start your camera. Allow the camera for Hook Me by Sam.', 'error');
+    return;
+  }
+  if (!track) return;
+  activeMediaStream.addTrack(track);
+  const sender = pc.addTrack(track, activeMediaStream);
+  tuneVideoSender(sender);
+  isVideoMuted = false;
+  activeCallType = 'video';
+  showVideoCallUi();
+  publishMyCallState();
+  try { await renegotiateCall('video'); } catch (err) { console.warn('Switch to video failed:', err && err.message); }
+}
+window.switchCallToVideo = switchCallToVideo;
+
+// Big and small pictures: tap the small one to swap, drag it to any corner (like WhatsApp).
+function bindCallVideos(force) {
+  const big = document.getElementById('remoteVideoStream');
+  const small = document.getElementById('myVideoStream');
+  if (!big || !small) return;
+  const remoteStream = (document.getElementById('remoteCallAudio') || {}).srcObject || big.__remote || null;
+  if (big.srcObject && big.srcObject !== activeMediaStream) big.__remote = big.srcObject;
+  const remote = big.__remote || remoteStream;
+  const local = activeMediaStream;
+  const mirror = currentFacingMode === 'user' ? 'scaleX(-1)' : 'scaleX(1)';
+  const showBig = _pipSwapped ? local : remote;
+  const showSmall = _pipSwapped ? remote : local;
+  [big, small].forEach(v => { v.muted = true; v.setAttribute('muted', ''); }); // sound plays through the audio element
+  if (force || big.srcObject !== showBig) { big.srcObject = showBig || null; big.play?.().catch(() => {}); }
+  if (force || small.srcObject !== showSmall) { small.srcObject = showSmall || null; small.play?.().catch(() => {}); }
+  big.style.transform = _pipSwapped ? mirror : 'none';
+  small.style.transform = _pipSwapped ? 'none' : mirror;
+  const pipCamOff = document.getElementById('pipCamOff');
+  if (pipCamOff && _pipSwapped) pipCamOff.style.display = 'none';
+}
+function swapCallVideos() {
+  _pipSwapped = !_pipSwapped;
+  bindCallVideos(true);
+}
+window.swapCallVideos = swapCallVideos;
+
+(function wirePipDrag() {
+  const start = () => {
+    const pip = document.getElementById('myVideoPip');
+    const ov = document.getElementById('videoCallOverlay');
+    if (!pip || !ov || pip.__drag) return;
+    pip.__drag = true;
+    let sx = 0, sy = 0, ox = 0, oy = 0, moved = false, dragging = false;
+    pip.addEventListener('pointerdown', (e) => {
+      dragging = true; moved = false;
+      const r = pip.getBoundingClientRect(), o = ov.getBoundingClientRect();
+      sx = e.clientX; sy = e.clientY; ox = r.left - o.left; oy = r.top - o.top;
+      pip.setPointerCapture?.(e.pointerId);
+      pip.classList.add('dragging');
+    });
+    pip.addEventListener('pointermove', (e) => {
+      if (!dragging) return;
+      const dx = e.clientX - sx, dy = e.clientY - sy;
+      if (Math.abs(dx) + Math.abs(dy) > 6) moved = true;
+      if (!moved) return;
+      const o = ov.getBoundingClientRect();
+      const x = Math.max(8, Math.min(o.width - pip.offsetWidth - 8, ox + dx));
+      const y = Math.max(8, Math.min(o.height - pip.offsetHeight - 8, oy + dy));
+      pip.style.left = x + 'px'; pip.style.top = y + 'px'; pip.style.right = 'auto'; pip.style.bottom = 'auto';
+    });
+    const end = () => {
+      if (!dragging) return;
+      dragging = false;
+      pip.classList.remove('dragging');
+      if (!moved) { swapCallVideos(); return; }
+      // Snap to the nearest corner, clear of the top bar and the buttons.
+      const o = ov.getBoundingClientRect(), r = pip.getBoundingClientRect();
+      const left = (r.left - o.left + r.width / 2) < o.width / 2;
+      const top = (r.top - o.top + r.height / 2) < o.height / 2;
+      pip.style.left = left ? '12px' : (o.width - r.width - 12) + 'px';
+      pip.style.top = top ? '84px' : (o.height - r.height - 170) + 'px';
+    };
+    pip.addEventListener('pointerup', end);
+    pip.addEventListener('pointercancel', end);
+  };
+  if (typeof document !== 'undefined') {
+    if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', start); else setTimeout(start, 0);
+  }
+})();
 
 // Window bindings for seamless inline onclick handlers
 window.endCall = endCall;

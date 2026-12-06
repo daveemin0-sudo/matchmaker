@@ -39,22 +39,22 @@
     <link rel="icon" type="image/png" href="favicon.png">
   <link rel="apple-touch-icon" href="apple-touch-icon.png">
   <link rel="manifest" href="manifest.json">
-  <link rel="stylesheet" href="style.css?v=111.0">
-  <link rel="stylesheet" href="premium.css?v=111.0">
+  <link rel="stylesheet" href="style.css?v=112.0">
+  <link rel="stylesheet" href="premium.css?v=112.0">
   <link rel="preload" href="fonts/plus-jakarta-sans-latin-wght-normal.woff2" as="font" type="font/woff2" crossorigin>
-  <link rel="stylesheet" href="css/tokens.css?v=111.0">
-  <link rel="stylesheet" href="css/base.css?v=111.0">
-  <link rel="stylesheet" href="css/components.css?v=111.0">
-  <link rel="stylesheet" href="css/shell.css?v=111.0">
-  <link rel="stylesheet" href="css/auth.css?v=111.0">
-  <link rel="stylesheet" href="css/discovery.css?v=111.0">
-  <link rel="stylesheet" href="css/matches.css?v=111.0">
-  <link rel="stylesheet" href="css/paywall.css?v=111.0">
-  <link rel="stylesheet" href="css/inbox.css?v=111.0">
-  <link rel="stylesheet" href="css/chat.css?v=111.0">
-  <link rel="stylesheet" href="css/call.css?v=111.0">
-  <link rel="stylesheet" href="css/account.css?v=111.0">
-  <link rel="stylesheet" href="css/theme-bold.css?v=111.0">
+  <link rel="stylesheet" href="css/tokens.css?v=112.0">
+  <link rel="stylesheet" href="css/base.css?v=112.0">
+  <link rel="stylesheet" href="css/components.css?v=112.0">
+  <link rel="stylesheet" href="css/shell.css?v=112.0">
+  <link rel="stylesheet" href="css/auth.css?v=112.0">
+  <link rel="stylesheet" href="css/discovery.css?v=112.0">
+  <link rel="stylesheet" href="css/matches.css?v=112.0">
+  <link rel="stylesheet" href="css/paywall.css?v=112.0">
+  <link rel="stylesheet" href="css/inbox.css?v=112.0">
+  <link rel="stylesheet" href="css/chat.css?v=112.0">
+  <link rel="stylesheet" href="css/call.css?v=112.0">
+  <link rel="stylesheet" href="css/account.css?v=112.0">
+  <link rel="stylesheet" href="css/theme-bold.css?v=112.0">
   <meta name="theme-color" content="#0A0710" id="metaThemeColor">
   <!-- No automatic reload when an app update arrives: the service worker fetches the page,
        scripts and styles from the network first, so the app already opened on the newest code.
@@ -988,6 +988,7 @@
           <h2 class="call-name" id="callName"></h2>
           <p class="call-status" id="callStatusText" role="status">Ringing…</p>
           <p class="call-live-timer" id="callLiveTimer" style="display:none">0:00</p>
+          <p class="call-peer-note" hidden></p>
         </div>
         <div class="call-controls-row">
           <div class="call-ctrl-item">
@@ -999,8 +1000,12 @@
             <span>End</span>
           </div>
           <div class="call-ctrl-item" id="callSpeakerItem">
-            <button type="button" class="call-ctrl-btn" id="callSpeakerBtn" onclick="toggleSpeaker()" aria-label="Speaker"><svg class="i" aria-hidden="true"><use href="#i-volume-2"/></svg></button>
+            <button type="button" class="call-ctrl-btn" id="callSpeakerBtn" onclick="toggleSpeaker()" aria-label="Speaker" aria-pressed="false"><svg class="i" aria-hidden="true"><use href="#i-volume-2"/></svg></button>
             <span>Speaker</span>
+          </div>
+          <div class="call-ctrl-item">
+            <button type="button" class="call-ctrl-btn" id="callToVideoBtn" onclick="switchCallToVideo()" aria-label="Switch to video"><svg class="i" aria-hidden="true"><use href="#i-video"/></svg></button>
+            <span>Video</span>
           </div>
         </div>
       </div>
@@ -1012,7 +1017,7 @@
         <div class="video-remote-bg" id="videoRemoteBg">
           <video poster="data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7" id="remoteVideoStream" autoplay playsinline></video>
         </div>
-        <div class="video-pip" id="myVideoPip">
+        <div class="video-pip" id="myVideoPip" role="button" aria-label="Swap pictures. Drag to move">
           <video poster="data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7" id="myVideoStream" autoplay muted playsinline></video>
           <div class="pip-cam-off" id="pipCamOff" style="display:none"><svg class="i" aria-hidden="true"><use href="#i-video-off"/></svg></div>
         </div>
@@ -1022,6 +1027,7 @@
           <span class="call-live-timer" id="videoCallTimer" role="status">0:00</span>
         </div>
         <div class="video-call-name" id="videoCallName"></div>
+        <p class="call-peer-note video-peer-note" hidden></p>
         <div class="call-controls-row">
           <div class="call-ctrl-item">
             <button type="button" class="call-ctrl-btn" id="videoMuteBtn" onclick="toggleCallMute()" aria-label="Mute microphone"><svg class="i ic-on" aria-hidden="true"><use href="#i-mic"/></svg><svg class="i ic-off" aria-hidden="true"><use href="#i-mic-off"/></svg></button>
@@ -1038,6 +1044,10 @@
           <div class="call-ctrl-item">
             <button type="button" class="call-ctrl-btn" id="videoFlipBtn" onclick="flipCamera()" aria-label="Flip camera"><svg class="i" aria-hidden="true"><use href="#i-refresh-cw"/></svg></button>
             <span>Flip</span>
+          </div>
+          <div class="call-ctrl-item">
+            <button type="button" class="call-ctrl-btn" id="videoSpeakerBtn" onclick="toggleSpeaker()" aria-label="Speaker" aria-pressed="false"><svg class="i" aria-hidden="true"><use href="#i-volume-2"/></svg></button>
+            <span>Speaker</span>
           </div>
         </div>
       </div>
@@ -2055,10 +2065,10 @@
   <script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-storage-compat.js"></script>
 
   <!-- Firebase & Paystack Adapter Module -->
-  <script src="firebase-config.js?v=111.0"></script>
+  <script src="firebase-config.js?v=112.0"></script>
 
   <!-- Main Application Logic -->
-  <script src="script.js?v=111.0"></script>
+  <script src="script.js?v=112.0"></script>
 
     <!-- =====================================================
          MODAL: PREVIEW AS MATCH (Interactive Discovery Card Preview)

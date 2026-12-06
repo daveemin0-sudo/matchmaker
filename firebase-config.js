@@ -1861,7 +1861,8 @@ async function handleNativeNotificationAction(a) {
   if (a.action === 'hangup') return handleNativeHangup(a);
   if (a.action === 'answer' && a.callId) window._nativeAnsweredCallId = String(a.callId);
   if (!(await waitForSignedInApp())) return;
-  const chatTarget = a.callerId || a.matchId;
+  // fromUserId (newer pushes) is the person; matchId is the chat ("uidA_uidB"), which openChat maps.
+  const chatTarget = a.callerId || a.fromUserId || a.matchId;
   if (a.type === 'incoming_call' && a.callId && a.matchId) {
     if (typeof openChat === 'function' && chatTarget) openChat(chatTarget);
     // The in-app call listener may have connected it already (see showIncomingCallPrompt).
