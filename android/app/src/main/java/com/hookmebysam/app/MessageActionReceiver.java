@@ -85,6 +85,17 @@ public class MessageActionReceiver extends BroadcastReceiver {
         }).start();
     }
 
+    /** Two grey ticks for the sender: called when a message push reaches this phone. */
+    static void reportDelivered(Context ctx, String token) {
+        if (token == null || token.isEmpty()) return;
+        try {
+            Result r = post(BACKEND_URL + "/push/delivered", new JSONObject().put("token", token).toString(), 8_000, 12_000);
+            PushLog.add(ctx, "  delivered receipt: HTTP " + r.code);
+        } catch (Exception e) {
+            PushLog.add(ctx, "  delivered receipt failed: " + e.getMessage());
+        }
+    }
+
     private static void cancel(Context ctx, String tag) {
         NotificationManager nm = (NotificationManager) ctx.getSystemService(Context.NOTIFICATION_SERVICE);
         if (nm != null) nm.cancel(tag, NotificationHelper.MESSAGE_NOTIFICATION_ID);
@@ -95,10 +106,14 @@ public class MessageActionReceiver extends BroadcastReceiver {
     }
 
     private static Result post(String url, String json) throws Exception {
-        HttpURLConnection c = (HttpURLConnection) new URL(url).openConnection();
         // The free server can take a while to wake up; stay inside Android's time for a receiver.
-        c.setConnectTimeout(15_000);
-        c.setReadTimeout(40_000);
+        return post(url, json, 15_000, 40_000);
+    }
+
+    private static Result post(String url, String json, int connectMs, int readMs) throws Exception {
+        HttpURLConnection c = (HttpURLConnection) new URL(url).openConnection();
+        c.setConnectTimeout(connectMs);
+        c.setReadTimeout(readMs);
         c.setRequestMethod("POST");
         c.setDoOutput(true);
         c.setRequestProperty("Content-Type", "application/json");

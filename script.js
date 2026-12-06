@@ -609,6 +609,8 @@ function applyMatchesUpdate(realMatches) {
     return;
   }
 
+  reportDeliveredFromMatches(realMatches, currentUid);
+
   let hasNewIncomingMessage = false;
   realMatches.forEach(m => {
     if (!m || !m.id || isContactBlocked(m.id)) {
@@ -4874,8 +4876,64 @@ function formatLastSeen(timestampMs) {
   if (diffSec < 172800) return 'Active yesterday';
   const days = Math.floor(diffSec / 86400);
   if (days < 7) return `Active ${days}d ago`;
-  return 'Offline';
+  // Older: the date, like WhatsApp ("Last seen 12 Nov", with the year if it isn't this year).
+  try {
+    const d = new Date(timestampMs);
+    const sameYear = d.getFullYear() === new Date().getFullYear();
+    return 'Last seen ' + d.toLocaleDateString('en-GB', sameYear ? { day: 'numeric', month: 'short' } : { day: 'numeric', month: 'short', year: 'numeric' });
+  } catch (_) { return 'Offline'; }
 }
+
+// ---------- Privacy: last seen & online, read receipts ----------
+// Fair both ways, like WhatsApp: hide yours and you don't see other people's either.
+var PRIVACY_KEY = 'hmbs_privacy';
+function getPrivacy() {
+  let p = {};
+  try { p = JSON.parse(localStorage.getItem(PRIVACY_KEY) || '{}') || {}; } catch (_) {}
+  const fromAccount = (typeof currentUser !== 'undefined' && currentUser && currentUser.privacy) || {};
+  return {
+    lastSeen: (p.lastSeen || fromAccount.lastSeen) === 'nobody' ? 'nobody' : 'matches',
+    readReceipts: (p.readReceipts !== undefined ? p.readReceipts : fromAccount.readReceipts) !== false
+  };
+}
+function lastSeenHidden() { return getPrivacy().lastSeen === 'nobody'; }
+function readReceiptsEnabled() { return getPrivacy().readReceipts; }
+function setPrivacy(patch) {
+  const next = { ...getPrivacy(), ...(patch || {}) };
+  try { localStorage.setItem(PRIVACY_KEY, JSON.stringify(next)); } catch (_) {}
+  if (typeof currentUser !== 'undefined' && currentUser) currentUser.privacy = next;
+  if (typeof fbDb !== 'undefined' && fbDb && typeof fbAuth !== 'undefined' && fbAuth?.currentUser) {
+    fbDb.collection('users').doc(fbAuth.currentUser.uid).set({ privacy: next }, { merge: true }).catch(() => {});
+  }
+  _presenceHiddenWritten = false;
+  updateUserPresence(typeof document === 'undefined' || document.visibilityState !== 'hidden');
+  applyPrivacyUI();
+  // Show the change straight away in an open chat (header and ticks).
+  if (appState.currentChatId) {
+    const statusEl = document.getElementById('chatPartnerStatus');
+    if (statusEl) {
+      const st = getUserOnlineStatus(appState.currentChatId);
+      statusEl.className = 'chat-partner-status' + (st.isOnline ? ' is-online' : '');
+      statusEl.innerHTML = st.isOnline ? '<span class="presence-dot" aria-hidden="true"></span>Active now' : escHtml(st.label);
+    }
+    if (typeof renderChatThread === 'function') renderChatThread();
+  }
+}
+function applyPrivacyUI() {
+  if (typeof document === 'undefined') return;
+  const p = getPrivacy();
+  document.querySelectorAll('[data-lastseen]').forEach(b => { const on = b.dataset.lastseen === p.lastSeen; b.classList.toggle('active', on); b.setAttribute('aria-checked', String(on)); });
+  const rr = document.getElementById('toggleReadReceipts');
+  if (rr) rr.checked = p.readReceipts;
+  const sub = document.getElementById('lastSeenSub');
+  if (sub) sub.textContent = p.lastSeen === 'nobody' ? 'Hidden. You won’t see other people’s either' : 'Your matches see when you’re online and last active';
+}
+window.getPrivacy = getPrivacy;
+window.setPrivacy = setPrivacy;
+window.readReceiptsEnabled = readReceiptsEnabled;
+window.lastSeenHidden = lastSeenHidden;
+window.applyPrivacyUI = applyPrivacyUI;
+var _presenceHiddenWritten = false;
 
 function getUserOnlineStatus(partnerOrId) {
   let partner = null;
@@ -4888,6 +4946,11 @@ function getUserOnlineStatus(partnerOrId) {
   } else if (partnerOrId && typeof partnerOrId === 'object') {
     partner = partnerOrId;
     id = partner.id || '';
+  }
+
+  // Hidden: you chose not to share yours, or they chose not to share theirs.
+  if (lastSeenHidden() || (id && _presenceCache[id] && _presenceCache[id].hidden)) {
+    return { isOnline: false, label: '', lastSeen: 0, hidden: true };
   }
 
   // 1. Live presence cache from Firestore (written by real active clients)
@@ -4933,8 +4996,18 @@ function updateUserPresence(isOnline) {
   if (typeof fbDb === 'undefined' || !fbDb || typeof fbAuth === 'undefined' || !fbAuth?.currentUser) return;
   const uid = fbAuth.currentUser.uid;
   const now = Date.now();
+  if (lastSeenHidden()) {
+    // Nothing about when you're around is shared: remove it, once (not every heartbeat).
+    if (_presenceHiddenWritten) return;
+    _presenceHiddenWritten = true;
+    const del = firebase.firestore.FieldValue.delete();
+    fbDb.collection('presence').doc(uid).set({ hidden: true, isOnline: false, lastSeen: del, updatedAt: del }, { merge: true }).catch(() => { _presenceHiddenWritten = false; });
+    fbDb.collection('users').doc(uid).set({ isOnline: false, lastSeen: del }, { merge: true }).catch(() => {});
+    return;
+  }
   const payload = {
     isOnline: Boolean(isOnline),
+    hidden: false,
     lastSeen: firebase.firestore.FieldValue.serverTimestamp(),
     updatedAt: now
   };
@@ -4986,7 +5059,14 @@ function syncMatchesPresenceListeners() {
     if (_matchesPresenceListeners[id]) return;
     try {
       const unsub = fbDb.collection('presence').doc(id).onSnapshot(doc => {
-        if (doc && doc.exists) {
+        if (doc && doc.exists && doc.data() && doc.data().hidden === true) {
+          _presenceCache[id] = { hidden: true };
+          if (appState.currentChatId === id) {
+            const statusEl = document.getElementById('chatPartnerStatus');
+            if (statusEl) { statusEl.className = 'chat-partner-status'; statusEl.textContent = ''; }
+          }
+          document.querySelector(`.convo-item[data-partner-id="${id}"] .convo-online-dot`)?.remove();
+        } else if (doc && doc.exists) {
           const pd = doc.data();
           let lastSeenMs = 0;
           if (typeof pd.lastSeen === 'number') lastSeenMs = pd.lastSeen;
@@ -5050,6 +5130,19 @@ function initUserPresenceTracking() {
   if (typeof fbAuth === 'undefined' || !fbAuth) return;
   fbAuth.onAuthStateChanged(user => {
     if (user) {
+      // Privacy chosen on another phone wins over this phone's copy.
+      if (typeof fbDb !== 'undefined' && fbDb) {
+        fbDb.collection('users').doc(user.uid).get().then(d => {
+          const pv = d && d.exists ? (d.data() || {}).privacy : null;
+          if (pv && typeof pv === 'object') {
+            try { localStorage.setItem(PRIVACY_KEY, JSON.stringify(pv)); } catch (_) {}
+            if (typeof currentUser !== 'undefined' && currentUser) currentUser.privacy = pv;
+            _presenceHiddenWritten = false;
+            applyPrivacyUI();
+            updateUserPresence(document.visibilityState === 'visible');
+          }
+        }).catch(() => {});
+      }
       updateUserPresence(true);
       if (!window.__presenceHeartbeat) {
         // Fast 45s heartbeat to ensure real-time accuracy across devices
@@ -5080,6 +5173,11 @@ function initUserPresenceTracking() {
   document.addEventListener('visibilitychange', () => {
     if (document.visibilityState === 'visible') {
       updateUserPresence(true);
+      // Back to an open chat: what arrived meanwhile is read now (not while it was hidden).
+      const chatOpen = appState.currentChatId && document.getElementById('chatScreen')?.classList.contains('active');
+      if (chatOpen && fbAuth?.currentUser && typeof markMessagesReadInFirestore === 'function') {
+        markMessagesReadInFirestore([fbAuth.currentUser.uid, appState.currentChatId].sort().join('_'));
+      }
     } else {
       updateUserPresence(false);
     }
@@ -6496,6 +6594,68 @@ async function prefetchRecentChats() {
 }
 window.prefetchRecentChats = prefetchRecentChats;
 
+// ---------- Ticks, like WhatsApp ----------
+// clock: still on this phone · one tick: saved on our server · two grey: reached their phone ·
+// two coloured: they opened the chat. Read is only shown when both people have read receipts on.
+function messageReceiptState(msg, hist) {
+  if (!msg || msg._uploadFailed || msg._failed) return '';
+  const syncs = typeof isRealUserLoggedIn !== 'function' || isRealUserLoggedIn();
+  if (msg._uploading || msg.pending || (syncs && String(msg.id || '').startsWith('local_') && !msg.firestoreId)) return 'pending';
+  const mineOn = typeof readReceiptsEnabled !== 'function' || readReceiptsEnabled();
+  if (msg.read === true && mineOn) return 'read';
+  // They wrote after it, so it certainly reached them (not proof they read it).
+  const answered = Array.isArray(hist) && hist.some(m => m.sender !== 'me' && (m.timestamp || 0) > (msg.timestamp || 0));
+  if (msg.delivered || msg.read === true || answered) return 'delivered';
+  return 'sent';
+}
+function messageReceiptHtml(msg, hist) {
+  const st = messageReceiptState(msg, hist);
+  if (st === 'pending') return `<span class="msg-receipt-ticks msg-receipt-pending" role="img" aria-label="Sending"><svg class="i" viewBox="0 0 24 24" aria-hidden="true" style="fill:none;stroke:currentColor;stroke-width:2"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg></span>`;
+  if (st === 'sent') return `<span class="msg-receipt-ticks" role="img" aria-label="Sent"><svg class="i" aria-hidden="true"><use href="#i-check"/></svg></span>`;
+  if (st === 'delivered') return `<span class="msg-receipt-ticks" role="img" aria-label="Delivered"><svg class="i" aria-hidden="true"><use href="#i-check-check"/></svg></span>`;
+  if (st === 'read') return `<span class="msg-receipt-ticks read" role="img" aria-label="Read"><svg class="i" aria-hidden="true"><use href="#i-check-check"/></svg></span>`;
+  return '';
+}
+window.messageReceiptState = messageReceiptState;
+
+// Two grey ticks for the sender: tell the server which chats have new messages on this phone.
+var _deliveredQueue = new Set();
+var _deliveredTimer = null;
+var _deliveredReported = {};
+function reportMessagesDelivered(matchIds) {
+  if (typeof fbAuth === 'undefined' || !fbAuth?.currentUser || typeof BACKEND_URL === 'undefined') return;
+  (matchIds || []).forEach(id => { if (id) _deliveredQueue.add(String(id)); });
+  if (!_deliveredQueue.size || _deliveredTimer) return;
+  _deliveredTimer = setTimeout(async () => {
+    _deliveredTimer = null;
+    const ids = [..._deliveredQueue].slice(0, 20);
+    ids.forEach(id => _deliveredQueue.delete(id));
+    try {
+      const headers = typeof getBackendAuthHeaders === 'function' ? await getBackendAuthHeaders()
+        : { 'Content-Type': 'application/json', Authorization: 'Bearer ' + await fbAuth.currentUser.getIdToken() };
+      await fetch(`${BACKEND_URL}/messages/delivered`, { method: 'POST', headers, body: JSON.stringify({ matchIds: ids }) });
+    } catch (_) { ids.forEach(id => { delete _deliveredReported[id]; }); }
+    if (_deliveredQueue.size) reportMessagesDelivered([]);
+  }, 1200);
+}
+window.reportMessagesDelivered = reportMessagesDelivered;
+// From the chat list: a chat whose newest message is from the other person, newer than last reported.
+function reportDeliveredFromMatches(realMatches, uid) {
+  if (!uid || !Array.isArray(realMatches)) return;
+  const ids = [];
+  realMatches.forEach(m => {
+    if (!m || !m.id || !m.lastSender || m.lastSender === uid) return;
+    const t = m.lastUpdated;
+    const at = typeof t === 'number' ? t : (t && typeof t.toMillis === 'function' ? t.toMillis() : (t && t.seconds ? t.seconds * 1000 : 0));
+    const matchId = [uid, m.id].sort().join('_');
+    if (at && _deliveredReported[matchId] >= at) return;
+    _deliveredReported[matchId] = at || Date.now();
+    ids.push(matchId);
+  });
+  if (ids.length) reportMessagesDelivered(ids);
+}
+window.reportDeliveredFromMatches = reportDeliveredFromMatches;
+
 function mapRemoteChatMessage(m, uid, profileId) {
           const senderId = m.sender || m.senderId;
             let isMe = false;
@@ -6534,7 +6694,10 @@ function mapRemoteChatMessage(m, uid, profileId) {
               duration: m.duration || '0:05',
               durationSeconds: Number(m.durationSeconds) || 0,
               callId: m.callId || '',
-              read: true,
+              // Mine: what the other person's phone reported. Theirs: on screen, so read here.
+              read: isMe ? m.read === true : true,
+              delivered: isMe ? Boolean(m.deliveredAt || m.read === true) : true,
+              pending: Boolean(m._pending),
               timestamp: m.timestamp?.toMillis ? m.timestamp.toMillis() : (typeof m.timestamp === 'number' ? m.timestamp : Date.now()),
               reactions: m.reactions || {},
               firestoreId: m.id || null,
@@ -7596,12 +7759,7 @@ function renderChatThread() {
     const pressEvents = `onmousedown="startLongPress(event,'${matchId}','${msgId}')" onmouseup="cancelLongPress()" onmouseleave="cancelLongPress()" ontouchstart="startLongPress(event,'${matchId}','${msgId}')" ontouchmove="handleTouchMove(event)" ontouchend="cancelLongPress()" oncontextmenu="event.preventDefault();showReactionPicker(event,'${matchId}','${msgId}')"`;
 
     let bubbleHtml = '';
-    const isRead = msg.read === true || hist.some(m => m.sender !== 'me' && (m.timestamp || 0) >= (msg.timestamp || 0));
-    const receiptHtml = (isSent && msg._uploading && !(msg._uploadFailed || msg._failed))
-      ? `<span class="msg-receipt-ticks msg-receipt-pending" role="img" aria-label="Sending"><svg class="i" viewBox="0 0 24 24" aria-hidden="true" style="fill:none;stroke:currentColor;stroke-width:2"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg></span>`
-      : (isSent && !(msg._uploadFailed || msg._failed))
-      ? `<span class="msg-receipt-ticks ${isRead ? 'read' : ''}" role="img" aria-label="${isRead ? 'Read' : 'Sent'}">${ic('check-check')}</span>`
-      : '';
+    const receiptHtml = isSent ? messageReceiptHtml(msg, hist) : '';
     const editedHtml = msg.edited ? `<span class="msg-edited">(edited)</span>` : '';
     const forwardedHtml = msg.forwarded ? `<div class="msg-forwarded-tag">${ic('forward')}Forwarded</div>` : '';
 
@@ -12917,6 +13075,7 @@ async function callImagenAPI(promptText) {
 function renderSettingsScreen() {
   if (typeof applyDataSaverUI === 'function') applyDataSaverUI();
   if (typeof applyChatWallpaper === 'function') applyChatWallpaper();
+  if (typeof applyPrivacyUI === 'function') applyPrivacyUI();
   try { renderVerificationStatus(); } catch (_) {}
   const avatar = document.getElementById('settingsAvatar');
   const nameEl = document.getElementById('settingsProfileName');

@@ -119,3 +119,14 @@ test('"delete for me": a participant may hide a message only for themselves; onl
   // The sender can delete it for everyone.
   await assertSucceeds(deleteDoc(doc(as('alice'), `matches/${MATCH}/messages/m1`)));
 });
+
+test('online status / last seen: only you and your matches can read it', async () => {
+  await env.withSecurityRulesDisabled(async (ctx) => {
+    await setDoc(doc(ctx.firestore(), 'presence/alice'), { isOnline: true });
+  });
+  await assertSucceeds(getDoc(doc(as('alice'), 'presence/alice')));
+  await assertSucceeds(getDoc(doc(as('bob'), 'presence/alice')), 'a match');
+  await assertFails(getDoc(doc(as('mallory'), 'presence/alice')), 'a stranger');
+  await assertSucceeds(setDoc(doc(as('alice'), 'presence/alice'), { hidden: true }, { merge: true }));
+  await assertFails(setDoc(doc(as('bob'), 'presence/alice'), { isOnline: false }));
+});

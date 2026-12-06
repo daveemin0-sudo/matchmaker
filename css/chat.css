@@ -107,9 +107,10 @@
 .msg-bubble.received .msg-time-badge { color: var(--text-3); }
 .msg-bubble.sent .msg-time-badge { color: var(--on-primary); }
 .msg-receipt-ticks .i { width: 15px; height: 15px; }
-.msg-bubble.sent .msg-receipt-ticks { opacity: 0.8; }
-.msg-bubble.sent .msg-receipt-ticks.read { opacity: 1; color: #fff; filter: drop-shadow(0 0 0 #fff); }
-.msg-bubble.sent .msg-receipt-ticks.read .i { stroke-width: 3; }
+/* One tick sent, two grey delivered, two gold read (gold reads clearly on the red bubble). */
+.msg-bubble.sent .msg-receipt-ticks { opacity: 0.75; }
+.msg-bubble.sent .msg-receipt-ticks.read { opacity: 1; color: #FFD45C; }
+.msg-bubble.sent .msg-receipt-ticks.read .i { stroke-width: 2.6; }
 
 .msg-more {
   flex: none; width: 28px; height: 28px; padding: 0;
