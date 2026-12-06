@@ -1934,7 +1934,9 @@ function handleNativeForegroundPush(data) {
         if (snap.exists && snap.data()?.status === 'ringing') showIncomingCallPrompt(data.callId, { ...snap.data(), matchId: data.matchId });
       }).catch(err => console.warn('Could not load incoming call:', err.message));
     }
-  } else if (data.type === 'new_message' && (data.body || data.title) && typeof showToast === 'function') {
+  } else if (data.type === 'new_message' && (data.body || data.title) && typeof showToast === 'function' &&
+             !(typeof isForOpenChat === 'function' && isForOpenChat(data))) {
+    // Not for the chat that's open: you see that one arrive in the chat itself.
     showToast(data.body || data.title, 'info');
   }
 }
@@ -2054,7 +2056,7 @@ async function initPushNotifications() {
             }
           }).catch(err => console.warn('Could not load incoming call:', err.message));
         }
-      } else if (title || body) {
+      } else if ((title || body) && !(typeof isForOpenChat === 'function' && isForOpenChat(data))) {
         showToast(body || title, 'info');
       }
     });
@@ -2213,8 +2215,15 @@ async function markMessagesReadInFirestore(matchId) {
     if (typeof reportMessagesDelivered === 'function') reportMessagesDelivered([matchId]);
     return;
   }
-  // Only when the chat is really on screen, not an open chat left in the background.
+  // Only when the chat is really on screen, not an open chat left in the background or a
+  // chat whose messages arrived while you were in the list.
   if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
+  if (typeof isChatOnScreen === 'function') {
+    const me = fbAuth.currentUser.uid;
+    const parts = String(matchId).split('_');
+    const partner = parts.length === 2 ? parts.find(x => x !== me) : '';
+    if (partner && !isChatOnScreen(partner)) return;
+  }
   const uid = fbAuth.currentUser.uid;
   try {
     // `sender != uid` combined with `read == false` needs a composite index that was never
