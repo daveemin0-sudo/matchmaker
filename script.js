@@ -461,14 +461,33 @@ function bootApplication() {
 
   // Ensure redirect auth result is processed after page returns from Google
   if (typeof fbAuth !== 'undefined' && fbAuth && typeof fbAuth.getRedirectResult === 'function') {
+    // Back from Google with no result: some browsers (installed desktop apps, Chrome blocking
+    // third-party storage) drop the session on the way back. Never leave the button stuck on
+    // "Signing in…": use a session Firebase did restore, otherwise say so and let them retry.
+    let redirectSettled = false;
+    const redirectGaveNothing = () => {
+      if (redirectSettled) return;
+      redirectSettled = true;
+      if (!isRedirecting || appState.isLoggedIn) return;
+      if (fbAuth.currentUser) { handleGoogleLoginSuccess(fbAuth.currentUser); return; }
+      resetGoogleLoginButton('Google sign-in didn’t finish. Please try again, or sign in with email.');
+    };
+    if (isRedirecting) setTimeout(redirectGaveNothing, 20000);
     fbAuth.getRedirectResult().then((result) => {
       if (result && result.user) {
+        redirectSettled = true;
         const resolver = typeof window.resolveGoogleSignIn === 'function' ? window.resolveGoogleSignIn(result) : Promise.resolve(result.user);
         resolver.then(u => handleGoogleLoginSuccess(u));
+      } else {
+        // Give a restored session a moment to arrive before giving up.
+        setTimeout(redirectGaveNothing, fbAuth.currentUser ? 0 : 2500);
       }
     }).catch((err) => {
+      redirectSettled = true;
       if (err && err.code) {
         handleGoogleAuthError(err);
+      } else {
+        resetGoogleLoginButton('Google sign-in didn’t finish. Please try again.');
       }
     });
   }
@@ -2960,6 +2979,19 @@ async function handleGoogleLoginSuccess(user, credential) {
 }
 window.handleGoogleLoginSuccess = handleGoogleLoginSuccess;
 
+// Puts "Continue with Google" back after a sign-in that didn't complete, with a reason.
+function resetGoogleLoginButton(message) {
+  try { sessionStorage.removeItem('hmbs_google_redirecting'); } catch (_) {}
+  const btn = document.getElementById('googleLoginBtn');
+  if (btn) {
+    btn.disabled = false;
+    btn.innerHTML = '<svg width="18" height="18" viewBox="0 0 24 24" fill="none"><path d="M12 4.5C13.8 4.5 15.4 5.2 16.6 6.3L19.9 3C17.9 1.1 15.1 0 12 0C7.4 0 3.4 2.6 1.4 6.4L5.2 9.3C6.2 6.5 8.8 4.5 12 4.5Z" fill="#EA4335"/><path d="M23.5 12.3C23.5 11.4 23.4 10.6 23.3 9.8H12V14.5H18.5C18.2 16 17.4 17.2 16.2 18L19.9 20.8C22.1 18.8 23.5 15.8 23.5 12.3Z" fill="#4285F4"/><path d="M5.2 14.7C4.9 13.9 4.8 13 4.8 12C4.8 11 5 10.1 5.2 9.3L1.4 6.4C0.5 8.1 0 10 0 12C0 14 0.5 15.9 1.4 17.6L5.2 14.7Z" fill="#FBBC05"/><path d="M12 24C15.1 24 17.8 23 19.9 20.8L16.2 18C15.1 18.7 13.7 19.2 12 19.2C8.8 19.2 6.2 17.2 5.2 14.4L1.4 17.3C3.4 21.4 7.4 24 12 24Z" fill="#34A853"/></svg> Continue with Google';
+  }
+  const errEl = document.getElementById('googleLoginError') || document.getElementById('loginError');
+  if (errEl && message) errEl.textContent = message;
+}
+window.resetGoogleLoginButton = resetGoogleLoginButton;
+
 function handleGoogleAuthError(err) {
   console.warn("Google Auth Error:", err);
   try { sessionStorage.removeItem('hmbs_google_redirecting'); } catch (_) {}
@@ -3146,7 +3178,9 @@ function handleGoogleLogin() {
           handleAccountExistsWithDifferentCredential(err);
           return;
         }
-        if (err.code === 'auth/popup-blocked' || err.code === 'auth/cancelled-popup-request') {
+        // A second tap while the window is opening: the first window is still going, so wait for it.
+        if (err.code === 'auth/cancelled-popup-request') return;
+        if (err.code === 'auth/popup-blocked') {
           try { sessionStorage.setItem('hmbs_google_redirecting', 'true'); } catch (_) {}
           fbAuth.signInWithRedirect(provider).catch(e => handleGoogleAuthError(e));
           return;
