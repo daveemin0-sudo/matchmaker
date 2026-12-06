@@ -329,3 +329,88 @@ test('the caller name lookup waits for sign-in and retries, never sticking on "L
   assert.match(fn, /if \(!profile\) \{ _partnerRefreshes\.delete\(partnerId\); return null; \}/);
   assert.match(read('firebase-config.js'), /existing\.name && existing\.image && !existing\.placeholder/);
 });
+
+/* ---------- Reply / Mark as read from the notification ---------- */
+
+function pushToken() { return state.pushes.at(-1).data.actionToken; }
+
+test('a message push carries a token for Reply / Mark as read, for the recipient and this chat only', async () => {
+  matched();
+  await register('bob', PHONE, 'android');
+  await h.request('POST', '/fcm/new-message', { toUserId: 'bob', matchId: 'ada_bob', messageText: 'hey you' }, asUser('ada'));
+  const msg = state.pushes.at(-1);
+  assert.equal(msg.data.fromUserId, 'ada');
+  assert.match(msg.data.actionToken, /^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/);
+  const body = JSON.parse(Buffer.from(msg.data.actionToken.split('.')[0], 'base64url').toString());
+  assert.equal(body.u, 'bob');
+  assert.equal(body.m, 'ada_bob');
+  assert.ok(body.e > Date.now() + 6 * 24 * 3600e3, 'valid about a week');
+});
+
+test('Reply from the notification sends the message as that person, marks theirs read and notifies the other side', async () => {
+  matched();
+  await register('bob', PHONE, 'android');
+  await register('ada', LAPTOP);
+  store.set('matches/ada_bob/messages/m1', { sender: 'ada', text: 'hey you', read: false });
+  await h.request('POST', '/fcm/new-message', { toUserId: 'bob', matchId: 'ada_bob', messageText: 'hey you' }, asUser('ada'));
+  const token = pushToken();
+
+  const r = await h.request('POST', '/push/reply', { token, text: '  On my way 😊 ' });
+  assert.equal(r.status, 200);
+  const sent = [...store].find(([k, v]) => k.startsWith('matches/ada_bob/messages/auto_') && v.text === 'On my way 😊');
+  assert.ok(sent, 'message written');
+  assert.equal(sent[1].sender, 'bob');
+  assert.equal(sent[1].read, false);
+  assert.equal(sent[1].sentFrom, 'notification');
+  assert.equal(store.get('matches/ada_bob').lastMessage, 'On my way 😊');
+  assert.equal(store.get('matches/ada_bob').lastSender, 'bob');
+  assert.equal(store.get('matches/ada_bob/messages/m1').read, true, 'replying marks theirs read');
+  const toAda = state.pushes.at(-1);
+  assert.equal(toAda.data.type, 'new_message');
+  assert.equal((toAda.notification && toAda.notification.body) || toAda.data.body, 'On my way 😊');
+  assert.equal(JSON.parse(Buffer.from(toAda.data.actionToken.split('.')[0], 'base64url').toString()).u, 'ada', 'Ada can reply back from hers');
+});
+
+test('Mark as read from the notification marks only the other person’s messages', async () => {
+  matched();
+  await register('bob', PHONE, 'android');
+  store.set('matches/ada_bob/messages/m1', { sender: 'ada', text: 'a', read: false });
+  store.set('matches/ada_bob/messages/m2', { sender: 'bob', text: 'b', read: false });
+  await h.request('POST', '/fcm/new-message', { toUserId: 'bob', matchId: 'ada_bob', messageText: 'a' }, asUser('ada'));
+  const r = await h.request('POST', '/push/read', { token: pushToken() });
+  assert.equal(r.status, 200);
+  assert.equal(r.json.marked, 1);
+  assert.equal(store.get('matches/ada_bob/messages/m1').read, true);
+  assert.equal(store.get('matches/ada_bob/messages/m2').read, false);
+});
+
+test('notification actions refuse forged, altered or blocked-chat tokens', async () => {
+  matched();
+  await register('bob', PHONE, 'android');
+  await h.request('POST', '/fcm/new-message', { toUserId: 'bob', matchId: 'ada_bob', messageText: 'a' }, asUser('ada'));
+  const token = pushToken();
+  // Someone edits the token to act as Ada.
+  const forged = Buffer.from(JSON.stringify({ u: 'ada', m: 'ada_bob', e: Date.now() + 1e6 })).toString('base64url') + '.' + token.split('.')[1];
+  assert.equal((await h.request('POST', '/push/reply', { token: forged, text: 'hi' })).status, 401);
+  assert.equal((await h.request('POST', '/push/reply', { token: 'nonsense', text: 'hi' })).status, 401);
+  assert.equal((await h.request('POST', '/push/reply', { token, text: '   ' })).status, 400);
+  store.set('blocks/ada_bob', { at: 1 });
+  assert.equal((await h.request('POST', '/push/reply', { token, text: 'hi' })).status, 403, 'blocked: no more messages');
+  assert.equal((await h.request('POST', '/push/read', { token })).status, 403);
+  assert.ok(![...store.keys()].some(k => k.startsWith('matches/ada_bob/messages/auto_')), 'nothing was written');
+});
+
+test('native: message notifications get Reply (typed) and Mark as read, sent by a receiver', () => {
+  const helper = read('android/app/src/main/java/com/hookmebysam/app/NotificationHelper.java');
+  const recv = read('android/app/src/main/java/com/hookmebysam/app/MessageActionReceiver.java');
+  const manifest = read('android/app/src/main/AndroidManifest.xml');
+  assert.match(helper, /"new_message"\.equals\(type\) && token != null && !token\.isEmpty\(\)/);
+  assert.match(helper, /new androidx\.core\.app\.RemoteInput\.Builder\(MessageActionReceiver\.KEY_REPLY_TEXT\)/);
+  assert.match(helper, /PendingIntent\.FLAG_MUTABLE/, 'Android must be able to add the typed text');
+  assert.match(helper, /SEMANTIC_ACTION_REPLY/);
+  assert.match(helper, /"Mark as read"/);
+  assert.match(recv, /goAsync\(\)/);
+  assert.match(recv, /"\/push\/reply" : "\/push\/read"/);
+  assert.match(recv, /https:\/\/matchmaker-viwb\.onrender\.com/);
+  assert.match(manifest, /android:name="\.MessageActionReceiver"\s+android:exported="false"/);
+});

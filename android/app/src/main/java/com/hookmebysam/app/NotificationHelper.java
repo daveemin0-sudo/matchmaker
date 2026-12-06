@@ -232,7 +232,7 @@ public final class NotificationHelper {
                 .setContentText(isChat ? "New activity in your chats" : "You have a new notification")
                 .build();
 
-        Notification n = new NotificationCompat.Builder(ctx, isChat ? CH_MESSAGES : CH_GENERAL)
+        NotificationCompat.Builder nb = new NotificationCompat.Builder(ctx, isChat ? CH_MESSAGES : CH_GENERAL)
                 .setSmallIcon(R.drawable.ic_stat_notify)
                 .setColor(ContextCompat.getColor(ctx, R.color.brand_crimson))
                 .setContentTitle(nonEmpty(title, "Hook Me by Sam"))
@@ -244,10 +244,70 @@ public final class NotificationHelper {
                 .setPublicVersion(publicVersion)
                 .setAutoCancel(true)
                 .setContentIntent(open)
-                .setDefaults(NotificationCompat.DEFAULT_ALL)
+                .setDefaults(NotificationCompat.DEFAULT_ALL);
+
+        // Reply and Mark as read, like WhatsApp: only for a message that came with a token
+        // from the server (newer servers), so an old push never shows buttons that can't work.
+        String token = data.get("actionToken");
+        if ("new_message".equals(type) && token != null && !token.isEmpty()) {
+            addMessageActions(ctx, nb, tag, nonEmpty(title, "Hook Me by Sam"), token);
+        }
+        post(ctx, tag, MESSAGE_NOTIFICATION_ID, nb.build());
+        PushLog.add(ctx, "  notification shown (" + type + ")");
+    }
+
+    private static void addMessageActions(Context ctx, NotificationCompat.Builder nb, String tag, String title, String token) {
+        int req = tag.hashCode();
+        Intent reply = new Intent(ctx, MessageActionReceiver.class).setAction(MessageActionReceiver.ACTION_REPLY)
+                .putExtra(MessageActionReceiver.EXTRA_TOKEN, token)
+                .putExtra(MessageActionReceiver.EXTRA_TAG, tag)
+                .putExtra(MessageActionReceiver.EXTRA_TITLE, title);
+        // The typed text is added to this intent by Android, so it has to be mutable.
+        int replyFlags = PendingIntent.FLAG_UPDATE_CURRENT
+                | (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S ? PendingIntent.FLAG_MUTABLE : 0);
+        PendingIntent replyPi = PendingIntent.getBroadcast(ctx, req + 10, reply, replyFlags);
+        androidx.core.app.RemoteInput input = new androidx.core.app.RemoteInput.Builder(MessageActionReceiver.KEY_REPLY_TEXT)
+                .setLabel("Reply").build();
+        NotificationCompat.Action replyAction = new NotificationCompat.Action.Builder(R.drawable.ic_stat_notify, "Reply", replyPi)
+                .addRemoteInput(input)
+                .setAllowGeneratedReplies(true)
+                .setSemanticAction(NotificationCompat.Action.SEMANTIC_ACTION_REPLY)
+                .setShowsUserInterface(false)
+                .build();
+
+        Intent read = new Intent(ctx, MessageActionReceiver.class).setAction(MessageActionReceiver.ACTION_READ)
+                .putExtra(MessageActionReceiver.EXTRA_TOKEN, token)
+                .putExtra(MessageActionReceiver.EXTRA_TAG, tag);
+        PendingIntent readPi = PendingIntent.getBroadcast(ctx, req + 11, read, piFlags());
+        NotificationCompat.Action readAction = new NotificationCompat.Action.Builder(R.drawable.ic_stat_notify, "Mark as read", readPi)
+                .setSemanticAction(NotificationCompat.Action.SEMANTIC_ACTION_MARK_AS_READ)
+                .setShowsUserInterface(false)
+                .build();
+        nb.addAction(replyAction).addAction(readAction);
+    }
+
+    /** After Reply: "Sending…", then "You: …", or "Not sent" with the reason. Quiet, no sound. */
+    static void showReplyState(Context ctx, String tag, String title, String line, String error) {
+        ensureChannels(ctx);
+        Map<String, String> data = new HashMap<>();
+        if (tag != null && tag.startsWith("chat:")) data.put("matchId", tag.substring(5));
+        data.put("type", "new_message");
+        PendingIntent open = PendingIntent.getActivity(ctx, tag.hashCode(), appIntent(ctx, data, "open"), piFlags());
+        String text = error != null ? line + "\n" + error : line;
+        Notification n = new NotificationCompat.Builder(ctx, CH_MESSAGES)
+                .setSmallIcon(R.drawable.ic_stat_notify)
+                .setColor(ContextCompat.getColor(ctx, R.color.brand_crimson))
+                .setContentTitle(nonEmpty(title, "Hook Me by Sam"))
+                .setContentText(line)
+                .setStyle(new NotificationCompat.BigTextStyle().bigText(text))
+                .setCategory(NotificationCompat.CATEGORY_MESSAGE)
+                .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
+                .setOnlyAlertOnce(true)
+                .setSilent(true)
+                .setAutoCancel(true)
+                .setContentIntent(open)
                 .build();
         post(ctx, tag, MESSAGE_NOTIFICATION_ID, n);
-        PushLog.add(ctx, "  notification shown (" + type + ")");
     }
 
     static void cancelChat(Context ctx, String chatKey) {

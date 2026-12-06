@@ -39,6 +39,10 @@ function createHarness({ port, env = {} }) {
         if (store.has(key)) { const e = new Error('exists'); e.code = 6; throw e; }
         store.set(key, data);
       },
+      update: async (data) => {
+        if (!store.has(key)) { const e = new Error('not found'); e.code = 5; throw e; }
+        store.set(key, { ...store.get(key), ...data });
+      },
       delete: async () => { store.delete(key); },
       collection: (name) => query(`${key}/${name}`, []),
       // Subcollections are derived from stored keys, like Firestore's listCollections().
@@ -75,6 +79,7 @@ function createHarness({ port, env = {} }) {
     };
     const q = {
       doc: (id) => docRef(col, id === undefined ? 'auto_' + Math.random().toString(36).slice(2, 12) : id),
+      add: async (data) => { const r = docRef(col, 'auto_' + Math.random().toString(36).slice(2, 12)); await r.set(data); return r; },
       where: (f, o, v) => query(col, [...filters, [f, o, v]], opts),
       orderBy: () => query(col, filters, { ...opts, ordered: true }),
       startAfter: (cursor) => query(col, filters, { ...opts, after: typeof cursor === 'string' ? cursor : cursor.id }),
@@ -93,7 +98,15 @@ function createHarness({ port, env = {} }) {
       get: () => query(col, []).get(),
     }),
     getAll: async (...refs) => Promise.all(refs.map(r => r.get())),
-    batch: () => { const ops = []; return { delete: (ref) => ops.push(ref), commit: async () => { for (const ref of ops) await ref.delete(); } }; },
+    batch: () => {
+      const ops = [];
+      return {
+        delete: (ref) => ops.push(() => ref.delete()),
+        update: (ref, data) => ops.push(() => ref.update(data)),
+        set: (ref, data, o) => ops.push(() => ref.set(data, o)),
+        commit: async () => { for (const op of ops) await op(); }
+      };
+    },
     runTransaction: async (fn) => fn({
       get: async (ref) => ref.get(),
       set: (ref, data, opts) => {
