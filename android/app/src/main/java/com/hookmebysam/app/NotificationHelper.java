@@ -293,7 +293,16 @@ public final class NotificationHelper {
                 .setSemanticAction(NotificationCompat.Action.SEMANTIC_ACTION_MARK_AS_READ)
                 .setShowsUserInterface(false)
                 .build();
-        nb.addAction(replyAction).addAction(readAction);
+        // Mute: no more notifications from this chat for 8 hours (messages still arrive).
+        Intent mute = new Intent(ctx, MessageActionReceiver.class).setAction(MessageActionReceiver.ACTION_MUTE)
+                .putExtra(MessageActionReceiver.EXTRA_TOKEN, token)
+                .putExtra(MessageActionReceiver.EXTRA_TAG, tag);
+        PendingIntent mutePi = PendingIntent.getBroadcast(ctx, req + 12, mute, piFlags());
+        NotificationCompat.Action muteAction = new NotificationCompat.Action.Builder(R.drawable.ic_stat_notify, "Mute", mutePi)
+                .setSemanticAction(NotificationCompat.Action.SEMANTIC_ACTION_MUTE)
+                .setShowsUserInterface(false)
+                .build();
+        nb.addAction(replyAction).addAction(readAction).addAction(muteAction);
     }
 
     /** After Reply: "Sending…", then "You: …", or "Not sent" with the reason. Quiet, no sound. */

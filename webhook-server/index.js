@@ -2325,7 +2325,9 @@ async function sendPushToUser(userId, { title, body, data = {} }) {
   const isIncomingCall = data?.type === 'incoming_call';
   const isCallEnded = data?.type === 'call_ended';
 
-  const webEntries = tokenEntries.filter(item => item.platform === 'web');
+  // Muted chat: browsers can't receive a push without showing it, so they get none; the app
+  // gets it silently (to report "delivered").
+  const webEntries = data?.silent === '1' ? [] : tokenEntries.filter(item => item.platform === 'web');
   const androidEntries = tokenEntries.filter(item => item.platform === 'android');
   const stringData = Object.fromEntries(Object.entries(data || {}).map(([k, v]) => [String(k), String(v)]));
 
@@ -2575,6 +2577,7 @@ app.post('/fcm/new-message', requireAuth, async (req, res) => {
       body: preview,
       data: {
         type: 'new_message', matchId: String(matchId), fromUserId: req.user.uid,
+        ...(await chatMutedFor(partnerId, req.user.uid) ? { silent: '1' } : {}),
         // Lets the notification's Reply / Mark as read buttons act for the recipient, in this chat only.
         actionToken: makePushActionToken(partnerId, String(matchId))
       }
@@ -2694,6 +2697,31 @@ app.post('/messages/delivered', requireAuth, async (req, res) => {
   return res.json({ success: true, marked });
 });
 
+// Muted chats (users/{uid}.mutedChats: { partnerUid: untilMs, or -1 for always }). Set in the
+// app or from a notification's Mute button. A muted chat's messages still arrive, silently.
+async function chatMutedFor(uid, partnerId) {
+  try {
+    const m = ((await db.collection('users').doc(uid).get()).data() || {}).mutedChats || {};
+    const until = Number(m[partnerId] || 0);
+    return until === -1 || until > Date.now();
+  } catch (_) { return false; }
+}
+
+const PUSH_MUTE_HOURS = 8; // like WhatsApp's quickest mute
+app.post('/push/mute', async (req, res) => {
+  const t = readPushActionToken(req.body?.token);
+  if (!t) return res.status(401).json({ success: false, error: 'This notification has expired. Open the app.' });
+  if (!rateLimit(`push-mute:${t.uid}`, 30, 60 * 1000)) return res.status(429).json({ success: false, error: 'Too many requests.' });
+  try {
+    const until = Date.now() + PUSH_MUTE_HOURS * 3600 * 1000;
+    await db.collection('users').doc(t.uid).set({ mutedChats: { [t.partnerId]: until } }, { merge: true });
+    return res.json({ success: true, until });
+  } catch (err) {
+    console.error('Push mute error:', err.message);
+    return res.status(500).json({ success: false, error: 'Could not mute.' });
+  }
+});
+
 app.post('/push/reply', async (req, res) => {
   const t = readPushActionToken(req.body?.token);
   if (!t) return res.status(401).json({ success: false, error: 'This notification has expired. Open the app.' });
@@ -2717,7 +2745,7 @@ app.post('/push/reply', async (req, res) => {
     await sendPushToUser(t.partnerId, {
       title: `💬 ${String(myName).slice(0, 80)}`,
       body: text.slice(0, 60),
-      data: { type: 'new_message', matchId: t.matchId, fromUserId: t.uid, actionToken: makePushActionToken(t.partnerId, t.matchId) }
+      data: { type: 'new_message', matchId: t.matchId, fromUserId: t.uid, actionToken: makePushActionToken(t.partnerId, t.matchId), ...(await chatMutedFor(t.partnerId, t.uid) ? { silent: '1' } : {}) }
     }).catch(err => console.warn('Reply push failed:', err.message));
     return res.json({ success: true });
   } catch (err) {
@@ -2819,7 +2847,7 @@ app.post('/viewonce/send', requireAuth, async (req, res) => {
     const myName = me.data()?.displayName || me.data()?.name || 'Your match';
     await sendPushToUser(partnerId, {
       title: `💬 ${String(myName).slice(0, 80)}`, body: preview,
-      data: { type: 'new_message', matchId, fromUserId: uid, actionToken: makePushActionToken(partnerId, matchId) }
+      data: { type: 'new_message', matchId, fromUserId: uid, actionToken: makePushActionToken(partnerId, matchId), ...(await chatMutedFor(partnerId, uid) ? { silent: '1' } : {}) }
     }).catch(err => console.warn('view once push failed:', err.message));
     sweepViewOnce().catch(() => {});
     return res.json({ success: true, id: voRef.id, messageId: msgRef.id });

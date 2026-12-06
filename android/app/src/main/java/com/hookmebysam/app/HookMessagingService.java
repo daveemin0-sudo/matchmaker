@@ -50,7 +50,10 @@ public class HookMessagingService extends FirebaseMessagingService {
             return;
         }
 
-        if ("incoming_call".equals(type)) {
+        if ("new_message".equals(type) && "1".equals(data.get("silent"))) {
+            // A chat the person muted: nothing on screen, but the sender still sees "delivered".
+            PushLog.add(this, "  muted chat: no notification");
+        } else if ("incoming_call".equals(type)) {
             NotificationHelper.showIncomingCall(this, data);
         } else {
             String title = data.get("title");
