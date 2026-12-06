@@ -107,3 +107,14 @@
   .call-overlay { left: 50%; right: auto; width: min(480px, 100%); transform: translateX(-50%); }
 }
 @media (prefers-reduced-motion: reduce) { .call-ctrl-btn { transition: none; } }
+
+/* Switch, swap, move, notes */
+.video-pip { touch-action: none; cursor: grab; transition: left 200ms ease, top 200ms ease; }
+.video-pip.dragging { transition: none; cursor: grabbing; }
+.video-pip video { transform: none; }
+.call-ctrl-btn.is-on { background: #fff; color: #111; }
+.call-peer-note { margin: var(--s-2) 0 0; padding: 6px 12px; border-radius: var(--r-pill); background: rgba(0,0,0,0.62); color: #fff !important; font-size: var(--fs-sm); font-weight: 600; }
+.call-peer-note[hidden] { display: none; }
+.video-peer-note { position: absolute; z-index: 3; left: 50%; transform: translateX(-50%); top: calc(var(--safe-top) + 64px); white-space: nowrap; max-width: calc(100% - 140px); overflow: hidden; text-overflow: ellipsis; }
+.video-remote-bg.remote-cam-off::after { content: "Camera off"; position: absolute; inset: 0; display: grid; place-items: center; color: rgba(255,255,255,0.75); font-weight: 700; background: #111; }
+.video-call-ov .call-controls-row { gap: var(--s-4); }

@@ -34,7 +34,7 @@ public final class NotificationHelper {
 
     /** "open" (tap a notification), "answer" (answer a call), "incoming" (the call screen). */
     static final String EXTRA_ACTION = "hmbs_action";
-    static final String[] DATA_KEYS = {"type", "matchId", "callId", "callType", "callerId", "callerName", "test"};
+    static final String[] DATA_KEYS = {"type", "matchId", "fromUserId", "callId", "callType", "callerId", "callerName", "test"};
 
     static final int CALL_NOTIFICATION_ID = 7001;
     static final int MESSAGE_NOTIFICATION_ID = 7002;

@@ -273,6 +273,43 @@ public class HookPushPlugin extends Plugin {
         call.resolve();
     }
 
+    /**
+     * Calls: loudspeaker on or off (earpiece). "done" puts the phone's audio back to normal
+     * when the call ends.
+     */
+    @PluginMethod
+    public void setSpeaker(PluginCall call) {
+        final boolean on = Boolean.TRUE.equals(call.getBoolean("on", false));
+        final boolean done = Boolean.TRUE.equals(call.getBoolean("done", false));
+        android.media.AudioManager am = (android.media.AudioManager) getContext().getSystemService(android.content.Context.AUDIO_SERVICE);
+        if (am == null) { call.reject("no audio"); return; }
+        try {
+            if (done) {
+                if (Build.VERSION.SDK_INT >= 31) am.clearCommunicationDevice();
+                am.setSpeakerphoneOn(false);
+                am.setMode(android.media.AudioManager.MODE_NORMAL);
+                call.resolve();
+                return;
+            }
+            am.setMode(android.media.AudioManager.MODE_IN_COMMUNICATION);
+            boolean ok = false;
+            if (Build.VERSION.SDK_INT >= 31) {
+                int want = on ? android.media.AudioDeviceInfo.TYPE_BUILTIN_SPEAKER : android.media.AudioDeviceInfo.TYPE_BUILTIN_EARPIECE;
+                for (android.media.AudioDeviceInfo d : am.getAvailableCommunicationDevices()) {
+                    if (d.getType() == want) { ok = am.setCommunicationDevice(d); break; }
+                }
+                // Headphones or Bluetooth connected: leave them in charge.
+                if (!ok && !on) { am.clearCommunicationDevice(); ok = true; }
+            }
+            if (!ok) am.setSpeakerphoneOn(on);
+            JSObject r = new JSObject();
+            r.put("on", on);
+            call.resolve(r);
+        } catch (Exception e) {
+            call.reject(e.getMessage());
+        }
+    }
+
     /** View once: no screenshots or screen recording while it is open (like banking apps). */
     @PluginMethod
     public void setSecure(PluginCall call) {
