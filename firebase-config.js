@@ -1871,7 +1871,8 @@ async function handleNativeNotificationAction(a) {
       (window._nativeAnsweredCallId !== String(a.callId) || (typeof activePeerConnection !== 'undefined' && activePeerConnection));
     try {
       if (connectedElsewhere()) return;
-      const snap = await fbDb.collection('matches').doc(a.matchId).collection('calls').doc(a.callId).get();
+      const cref = fbDb.collection('matches').doc(a.matchId).collection('calls').doc(a.callId);
+      const snap = await cref.get({ source: 'server' }).catch(() => cref.get());
       if (connectedElsewhere()) return;
       if (snap.exists && snap.data()?.status === 'ringing') {
         const callData = { callerName: a.callerName, ...snap.data(), matchId: a.matchId };
@@ -1912,7 +1913,21 @@ async function handleNativeHangup(a) {
 // A push that arrived while the app is open on screen (the app shows no system notification
 // for calls and messages then): same handling as the browser's foreground messages.
 function handleNativeForegroundPush(data) {
-  if (!data || !fbAuth?.currentUser) return;
+  if (!data) return;
+  // The call stopped: the caller hung up, or Decline was pressed on the phone's call screen.
+  if (data.type === 'call_ended') {
+    if (typeof dismissIncomingCall === 'function') {
+      // Declined on the phone: also write it from here, in case the phone couldn't reach the server.
+      if (data.declinedHere === '1' && typeof pendingIncomingCall !== 'undefined' && pendingIncomingCall &&
+          (!data.callId || String(pendingIncomingCall.callId) === String(data.callId)) && typeof declineIncomingCall === 'function') {
+        declineIncomingCall();
+      } else {
+        dismissIncomingCall(data.callId || null, 'ended');
+      }
+    }
+    return;
+  }
+  if (!fbAuth?.currentUser) return;
   if (data.type === 'incoming_call' && data.test !== '1') {
     if (typeof showIncomingCallPrompt === 'function' && data.callId && data.matchId && fbDb) {
       fbDb.collection('matches').doc(data.matchId).collection('calls').doc(data.callId).get().then(snap => {

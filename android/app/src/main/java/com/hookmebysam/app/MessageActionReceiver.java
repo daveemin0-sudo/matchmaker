@@ -102,16 +102,16 @@ public class MessageActionReceiver extends BroadcastReceiver {
         if (nm != null) nm.cancel(tag, NotificationHelper.MESSAGE_NOTIFICATION_ID);
     }
 
-    private static final class Result {
+    static final class Result {
         boolean ok; int code; String error;
     }
 
-    private static Result post(String url, String json) throws Exception {
+    static Result post(String url, String json) throws Exception {
         // The free server can take a while to wake up; stay inside Android's time for a receiver.
         return post(url, json, 15_000, 40_000);
     }
 
-    private static Result post(String url, String json, int connectMs, int readMs) throws Exception {
+    static Result post(String url, String json, int connectMs, int readMs) throws Exception {
         HttpURLConnection c = (HttpURLConnection) new URL(url).openConnection();
         c.setConnectTimeout(connectMs);
         c.setReadTimeout(readMs);

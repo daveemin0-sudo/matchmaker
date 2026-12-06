@@ -2680,6 +2680,28 @@ app.post('/push/mute', async (req, res) => {
   }
 });
 
+// Decline on the phone's own call screen (the app may be closed): the caller sees "declined"
+// at once instead of ringing on.
+app.post('/push/call-decline', async (req, res) => {
+  const t = readPushActionToken(req.body?.token);
+  if (!t) return res.status(401).json({ success: false, error: 'Expired.' });
+  const callId = String(req.body?.callId || '');
+  if (!/^[A-Za-z0-9_-]{1,120}$/.test(callId)) return res.status(400).json({ success: false, error: 'Invalid call.' });
+  if (!rateLimit(`push-call-decline:${t.uid}`, 30, 60 * 1000)) return res.status(429).json({ success: false, error: 'Too many requests.' });
+  try {
+    const ref = db.collection('matches').doc(t.matchId).collection('calls').doc(callId);
+    const snap = await ref.get();
+    const c = snap.exists ? snap.data() || {} : null;
+    if (!c || c.calleeId !== t.uid) return res.status(404).json({ success: false, error: 'Not found.' });
+    if (c.status !== 'ringing') return res.json({ success: true, status: c.status });
+    await ref.set({ status: 'declined', endedAt: admin.firestore.FieldValue.serverTimestamp(), declinedFrom: 'phone' }, { merge: true });
+    return res.json({ success: true, status: 'declined' });
+  } catch (err) {
+    console.error('Call decline error:', err.message);
+    return res.status(500).json({ success: false, error: 'Could not decline.' });
+  }
+});
+
 app.post('/push/reply', async (req, res) => {
   const t = readPushActionToken(req.body?.token);
   if (!t) return res.status(401).json({ success: false, error: 'This notification has expired. Open the app.' });
@@ -2893,7 +2915,9 @@ app.post('/fcm/incoming-call', requireAuth, async (req, res) => {
         callerId: req.user.uid,
         callerName: String(callerName),
         // A small copy of their main photo for the phone's incoming-call screen.
-        callerPhoto: callerPhotoUrl(callerDoc.data())
+        callerPhoto: callerPhotoUrl(callerDoc.data()),
+        // Lets Decline on the phone's call screen reach the caller even with the app closed.
+        actionToken: makePushActionToken(partnerId, String(matchId))
       }
     });
     return res.json({ success: true, devices: pushResult?.devices || 0, delivered: (pushResult?.sent || 0) > 0 });

@@ -10802,16 +10802,56 @@ async function startPeerCall(type) {
   }
 }
 
+// The ringing stops everywhere the moment the call stops ringing: the caller hung up, it was
+// declined on the phone's own call screen or on another device, or it was answered elsewhere.
+function dismissIncomingCall(callId, reason) {
+  const pending = pendingIncomingCall;
+  if (!pending || (callId && String(pending.callId) !== String(callId))) return false;
+  stopRingtone();
+  if (typeof cancelNativeCallRinging === 'function') cancelNativeCallRinging(pending.callId);
+  if (pending._unwatch) { try { pending._unwatch(); } catch (_) {} }
+  closeSheetDialog('incomingCallPrompt');
+  document.getElementById('incomingCallPrompt')?.remove();
+  pendingIncomingCall = null;
+  window._nativeAnsweredCallId = null;
+  if (reason === 'ended') showToast('Missed call', 'info');
+  return true;
+}
+window.dismissIncomingCall = dismissIncomingCall;
+
+// In the Android app, the phone itself rings while the app is in the background; the app only
+// rings when it's on screen (otherwise both ring, and the app's keeps going after Decline).
+function _ringInApp() {
+  const nativeApp = typeof isNativeApp === 'function' && isNativeApp();
+  if (nativeApp && document.visibilityState === 'hidden') return;
+  playRingtone();
+}
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'visible' && pendingIncomingCall && !activePeerConnection) playRingtone();
+});
+
+// Watch a ringing call: if it stops ringing (hung up, declined elsewhere), stop ringing here.
+function watchRingingCall(callId, data) {
+  if (!fbDb || !data || !data.matchId || !pendingIncomingCall) return;
+  try {
+    pendingIncomingCall._unwatch = fbDb.collection('matches').doc(data.matchId).collection('calls').doc(String(callId)).onSnapshot(snap => {
+      const st = snap.exists ? (snap.data() || {}).status : 'gone';
+      if (st !== 'ringing') dismissIncomingCall(callId, st === 'declined' ? 'declined' : 'ended');
+    }, () => {});
+  } catch (_) {}
+}
+
 function showIncomingCallPrompt(callId, data) {
   if (pendingIncomingCall || activePeerConnection) return;
   pendingIncomingCall = { callId, ...data };
+  watchRingingCall(callId, data);
   // Already answered on the phone's call screen (Android app): connect, don't ask again.
   if (window._nativeAnsweredCallId && window._nativeAnsweredCallId === String(callId)) {
     window._nativeAnsweredCallId = null;
     acceptIncomingCall();
     return;
   }
-  playRingtone();
+  _ringInApp();
   refreshTurnCredentials(); // load call servers while it rings, not after Answer
   const partner = matchedUsers.find(u => u.id === data.callerId) || PROFILES_DATA.find(u => u.id === data.callerId);
   const name = partner?.name || data.callerName || 'Someone';
@@ -10855,14 +10895,19 @@ async function acceptIncomingCall(incomingOverride) {
   stopRingtone();
   if (typeof cancelNativeCallRinging === 'function') cancelNativeCallRinging(incoming?.callId);
   if (!incoming || !fbAuth?.currentUser || !fbDb) return;
+  if (incoming._unwatch) { try { incoming._unwatch(); } catch (_) {} }
   closeSheetDialog('incomingCallPrompt');
+  document.getElementById('incomingCallPrompt')?.remove();
   pendingIncomingCall = null;
 
   const uid = fbAuth.currentUser.uid;
-  // If this call came from a push payload, it has no offer yet: load the call document.
-  if (!incoming.offer && incoming.matchId && incoming.callId) {
+  // Always check it's still ringing first: the caller may have hung up, or it was declined on
+  // the phone's call screen, while this screen was still showing it.
+  if (incoming.matchId && incoming.callId) {
     try {
-      const snap = await fbDb.collection('matches').doc(incoming.matchId).collection('calls').doc(incoming.callId).get();
+      // From the server, not this phone's saved copy, which can still say "ringing".
+      const cref = fbDb.collection('matches').doc(incoming.matchId).collection('calls').doc(incoming.callId);
+      const snap = await cref.get({ source: 'server' }).catch(() => cref.get());
       if (!snap.exists || snap.data()?.status !== 'ringing') {
         if (typeof nativeCallEnded === 'function') nativeCallEnded();
         showToast('That call has already ended.', 'info');
@@ -10953,7 +10998,9 @@ async function declineIncomingCall(incomingOverride) {
   const incoming = incomingOverride || pendingIncomingCall;
   stopRingtone();
   if (typeof cancelNativeCallRinging === 'function') cancelNativeCallRinging(incoming?.callId);
+  if (incoming && incoming._unwatch) { try { incoming._unwatch(); } catch (_) {} }
   closeSheetDialog('incomingCallPrompt');
+  document.getElementById('incomingCallPrompt')?.remove();
   pendingIncomingCall = null;
   if (!incoming) return;
 
@@ -10991,7 +11038,12 @@ async function listenForIncomingCalls() {
       snapshot.docChanges().forEach(change => {
         if (change.type !== 'added' && change.type !== 'modified') return;
         const data = change.doc.data() || {};
-        if (data.status !== 'ringing' || !data.callerId || !data.offer) return;
+        if (data.status !== 'ringing') {
+          const cParts = change.doc.ref.path.split('/');
+          dismissIncomingCall(cParts[cParts.indexOf('calls') + 1], data.status === 'declined' ? 'declined' : 'ended');
+          return;
+        }
+        if (!data.callerId || !data.offer) return;
         const created = data.createdAt?.toMillis ? data.createdAt.toMillis() : now;
         if (now - created > 2 * 60 * 1000) return;
         const parts = change.doc.ref.path.split('/');
