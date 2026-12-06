@@ -513,6 +513,7 @@ function initMainApp() {
   // Fetch real registered users from Firestore into the card stack
   loadProfilesForDiscovery();
   if (typeof refreshOfficial === 'function') refreshOfficial(true);
+  if (typeof scheduleDateCheckIn === 'function') setTimeout(scheduleDateCheckIn, 1500); // a date that's due asks if you're safe
 
   // Subscribe to real-time matches from Firestore
   if (typeof listenToUserMatches === 'function' && typeof fbAuth !== 'undefined' && fbAuth?.currentUser) {
@@ -15332,11 +15333,279 @@ function openEmergencyHelp() {
   closeSafetyToolkit();
   confirmDialog({
     title: 'If you are in danger',
-    message: 'Call your local emergency number now. In Nigeria that is 112.\n\nTo report a person or a safety problem to us, email support@hookmebysam.com.',
+    message: 'Call your local emergency number now. In Nigeria that is 112.\n\nTo report a person or a safety problem to us, use Report in the app or email hookmebysam@gmail.com.',
     confirmLabel: 'Close', cancelLabel: null
   });
 }
 window.openEmergencyHelp = openEmergencyHelp;
+
+// ==========================================================
+// SHARE MY DATE: tell a trusted friend who you're meeting, where and when,
+// then check in afterwards. Everything stays on this phone; the details go
+// only to the friend you pick, through WhatsApp or your phone's share sheet.
+// ==========================================================
+var DATE_PLAN_KEY = 'hmbs_date_plan';
+var _datePlanTimer = null;
+
+function _datePlanStoreKey() {
+  const uid = (typeof fbAuth !== 'undefined' && fbAuth?.currentUser?.uid) || currentUser?.id || currentUser?.uid || 'me';
+  return DATE_PLAN_KEY + ':' + uid;
+}
+function getDatePlan() {
+  try {
+    const p = JSON.parse(localStorage.getItem(_datePlanStoreKey()) || 'null');
+    return p && p.place && p.checkInAt ? p : null;
+  } catch (_) { return null; }
+}
+function _saveDatePlan(plan) {
+  try {
+    if (plan) localStorage.setItem(_datePlanStoreKey(), JSON.stringify(plan));
+    else localStorage.removeItem(_datePlanStoreKey());
+  } catch (_) {}
+  scheduleDateCheckIn();
+}
+function _getTrustedFriend() {
+  try { return JSON.parse(localStorage.getItem('hmbs_trusted_friend') || 'null') || {}; } catch (_) { return {}; }
+}
+function _saveTrustedFriend(f) {
+  try { localStorage.setItem('hmbs_trusted_friend', JSON.stringify({ name: f.name || '', phone: f.phone || '' })); } catch (_) {}
+}
+
+// A Nigerian number typed any common way (0803…, 803…, +234 803…) → 2348031234567 for wa.me.
+function normalizeFriendPhone(raw) {
+  let d = String(raw || '').replace(/\D/g, '');
+  if (!d) return '';
+  if (d.startsWith('234')) d = d.slice(3);
+  if (d.startsWith('0')) d = d.slice(1);
+  return d.length === 10 ? '234' + d : '';
+}
+
+function _fmtDateTime(ms) {
+  try {
+    return new Date(ms).toLocaleString('en-NG', { weekday: 'short', day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit', hour12: true });
+  } catch (_) { return new Date(ms).toString(); }
+}
+function _fmtTime(ms) {
+  try { return new Date(ms).toLocaleTimeString('en-NG', { hour: 'numeric', minute: '2-digit', hour12: true }); } catch (_) { return ''; }
+}
+// datetime-local wants local time without a zone: 2026-12-12T19:00
+function _toLocalInput(ms) {
+  const d = new Date(ms);
+  const pad = n => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
+}
+
+function buildDateShareMessage(plan) {
+  const who = plan.partnerName ? `${plan.partnerName}${plan.partnerAge ? ', ' + plan.partnerAge : ''}` : 'someone I met on Hook Me by Sam';
+  const lines = [
+    'I’m going on a date. Here are the details, just in case:',
+    '',
+    `Who: ${who} (from Hook Me by Sam${plan.partnerVerified ? ', photo-verified' : ''})`
+  ];
+  if (plan.partnerPhoto && /^https:\/\//.test(plan.partnerPhoto)) lines.push(`Their photo: ${plan.partnerPhoto}`);
+  lines.push(`Where: ${plan.place}`);
+  lines.push(`When: ${_fmtDateTime(plan.startAt)}`);
+  lines.push('');
+  lines.push(`I’ll message you by ${_fmtTime(plan.checkInAt)}. If you don’t hear from me, please call me.`);
+  return lines.join('\n');
+}
+
+// Opens WhatsApp straight to the friend when we have their number, otherwise the share sheet,
+// otherwise copies the text. Returns true when something was handed over.
+async function sendToTrustedFriend(text, phone) {
+  const num = normalizeFriendPhone(phone);
+  if (num) {
+    window.open(`https://wa.me/${num}?text=${encodeURIComponent(text)}`, '_blank', 'noopener');
+    return true;
+  }
+  if (navigator.share) {
+    try { await navigator.share({ text }); return true; }
+    catch (e) { if (e && e.name === 'AbortError') return false; }
+  }
+  try {
+    await navigator.clipboard.writeText(text);
+    showToast('Copied. Paste it to your friend in WhatsApp or SMS.', 'success');
+    return true;
+  } catch (_) {
+    showToast('Couldn’t open sharing on this phone.', 'error');
+    return false;
+  }
+}
+
+function openShareMyDate(targetProfileId) {
+  if (typeof hideChatDropdown === 'function') hideChatDropdown();
+  if (typeof closeSafetyToolkit === 'function') closeSafetyToolkit();
+  const partnerId = targetProfileId || appState.currentChatId || appState.activeSafetyPartner?.id || null;
+  const partner = partnerId ? (matchedUsers.find(u => u.id === partnerId) || PROFILES_DATA.find(u => u.id === partnerId) || null) : null;
+  const existing = getDatePlan();
+  const plan = existing && (!partner || existing.partnerId === partner.id) ? existing : null;
+  const friend = _getTrustedFriend();
+
+  // Default: the next round hour, at least an hour from now; back home three hours later.
+  const start = plan ? plan.startAt : (() => { const d = new Date(Date.now() + 60 * 60 * 1000); d.setMinutes(0, 0, 0); return d.getTime(); })();
+  const hours = plan ? Math.max(1, Math.round((plan.checkInAt - plan.startAt) / 3600000)) : 3;
+  const photo = partner ? (partner.image || partner.photoUrl || (Array.isArray(partner.photos) ? partner.photos[0] : '') || '') : '';
+  const name = partner ? partner.name : '';
+  const verified = Boolean(partner && (partner.isVerified || partner.verified));
+
+  const body = `
+    ${partner ? `<div class="date-who">
+      <span class="date-who-avatar" aria-hidden="true">${photo ? `<img src="${escHtml(photo)}" alt="">` : escHtml((name || '?').charAt(0).toUpperCase())}</span>
+      <span class="date-who-text"><b>${escHtml(name)}${partner.age ? ', ' + escHtml(partner.age) : ''}</b>
+        <span>${verified ? '<svg class="i i-sm verified-icon" aria-hidden="true"><use href="#i-badge-check"/></svg>Photo verified' : 'Not photo-verified yet'}</span></span>
+    </div>` : ''}
+    <div class="field">
+      <label class="field-label" for="datePlace">Where are you meeting?</label>
+      <div class="input-wrap"><svg class="i" aria-hidden="true"><use href="#i-map-pin"/></svg>
+        <input class="input" id="datePlace" type="text" maxlength="120" placeholder="e.g. Cafe Neo, Lekki Phase 1" value="${escHtml(plan?.place || '')}" autocomplete="off"></div>
+    </div>
+    <div class="field">
+      <label class="field-label" for="dateStart">When?</label>
+      <input class="input" id="dateStart" type="datetime-local" value="${_toLocalInput(start)}">
+    </div>
+    <div class="field">
+      <label class="field-label" for="dateHours">I’ll check in after</label>
+      <select class="select" id="dateHours">
+        ${[1, 2, 3, 4, 6].map(h => `<option value="${h}"${h === hours ? ' selected' : ''}>${h} hour${h > 1 ? 's' : ''}</option>`).join('')}
+      </select>
+      <p class="field-hint">We’ll ask if you’re safe at that time, whenever you open the app.</p>
+    </div>
+    <div class="field">
+      <label class="field-label" for="dateFriendName">Trusted friend</label>
+      <input class="input" id="dateFriendName" type="text" maxlength="40" placeholder="Their name (optional)" value="${escHtml(friend.name || '')}" autocomplete="off">
+      <div class="phone-field"><span class="phone-prefix" aria-hidden="true">+234</span>
+        <input class="input" id="dateFriendPhone" type="tel" inputmode="tel" placeholder="WhatsApp number (optional)" value="${escHtml(friend.phone || '')}" aria-label="Friend’s WhatsApp number, without the country code"></div>
+      <p class="field-hint">With a number, WhatsApp opens straight to them. Without one, you pick who to send it to. Only they see these details.</p>
+    </div>
+    <div class="field-error" id="dateShareError" role="alert"></div>`;
+
+  const foot = `
+    <button type="button" class="btn btn-primary btn-block" id="dateShareSend"><svg class="i" aria-hidden="true"><use href="#i-share-2"/></svg>Share with my friend</button>
+    ${plan ? '<button type="button" class="btn btn-secondary btn-block" id="dateShareSafe"><svg class="i" aria-hidden="true"><use href="#i-circle-check"/></svg>I’m home safe</button>' : ''}`;
+
+  const { overlay, close } = openSheetDialog({
+    id: 'dateShareModal',
+    title: 'Share my date',
+    sub: 'Tell a friend who you’re meeting, where and when.',
+    body, foot,
+    focus: '#datePlace'
+  });
+
+  overlay.querySelector('#dateShareSend').addEventListener('click', async () => {
+    const err = overlay.querySelector('#dateShareError');
+    const place = overlay.querySelector('#datePlace').value.trim();
+    const startAt = new Date(overlay.querySelector('#dateStart').value).getTime();
+    const h = Number(overlay.querySelector('#dateHours').value) || 3;
+    const friendName = overlay.querySelector('#dateFriendName').value.trim();
+    const friendPhone = overlay.querySelector('#dateFriendPhone').value.trim();
+    err.textContent = '';
+    if (!place) { err.textContent = 'Add where you’re meeting.'; return; }
+    if (!Number.isFinite(startAt)) { err.textContent = 'Pick a date and time.'; return; }
+    if (startAt < Date.now() - 6 * 3600000) { err.textContent = 'That time has already passed.'; return; }
+    if (friendPhone && !normalizeFriendPhone(friendPhone)) { err.textContent = 'Check your friend’s number, e.g. 803 123 4567.'; return; }
+    const next = {
+      partnerId: partner?.id || plan?.partnerId || null,
+      partnerName: name || plan?.partnerName || '',
+      partnerAge: partner?.age || plan?.partnerAge || '',
+      partnerPhoto: photo || plan?.partnerPhoto || '',
+      partnerVerified: partner ? verified : Boolean(plan?.partnerVerified),
+      place, startAt, checkInAt: startAt + h * 3600000,
+      friendName, friendPhone,
+      createdAt: Date.now()
+    };
+    _saveTrustedFriend({ name: friendName, phone: friendPhone });
+    const sent = await sendToTrustedFriend(buildDateShareMessage(next), friendPhone);
+    if (!sent) return;
+    _saveDatePlan(next);
+    close();
+    showToast(`Shared. We’ll check on you at ${_fmtTime(next.checkInAt)}.`, 'success');
+  });
+  overlay.querySelector('#dateShareSafe')?.addEventListener('click', () => { close(); markDateSafe(); });
+}
+window.openShareMyDate = openShareMyDate;
+
+function markDateSafe() {
+  const plan = getDatePlan();
+  _saveDatePlan(null);
+  closeSheetDialog('dateCheckInModal');
+  if (plan && (plan.friendPhone || plan.friendName)) {
+    confirmDialog({
+      title: 'Glad you’re safe',
+      message: `Let ${plan.friendName || 'your friend'} know you’re home?`,
+      confirmLabel: 'Tell them', cancelLabel: 'Not now'
+    }).then(ok => { if (ok) sendToTrustedFriend('I’m home safe. Thanks for looking out for me!', plan.friendPhone); });
+  } else {
+    showToast('Glad you’re safe.', 'success');
+  }
+}
+window.markDateSafe = markDateSafe;
+
+function extendDateCheckIn(hours) {
+  const plan = getDatePlan();
+  if (!plan) return;
+  plan.checkInAt = Date.now() + (hours || 1) * 3600000;
+  _saveDatePlan(plan);
+  closeSheetDialog('dateCheckInModal');
+  showToast(`We’ll check again at ${_fmtTime(plan.checkInAt)}.`, 'info');
+}
+window.extendDateCheckIn = extendDateCheckIn;
+
+// Sends the friend where you are right now. Location is read only because you tapped this.
+async function sendDateHelp() {
+  const plan = getDatePlan() || {};
+  let where = plan.place ? `I was meeting ${plan.partnerName || 'my date'} at ${plan.place}.` : '';
+  try {
+    const pos = await new Promise((res, rej) => navigator.geolocation
+      ? navigator.geolocation.getCurrentPosition(res, rej, { enableHighAccuracy: true, timeout: 10000, maximumAge: 60000 })
+      : rej(new Error('no geolocation')));
+    const lat = pos.coords.latitude.toFixed(5), lng = pos.coords.longitude.toFixed(5);
+    where = `I’m here right now: https://maps.google.com/?q=${lat},${lng}` + (where ? '\n' + where : '');
+  } catch (_) { /* no location: send the plan's place instead */ }
+  const text = ['I need help. Please call me now.', where].filter(Boolean).join('\n');
+  closeSheetDialog('dateCheckInModal');
+  await sendToTrustedFriend(text, plan.friendPhone);
+  confirmDialog({
+    title: 'If you are in danger',
+    message: 'Call your local emergency number now. In Nigeria that is 112.',
+    confirmLabel: 'Close', cancelLabel: null
+  });
+}
+window.sendDateHelp = sendDateHelp;
+
+function showDateCheckIn() {
+  const plan = getDatePlan();
+  if (!plan || document.getElementById('dateCheckInModal')) return;
+  const who = plan.partnerName || 'your date';
+  openSheetDialog({
+    id: 'dateCheckInModal',
+    title: 'Are you safe?',
+    sub: `How did it go with ${who}?`,
+    narrow: true,
+    alert: true,
+    onEscape: () => extendDateCheckIn(1),
+    body: '<p class="dlg-text">Let us know you’re okay. If something’s wrong, we’ll send your friend your location.</p>',
+    foot: `<button type="button" class="btn btn-primary btn-block" onclick="markDateSafe()"><svg class="i" aria-hidden="true"><use href="#i-circle-check"/></svg>I’m safe</button>
+      <button type="button" class="btn btn-secondary btn-block" onclick="extendDateCheckIn(1)"><svg class="i" aria-hidden="true"><use href="#i-clock"/></svg>Still out, ask in an hour</button>
+      <button type="button" class="btn btn-danger btn-block" onclick="sendDateHelp()"><svg class="i" aria-hidden="true"><use href="#i-triangle-alert"/></svg>I need help</button>`
+  });
+}
+window.showDateCheckIn = showDateCheckIn;
+
+// Checks when the app opens, comes back to the front, and once a minute while open.
+function scheduleDateCheckIn() {
+  if (_datePlanTimer) { clearTimeout(_datePlanTimer); _datePlanTimer = null; }
+  const plan = getDatePlan();
+  if (!plan) return;
+  // A plan left untouched for a day is stale: drop it rather than nag.
+  if (Date.now() > plan.checkInAt + 24 * 3600000) { try { localStorage.removeItem(_datePlanStoreKey()); } catch (_) {} return; }
+  const wait = plan.checkInAt - Date.now();
+  if (wait <= 0) { showDateCheckIn(); return; }
+  _datePlanTimer = setTimeout(scheduleDateCheckIn, Math.min(wait, 60000));
+}
+window.scheduleDateCheckIn = scheduleDateCheckIn;
+if (typeof document !== 'undefined') {
+  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') scheduleDateCheckIn(); });
+}
 
 // ==========================================================
 // UNBLOCK & BLOCKED CONTACTS MANAGEMENT
