@@ -52,7 +52,7 @@
 .call-check-list .cc-text { flex: 1; min-width: 0; }
 .call-check-list .cc-title { font-weight: 600; }
 .call-check-list .cc-sub { font-size: var(--fs-sm); color: var(--text-2); }
-.call-check-log { margin: var(--s-4) 0 0; max-height: 220px; overflow: auto; white-space: pre-wrap; word-break: break-word; font-size: 12px; line-height: 1.45; background: var(--surface-2, rgba(255,255,255,.04)); border-radius: 12px; padding: var(--s-3); color: var(--text-2); }
+.call-check-summary { margin: var(--s-4) 0 0; color: var(--text-2); font-size: var(--fs-sm); }
 .google-g { flex: none; }
 
 .auth-switch { margin: 0; text-align: center; color: var(--text-2); font-size: var(--fs-base); }

@@ -2424,48 +2424,6 @@ async function sendPushToUser(userId, { title, body, data = {} }) {
   return { devices: tokenEntries.length, sent: response.successCount, failed: response.failureCount, errors: [...new Set(errors)] };
 }
 
-// "Send test notification" from Settings: pushes to the caller's own devices and reports
-// exactly what happened, so a phone that never registered is visible immediately.
-app.post('/fcm/test', requireAuth, async (req, res) => {
-  if (!rateLimit(`fcm-test:${req.user.uid}`, 5, 10 * 60 * 1000)) {
-    return res.status(429).json({ success: false, error: 'Please wait a few minutes before testing again.' });
-  }
-  const uid = req.user.uid;
-  // mode "closed-app": answer now with how many devices are registered, then ring them with
-  // a test CALL 20 s later, after the person has closed the app. This is the only way to
-  // see whether calls reach a phone whose app is closed.
-  if (String(req.body?.mode || '') === 'closed-app') {
-    try {
-      const snap = await db.collection('fcm_tokens').doc(uid).collection('tokens').get();
-      const devices = snap.docs.filter(d => d.data()?.token).length;
-      const delayMs = process.env.TEST_CALL_DELAY_MS ? Number(process.env.TEST_CALL_DELAY_MS) // tests only
-        : Math.min(Math.max(Number(req.body?.delaySeconds) || 20, 10), 45) * 1000;
-      setTimeout(() => {
-        sendPushToUser(uid, {
-          title: '📞 Test call',
-          body: 'This is a test call. If you can see this with the app closed, calls will reach you.',
-          data: { type: 'incoming_call', callId: `test_${Date.now()}`, callType: 'audio', callerName: 'Test call', test: '1' }
-        }).catch(err => console.error('Delayed test call push error:', err.message));
-      }, delayMs);
-      return res.json({ success: true, devices, scheduledInSeconds: delayMs / 1000 });
-    } catch (err) {
-      console.error('Test call push error:', err.message);
-      return res.status(500).json({ success: false, error: 'Could not schedule a test call.' });
-    }
-  }
-  try {
-    const result = await sendPushToUser(uid, {
-      title: 'hookmebysam',
-      body: 'Test notification: notifications work on this device.',
-      data: { type: 'test' }
-    });
-    return res.json({ success: true, ...result });
-  } catch (err) {
-    console.error('Test push error:', err.message);
-    return res.status(500).json({ success: false, error: 'Could not send a test notification.' });
-  }
-});
-
 /*
  * One account per device. A push token identifies a browser on a device, not a person:
  * when a phone or laptop signs into a different account, the device must stop receiving
