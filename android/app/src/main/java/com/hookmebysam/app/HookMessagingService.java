@@ -37,11 +37,16 @@ public class HookMessagingService extends FirebaseMessagingService {
             return;
         }
 
+        // The message reached this phone: the sender's tick turns into two grey ticks.
+        // Runs on this service's background thread, after the notification is up.
+        final boolean reportDelivered = "new_message".equals(type) && !"1".equals(data.get("test"));
+
         // App open on screen: the web app already shows calls and messages in-app.
         boolean isRealCall = "incoming_call".equals(type) && !"1".equals(data.get("test"));
         if (MainActivity.visible && (isRealCall || "new_message".equals(type))) {
             HookPushPlugin.deliverPush(data);
             PushLog.add(this, "  app on screen: shown in the app, no system notification");
+            if (reportDelivered) MessageActionReceiver.reportDelivered(this, data.get("actionToken"));
             return;
         }
 
@@ -57,6 +62,7 @@ public class HookMessagingService extends FirebaseMessagingService {
             NotificationHelper.showMessage(this, data, title, body);
         }
         HookPushPlugin.deliverPush(data);
+        if (reportDelivered) MessageActionReceiver.reportDelivered(this, data.get("actionToken"));
     }
 
     private static String priorityName(RemoteMessage m) {

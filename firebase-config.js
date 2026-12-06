@@ -846,8 +846,9 @@ function listenToRealtimeMessages(matchId, callback) {
     return fbDb.collection('matches').doc(matchId).collection('messages')
       .orderBy('timestamp', 'asc')
       .onSnapshot({ includeMetadataChanges: true }, snapshot => {
+        // _pending: still only on this phone (offline or sending), shown with a clock.
         const msgs = snapshot.docs
-          .map(doc => ({ id: doc.id, ...doc.data() }))
+          .map(doc => ({ id: doc.id, ...doc.data(), _pending: Boolean(doc.metadata && doc.metadata.hasPendingWrites) }))
           .filter(m => !m.deleted);
         callback(msgs);
       }, (error) => {
@@ -2218,6 +2219,14 @@ function stopTypingListener() {
 // Mark all messages in a match as read by the current user
 async function markMessagesReadInFirestore(matchId) {
   if (!fbDb || !fbAuth?.currentUser) return;
+  // Read receipts off (Settings > Privacy): never tell the sender. Their ticks stay at
+  // "delivered", which the app reports separately.
+  if (typeof readReceiptsEnabled === 'function' && !readReceiptsEnabled()) {
+    if (typeof reportMessagesDelivered === 'function') reportMessagesDelivered([matchId]);
+    return;
+  }
+  // Only when the chat is really on screen, not an open chat left in the background.
+  if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
   const uid = fbAuth.currentUser.uid;
   try {
     // `sender != uid` combined with `read == false` needs a composite index that was never
@@ -2233,7 +2242,8 @@ async function markMessagesReadInFirestore(matchId) {
     const theirs = snap.docs.filter(doc => (doc.data() || {}).sender !== uid);
     if (!theirs.length) return;
     const batch = fbDb.batch();
-    theirs.forEach(doc => batch.update(doc.ref, { read: true }));
+    const readAt = firebase.firestore.FieldValue.serverTimestamp();
+    theirs.forEach(doc => batch.update(doc.ref, { read: true, readAt }));
     await batch.commit();
   } catch (e) {
     console.warn('Could not mark messages read:', e.message);

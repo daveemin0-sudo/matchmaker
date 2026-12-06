@@ -2611,12 +2611,32 @@ function readPushActionToken(token, now = Date.now()) {
   } catch (_) { return null; }
 }
 
+// Privacy: someone with read receipts off never sends "read" (WhatsApp rule).
+async function readReceiptsOn(uid) {
+  try { const d = await db.collection('users').doc(uid).get(); return (d.data()?.privacy || {}).readReceipts !== false; }
+  catch (_) { return true; }
+}
+
+// Two grey ticks: the other person's messages reached this person's phone.
+async function markMatchDeliveredFor(uid, matchId) {
+  const snap = await db.collection('matches').doc(matchId).collection('messages').where('read', '==', false).limit(200).get();
+  const fresh = snap.docs.filter(d => { const m = d.data() || {}; return m.sender !== uid && !m.deliveredAt; });
+  if (!fresh.length) return 0;
+  const batch = db.batch();
+  const ts = admin.firestore.FieldValue.serverTimestamp();
+  fresh.forEach(d => batch.update(d.ref, { deliveredAt: ts }));
+  await batch.commit();
+  return fresh.length;
+}
+
 async function markMatchReadFor(uid, matchId) {
+  if (!(await readReceiptsOn(uid))) return markMatchDeliveredFor(uid, matchId).then(() => 0);
   const snap = await db.collection('matches').doc(matchId).collection('messages').where('read', '==', false).limit(200).get();
   const theirs = snap.docs.filter(d => (d.data() || {}).sender !== uid);
   if (!theirs.length) return 0;
   const batch = db.batch();
-  theirs.forEach(d => batch.update(d.ref, { read: true }));
+  const ts = admin.firestore.FieldValue.serverTimestamp();
+  theirs.forEach(d => batch.update(d.ref, { read: true, readAt: ts }));
   await batch.commit();
   return theirs.length;
 }
@@ -2634,6 +2654,41 @@ app.post('/push/read', async (req, res) => {
     console.error('Push read error:', err.message);
     return res.status(500).json({ success: false, error: 'Could not mark as read.' });
   }
+});
+
+// The Android app calls this the moment a message notification arrives (app open or closed).
+app.post('/push/delivered', async (req, res) => {
+  const t = readPushActionToken(req.body?.token);
+  if (!t) return res.status(401).json({ success: false, error: 'Expired.' });
+  if (!rateLimit(`push-delivered:${t.uid}`, 120, 60 * 1000)) return res.status(429).json({ success: false, error: 'Too many requests.' });
+  try {
+    await assertActiveMatchAccess(t.uid, t.partnerId, t.matchId);
+    return res.json({ success: true, marked: await markMatchDeliveredFor(t.uid, t.matchId) });
+  } catch (err) {
+    if (err.code === 'MATCH_ACCESS_DENIED') return res.status(403).json({ success: false, error: 'This chat is no longer available.' });
+    console.error('Push delivered error:', err.message);
+    return res.status(500).json({ success: false, error: 'Could not update.' });
+  }
+});
+
+// The app (web or Android) reports messages it has received, a few chats at a time.
+app.post('/messages/delivered', requireAuth, async (req, res) => {
+  const uid = req.user.uid;
+  const ids = Array.isArray(req.body?.matchIds) ? [...new Set(req.body.matchIds.map(String))].slice(0, 20) : [];
+  if (!ids.length) return res.status(400).json({ success: false, error: 'matchIds is required.' });
+  if (!rateLimit(`msg-delivered:${uid}`, 60, 60 * 1000)) return res.status(429).json({ success: false, error: 'Too many requests.' });
+  let marked = 0;
+  for (const matchId of ids) {
+    const users = matchId.split('_');
+    if (users.length !== 2 || !users.includes(uid)) continue;
+    try {
+      await assertActiveMatchAccess(uid, users.find(x => x !== uid), matchId);
+      marked += await markMatchDeliveredFor(uid, matchId);
+    } catch (err) {
+      if (err.code !== 'MATCH_ACCESS_DENIED') console.warn('Delivered update failed:', err.message);
+    }
+  }
+  return res.json({ success: true, marked });
 });
 
 app.post('/push/reply', async (req, res) => {
