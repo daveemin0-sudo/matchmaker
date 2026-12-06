@@ -263,6 +263,19 @@ public class HookPushPlugin extends Plugin {
         call.resolve(r);
     }
 
+    /** View once: no screenshots or screen recording while it is open (like banking apps). */
+    @PluginMethod
+    public void setSecure(PluginCall call) {
+        final boolean on = Boolean.TRUE.equals(call.getBoolean("on", false));
+        if (getActivity() == null) { call.resolve(); return; }
+        getActivity().runOnUiThread(() -> {
+            android.view.Window w = getActivity().getWindow();
+            if (on) w.addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE);
+            else w.clearFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE);
+            call.resolve();
+        });
+    }
+
     /** The web app's call screen is up: remove the native "Connecting…" cover. */
     @PluginMethod
     public void hideConnecting(PluginCall call) {

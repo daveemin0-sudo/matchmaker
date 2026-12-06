@@ -1404,6 +1404,9 @@ app.post('/reports', requireAuth, async (req, res) => {
     });
     // Several reports against one person in a day is a moderation signal worth surfacing.
     securityEvent('user_reported', { req, target: reportedUserId, detail: { reason, reportedUserId } });
+    // View once media this person sent the reporter is kept for the safety team, not deleted.
+    const evidence = await keepViewOnceEvidence(reporterId, reportedUserId).catch(() => []);
+    if (evidence.length) await reportRef.set({ viewOnceEvidence: evidence }, { merge: true }).catch(() => {});
     await updateReportCase(reportedUserId, req).catch(err => console.error('report case update failed:', err.message));
     res.json({success:true,reportId:reportRef.id,blocked:true});
   } catch(err) {
@@ -2724,6 +2727,155 @@ app.post('/push/reply', async (req, res) => {
   }
 });
 
+// ---------- View once photos and videos ----------
+// The media link is never put in the chat. It lives in view_once/{id} (server-only); the
+// recipient asks for it once, it's marked opened, and the file is deleted shortly after.
+// If the recipient reports the sender, recent view-once media is kept as evidence.
+const VIEW_ONCE_TTL_MS = 14 * 24 * 3600 * 1000;      // unopened ones expire, like WhatsApp
+const VIEW_ONCE_GRACE_MS = 10 * 60 * 1000;           // time to load and watch after opening
+const VIEW_ONCE_EVIDENCE_MS = 30 * 24 * 3600 * 1000; // reported: kept for the safety team
+
+function viewOnceMediaUrl(value) {
+  const v = String(value || '').trim();
+  let url;
+  try { url = new URL(v); } catch (_) { return ''; }
+  if (url.protocol !== 'https:' || v.length > 2048) return '';
+  const ownCloudinary = CLOUDINARY && url.hostname === 'res.cloudinary.com'
+    && /^\/[^/]+\/(image|video)\/upload\//.test(url.pathname) && url.pathname.startsWith(`/${CLOUDINARY.cloud}/`);
+  const firebase = url.hostname === 'firebasestorage.googleapis.com';
+  return ownCloudinary || firebase ? v : '';
+}
+
+// Delete one hosted file (Cloudinary or Firebase Storage). Best effort.
+async function deleteHostedMedia(rawUrl) {
+  const v = String(rawUrl || '');
+  try {
+    if (CLOUDINARY && v.startsWith(`https://res.cloudinary.com/${CLOUDINARY.cloud}/`)) {
+      const m = v.match(/\/(image|video)\/upload\/(?:[^/]+\/)*?v\d+\/(.+?)(\.[a-z0-9]+)?$/i);
+      if (!m) return;
+      const auth = 'Basic ' + Buffer.from(`${CLOUDINARY.key}:${CLOUDINARY.secret}`).toString('base64');
+      await fetch(`https://api.cloudinary.com/v1_1/${CLOUDINARY.cloud}/resources/${m[1]}/upload?public_ids[]=${encodeURIComponent(m[2])}&invalidate=true`,
+        { method: 'DELETE', headers: { Authorization: auth } });
+    } else if (v.startsWith('https://firebasestorage.googleapis.com/')) {
+      const m = v.match(/\/o\/([^?]+)/);
+      if (m) await getStorageBucket().file(decodeURIComponent(m[1])).delete().catch(() => {});
+    }
+  } catch (err) { console.warn('view-once delete failed:', err.message); }
+}
+
+const msOf = (t) => (t && typeof t.toMillis === 'function' ? t.toMillis() : (typeof t === 'number' ? t : 0));
+
+// Deletes opened (after the grace time), expired and no-longer-needed evidence files.
+let _viewOnceSweepAt = 0;
+async function sweepViewOnce(force = false) {
+  const now = Date.now();
+  if (!force && now - _viewOnceSweepAt < 10 * 60 * 1000) return 0;
+  _viewOnceSweepAt = now;
+  let removed = 0;
+  const snap = await db.collection('view_once').where('purged', '==', false).limit(300).get().catch(() => ({ docs: [] }));
+  for (const d of snap.docs) {
+    const v = d.data() || {};
+    const reportedAt = msOf(v.reportedAt) || Number(v.reportedAtMs) || 0;
+    const openedAt = Number(v.openedAtMs) || 0;
+    const due = reportedAt
+      ? now - reportedAt > VIEW_ONCE_EVIDENCE_MS
+      : (openedAt ? now - openedAt > VIEW_ONCE_GRACE_MS : now > (Number(v.expiresAtMs) || 0));
+    if (!due) continue;
+    await deleteHostedMedia(v.url);
+    await d.ref.set({ purged: true, url: '', purgedAt: admin.firestore.FieldValue.serverTimestamp() }, { merge: true });
+    if (!v.opened && v.matchId && v.messageId) {
+      await db.collection('matches').doc(v.matchId).collection('messages').doc(v.messageId)
+        .set({ viewOnceExpired: true }, { merge: true }).catch(() => {});
+    }
+    removed++;
+  }
+  return removed;
+}
+setInterval(() => { sweepViewOnce(true).catch(() => {}); }, 30 * 60 * 1000).unref?.();
+
+// Sender: the file is uploaded as usual, then registered here, which also posts the message.
+app.post('/viewonce/send', requireAuth, async (req, res) => {
+  const uid = req.user.uid;
+  const partnerId = String(req.body?.toUserId || '');
+  const matchId = [uid, partnerId].sort().join('_');
+  const url = viewOnceMediaUrl(req.body?.url);
+  const kind = req.body?.kind === 'video' ? 'video' : 'image';
+  const localId = String(req.body?.localId || '').slice(0, 80);
+  if (!partnerId || partnerId === uid || !url) return res.status(400).json({ success: false, error: 'Invalid view once message.' });
+  if (!rateLimit(`viewonce-send:${uid}`, 30, 10 * 60 * 1000)) return res.status(429).json({ success: false, error: 'Too many messages. Please wait a moment.' });
+  try {
+    const matchSnap = await assertActiveMatchAccess(uid, partnerId, matchId);
+    if (matchSnap.data()?.blocked === true) return res.status(403).json({ success: false, error: 'This chat is no longer available.' });
+    const ts = admin.firestore.FieldValue.serverTimestamp();
+    const voRef = db.collection('view_once').doc();
+    const msgRef = db.collection('matches').doc(matchId).collection('messages').doc();
+    await voRef.set({ matchId, messageId: msgRef.id, sender: uid, recipient: partnerId, url, kind,
+      opened: false, purged: false, createdAt: ts, createdAtMs: Date.now(), expiresAtMs: Date.now() + VIEW_ONCE_TTL_MS });
+    await msgRef.set({ sender: uid, text: '', isVoice: false, audioUrl: '', imageUrl: '', videoUrl: '', isVideo: kind === 'video',
+      duration: '', read: false, timestamp: ts, viewOnce: true, viewOnceId: voRef.id, viewOnceKind: kind, ...(localId ? { localId } : {}) });
+    const preview = kind === 'video' ? '📹 Video (view once)' : '📷 Photo (view once)';
+    await db.collection('matches').doc(matchId).set({ lastMessage: preview, lastSender: uid, lastUpdated: ts }, { merge: true });
+    const me = await db.collection('users').doc(uid).get();
+    const myName = me.data()?.displayName || me.data()?.name || 'Your match';
+    await sendPushToUser(partnerId, {
+      title: `💬 ${String(myName).slice(0, 80)}`, body: preview,
+      data: { type: 'new_message', matchId, fromUserId: uid, actionToken: makePushActionToken(partnerId, matchId) }
+    }).catch(err => console.warn('view once push failed:', err.message));
+    sweepViewOnce().catch(() => {});
+    return res.json({ success: true, id: voRef.id, messageId: msgRef.id });
+  } catch (err) {
+    if (err.code === 'MATCH_ACCESS_DENIED') return res.status(403).json({ success: false, error: 'This chat is no longer available.' });
+    console.error('view once send error:', err.message);
+    return res.status(500).json({ success: false, error: 'Could not send. Please try again.' });
+  }
+});
+
+// Recipient: open it, once. Returns the link; after this nobody can open it again.
+app.post('/viewonce/open', requireAuth, async (req, res) => {
+  const uid = req.user.uid;
+  const id = String(req.body?.id || '');
+  if (!/^[A-Za-z0-9_-]{6,40}$/.test(id)) return res.status(400).json({ success: false, error: 'Invalid request.' });
+  if (!rateLimit(`viewonce-open:${uid}`, 60, 10 * 60 * 1000)) return res.status(429).json({ success: false, error: 'Too many requests.' });
+  try {
+    const ref = db.collection('view_once').doc(id);
+    let out = null;
+    await db.runTransaction(async tx => {
+      const snap = await tx.get(ref);
+      const v = snap.exists ? snap.data() || {} : null;
+      if (!v || v.recipient !== uid) { out = { status: 404, error: 'Not available.' }; return; }
+      if (v.opened) { out = { status: 410, error: 'Already opened.' }; return; }
+      if (v.purged || Date.now() > (Number(v.expiresAtMs) || 0)) { out = { status: 410, error: 'This expired.' }; return; }
+      tx.set(ref, { opened: true, openedAt: admin.firestore.FieldValue.serverTimestamp(), openedAtMs: Date.now() }, { merge: true });
+      out = { ok: true, url: v.url, kind: v.kind, matchId: v.matchId, messageId: v.messageId, sender: v.sender };
+    });
+    if (!out.ok) return res.status(out.status).json({ success: false, error: out.error });
+    await assertActiveMatchAccess(uid, out.sender, out.matchId).catch(() => { out.blocked = true; });
+    if (out.blocked) return res.status(403).json({ success: false, error: 'This chat is no longer available.' });
+    const ts = admin.firestore.FieldValue.serverTimestamp();
+    const receipts = await readReceiptsOn(uid);
+    await db.collection('matches').doc(out.matchId).collection('messages').doc(out.messageId)
+      .set({ viewOnceOpened: true, ...(receipts ? { read: true, readAt: ts } : {}), deliveredAt: ts }, { merge: true }).catch(() => {});
+    return res.json({ success: true, url: out.url, kind: out.kind });
+  } catch (err) {
+    console.error('view once open error:', err.message);
+    return res.status(500).json({ success: false, error: 'Could not open. Please try again.' });
+  }
+});
+
+// Keep recent view-once media from this person to the reporter as evidence for the safety team.
+async function keepViewOnceEvidence(reporterId, reportedUserId) {
+  const snap = await db.collection('view_once').where('recipient', '==', reporterId).limit(200).get().catch(() => ({ docs: [] }));
+  const since = Date.now() - VIEW_ONCE_TTL_MS;
+  const kept = [];
+  for (const d of snap.docs) {
+    const v = d.data() || {};
+    if (v.sender !== reportedUserId || v.purged || !v.url || (Number(v.createdAtMs) || 0) < since) continue;
+    await d.ref.set({ reportedAt: admin.firestore.FieldValue.serverTimestamp(), reportedAtMs: Date.now() }, { merge: true });
+    kept.push({ kind: v.kind === 'video' ? 'video' : 'image', url: v.url, sentAtMs: Number(v.createdAtMs) || null });
+  }
+  return kept.slice(0, 10);
+}
+
 app.post('/fcm/incoming-call', requireAuth, async (req, res) => {
   if (!(await persistentRateLimit('call-push:' + req.user.uid, 20, 10 * 60 * 1000))) return res.status(429).json({ success: false, error: 'Too many requests. Please try again later.' });
   const { toUserId, callType, callId, matchId } = req.body || {};
@@ -2905,6 +3057,11 @@ app.post('/account/delete', requireAuth, async (req, res) => {
     await deleteQueryDocs(db.collection('blocks').where('blockedBy', '==', uid));
     await deleteQueryDocs(db.collection('blocks').where('blockedUserId', '==', uid));
     await deleteQueryDocs(db.collection('reports').where('reportedBy', '==', uid));
+    // View once media they sent or received (files go with their Cloudinary media; records too).
+    for (const field of ['sender', 'recipient']) {
+      const vo = await db.collection('view_once').where(field, '==', uid).limit(500).get().catch(() => ({ docs: [] }));
+      for (const d of vo.docs) { const v = d.data() || {}; if (!v.reportedAtMs || field === 'recipient') await deleteHostedMedia(v.url); await d.ref.delete().catch(() => {}); }
+    }
     // Reports other members made ABOUT this person are theirs, and are kept (Privacy Policy:
     // records of serious harm), so deleting an account can't erase evidence of abuse.
     await Promise.all((await db.collection('reports').where('reportedUserId', '==', uid).get()).docs
@@ -3068,7 +3225,7 @@ app.get('/admin/report-cases', requireAuth, requireAdmin, async (req, res) => {
       const reports = rs.docs.map(d => ({ id: d.id, ...d.data() }))
         .filter(r => (Number(r.createdAtMs) || Date.now()) > since)
         .sort((a, b) => (b.createdAtMs || 0) - (a.createdAtMs || 0)).slice(0, 8)
-        .map(r => ({ id: r.id, reason: r.reason, details: r.details || '', reporterId: r.reporterId || r.reportedBy || '', trust: r.trust ?? null, createdAt: Number(r.createdAtMs) || null, status: r.status }));
+        .map(r => ({ id: r.id, reason: r.reason, details: r.details || '', reporterId: r.reporterId || r.reportedBy || '', trust: r.trust ?? null, createdAt: Number(r.createdAtMs) || null, status: r.status, evidence: Array.isArray(r.viewOnceEvidence) ? r.viewOnceEvidence : [] }));
       const p = pub.exists ? pub.data() : {};
       return { uid: c.uid, name: c.name || p.displayName || 'User', image: p.image || '', photos: Array.isArray(p.photos) ? p.photos.slice(0, 3) : [],
         verified: p.verified === true, score: c.score || 0, reporters: c.reporters || 0, reasons: c.reasons || {}, hidden: c.hidden === true,
