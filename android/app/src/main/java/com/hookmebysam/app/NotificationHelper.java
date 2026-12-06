@@ -25,7 +25,10 @@ import java.util.concurrent.ConcurrentHashMap;
 /** Builds every notification the app shows: ringing calls, missed calls, messages, matches. */
 public final class NotificationHelper {
 
-    static final String CH_CALLS = "hmbs_calls";
+    // New id for the same reason as messages: an early build left "hmbs_calls" on some phones
+    // without pop-ups, so calls only showed in the notification panel.
+    static final String CH_CALLS = "hmbs_calls_v2";
+    static final String CH_CALLS_OLD = "hmbs_calls";
     // A channel's importance can't be raised after it exists, and phones that installed an
     // early build kept "hmbs_messages" without pop-ups. A new id gets pop-up banners everywhere.
     static final String CH_MESSAGES = "hmbs_messages_v2";
@@ -34,7 +37,7 @@ public final class NotificationHelper {
 
     /** "open" (tap a notification), "answer" (answer a call), "incoming" (the call screen). */
     static final String EXTRA_ACTION = "hmbs_action";
-    static final String[] DATA_KEYS = {"type", "matchId", "fromUserId", "callId", "callType", "callerId", "callerName", "test"};
+    static final String[] DATA_KEYS = {"type", "matchId", "fromUserId", "callId", "callType", "callerId", "callerName", "callerPhoto", "test"};
 
     static final int CALL_NOTIFICATION_ID = 7001;
     static final int MESSAGE_NOTIFICATION_ID = 7002;
@@ -76,6 +79,7 @@ public final class NotificationHelper {
         messages.setLockscreenVisibility(Notification.VISIBILITY_PRIVATE);
         channels.add(messages);
         if (nm.getNotificationChannel(CH_MESSAGES_OLD) != null) nm.deleteNotificationChannel(CH_MESSAGES_OLD);
+        if (nm.getNotificationChannel(CH_CALLS_OLD) != null) nm.deleteNotificationChannel(CH_CALLS_OLD);
 
         NotificationChannel general = new NotificationChannel(CH_GENERAL, "Matches and likes", NotificationManager.IMPORTANCE_DEFAULT);
         general.setDescription("New matches, likes and account notices.");
@@ -164,8 +168,11 @@ public final class NotificationHelper {
                 .setTimeoutAfter(RING_TIMEOUT_MS)
                 .setContentIntent(fullPi)
                 .setFullScreenIntent(fullPi, true)
-                .addAction(R.drawable.ic_call_end, "Decline", declinePi)
-                .addAction(R.drawable.ic_call, "Answer", answerPi)
+                // The phone's own incoming-call notification: shown above everything else, with
+                // the red Decline and green Answer buttons, like WhatsApp calls.
+                .setStyle(NotificationCompat.CallStyle.forIncomingCall(
+                        new androidx.core.app.Person.Builder().setName(callerName).setImportant(true).build(),
+                        declinePi, answerPi).setIsVideo(isVideo))
                 // Android 7 (no channels): ring and vibrate from the notification itself.
                 .setSound(RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE), AudioManager.STREAM_RING)
                 .setVibrate(CALL_VIBRATION);
