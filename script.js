@@ -1218,7 +1218,7 @@ function refreshPartnerProfile(partnerId) {
       const nameEl = document.getElementById('chatPartnerName');
       const avatarEl = document.getElementById('chatPartnerAvatar');
       if (nameEl && shown.name) nameEl.textContent = shown.name;
-      if (avatarEl) avatarEl.innerHTML = shown.image ? `<img src="${escHtml(shown.image)}" alt="">` : escHtml((shown.name || '?').charAt(0).toUpperCase());
+      if (avatarEl) avatarEl.innerHTML = shown.image ? `<img src="${escHtml(mediaUrl(shown.image, 'thumb'))}" alt="">` : escHtml((shown.name || '?').charAt(0).toUpperCase());
     }
     if (typeof activeCallPartnerId !== 'undefined' && activeCallPartnerId === partnerId) {
       for (const id of ['callName', 'videoCallName']) {
@@ -1226,7 +1226,7 @@ function refreshPartnerProfile(partnerId) {
         if (el && shown.name) el.textContent = shown.name;
       }
       const callAvatar = document.getElementById('callAvatar');
-      if (callAvatar && shown.image) callAvatar.src = shown.image;
+      if (callAvatar && shown.image) callAvatar.src = mediaUrl(shown.image, 'thumb');
     }
     if (typeof renderMatchesView === 'function' && appState.currentScreen === 'matches') {
       try { renderMatchesView(); } catch (_) {}
@@ -1773,6 +1773,76 @@ function setThemePreference(pref) {
 window.getThemePreference = getThemePreference;
 window.setThemePreference = setThemePreference;
 window.applyThemePreference = applyThemePreference;
+
+// ==========================================================
+// DATA SAVER: photos and videos come from Cloudinary at the size the screen needs,
+// in the lightest format the phone supports (WebP/AVIF), instead of the full original.
+// Data saver (on, or automatic on slow or "save data" connections) goes smaller still
+// and stops videos loading until they're tapped.
+// ==========================================================
+var DATA_SAVER_KEY = 'hmbs_data_saver';
+// A few fixed widths, so each photo has at most a handful of resized copies on Cloudinary.
+var MEDIA_WIDTHS = { thumb: [240, 160], card: [1080, 640], full: [1600, 1080], video: [720, 480] };
+
+function getDataSaverPreference() {
+  try { const v = localStorage.getItem(DATA_SAVER_KEY); return v === 'on' || v === 'off' ? v : 'auto'; } catch (_) { return 'auto'; }
+}
+function isSlowConnection() {
+  const c = typeof navigator !== 'undefined' && (navigator.connection || navigator.mozConnection || navigator.webkitConnection);
+  if (!c) return false;
+  return Boolean(c.saveData) || /(^|-)(2g|3g)$/.test(String(c.effectiveType || ''));
+}
+function dataSaverActive() {
+  const pref = getDataSaverPreference();
+  return pref === 'on' || (pref === 'auto' && isSlowConnection());
+}
+function setDataSaverPreference(pref) {
+  if (pref !== 'on' && pref !== 'off') pref = 'auto';
+  try { localStorage.setItem(DATA_SAVER_KEY, pref); } catch (_) {}
+  applyDataSaverUI();
+}
+function applyDataSaverUI() {
+  if (typeof document === 'undefined') return;
+  const pref = getDataSaverPreference();
+  document.documentElement.classList.toggle('data-saver', dataSaverActive());
+  document.querySelectorAll('[data-saver-pref]').forEach(b => { const on = b.dataset.saverPref === pref; b.classList.toggle('active', on); b.setAttribute('aria-checked', String(on)); });
+  const label = document.getElementById('dataSaverLabel');
+  if (label) label.textContent = pref === 'on' ? 'Smaller photos, videos load when you tap'
+    : pref === 'off' ? 'Full quality on any connection'
+    : (isSlowConnection() ? 'On now: your connection is slow' : 'Turns on by itself when the connection is slow');
+}
+window.getDataSaverPreference = getDataSaverPreference;
+window.setDataSaverPreference = setDataSaverPreference;
+window.dataSaverActive = dataSaverActive;
+window.applyDataSaverUI = applyDataSaverUI;
+(function watchConnection() {
+  try {
+    const c = navigator.connection;
+    if (c && typeof c.addEventListener === 'function') c.addEventListener('change', applyDataSaverUI);
+    if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', applyDataSaverUI);
+    else applyDataSaverUI();
+  } catch (_) {}
+})();
+
+// Our own Cloudinary uploads, untouched (no resize already in the link): add a resize.
+// Anything else (Firebase, data:, blob:, other sites, links already resized) comes back as it was.
+function mediaUrl(url, size) {
+  const u = String(url || '');
+  const m = u.match(/^(https:\/\/res\.cloudinary\.com\/[^/]+\/(image|video)\/upload\/)([^?#]+)$/i);
+  if (!m) return u;
+  const rest = m[3];
+  // Upload links start with the version ("v1712345678/…"). Anything else already carries a
+  // transformation (or isn't a plain upload link): leave it as it is.
+  if (!/^v\d+\//.test(rest)) return u;
+  const saver = dataSaverActive() ? 1 : 0;
+  if (m[2].toLowerCase() === 'video') {
+    const w = MEDIA_WIDTHS.video[saver];
+    return `${m[1]}${saver ? 'q_auto:low' : 'q_auto'},vc_auto,w_${w},c_limit/${rest}`;
+  }
+  const w = (MEDIA_WIDTHS[size] || MEDIA_WIDTHS.card)[saver];
+  return `${m[1]}f_auto,${saver ? 'q_auto:eco' : 'q_auto'},w_${w},c_limit/${rest}`;
+}
+window.mediaUrl = mediaUrl;
 // When the phone switches between day and night (or the user flips dark mode), follow it straight away.
 (function watchSystemTheme() {
   try {
@@ -3743,7 +3813,7 @@ function renderTodayTopPick() {
   const verifiedEl = document.getElementById('topPickVerified');
 
   const photo = bestCandidate.photos?.[0] || bestCandidate.image || bestCandidate.avatar || '';
-  if (avatarImg && photo) avatarImg.src = photo;
+  if (avatarImg && photo) avatarImg.src = mediaUrl(photo, 'thumb');
   if (nameEl) nameEl.textContent = `${bestCandidate.name || 'Someone'}${bestCandidate.age ? ', ' + bestCandidate.age : ''}`;
   if (compatPill) {
     const n = bestCompat.sharedTags.length;
@@ -3873,7 +3943,7 @@ function buildProfileCard(p, idx) {
 
   const photoArea = card.querySelector('.card-photo-area');
   if (photoArea && photos.length > 0) {
-    photoArea.style.backgroundImage = `url("${safeCssUrl(photos[0])}")`;
+    photoArea.style.backgroundImage = `url("${safeCssUrl(mediaUrl(photos[0], 'card'))}")`;
     photoArea.style.backgroundSize = 'cover';
     photoArea.style.backgroundPosition = 'center';
   }
@@ -3884,7 +3954,7 @@ function buildProfileCard(p, idx) {
     const setCardPhoto = (newIdx) => {
       const i = (newIdx + photos.length) % photos.length;
       card._photoIndex = i;
-      if (photoArea) photoArea.style.backgroundImage = `url("${safeCssUrl(photos[i])}")`;
+      if (photoArea) photoArea.style.backgroundImage = `url("${safeCssUrl(mediaUrl(photos[i], 'card'))}")`;
       card.querySelectorAll('.photo-dot').forEach((dot, di) => dot.classList.toggle('active', di === i));
       if (typeof haptic === 'function') haptic('light');
     };
@@ -4717,7 +4787,7 @@ function renderMatchesConnectionsGrid() {
       <article class="match-card">
         <button type="button" class="match-card-open" onclick="openChat(${idArg})" aria-label="Message ${escHtml(u.name)}">
           <span class="match-card-photo">
-            ${u.image ? `<img src="${escHtml(u.image)}" alt="" loading="lazy">` : '<svg class="i" aria-hidden="true"><use href="#i-user"/></svg>'}
+            ${u.image ? `<img src="${escHtml(mediaUrl(u.image, 'thumb'))}" alt="" loading="lazy">` : '<svg class="i" aria-hidden="true"><use href="#i-user"/></svg>'}
             ${online ? '<span class="match-card-online"><span class="dot" aria-hidden="true"></span>Online</span>' : ''}
           </span>
           <span class="match-card-body">
@@ -4738,7 +4808,7 @@ function newMatchesTilesHtml() {
     return `
       <button type="button" class="tile" role="listitem" onclick="openChat(${idArg})" aria-label="Message ${escHtml(u.name)}">
         <span class="tile-avatar ${unread ? 'is-unseen' : 'is-seen'}">
-          ${u.image ? `<img src="${escHtml(u.image)}" alt="" loading="lazy">` : '<svg class="i" aria-hidden="true"><use href="#i-user"/></svg>'}
+          ${u.image ? `<img src="${escHtml(mediaUrl(u.image, 'thumb'))}" alt="" loading="lazy">` : '<svg class="i" aria-hidden="true"><use href="#i-user"/></svg>'}
         </span>
         <span class="tile-name">${escHtml(u.name)}</span>
       </button>`;
@@ -5124,7 +5194,7 @@ function _buildConvoItemHtml(u, filterQuery) {
         oncontextmenu="event.preventDefault();openConvoActionSheet(${idArg}, ${nameArg});">
         <button type="button" class="convo-open">
           <span class="convo-avatar-wrap">
-            ${u.image ? `<img class="convo-avatar" src="${escHtml(u.image)}" alt="" loading="lazy">` : '<span class="convo-avatar convo-avatar-empty"><svg class="i" aria-hidden="true"><use href="#i-user"/></svg></span>'}
+            ${u.image ? `<img class="convo-avatar" src="${escHtml(mediaUrl(u.image, 'thumb'))}" alt="" loading="lazy">` : '<span class="convo-avatar convo-avatar-empty"><svg class="i" aria-hidden="true"><use href="#i-user"/></svg></span>'}
             ${isOnline ? '<span class="convo-online-dot" role="img" aria-label="Online"></span>' : ''}
           </span>
           <span class="convo-body">
@@ -5644,7 +5714,7 @@ function renderOfficialThread() {
     const time = t ? t.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }) : '';
     return `${sep}<article class="official-card">
         <div class="official-from">Hook Me by Sam <svg class="i" aria-hidden="true"><use href="#i-badge-check"/></svg></div>
-        ${a.imageUrl ? `<img class="official-img" src="${escHtml(a.imageUrl)}" alt="" loading="lazy">` : ''}
+        ${a.imageUrl ? `<img class="official-img" src="${escHtml(mediaUrl(a.imageUrl, 'card'))}" alt="" loading="lazy">` : ''}
         ${a.title ? `<h3>${escHtml(a.title)}</h3>` : ''}
         <p>${escHtml(a.body || '')}</p>
         ${time ? `<span class="official-time">${escHtml(time)}</span>` : ''}
@@ -6471,7 +6541,7 @@ function openChat(profileId, { fromHistory = false } = {}) {
   if (nameEl) nameEl.textContent = partner ? partner.name : 'Chat';
   if (avatarEl) {
     avatarEl.innerHTML = photo
-      ? `<img src="${escHtml(photo)}" alt="">`
+      ? `<img src="${escHtml(mediaUrl(photo, 'thumb'))}" alt="">`
       : escHtml(partner && partner.name ? partner.name.charAt(0).toUpperCase() : '?');
   }
   if (statusEl) {
@@ -6730,7 +6800,7 @@ function openFullPhotoModal(url) {
       <button type="button" class="viewer-btn" aria-label="Close"><svg class="i" aria-hidden="true"><use href="#i-x"/></svg></button>
     </div>
     <div class="viewer-stage"><img alt="Photo"></div>`;
-  ov.querySelector('img').src = url;
+  ov.querySelector('img').src = mediaUrl(url, 'full');
   const close = () => { dialogClosed(ov); ov.remove(); };
   ov.addEventListener('click', (e) => { if (e.target === ov || e.target.closest('.viewer-btn') || e.target.classList.contains('viewer-stage')) close(); });
   document.body.appendChild(ov);
@@ -7411,7 +7481,7 @@ function renderChatThread() {
     ];
     container.innerHTML = `
       <div class="chat-match-milestone">
-        <span class="avatar avatar-xl">${partnerPhoto ? `<img src="${escHtml(partnerPhoto)}" alt="">` : ''}</span>
+        <span class="avatar avatar-xl">${partnerPhoto ? `<img src="${escHtml(mediaUrl(partnerPhoto, 'thumb'))}" alt="">` : ''}</span>
         <h2 class="chat-match-title">You matched with ${partnerName}</h2>
         <p class="chat-match-sub">Say something first. A few ideas:</p>
         <div class="chat-empty-icebreakers">
@@ -7489,7 +7559,7 @@ function renderChatThread() {
 
       let qThumb = '';
       if (qImg) {
-        qThumb = `<span class="quote-thumb-wrap"><img src="${escHtml(qImg)}" class="quote-thumb-img" alt=""></span>`;
+        qThumb = `<span class="quote-thumb-wrap"><img src="${escHtml(mediaUrl(qImg, 'thumb'))}" class="quote-thumb-img" alt=""></span>`;
         if (qText === 'Photo' || qText === '📷 Photo' || !qText) {
           qText = `<span class="quote-photo-label">${ic('camera')}Photo</span>`;
         }
@@ -7564,8 +7634,8 @@ function renderChatThread() {
             ${quoteHtml}
             <div class="msg-image-wrap">
               ${isVideoMsg
-                ? `<video src="${escHtml(videoFrameSrc(mediaSrc))}" poster="${escHtml(videoPosterFor(mediaSrc))}" class="msg-chat-img" playsinline muted preload="metadata"></video><span class="msg-video-play" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M8 5.5v13l11-6.5z"/></svg></span>`
-                : `<img src="${escHtml(mediaSrc)}" class="msg-chat-img" loading="lazy" alt="Photo">`}
+                ? `<video src="${escHtml(videoFrameSrc(mediaUrl(mediaSrc, 'video')))}" poster="${escHtml(videoPosterFor(mediaSrc))}" class="msg-chat-img" playsinline muted preload="${dataSaverActive() ? 'none' : 'metadata'}"></video><span class="msg-video-play" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M8 5.5v13l11-6.5z"/></svg></span>`
+                : `<img src="${escHtml(mediaUrl(mediaSrc, 'card'))}" class="msg-chat-img" loading="lazy" alt="Photo">`}
               ${msg._uploading ? `<span class="msg-upload-ring" data-upload-id="${escHtml(msg.id || '')}" aria-label="Sending"><svg viewBox="0 0 36 36"><circle class="track" cx="18" cy="18" r="15"/><circle class="bar" cx="18" cy="18" r="15" pathLength="1"/></svg></span>` : ''}
               ${!hasCaption ? `<div class="msg-img-overlay-meta">${timeBadgeHtml}</div>` : ''}
             </div>
@@ -7601,7 +7671,7 @@ function renderChatThread() {
                 ${timeBadgeHtml}
               </div>
             </div>
-            <span class="vn-avatar-badge">${avatarSrc ? `<img src="${escHtml(avatarSrc)}" alt="" onerror="this.style.display='none'">` : ''}${ic('mic')}</span>
+            <span class="vn-avatar-badge">${avatarSrc ? `<img src="${escHtml(mediaUrl(avatarSrc, 'thumb'))}" alt="" onerror="this.style.display='none'">` : ''}${ic('mic')}</span>
           </div>
         </div>`;
     } else {
@@ -8074,7 +8144,7 @@ function startReplyToMessage(msgId) {
       replyText.textContent = previewText;
     }
     if (msg.imageUrl && replyThumbBox && replyThumbImg) {
-      replyThumbImg.src = msg.imageUrl;
+      replyThumbImg.src = mediaUrl(msg.imageUrl, 'thumb');
       replyThumbBox.style.display = 'block';
     } else if (replyThumbBox) {
       replyThumbBox.style.display = 'none';
@@ -8486,7 +8556,7 @@ function openImageLightbox(src, msgId, isVideo = false) {
       videoEl.style.transform = 'translate3d(0, 0, 0) scale(1)';
       videoEl.style.opacity = '1';
       videoEl.style.transition = 'none';
-      videoEl.src = src;
+      videoEl.src = mediaUrl(src, 'video');
       videoEl.play().catch(() => {});
     }
   } else {
@@ -8500,7 +8570,7 @@ function openImageLightbox(src, msgId, isVideo = false) {
       img.style.transform = 'translate3d(0, 0, 0) scale(1)';
       img.style.opacity = '1';
       img.style.transition = 'none';
-      img.src = src;
+      img.src = mediaUrl(src, 'full');
     }
   }
 
@@ -10045,7 +10115,7 @@ async function startPeerCall(type) {
     const avatarEl = document.getElementById(type === 'video' ? 'videoCallAvatar' : 'callAvatar');
     if (nameEl) nameEl.textContent = partner.name || 'Match';
     if (avatarEl && (partner.image || partner.photos?.[0] || partner.avatar)) {
-      avatarEl.src = partner.image || partner.photos?.[0] || partner.avatar;
+      avatarEl.src = mediaUrl(partner.image || partner.photos?.[0] || partner.avatar, 'thumb');
     }
     if (overlay) overlay.style.display = 'flex';
     updateCallUi(type, 'Calling... 📞');
@@ -10190,7 +10260,7 @@ function showIncomingCallPrompt(callId, data) {
     <div class="incoming-call-bg" ${photo ? `style="background-image:url(&quot;${escHtml(safeCssUrl(photo))}&quot;)"` : ''}></div>
     <div class="incoming-call-top">
       <span class="incoming-call-kind"><svg class="i" aria-hidden="true"><use href="#i-${isVideo ? 'video' : 'phone'}"/></svg>Hook Me ${isVideo ? 'video' : 'voice'} call</span>
-      <span class="incoming-call-photo">${photo ? `<img src="${escHtml(photo)}" alt="">` : `<span>${escHtml(name.charAt(0).toUpperCase())}</span>`}</span>
+      <span class="incoming-call-photo">${photo ? `<img src="${escHtml(mediaUrl(photo, 'thumb'))}" alt="">` : `<span>${escHtml(name.charAt(0).toUpperCase())}</span>`}</span>
       <h2 class="incoming-call-name">${escHtml(name)}</h2>
       <p class="incoming-call-sub">Incoming ${isVideo ? 'video' : 'voice'} call…</p>
     </div>
@@ -10266,7 +10336,7 @@ async function acceptIncomingCall(incomingOverride) {
     if (nameEl) nameEl.textContent = partner.name || 'Match';
     if (avatarEl && type !== 'video') {
       const photo = partner.image || partner.photos?.[0] || partner.avatar || '';
-      if (photo) avatarEl.src = photo; else avatarEl.removeAttribute('src');
+      if (photo) avatarEl.src = mediaUrl(photo, 'thumb'); else avatarEl.removeAttribute('src');
     }
     if (overlay) overlay.style.display = 'flex';
     updateCallUi(type, 'Connecting…');
@@ -10441,7 +10511,7 @@ function minimizeCall() {
 
     if (fcbName) fcbName.textContent = partnerName;
     if (fcbAvatar) {
-      if (partnerPhoto) fcbAvatar.src = partnerPhoto; else fcbAvatar.removeAttribute('src');
+      if (partnerPhoto) fcbAvatar.src = mediaUrl(partnerPhoto, 'thumb'); else fcbAvatar.removeAttribute('src');
     }
     if (fcbTypeIcon) {
       fcbTypeIcon.querySelector('use')?.setAttribute('href', activeCallType === 'video' ? '#i-video' : '#i-phone');
@@ -12077,7 +12147,7 @@ function renderProfileScreen() {
 
   if (avatar) {
     if (photo) {
-      avatar.style.backgroundImage = `url('${safeCssUrl(photo)}')`;
+      avatar.style.backgroundImage = `url('${safeCssUrl(mediaUrl(photo, 'thumb'))}')`;
       if (initialEl) initialEl.innerHTML = '';
     } else {
       avatar.style.backgroundImage = 'none';
@@ -12784,6 +12854,7 @@ async function callImagenAPI(promptText) {
 // ==========================================================
 
 function renderSettingsScreen() {
+  if (typeof applyDataSaverUI === 'function') applyDataSaverUI();
   try { renderVerificationStatus(); } catch (_) {}
   const avatar = document.getElementById('settingsAvatar');
   const nameEl = document.getElementById('settingsProfileName');
@@ -13559,7 +13630,7 @@ function openProfileDetailSheet(profileId, event, opts = {}) {
   content.innerHTML = `
     <div class="detail-hero-photo-wrap${photos.length ? '' : ' no-photo'}">
       ${photos.length ? `<div class="detail-carousel" id="detailCarousel" aria-label="Photos of ${escHtml(profile.name || 'this person')}, swipe to see more">
-        ${photos.map((ph, i) => `<img src="${escHtml(ph)}" alt="Photo ${i + 1} of ${photos.length} of ${escHtml(profile.name || 'this person')}" class="detail-hero-photo" ${i ? 'loading="lazy"' : ''}>`).join('')}
+        ${photos.map((ph, i) => `<img src="${escHtml(mediaUrl(ph, 'card'))}" alt="Photo ${i + 1} of ${photos.length} of ${escHtml(profile.name || 'this person')}" class="detail-hero-photo" ${i ? 'loading="lazy"' : ''}>`).join('')}
       </div>` : ''}
       ${photos.length > 1 ? `<div class="detail-dots" aria-hidden="true">${photos.map((_, i) => `<span class="${i ? '' : 'active'}"></span>`).join('')}</div>
       <span class="detail-photo-count-badge" id="detailPhotoCount">${icon('images')}1 / ${photos.length}</span>
@@ -13932,7 +14003,7 @@ function renderLikesYou() {
     return;
   }
   row.innerHTML = likes.map(l => `<button type="button" class="like-tile" role="listitem" data-uid="${escHtml(l.id)}" aria-label="${escHtml(l.name)}${l.age ? ', ' + l.age : ''} liked you">
-      ${l.image ? `<img src="${escHtml(l.image)}" alt="" decoding="async">` : `<span class="like-tile-initial" aria-hidden="true">${escHtml(String(l.name || '?').trim().charAt(0).toUpperCase() || '?')}</span>`}
+      ${l.image ? `<img src="${escHtml(mediaUrl(l.image, 'thumb'))}" alt="" decoding="async">` : `<span class="like-tile-initial" aria-hidden="true">${escHtml(String(l.name || '?').trim().charAt(0).toUpperCase() || '?')}</span>`}
       ${l.superlike ? `<span class="like-tile-star">${svgIcon('star')}</span>` : ''}
       <span class="like-tile-name">${escHtml(l.name)}${l.age ? ', ' + l.age : ''}</span>
       ${l.note ? `<span class="like-tile-note">“${escHtml(l.note)}”</span>` : ''}
@@ -14423,7 +14494,7 @@ function renderStoriesRow() {
   const tile = ({ onclick, label, avatar, ring, extra = '', aria }) => `
     <button type="button" class="tile" role="listitem" onclick="${onclick}" aria-label="${escHtml(aria || label)}">
       <span class="tile-avatar ${ring}">
-        ${avatar ? `<img src="${escHtml(avatar)}" alt="" loading="lazy">` : '<svg class="i" aria-hidden="true"><use href="#i-user"/></svg>'}
+        ${avatar ? `<img src="${escHtml(mediaUrl(avatar, 'thumb'))}" alt="" loading="lazy">` : '<svg class="i" aria-hidden="true"><use href="#i-user"/></svg>'}
         ${extra}
       </span>
       <span class="tile-name">${escHtml(label)}</span>
@@ -14529,7 +14600,7 @@ function showStoryAtIndex(idx) {
     if (bgImg) bgImg.style.display = 'none';
     if (storyVid) {
       storyVid.style.display = 'block';
-      storyVid.src = story.video || story.image;
+      storyVid.src = mediaUrl(story.video || story.image, 'video');
       storyVid.currentTime = 0;
       storyVid.play().catch(() => {
         storyVid.muted = true;
@@ -14552,7 +14623,7 @@ function showStoryAtIndex(idx) {
     }
     if (bgImg) {
       bgImg.style.display = 'block';
-      bgImg.style.backgroundImage = `url('${story.image}')`;
+      bgImg.style.backgroundImage = `url('${safeCssUrl(mediaUrl(story.image, 'card'))}')`;
       bgImg.classList.remove('nsfw-blurred', 'nsfw-checking');
       bgImg.parentElement?.querySelectorAll(':scope > .nsfw-cover').forEach(c => c.remove());
       if (!isOwn && story.image && nsfwBlurEnabled()) {
@@ -15450,7 +15521,7 @@ function openShareMyDate(targetProfileId) {
 
   const body = `
     ${partner ? `<div class="date-who">
-      <span class="date-who-avatar" aria-hidden="true">${photo ? `<img src="${escHtml(photo)}" alt="">` : escHtml((name || '?').charAt(0).toUpperCase())}</span>
+      <span class="date-who-avatar" aria-hidden="true">${photo ? `<img src="${escHtml(mediaUrl(photo, 'thumb'))}" alt="">` : escHtml((name || '?').charAt(0).toUpperCase())}</span>
       <span class="date-who-text"><b>${escHtml(name)}${partner.age ? ', ' + escHtml(partner.age) : ''}</b>
         <span>${verified ? '<svg class="i i-sm verified-icon" aria-hidden="true"><use href="#i-badge-check"/></svg>Photo verified' : 'Not photo-verified yet'}</span></span>
     </div>` : ''}
@@ -15640,7 +15711,7 @@ function renderBlockedUsersListInModal() {
     const dateStr = u.blockedAt ? new Date(u.blockedAt).toLocaleDateString(undefined, { month: 'short', day: 'numeric' }) : '';
     return `
       <div class="row">
-        <span class="avatar">${photo ? `<img src="${escHtml(photo)}" alt="" loading="lazy">` : `<span class="avatar-initial" aria-hidden="true">${escHtml((u.name || '?').charAt(0).toUpperCase())}</span>`}</span>
+        <span class="avatar">${photo ? `<img src="${escHtml(mediaUrl(photo, 'thumb'))}" alt="" loading="lazy">` : `<span class="avatar-initial" aria-hidden="true">${escHtml((u.name || '?').charAt(0).toUpperCase())}</span>`}</span>
         <span class="row-body">
           <span class="row-title">${escHtml(u.name || 'Unknown')}</span>
           ${dateStr ? `<span class="row-sub">Blocked ${escHtml(dateStr)}</span>` : ''}
@@ -15863,7 +15934,7 @@ function userSearchRowHtml(u, closeFirst) {
   const sub = u.bio || u.location || '';
   return `
     <div class="row search-hit">
-      <span class="avatar">${img ? `<img src="${escHtml(img)}" alt="" loading="lazy">` : ''}</span>
+      <span class="avatar">${img ? `<img src="${escHtml(mediaUrl(img, 'thumb'))}" alt="" loading="lazy">` : ''}</span>
       <span class="row-body">
         <span class="row-title">${escHtml(u.name)}${u.age ? `, ${escHtml(u.age)}` : ''}</span>
         ${sub ? `<span class="row-sub">${escHtml(sub)}</span>` : ''}
@@ -16464,7 +16535,7 @@ function populateForwardModalList(actionLabel = 'Forward') {
     const img = c.image || c.avatar || '';
     return `
       <button type="button" class="row" onclick="forwardMessageToUser(${escHtml(JSON.stringify(String(c.id)))})">
-        <span class="avatar">${img ? `<img src="${escHtml(img)}" alt="" loading="lazy">` : ''}</span>
+        <span class="avatar">${img ? `<img src="${escHtml(mediaUrl(img, 'thumb'))}" alt="" loading="lazy">` : ''}</span>
         <span class="row-body">
           <span class="row-title">${escHtml(c.name)}${c.age ? `, ${escHtml(c.age)}` : ''}</span>
         </span>
@@ -16664,7 +16735,7 @@ function renderReactionSheetContent() {
         const isMe = (reactorId === myId || reactorId === 'local_me' || reactorId === 'me');
         const avatar = isMe ? myAvatar : partnerAvatar;
         const inner = `
-          <span class="avatar">${avatar ? `<img src="${escHtml(avatar)}" alt="" loading="lazy">` : ''}</span>
+          <span class="avatar">${avatar ? `<img src="${escHtml(mediaUrl(avatar, 'thumb'))}" alt="" loading="lazy">` : ''}</span>
           <span class="row-body">
             <span class="row-title">${isMe ? 'You' : escHtml(partnerName)}</span>
             ${isMe ? '<span class="row-sub">Tap to remove</span>' : ''}
