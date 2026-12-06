@@ -410,7 +410,49 @@ test('native: message notifications get Reply (typed) and Mark as read, sent by 
   assert.match(helper, /SEMANTIC_ACTION_REPLY/);
   assert.match(helper, /"Mark as read"/);
   assert.match(recv, /goAsync\(\)/);
-  assert.match(recv, /"\/push\/reply" : "\/push\/read"/);
+  assert.match(recv, /"\/push\/reply" : \(ACTION_MUTE\.equals\(action\) \? "\/push\/mute" : "\/push\/read"\)/);
   assert.match(recv, /https:\/\/matchmaker-viwb\.onrender\.com/);
   assert.match(manifest, /android:name="\.MessageActionReceiver"\s+android:exported="false"/);
+});
+
+/* ---------- Mute ---------- */
+
+test('Mute from the notification: no notifications from that chat for 8 hours, messages still arrive silently', async () => {
+  matched();
+  await register('bob', PHONE, 'android');
+  await register('bob', LAPTOP);
+  await h.request('POST', '/fcm/new-message', { toUserId: 'bob', matchId: 'ada_bob', messageText: 'a' }, asUser('ada'));
+  const token = state.pushes.find(p => p.tokens.includes(PHONE)).data.actionToken;
+  const r = await h.request('POST', '/push/mute', { token });
+  assert.equal(r.status, 200);
+  const until = store.get('users/bob').mutedChats.ada;
+  assert.ok(until > Date.now() + 7.9 * 3600e3 && until < Date.now() + 8.1 * 3600e3);
+  state.pushes = [];
+  await h.request('POST', '/fcm/new-message', { toUserId: 'bob', matchId: 'ada_bob', messageText: 'b' }, asUser('ada'));
+  assert.equal(state.pushes.length, 1, 'only the app, not the browser');
+  assert.deepEqual(state.pushes[0].tokens, [PHONE]);
+  assert.equal(state.pushes[0].data.silent, '1');
+  // muted in the app ("until you unmute") works the same; expired mutes don't
+  store.set('users/bob', { name: 'Bob', mutedChats: { ada: Date.now() - 1 } });
+  state.pushes = [];
+  await h.request('POST', '/fcm/new-message', { toUserId: 'bob', matchId: 'ada_bob', messageText: 'c' }, asUser('ada'));
+  assert.ok(state.pushes.every(p => p.data.silent === undefined), 'mute over: normal notifications');
+  store.set('users/bob', { name: 'Bob', mutedChats: { ada: -1 } });
+  state.pushes = [];
+  await h.request('POST', '/fcm/new-message', { toUserId: 'bob', matchId: 'ada_bob', messageText: 'd' }, asUser('ada'));
+  assert.equal(state.pushes[0].data.silent, '1');
+});
+
+test('native: a Mute button, and muted chats show no notification but still report delivered', () => {
+  const helper = read('android/app/src/main/java/com/hookmebysam/app/NotificationHelper.java');
+  const svc = read('android/app/src/main/java/com/hookmebysam/app/HookMessagingService.java');
+  const recv = read('android/app/src/main/java/com/hookmebysam/app/MessageActionReceiver.java');
+  assert.match(helper, /"Mute", mutePi/);
+  assert.match(helper, /SEMANTIC_ACTION_MUTE/);
+  assert.match(recv, /ACTION_MUTE\.equals\(action\) \? "\/push\/mute" : "\/push\/read"/);
+  assert.match(svc, /"new_message"\.equals\(type\) && "1"\.equals\(data\.get\("silent"\)\)/);
+  assert.match(svc, /if \(reportDelivered\) MessageActionReceiver\.reportDelivered\(this, data\.get\("actionToken"\)\);\n    \}/);
+  const app = read('script.js');
+  assert.match(app, /syncChatMuteToAccount\(partnerId, mutedChatIds\.has\(partnerId\)\);/);
+  assert.match(app, /applyAccountMutes\(\(d\.data\(\) \|\| \{\}\)\.mutedChats\)/);
 });

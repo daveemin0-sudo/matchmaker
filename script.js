@@ -5133,6 +5133,7 @@ function initUserPresenceTracking() {
       // Privacy chosen on another phone wins over this phone's copy.
       if (typeof fbDb !== 'undefined' && fbDb) {
         fbDb.collection('users').doc(user.uid).get().then(d => {
+          if (d && d.exists && typeof applyAccountMutes === 'function') applyAccountMutes((d.data() || {}).mutedChats);
           const pv = d && d.exists ? (d.data() || {}).privacy : null;
           if (pv && typeof pv === 'object') {
             try { localStorage.setItem(PRIVACY_KEY, JSON.stringify(pv)); } catch (_) {}
@@ -5597,9 +5598,34 @@ function toggleMuteConversation(partnerId) {
     mutedChatIds.add(partnerId);
   }
   try { localStorage.setItem('hmbs_muted_chats', JSON.stringify(Array.from(mutedChatIds))); } catch(_) {}
+  syncChatMuteToAccount(partnerId, mutedChatIds.has(partnerId));
   renderConversationList();
   renderChatsInbox();
 }
+
+// The server only skips notifications for chats muted on the account, so the phone's choice is
+// saved there too (-1 = until you unmute). Mute from a notification lasts 8 hours.
+function syncChatMuteToAccount(partnerId, muted) {
+  if (typeof fbDb === 'undefined' || !fbDb || typeof fbAuth === 'undefined' || !fbAuth?.currentUser || !partnerId) return;
+  const val = muted ? -1 : firebase.firestore.FieldValue.delete();
+  fbDb.collection('users').doc(fbAuth.currentUser.uid).set({ mutedChats: { [partnerId]: val } }, { merge: true }).catch(() => {});
+}
+// Mutes made elsewhere (another phone, a notification's Mute button) show here too.
+function applyAccountMutes(map) {
+  if (!map || typeof map !== 'object') return;
+  const now = Date.now();
+  let changed = false;
+  for (const [pid, until] of Object.entries(map)) {
+    const on = Number(until) === -1 || Number(until) > now;
+    if (on && !mutedChatIds.has(pid)) { mutedChatIds.add(pid); changed = true; }
+    if (!on && mutedChatIds.has(pid)) { mutedChatIds.delete(pid); changed = true; }
+  }
+  if (changed) {
+    try { localStorage.setItem('hmbs_muted_chats', JSON.stringify(Array.from(mutedChatIds))); } catch(_) {}
+    if (typeof renderChatsInbox === 'function') renderChatsInbox();
+  }
+}
+window.applyAccountMutes = applyAccountMutes;
 
 function closeArchivedChatsModal() {
   const m = document.getElementById('archivedChatsModal');

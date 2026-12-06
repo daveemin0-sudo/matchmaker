@@ -25,6 +25,7 @@ public class MessageActionReceiver extends BroadcastReceiver {
 
     static final String ACTION_REPLY = "com.hookmebysam.app.REPLY";
     static final String ACTION_READ = "com.hookmebysam.app.MARK_READ";
+    static final String ACTION_MUTE = "com.hookmebysam.app.MUTE";
     static final String KEY_REPLY_TEXT = "hmbs_reply_text";
     static final String EXTRA_TOKEN = "actionToken";
     static final String EXTRA_TAG = "notifTag";
@@ -48,7 +49,7 @@ public class MessageActionReceiver extends BroadcastReceiver {
             if (text.isEmpty()) return;
             // Stop the reply spinner straight away and show what is happening.
             NotificationHelper.showReplyState(app, tag, title, "Sending: " + text, null);
-        } else if (ACTION_READ.equals(action)) {
+        } else if (ACTION_READ.equals(action) || ACTION_MUTE.equals(action)) {
             cancel(app, tag); // feels instant; the server catches up in the background
         } else {
             return;
@@ -60,9 +61,9 @@ public class MessageActionReceiver extends BroadcastReceiver {
             try {
                 JSONObject body = new JSONObject().put("token", token);
                 if (replyText != null) body.put("text", replyText);
-                String path = replyText != null ? "/push/reply" : "/push/read";
+                String path = replyText != null ? "/push/reply" : (ACTION_MUTE.equals(action) ? "/push/mute" : "/push/read");
                 Result r = post(BACKEND_URL + path, body.toString());
-                PushLog.add(app, (replyText != null ? "notification reply" : "notification mark read") + ": HTTP " + r.code);
+                PushLog.add(app, (replyText != null ? "notification reply" : ACTION_MUTE.equals(action) ? "notification mute (8 hours)" : "notification mark read") + ": HTTP " + r.code);
                 if (replyText != null) {
                     if (r.ok) {
                         NotificationHelper.showReplyState(app, tag, title, "You: " + replyText, null);
