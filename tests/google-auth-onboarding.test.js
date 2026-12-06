@@ -311,3 +311,12 @@ test('Client onboarding wizard includes username field and validates age and use
   assert.ok(firebaseConfig.includes('isProfileComplete'), 'firebase-config.js must compute isProfileComplete');
   assert.ok(firebaseConfig.includes('pending_onboarding'), 'firebase-config.js must check pending_onboarding status');
 });
+
+test('Google sign-in never stays stuck on "Signing in…" after a redirect that gives nothing back', () => {
+  const app = require('node:fs').readFileSync(require('node:path').join(__dirname, '..', 'script.js'), 'utf8');
+  assert.match(app, /function resetGoogleLoginButton\(message\)/);
+  assert.match(app, /if \(isRedirecting\) setTimeout\(redirectGaveNothing, 20000\);/);
+  assert.match(app, /if \(fbAuth\.currentUser\) \{ handleGoogleLoginSuccess\(fbAuth\.currentUser\); return; \}/);
+  assert.match(app, /resetGoogleLoginButton\('Google sign-in didn’t finish\. Please try again, or sign in with email\.'\)/);
+  assert.match(app, /if \(err\.code === 'auth\/cancelled-popup-request'\) return;/, 'a double tap no longer switches to redirect');
+});
