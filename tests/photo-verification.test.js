@@ -173,3 +173,14 @@ test('every upload ticket tags the file with its owner (so it can be deleted wit
   assert.equal(r.status, 200, r.body);
   assert.equal(r.json.fields.tags, 'owner_tagme');
 });
+
+test('deleting an account keeps the reports other members made about that person', async () => {
+  const me = user('baddie');
+  store.set('reports/r1', { reportedBy: 'victim', reporterId: 'victim', reportedUserId: 'baddie', reason: 'scam', status: 'open' });
+  store.set('reports/r2', { reportedBy: 'baddie', reporterId: 'baddie', reportedUserId: 'victim', reason: 'other', status: 'open' });
+  const r = await h.request('POST', '/account/delete', {}, me);
+  assert.equal(r.status, 200, r.body);
+  assert.ok(store.has('reports/r1'), 'evidence about them is kept');
+  assert.equal(store.get('reports/r1').reportedUserDeleted, true);
+  assert.ok(!store.has('reports/r2'), 'reports they filed are deleted with their account');
+});
