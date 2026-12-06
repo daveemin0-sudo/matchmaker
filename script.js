@@ -2597,7 +2597,7 @@ async function checkSmsAvailability() {
     clearTimeout(t);
     if (!res.ok) return; // unknown: keep the last known answer
     const data = await res.json();
-    const ok = Boolean(data && data.dependencies && data.dependencies.termii);
+    const ok = Boolean(data && data.dependencies && data.dependencies.sms);
     _applySmsReady(ok);
     try { localStorage.setItem(SMS_READY_KEY, ok ? '1' : '0'); } catch (_) {}
   } catch (_) { /* offline or asleep: keep the last known answer */ }

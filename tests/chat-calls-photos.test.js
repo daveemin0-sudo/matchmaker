@@ -83,7 +83,7 @@ test('quiet app: no pop-up for things you can already see on screen (WhatsApp-st
 });
 
 test('inspection pass: phone sign-in only when SMS is on, code step can change number / resend, tabs keep spacing', () => {
-  assert.match(app, /data\.dependencies && data\.dependencies\.termii/);
+  assert.match(app, /data\.dependencies && data\.dependencies\.sms/);
   assert.match(app, /function resetPhoneLogin\(\)/);
   assert.match(app, /function resendLoginCode\(\)/);
   assert.match(pick('switchLoginMethod'), /phoneSection\.style\.display = '';/);
@@ -157,4 +157,16 @@ test('videos: real thumbnail (no grey placeholder), our own play button, direct 
   const cfg = fs.readFileSync(path.join(__dirname, '..', 'firebase-config.js'), 'utf8');
   assert.match(cfg, /async function uploadDirectToCloudinary\(file, storagePath, kind\)/);
   assert.match(cfg, /xhr\.upload\.onprogress/);
+});
+
+test('phone sign-in stays hidden until SMS_SIGNIN=on is set, even with a Termii key', () => {
+  const server = fs.readFileSync(path.join(__dirname, '..', 'webhook-server', 'index.js'), 'utf8');
+  assert.match(server, /SMS_SIGNIN_ON = String\(process\.env\.SMS_SIGNIN \|\| ''\)\.trim\(\)\.toLowerCase\(\) === 'on'/);
+  assert.match(server, /sms: Boolean\(TERMII_API_KEY\) && SMS_SIGNIN_ON/);
+  const html = fs.readFileSync(path.join(__dirname, '..', 'index.html'), 'utf8');
+  assert.match(html, /class="seg auth-methods needs-sms"/, 'login Phone tab');
+  assert.match(html, /class="seg needs-sms" role="group" aria-label="Reset method"/, 'reset by SMS');
+  assert.match(html, /class="row needs-sms" onclick="openPhoneVerificationModal\(\)"/, 'Settings phone row');
+  const css = fs.readFileSync(path.join(__dirname, '..', 'css', 'auth.css'), 'utf8');
+  assert.match(css, /html:not\(\.sms-ready\) \.needs-sms \{ display: none !important; \}/);
 });
