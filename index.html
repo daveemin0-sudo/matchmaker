@@ -39,22 +39,22 @@
     <link rel="icon" type="image/png" href="favicon.png">
   <link rel="apple-touch-icon" href="apple-touch-icon.png">
   <link rel="manifest" href="manifest.json">
-  <link rel="stylesheet" href="style.css?v=103.0">
-  <link rel="stylesheet" href="premium.css?v=103.0">
+  <link rel="stylesheet" href="style.css?v=104.0">
+  <link rel="stylesheet" href="premium.css?v=104.0">
   <link rel="preload" href="fonts/plus-jakarta-sans-latin-wght-normal.woff2" as="font" type="font/woff2" crossorigin>
-  <link rel="stylesheet" href="css/tokens.css?v=103.0">
-  <link rel="stylesheet" href="css/base.css?v=103.0">
-  <link rel="stylesheet" href="css/components.css?v=103.0">
-  <link rel="stylesheet" href="css/shell.css?v=103.0">
-  <link rel="stylesheet" href="css/auth.css?v=103.0">
-  <link rel="stylesheet" href="css/discovery.css?v=103.0">
-  <link rel="stylesheet" href="css/matches.css?v=103.0">
-  <link rel="stylesheet" href="css/paywall.css?v=103.0">
-  <link rel="stylesheet" href="css/inbox.css?v=103.0">
-  <link rel="stylesheet" href="css/chat.css?v=103.0">
-  <link rel="stylesheet" href="css/call.css?v=103.0">
-  <link rel="stylesheet" href="css/account.css?v=103.0">
-  <link rel="stylesheet" href="css/theme-bold.css?v=103.0">
+  <link rel="stylesheet" href="css/tokens.css?v=104.0">
+  <link rel="stylesheet" href="css/base.css?v=104.0">
+  <link rel="stylesheet" href="css/components.css?v=104.0">
+  <link rel="stylesheet" href="css/shell.css?v=104.0">
+  <link rel="stylesheet" href="css/auth.css?v=104.0">
+  <link rel="stylesheet" href="css/discovery.css?v=104.0">
+  <link rel="stylesheet" href="css/matches.css?v=104.0">
+  <link rel="stylesheet" href="css/paywall.css?v=104.0">
+  <link rel="stylesheet" href="css/inbox.css?v=104.0">
+  <link rel="stylesheet" href="css/chat.css?v=104.0">
+  <link rel="stylesheet" href="css/call.css?v=104.0">
+  <link rel="stylesheet" href="css/account.css?v=104.0">
+  <link rel="stylesheet" href="css/theme-bold.css?v=104.0">
   <meta name="theme-color" content="#0A0710" id="metaThemeColor">
   <!-- No automatic reload when an app update arrives: the service worker fetches the page,
        scripts and styles from the network first, so the app already opened on the newest code.
@@ -749,6 +749,7 @@
                 <button type="button" class="menu-item" role="menuitem" onclick="viewCurrentMatchProfile()"><svg class="i" aria-hidden="true"><use href="#i-user"/></svg>View profile</button>
                 <button type="button" class="menu-item" role="menuitem" onclick="toggleChatAiAssistant()" id="chatAiAssistBtn"><svg class="i" aria-hidden="true"><use href="#i-lightbulb"/></svg>Conversation starters</button>
                 <button type="button" class="menu-item" role="menuitem" onclick="openChatSearch()"><svg class="i" aria-hidden="true"><use href="#i-search"/></svg>Search in chat</button>
+                <button type="button" class="menu-item" role="menuitem" onclick="openShareMyDate()"><svg class="i" aria-hidden="true"><use href="#i-map-pin"/></svg>Share my date</button>
                 <button type="button" class="menu-item" role="menuitem" onclick="openSafetyToolkit()"><svg class="i" aria-hidden="true"><use href="#i-shield-check"/></svg>Safety centre</button>
                 <button type="button" class="menu-item" role="menuitem" onclick="removeChatCustomBackground()" id="chatResetWallpaperItem" hidden><svg class="i" aria-hidden="true"><use href="#i-image"/></svg>Reset wallpaper</button>
                 <hr class="menu-sep">
@@ -1739,6 +1740,13 @@
           </div>
 
           <h3 class="section-label">Meeting someone</h3>
+          <div class="list">
+            <button type="button" class="row" onclick="openShareMyDate(appState.activeSafetyPartner?.id)">
+              <span class="row-icon"><svg class="i" aria-hidden="true"><use href="#i-map-pin"/></svg></span>
+              <span class="row-body"><span class="row-title">Share my date</span><span class="row-sub">Send a friend who, where and when, and we’ll check you got home</span></span>
+              <svg class="i row-trail" aria-hidden="true"><use href="#i-chevron-right"/></svg>
+            </button>
+          </div>
           <ul class="tips">
             <li><svg class="i" aria-hidden="true"><use href="#i-users"/></svg><span><strong>Meet in public.</strong> Pick a busy place such as a café or restaurant for the first few dates.</span></li>
             <li><svg class="i" aria-hidden="true"><use href="#i-map-pin"/></svg><span><strong>Tell someone your plan.</strong> Share where you are going and who you are meeting.</span></li>
@@ -2007,10 +2015,10 @@
   <script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-storage-compat.js"></script>
 
   <!-- Firebase & Paystack Adapter Module -->
-  <script src="firebase-config.js?v=103.0"></script>
+  <script src="firebase-config.js?v=104.0"></script>
 
   <!-- Main Application Logic -->
-  <script src="script.js?v=103.0"></script>
+  <script src="script.js?v=104.0"></script>
 
     <!-- =====================================================
          MODAL: PREVIEW AS MATCH (Interactive Discovery Card Preview)
