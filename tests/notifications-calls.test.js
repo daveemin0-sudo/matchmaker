@@ -57,23 +57,26 @@ test.before(() => h.start());
 test.beforeEach(() => h.reset());
 test.after(() => h.stop());
 
-test('"Send test notification" reports a phone that never registered', async () => {
+test('no test notifications or test calls remain: the endpoint is gone and the app never offers them', async () => {
   const r = await h.request('POST', '/fcm/test', {}, asUser('ada'));
-  assert.equal(r.status, 200);
-  assert.deepEqual({ devices: r.json.devices, sent: r.json.sent }, { devices: 0, sent: 0 });
-  assert.equal(state.pushes.length, 0);
+  assert.equal(r.status, 404);
+  const fs = require('node:fs'); const path = require('node:path');
+  const app = fs.readFileSync(path.join(__dirname, '..', 'script.js'), 'utf8');
+  const cfg = fs.readFileSync(path.join(__dirname, '..', 'firebase-config.js'), 'utf8');
+  const html = fs.readFileSync(path.join(__dirname, '..', 'index.html'), 'utf8');
+  for (const gone of [/runNotificationTest/, /offerClosedAppTest/, /send a test notification/i, /test call/i]) assert.doesNotMatch(app, gone);
+  for (const gone of [/testPushNotifications/, /scheduleClosedAppTestCall/, /Recent activity/, /call-check-log/, /Push registered/]) assert.doesNotMatch(cfg, gone);
+  assert.doesNotMatch(html, /guestLoginBtn|Look around in demo mode/, 'no demo mode on the sign-in screen');
+  assert.match(cfg, /All set\. Calls will ring on this phone, even when the app is closed\./);
 });
 
-test('"Send test notification" pushes to the caller\'s own devices and reports success or the error', async () => {
-  store.set('fcm_tokens/ada/tokens/t1', { token: 'tok-device-1' });
-  const ok = await h.request('POST', '/fcm/test', {}, asUser('ada'));
-  assert.deepEqual({ devices: ok.json.devices, sent: ok.json.sent, failed: ok.json.failed }, { devices: 1, sent: 1, failed: 0 });
-  assert.deepEqual(state.pushes[0].tokens, ['tok-device-1']);
+test('a dead device token is removed when a push to it fails', async () => {
+  store.set('matches/ada_ben', { users: ['ada', 'ben'] });
+  store.set('users/ada', { name: 'Ada' });
+  store.set('fcm_tokens/ben/tokens/t1', { token: 'ben-phone' });
   state.pushFail = 'messaging/registration-token-not-registered';
-  const bad = await h.request('POST', '/fcm/test', {}, asUser('ada'));
-  assert.equal(bad.json.sent, 0);
-  assert.deepEqual(bad.json.errors, ['messaging/registration-token-not-registered']);
-  assert.equal(store.has('fcm_tokens/ada/tokens/t1'), false, 'dead device token removed');
+  await h.request('POST', '/fcm/new-message', { toUserId: 'ben', matchId: 'ada_ben', messageText: 'hi' }, asUser('ada'));
+  assert.equal(store.has('fcm_tokens/ben/tokens/t1'), false, 'dead device token removed');
 });
 
 test('an incoming-call push tells the caller whether the other person has a device registered', async () => {

@@ -63,25 +63,12 @@ test('register and unregister validate input and require sign-in', async () => {
   assert.equal((await h.request('POST', '/fcm/unregister', { token: TOKEN }, {})).status, 401);
 });
 
-test('the closed-app test answers at once, then rings this account with a test call', async () => {
-  await register('bigdave');
-  const r = await h.request('POST', '/fcm/test', { mode: 'closed-app' }, asUser('bigdave'));
-  assert.equal(r.status, 200);
-  assert.equal(r.json.devices, 1);
-  assert.equal(state.pushes.length, 0, 'nothing sent yet: the person is closing the app');
-  await new Promise(res => setTimeout(res, 200));
-  const push = state.pushes.at(-1);
-  assert.ok(push, 'test call sent after the delay');
-  assert.equal(push.data.type, 'incoming_call');
-  assert.equal(push.data.test, '1');
-  assert.deepEqual(push.tokens, [TOKEN]);
-  assert.equal(push.webpush.notification.requireInteraction, true, 'looks exactly like a real call');
-});
-
 test('a dead device token is removed from both the account and the device record', async () => {
   await register('bigdave');
   state.pushFail = 'messaging/registration-token-not-registered';
-  await h.request('POST', '/fcm/test', {}, asUser('bigdave'));
+  store.set('matches/bigdave_zed', { users: ['bigdave', 'zed'] });
+  store.set('users/zed', { name: 'Zed' });
+  await h.request('POST', '/fcm/new-message', { toUserId: 'bigdave', matchId: 'bigdave_zed', messageText: 'hi' }, asUser('zed'));
   assert.equal(store.has(`fcm_tokens/bigdave/tokens/${id(TOKEN)}`), false);
   assert.equal(store.has(`fcm_devices/${id(TOKEN)}`), false);
 });

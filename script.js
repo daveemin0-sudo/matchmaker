@@ -13855,7 +13855,7 @@ function renderNotifRow() {
   if (perm === 'unsupported') {
     sub.textContent = 'Not supported in this browser';
   } else if (perm === 'granted') {
-    sub.textContent = 'On. Tap to send a test notification to this phone.';
+    sub.textContent = 'On';
   } else if (perm === 'denied') {
     sub.textContent = isNativeApp() ? 'Blocked. Tap to allow them in your phone settings.' : 'Blocked. Allow notifications in your browser settings.';
   } else {
@@ -13870,7 +13870,9 @@ function handleNotifRowClick() {
     return;
   }
   if (current === 'granted') {
-    runNotificationTest();
+    // On: the phone's own settings are where they're changed (sounds, pop-ups, turning off).
+    if (openAppNotificationSettings()) return;
+    showToast('Notifications are on. You can change them in your browser settings.', 'info');
   } else if (current === 'denied') {
     if (openAppNotificationSettings()) return;
     showToast('Notifications are blocked. Allow them in your browser or phone settings.', 'warning');
@@ -13885,66 +13887,6 @@ function handleNotifRowClick() {
   }
 }
 window.handleNotifRowClick = handleNotifRowClick;
-
-// Re-registers this phone for push and has the server send it a test notification, then
-// says in plain words what worked. "Calls don't ring when the app is closed" is almost
-// always a phone that never registered, and this makes that visible.
-let _notifTestRunning = false;
-async function runNotificationTest() {
-  if (_notifTestRunning) return;
-  if (typeof testPushNotifications !== 'function' || typeof fbAuth === 'undefined' || !fbAuth?.currentUser) {
-    showToast('Sign in to test notifications.', 'info');
-    return;
-  }
-  _notifTestRunning = true;
-  const sub = document.getElementById('settingsNotifSub');
-  if (sub) sub.textContent = 'Sending a test notification…';
-  try {
-    const r = await testPushNotifications();
-    if (r.ok) {
-      showToast('Test sent. A notification should appear in a few seconds.', 'success', 5000);
-      offerClosedAppTest();
-    } else if (r.stage === 'register' && String(r.reason).startsWith('permission')) {
-      showToast('Notifications are blocked for this app. Allow them in your phone settings, then try again.', 'warning', 7000);
-    } else if (r.stage === 'register') {
-      showToast("This phone couldn't register for notifications (" + (r.detail || r.reason) + '). Open the app in Chrome, allow notifications, and try again.', 'error', 9000);
-    } else if (r.stage === 'send' && r.reason && r.devices === undefined) {
-      // The server refused or could not be reached (e.g. too many tests in 10 minutes).
-      showToast(String(r.reason), 'warning', 8000);
-    } else if (r.devices === 0) {
-      showToast("The server has no record of this phone. Close and reopen the app, then try again.", 'error', 8000);
-    } else {
-      showToast('The server could not deliver to this phone' + (r.errors && r.errors.length ? ' (' + r.errors[0] + ')' : '') + '. Try again in a minute.', 'error', 8000);
-    }
-  } finally {
-    _notifTestRunning = false;
-    if (typeof renderNotifRow === 'function') renderNotifRow();
-  }
-}
-window.runNotificationTest = runNotificationTest;
-
-// The case that matters for calls: the app fully closed. The server rings this account's
-// devices with a test call 20 s after the person taps Start and closes the app.
-async function offerClosedAppTest() {
-  await new Promise(r => setTimeout(r, 2500));
-  const go = await confirmDialog({
-    title: 'Now test with the app closed?',
-    message: 'We will ring this phone with a test call in 20 seconds. Tap Start, then close the app completely (swipe it away from your recent apps) and wait.',
-    confirmLabel: 'Start'
-  });
-  if (!go) return;
-  try {
-    const r = await scheduleClosedAppTestCall();
-    if (r.devices === 0) {
-      showToast("The server has no record of this phone. Close and reopen the app, then try again.", 'error', 8000);
-      return;
-    }
-    showToast('Close the app now. A test call should ring in about 20 seconds.', 'info', 8000);
-  } catch (err) {
-    showToast(err.message || 'Could not start the test.', 'error');
-  }
-}
-window.offerClosedAppTest = offerClosedAppTest;
 
 async function handleResendEmailVerification() {
   if (typeof fbAuth === 'undefined' || !fbAuth?.currentUser) {

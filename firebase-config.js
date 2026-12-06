@@ -1773,7 +1773,7 @@ async function openCallCheck() {
       <div class="sheet-body">
         <h2 class="sheet-title" id="callCheckTitle">Calls on this phone</h2>
         <ul class="call-check-list"></ul>
-        <pre class="call-check-log"></pre>
+        <p class="call-check-summary"></p>
       </div>
       <div class="sheet-foot"><button type="button" class="btn btn-primary" data-close>Done</button></div>
     </div>`;
@@ -1799,8 +1799,9 @@ async function openCallCheck() {
     }
     list.appendChild(li);
   }
-  ov.querySelector('.call-check-log').textContent =
-    `${d.device || ''}${d.error ? '\nError: ' + d.error : ''}\nPush registered: ${window._pushStatus?.ok ? 'yes' : 'no'}${d.firebase === false ? ' (no Firebase in this build)' : ''}\n\nRecent activity (newest first):\n${d.log || 'Nothing received yet.'}`;
+  ov.querySelector('.call-check-summary').textContent = items.every(it => it.ok)
+    ? 'All set. Calls will ring on this phone, even when the app is closed.'
+    : 'Tap Fix next to each item above so calls always reach you.';
   const close = () => { if (typeof dialogClosed === 'function') dialogClosed(ov); ov.remove(); };
   ov.addEventListener('click', (e) => { if (e.target === ov || e.target.closest('[data-close]')) close(); });
   document.body.appendChild(ov);
@@ -2133,35 +2134,6 @@ async function unregisterThisDeviceFromPush() {
   await Promise.race([work, new Promise(r => setTimeout(r, 4000))]);
 }
 window.unregisterThisDeviceFromPush = unregisterThisDeviceFromPush;
-
-// The closed-app test: the server rings this account's devices with a test call after a delay.
-async function scheduleClosedAppTestCall() {
-  const headers = await getBackendAuthHeaders();
-  const res = await fetch(BACKEND_URL + '/fcm/test', { method: 'POST', headers, body: JSON.stringify({ mode: 'closed-app', delaySeconds: 20 }) });
-  const data = await res.json().catch(() => ({}));
-  if (!res.ok) throw new Error(data.error || ('HTTP ' + res.status));
-  return data;
-}
-window.scheduleClosedAppTestCall = scheduleClosedAppTestCall;
-
-// Settings → Notifications: register this phone again and ask the server to push to it.
-async function testPushNotifications() {
-  if (!_fcmMessaging || !(window._pushStatus && window._pushStatus.ok)) {
-    await initPushNotifications();
-  }
-  const status = window._pushStatus || { ok: false, reason: 'unknown' };
-  if (!status.ok) return { ok: false, stage: 'register', ...status };
-  try {
-    const headers = await getBackendAuthHeaders();
-    const res = await fetch(BACKEND_URL + '/fcm/test', { method: 'POST', headers });
-    const data = await res.json().catch(() => ({}));
-    if (!res.ok) return { ok: false, stage: 'send', reason: data.error || ('HTTP ' + res.status) };
-    return { ok: data.sent > 0, stage: 'send', ...data };
-  } catch (err) {
-    return { ok: false, stage: 'send', reason: err.message };
-  }
-}
-window.testPushNotifications = testPushNotifications;
 
 /* ==========================================================
    TYPING INDICATORS
