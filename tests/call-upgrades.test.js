@@ -71,3 +71,28 @@ test('faster connecting: microphone/camera start while the call is being set up'
   assert.match(pick('openChat'), /prefetchTurnCredentials\(\)/);
   assert.match(pick('watchMicTrack'), /sender\.replaceTrack\(fresh\)/, 'a microphone that stops is restarted');
 });
+
+test('call screens: full screen during calls; ringing shows above everything with the caller’s photo', () => {
+  const plugin = read('android/app/src/main/java/com/hookmebysam/app/HookPushPlugin.java');
+  assert.match(plugin, /public void setCallScreen\(PluginCall call\)/);
+  assert.match(plugin, /c\.hide\(androidx\.core\.view\.WindowInsetsCompat\.Type\.systemBars\(\)\)/);
+  assert.match(plugin, /setBackgroundColor\(android\.graphics\.Color\.BLACK\)/);
+  assert.match(pick('callScreenMode'), /p\.setCallScreen\(\{ on: Boolean\(on\) \}\)/);
+  assert.match(pick('endCall'), /callScreenMode\(false\);/);
+  assert.match(pick('minimizeCall'), /callScreenMode\(false\);/);
+  assert.match(pick('expandCall'), /callScreenMode\(true\);/);
+  const helper = read('android/app/src/main/java/com/hookmebysam/app/NotificationHelper.java');
+  assert.match(helper, /CH_CALLS = "hmbs_calls_v2"/);
+  assert.match(helper, /deleteNotificationChannel\(CH_CALLS_OLD\)/);
+  assert.match(helper, /NotificationCompat\.CallStyle\.forIncomingCall\(/);
+  assert.match(helper, /"callerPhoto"/);
+  const act = read('android/app/src/main/java/com/hookmebysam/app/IncomingCallActivity.java');
+  assert.match(act, /loadCallerPhoto\(data\.get\("callerPhoto"\)\)/);
+  assert.match(act, /RenderEffect\.createBlurEffect/);
+  const layout = read('android/app/src/main/res/layout/activity_incoming_call.xml');
+  assert.match(layout, /android:id="@\+id\/call_bg"/);
+  assert.match(layout, /android:layout_weight="2"[\s\S]*android:layout_weight="3"/, 'balanced spacing, not a big empty middle');
+  const server = read('webhook-server/index.js');
+  assert.match(server, /callerPhoto: callerPhotoUrl\(callerDoc\.data\(\)\)/);
+  assert.match(server, /c_fill,g_face,w_320,h_320,q_auto,f_jpg/);
+});

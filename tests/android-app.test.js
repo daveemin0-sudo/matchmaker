@@ -277,7 +277,7 @@ test('Answer like WhatsApp: wiring in the app and the website', () => {
 test('Connecting screen: the website removes it when its call screen is up; End on it ends the call', async () => {
   const app = read('script.js');
   const accept = app.slice(app.indexOf('async function acceptIncomingCall('), app.indexOf('async function declineIncomingCall('));
-  assert.match(accept, /overlay\.style\.display = 'flex';\s*updateCallUi\(type, 'Connecting…'\);[\s\S]{0,200}nativeHideConnecting\(\)/);
+  assert.match(accept, /overlay\.style\.display = 'flex';\s*callScreenMode\(true\);\s*updateCallUi\(type, 'Connecting…'\);[\s\S]{0,200}nativeHideConnecting\(\)/);
   assert.match(read('android/app/src/main/java/com/hookmebysam/app/MainActivity.java'), /showConnecting\(data\)/);
 
   const { ctx, calls } = nativeSandbox();

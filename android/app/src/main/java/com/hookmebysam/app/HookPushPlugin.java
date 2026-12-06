@@ -310,6 +310,34 @@ public class HookPushPlugin extends Plugin {
         }
     }
 
+    /**
+     * Calls: the whole screen, like WhatsApp. Hides the status and navigation bars (a swipe
+     * shows them for a moment) and makes the window black, so no light strips show at the top
+     * or bottom on phones whose WebView can't draw behind the bars.
+     */
+    @PluginMethod
+    public void setCallScreen(PluginCall call) {
+        final boolean on = Boolean.TRUE.equals(call.getBoolean("on", false));
+        if (getActivity() == null) { call.resolve(); return; }
+        getActivity().runOnUiThread(() -> {
+            android.view.Window w = getActivity().getWindow();
+            androidx.core.view.WindowInsetsControllerCompat c =
+                    androidx.core.view.WindowCompat.getInsetsController(w, w.getDecorView());
+            if (on) {
+                w.getDecorView().setBackgroundColor(android.graphics.Color.BLACK);
+                c.setAppearanceLightStatusBars(false);
+                c.setAppearanceLightNavigationBars(false);
+                c.setSystemBarsBehavior(androidx.core.view.WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);
+                c.hide(androidx.core.view.WindowInsetsCompat.Type.systemBars());
+                w.addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+            } else {
+                c.show(androidx.core.view.WindowInsetsCompat.Type.systemBars());
+                w.clearFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+            }
+            call.resolve();
+        });
+    }
+
     /** View once: no screenshots or screen recording while it is open (like banking apps). */
     @PluginMethod
     public void setSecure(PluginCall call) {

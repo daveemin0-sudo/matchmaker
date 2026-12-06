@@ -2904,6 +2904,13 @@ async function keepViewOnceEvidence(reporterId, reportedUserId) {
   return kept.slice(0, 10);
 }
 
+function callerPhotoUrl(d) {
+  const raw = String((d && (d.image || d.avatar || (Array.isArray(d.photos) && d.photos[0]))) || '');
+  if (!/^https:\/\//.test(raw) || raw.length > 1500) return '';
+  // Our Cloudinary: ask for a 320px square around the face.
+  return raw.replace(/^(https:\/\/res\.cloudinary\.com\/[^/]+\/image\/upload\/)(v\d+\/)/, '$1c_fill,g_face,w_320,h_320,q_auto,f_jpg/$2');
+}
+
 app.post('/fcm/incoming-call', requireAuth, async (req, res) => {
   if (!(await persistentRateLimit('call-push:' + req.user.uid, 20, 10 * 60 * 1000))) return res.status(429).json({ success: false, error: 'Too many requests. Please try again later.' });
   const { toUserId, callType, callId, matchId } = req.body || {};
@@ -2926,7 +2933,9 @@ app.post('/fcm/incoming-call', requireAuth, async (req, res) => {
         callId: String(callId || ''),
         matchId: String(matchId),
         callerId: req.user.uid,
-        callerName: String(callerName)
+        callerName: String(callerName),
+        // A small copy of their main photo for the phone's incoming-call screen.
+        callerPhoto: callerPhotoUrl(callerDoc.data())
       }
     });
     return res.json({ success: true, devices: pushResult?.devices || 0, delivered: (pushResult?.sent || 0) > 0 });

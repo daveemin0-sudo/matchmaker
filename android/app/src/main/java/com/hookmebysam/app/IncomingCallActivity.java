@@ -7,6 +7,7 @@ import android.os.Handler;
 import android.os.Looper;
 import android.view.View;
 import android.view.WindowManager;
+import android.widget.ImageView;
 import android.widget.TextView;
 
 import androidx.activity.OnBackPressedCallback;
@@ -49,6 +50,7 @@ public class IncomingCallActivity extends AppCompatActivity {
             }
         });
         handler.postDelayed(this::finish, NotificationHelper.RING_TIMEOUT_MS);
+        startPulse();
         if (getIntent().getBooleanExtra(EXTRA_AUTO_ANSWER, false)) answer();
     }
 
@@ -74,6 +76,58 @@ public class IncomingCallActivity extends AppCompatActivity {
                 : (isVideo ? "Incoming video call" : "Incoming voice call"));
         View answerLabel = findViewById(R.id.call_answer_label);
         if (answerLabel instanceof TextView) ((TextView) answerLabel).setText(isTest ? "Open app" : "Answer");
+        loadCallerPhoto(data.get("callerPhoto"));
+    }
+
+    /** The caller's photo: round in the middle, and blurred behind everything (like a phone call). */
+    private void loadCallerPhoto(String url) {
+        if (url == null || !url.startsWith("https://")) return;
+        new Thread(() -> {
+            try {
+                java.net.HttpURLConnection c = (java.net.HttpURLConnection) new java.net.URL(url).openConnection();
+                c.setConnectTimeout(6000);
+                c.setReadTimeout(8000);
+                android.graphics.Bitmap bmp = android.graphics.BitmapFactory.decodeStream(c.getInputStream());
+                c.disconnect();
+                if (bmp == null) return;
+                runOnUiThread(() -> {
+                    if (isFinishing()) return;
+                    ImageView avatar = findViewById(R.id.call_avatar);
+                    View box = findViewById(R.id.call_avatar_box);
+                    avatar.setImageBitmap(bmp);
+                    box.setClipToOutline(true);
+                    box.setOutlineProvider(new android.view.ViewOutlineProvider() {
+                        @Override public void getOutline(View v, android.graphics.Outline o) { o.setOval(0, 0, v.getWidth(), v.getHeight()); }
+                    });
+                    ImageView bg = findViewById(R.id.call_bg);
+                    bg.setImageBitmap(bmp);
+                    if (Build.VERSION.SDK_INT >= 31) {
+                        bg.setRenderEffect(android.graphics.RenderEffect.createBlurEffect(60f, 60f, android.graphics.Shader.TileMode.CLAMP));
+                        bg.animate().alpha(1f).setDuration(300).start();
+                    } else {
+                        bg.animate().alpha(0.45f).setDuration(300).start(); // no blur before Android 12: keep it faint
+                    }
+                });
+            } catch (Exception e) {
+                PushLog.add(this, "  caller photo not loaded: " + e.getClass().getSimpleName());
+            }
+        }).start();
+    }
+
+    /** A gentle pulse around the photo while it rings. */
+    private void startPulse() {
+        View pulse = findViewById(R.id.call_pulse);
+        if (pulse == null) return;
+        android.animation.ObjectAnimator sx = android.animation.ObjectAnimator.ofFloat(pulse, "scaleX", 0.78f, 1.0f);
+        android.animation.ObjectAnimator sy = android.animation.ObjectAnimator.ofFloat(pulse, "scaleY", 0.78f, 1.0f);
+        android.animation.ObjectAnimator a = android.animation.ObjectAnimator.ofFloat(pulse, "alpha", 0.9f, 0f);
+        for (android.animation.ObjectAnimator o : new android.animation.ObjectAnimator[]{sx, sy, a}) {
+            o.setRepeatCount(android.animation.ValueAnimator.INFINITE);
+            o.setDuration(1400);
+        }
+        android.animation.AnimatorSet set = new android.animation.AnimatorSet();
+        set.playTogether(sx, sy, a);
+        set.start();
     }
 
     private void answer() {

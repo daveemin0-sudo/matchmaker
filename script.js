@@ -10681,6 +10681,7 @@ async function startPeerCall(type) {
       avatarEl.src = mediaUrl(partner.image || partner.photos?.[0] || partner.avatar, 'thumb');
     }
     if (overlay) overlay.style.display = 'flex';
+    callScreenMode(true);
     updateCallUi(type, 'Calling... 📞');
     playRingtone();
 
@@ -10910,6 +10911,7 @@ async function acceptIncomingCall(incomingOverride) {
       if (photo) avatarEl.src = mediaUrl(photo, 'thumb'); else avatarEl.removeAttribute('src');
     }
     if (overlay) overlay.style.display = 'flex';
+    callScreenMode(true);
     updateCallUi(type, 'Connecting…');
     // The app's own call screen is up: remove the phone's "Connecting…" cover.
     if (typeof nativeHideConnecting === 'function') nativeHideConnecting();
@@ -11064,6 +11066,7 @@ let isCallMinimized = false;
 function minimizeCall() {
   if (!activePeerConnection && !activeCallDocRef && !activeCallIsRinging) return;
   isCallMinimized = true;
+  callScreenMode(false);
 
   const voice = document.getElementById('voiceCallOverlay');
   const video = document.getElementById('videoCallOverlay');
@@ -11105,6 +11108,7 @@ window.minimizeCall = minimizeCall;
 
 function expandCall() {
   isCallMinimized = false;
+  callScreenMode(true);
   const fcb = document.getElementById('floatingCallBar');
   if (fcb) fcb.style.display = 'none';
 
@@ -11120,6 +11124,7 @@ window.expandCall = expandCall;
 
 function endCall(showToastMessage = true, explicitStatus = null) {
   if (typeof nativeCallEnded === 'function') nativeCallEnded();
+  callScreenMode(false);
   _isInitiatingCall = false;
   isCallMinimized = false;
   const fcbEl = document.getElementById('floatingCallBar');
@@ -11509,6 +11514,19 @@ async function setCallSpeaker(on) {
     return true;
   } catch (_) { return false; }
 }
+
+// The call fills the whole screen in the Android app: bars hidden, black behind them.
+function callScreenMode(on) {
+  try {
+    const p = typeof nativePushPlugin === 'function' ? nativePushPlugin() : null;
+    if (p && typeof p.setCallScreen === 'function') {
+      Promise.resolve(p.setCallScreen({ on: Boolean(on) })).then(() => {
+        if (!on && typeof syncSystemBars === 'function') syncSystemBars(appState.theme);
+      }).catch(() => {});
+    }
+  } catch (_) {}
+}
+window.callScreenMode = callScreenMode;
 
 // ---------- In-call extras: switch to video, mute/camera notes, renegotiation, big/small swap ----------
 var _renegHandled = 0;

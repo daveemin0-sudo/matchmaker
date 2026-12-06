@@ -1,118 +1,160 @@
 <?xml version="1.0" encoding="utf-8"?>
-<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+<!-- Incoming call, like a phone call: the caller's photo fills the screen (blurred and darkened),
+     with their round photo, name and the call type in the middle, and Decline / Answer below. -->
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
-    android:background="@color/brand_night"
-    android:fitsSystemWindows="true"
-    android:gravity="center_horizontal"
-    android:orientation="vertical"
-    android:paddingStart="24dp"
-    android:paddingEnd="24dp">
+    android:background="@color/brand_night">
 
-    <TextView
-        android:layout_width="wrap_content"
-        android:layout_height="wrap_content"
-        android:layout_marginTop="56dp"
-        android:letterSpacing="0.08"
-        android:text="@string/app_name"
-        android:textAllCaps="true"
-        android:textColor="#99FAF6F3"
-        android:textSize="13sp" />
-
-    <FrameLayout
-        android:layout_width="132dp"
-        android:layout_height="132dp"
-        android:layout_marginTop="48dp"
-        android:background="@drawable/bg_call_avatar">
-
-        <ImageView
-            android:layout_width="132dp"
-            android:layout_height="132dp"
-            android:contentDescription="@null"
-            android:src="@drawable/ic_launcher_foreground" />
-    </FrameLayout>
-
-    <TextView
-        android:id="@+id/call_name"
-        android:layout_width="wrap_content"
-        android:layout_height="wrap_content"
-        android:layout_marginTop="28dp"
-        android:ellipsize="end"
-        android:gravity="center"
-        android:maxLines="2"
-        android:textColor="@color/brand_cream"
-        android:textSize="30sp"
-        android:textStyle="bold" />
-
-    <TextView
-        android:id="@+id/call_kind"
-        android:layout_width="wrap_content"
-        android:layout_height="wrap_content"
-        android:layout_marginTop="8dp"
-        android:gravity="center"
-        android:textColor="#CCFAF6F3"
-        android:textSize="17sp" />
+    <ImageView
+        android:id="@+id/call_bg"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:contentDescription="@null"
+        android:scaleType="centerCrop"
+        android:alpha="0" />
 
     <View
-        android:layout_width="1dp"
-        android:layout_height="0dp"
-        android:layout_weight="1" />
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:background="@drawable/bg_call_scrim" />
 
     <LinearLayout
         android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:layout_marginBottom="64dp"
-        android:orientation="horizontal">
+        android:layout_height="match_parent"
+        android:fitsSystemWindows="true"
+        android:gravity="center_horizontal"
+        android:orientation="vertical"
+        android:paddingStart="24dp"
+        android:paddingEnd="24dp">
+
+        <TextView
+            android:id="@+id/call_brand"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="40dp"
+            android:letterSpacing="0.08"
+            android:text="@string/app_name"
+            android:textAllCaps="true"
+            android:textColor="#B3FAF6F3"
+            android:textSize="13sp" />
+
+        <View
+            android:layout_width="1dp"
+            android:layout_height="0dp"
+            android:layout_weight="2" />
+
+        <FrameLayout
+            android:layout_width="196dp"
+            android:layout_height="196dp">
+
+            <View
+                android:id="@+id/call_pulse"
+                android:layout_width="196dp"
+                android:layout_height="196dp"
+                android:background="@drawable/bg_call_pulse" />
+
+            <FrameLayout
+                android:id="@+id/call_avatar_box"
+                android:layout_width="148dp"
+                android:layout_height="148dp"
+                android:layout_gravity="center"
+                android:background="@drawable/bg_call_avatar">
+
+                <ImageView
+                    android:id="@+id/call_avatar"
+                    android:layout_width="148dp"
+                    android:layout_height="148dp"
+                    android:contentDescription="@null"
+                    android:scaleType="centerCrop"
+                    android:src="@drawable/ic_launcher_foreground" />
+            </FrameLayout>
+        </FrameLayout>
+
+        <TextView
+            android:id="@+id/call_name"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="24dp"
+            android:ellipsize="end"
+            android:gravity="center"
+            android:maxLines="2"
+            android:shadowColor="#99000000"
+            android:shadowRadius="8"
+            android:textColor="@color/brand_cream"
+            android:textSize="32sp"
+            android:textStyle="bold" />
+
+        <TextView
+            android:id="@+id/call_kind"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="8dp"
+            android:gravity="center"
+            android:textColor="#DDFAF6F3"
+            android:textSize="17sp" />
+
+        <View
+            android:layout_width="1dp"
+            android:layout_height="0dp"
+            android:layout_weight="3" />
 
         <LinearLayout
-            android:layout_width="0dp"
+            android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_weight="1"
-            android:gravity="center_horizontal"
-            android:orientation="vertical">
+            android:layout_marginBottom="56dp"
+            android:orientation="horizontal">
 
-            <ImageButton
-                android:id="@+id/call_decline"
-                android:layout_width="76dp"
-                android:layout_height="76dp"
-                android:background="@drawable/bg_call_decline"
-                android:contentDescription="Decline"
-                android:src="@drawable/ic_call_end"
-                android:scaleType="center" />
-
-            <TextView
-                android:layout_width="wrap_content"
+            <LinearLayout
+                android:layout_width="0dp"
                 android:layout_height="wrap_content"
-                android:layout_marginTop="10dp"
-                android:text="Decline"
-                android:textColor="@color/brand_cream"
-                android:textSize="15sp" />
-        </LinearLayout>
+                android:layout_weight="1"
+                android:gravity="center_horizontal"
+                android:orientation="vertical">
 
-        <LinearLayout
-            android:layout_width="0dp"
-            android:layout_height="wrap_content"
-            android:layout_weight="1"
-            android:gravity="center_horizontal"
-            android:orientation="vertical">
+                <ImageButton
+                    android:id="@+id/call_decline"
+                    android:layout_width="76dp"
+                    android:layout_height="76dp"
+                    android:background="@drawable/bg_call_decline"
+                    android:contentDescription="Decline"
+                    android:scaleType="center"
+                    android:src="@drawable/ic_call_end" />
 
-            <ImageButton
-                android:id="@+id/call_answer"
-                android:layout_width="76dp"
-                android:layout_height="76dp"
-                android:background="@drawable/bg_call_answer"
-                android:contentDescription="Answer"
-                android:src="@drawable/ic_call"
-                android:scaleType="center" />
+                <TextView
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="10dp"
+                    android:text="Decline"
+                    android:textColor="@color/brand_cream"
+                    android:textSize="15sp" />
+            </LinearLayout>
 
-            <TextView
-                android:id="@+id/call_answer_label"
-                android:layout_width="wrap_content"
+            <LinearLayout
+                android:layout_width="0dp"
                 android:layout_height="wrap_content"
-                android:layout_marginTop="10dp"
-                android:text="Answer"
-                android:textColor="@color/brand_cream"
-                android:textSize="15sp" />
+                android:layout_weight="1"
+                android:gravity="center_horizontal"
+                android:orientation="vertical">
+
+                <ImageButton
+                    android:id="@+id/call_answer"
+                    android:layout_width="76dp"
+                    android:layout_height="76dp"
+                    android:background="@drawable/bg_call_answer"
+                    android:contentDescription="Answer"
+                    android:scaleType="center"
+                    android:src="@drawable/ic_call" />
+
+                <TextView
+                    android:id="@+id/call_answer_label"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="10dp"
+                    android:text="Answer"
+                    android:textColor="@color/brand_cream"
+                    android:textSize="15sp" />
+            </LinearLayout>
         </LinearLayout>
     </LinearLayout>
-</LinearLayout>
+</FrameLayout>
