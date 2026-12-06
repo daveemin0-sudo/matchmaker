@@ -1,0 +1,144 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Delete your account | Hook Me by Sam</title>
+  <meta name="description" content="How to delete your Hook Me by Sam account and what happens to your data.">
+  <link rel="icon" href="/favicon.png">
+  <link rel="canonical" href="https://hookmebysam.com/delete-account">
+  <style>
+    :root { --bg: #0e0e12; --surface: #17171d; --border: rgba(255,255,255,0.1); --text: #f5f5f7; --muted: #b4b4bc; --faint: #8a8a94; --brand: #e8487a; }
+    @media (prefers-color-scheme: light) { :root { --bg: #faf7f5; --surface: #ffffff; --border: rgba(0,0,0,0.1); --text: #18181b; --muted: #45454d; --faint: #6b6b74; --brand: #c42a50; } }
+    * { box-sizing: border-box; }
+    body { margin: 0; background: var(--bg); color: var(--text); font: 16px/1.65 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+    main { max-width: 760px; margin: 0 auto; padding: 32px 16px 48px; }
+    .brand { display: inline-flex; align-items: center; gap: 10px; color: inherit; text-decoration: none; font-weight: 800; }
+    .brand img { width: 34px; height: 34px; border-radius: 10px; }
+    nav.docs { display: flex; flex-wrap: wrap; gap: 8px; margin: 20px 0 8px; }
+    nav.docs a { padding: 6px 12px; border-radius: 999px; border: 1px solid var(--border); color: var(--muted); text-decoration: none; font-size: .9rem; font-weight: 600; }
+    nav.docs a[aria-current="page"] { background: var(--brand); border-color: var(--brand); color: #fff; }
+    h1 { font-size: 2.1rem; line-height: 1.15; margin: 24px 0 4px; letter-spacing: -0.02em; }
+    .prose { color: var(--muted); }
+    .prose h3 { color: var(--text); font-size: 1.15rem; margin: 32px 0 8px; scroll-margin-top: 16px; }
+    .prose strong { color: var(--text); }
+    .prose a { color: var(--brand); }
+    .prose-meta { color: var(--faint); font-size: .9rem; }
+    .prose ul, .prose ol { padding-left: 1.3em; } .prose li { margin-bottom: 6px; }
+    .legal-toc { background: var(--surface); border: 1px solid var(--border); border-radius: 16px; padding: 14px 18px; margin: 16px 0; }
+    .legal-toc b { color: var(--text); } .legal-toc ol { columns: 2 220px; margin: 6px 0 0; } .legal-toc a { text-decoration: none; }
+    footer { color: var(--faint); font-size: .85rem; text-align: center; padding: 0 16px 32px; }
+  
+    .box { background: var(--surface); border: 1px solid var(--border); border-radius: 18px; padding: 18px; margin: 18px 0; }
+    .box h2 { margin: 0 0 8px; font-size: 1.15rem; color: var(--text); }
+    .stack { display: grid; gap: 10px; max-width: 420px; }
+    input { width: 100%; padding: 12px 14px; border-radius: 12px; border: 1px solid var(--border); background: var(--bg); color: var(--text); font: inherit; }
+    button { min-height: 46px; padding: 0 18px; border-radius: 999px; border: 1px solid var(--border); background: var(--surface); color: var(--text); font: inherit; font-weight: 700; cursor: pointer; }
+    button.primary { background: var(--brand); border-color: var(--brand); color: #fff; }
+    button.danger { background: #dc2626; border-color: #dc2626; color: #fff; }
+    button:disabled { opacity: .55; cursor: default; }
+    .note { color: var(--muted); font-size: .92rem; }
+    .status { min-height: 1.4em; font-weight: 600; }
+    .ok { color: #16a34a; } .err { color: #dc2626; }
+    [hidden] { display: none !important; }
+  </style>
+  <script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-app-compat.js"></script>
+  <script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-auth-compat.js"></script>
+</head>
+<body>
+  <main>
+    <a class="brand" href="/"><img src="/logo.png" alt="">Hook Me by Sam</a>
+    <h1>Delete your account</h1>
+    <div class="prose">
+      <p>You can delete your Hook Me by Sam account at any time. Deleting is permanent and can’t be undone.</p>
+
+      <div class="box">
+        <h2>In the app (quickest)</h2>
+        <p style="margin:0">Open Hook Me by Sam → <strong>Profile</strong> → <strong>Settings</strong> → <strong>Delete account</strong>, then confirm.</p>
+      </div>
+
+      <div class="box" id="webDelete">
+        <h2>Here on the website</h2>
+        <p style="margin-top:0">Sign in with the same account you use in the app.</p>
+        <div class="stack" id="signInBox">
+          <button type="button" id="googleBtn">Continue with Google</button>
+          <input id="email" type="email" autocomplete="username" placeholder="Email">
+          <input id="password" type="password" autocomplete="current-password" placeholder="Password">
+          <button type="button" class="primary" id="emailBtn">Sign in with email</button>
+        </div>
+        <div class="stack" id="confirmBox" hidden>
+          <p style="margin:0">Signed in as <strong id="who"></strong>.</p>
+          <label class="note" for="confirmText">Type <strong>DELETE</strong> to confirm:</label>
+          <input id="confirmText" autocomplete="off" placeholder="DELETE">
+          <button type="button" class="danger" id="deleteBtn" disabled>Delete my account permanently</button>
+          <button type="button" id="signOutBtn">Sign out</button>
+        </div>
+        <p class="status" id="status" role="status" aria-live="polite"></p>
+        <p class="note">Signed up with your phone number? Delete it in the app, or email us (below) from the phone number’s account details.</p>
+      </div>
+
+      <div class="box">
+        <h2>Can’t sign in?</h2>
+        <p style="margin:0">Email <a href="mailto:hookmebysam@gmail.com?subject=Delete%20my%20account">hookmebysam@gmail.com</a> with the subject “Delete my account” and the email address or phone number on your account. We’ll confirm it’s you and delete it within 30 days, usually much sooner.</p>
+      </div>
+
+      <h3>What gets deleted</h3>
+      <ul>
+        <li>Your profile, photos, voice intro and stories</li>
+        <li>Your likes, matches, chats and the photos, videos and voice notes in them</li>
+        <li>Your photo-verification selfies and records</li>
+        <li>Your notification settings, invite (referral) records and the media you uploaded</li>
+      </ul>
+      <h3>What we keep, and for how long</h3>
+      <ul>
+        <li><strong>Payment records</strong> (plan, amount, date, Paystack reference) for as long as tax and accounting law requires, usually up to 6 years.</li>
+        <li><strong>Security records</strong> (scrambled, not linked to your profile) for up to 30 days.</li>
+        <li>Records about serious harm reported to us, where the law requires it or to protect others.</li>
+      </ul>
+      <p>Messages you already sent may still be visible to the person you sent them to if they saved them. Full details are in our <a href="/privacy">Privacy Policy</a>.</p>
+    </div>
+  </main>
+  <footer>© 2026 Hook Me by Sam · Lagos, Nigeria</footer>
+  <script>
+    firebase.initializeApp({
+      apiKey: "AIzaSyCCjBefT39USp6JslywXA-ZCUOK_t9gmUk",
+      authDomain: "hookmebysam.firebaseapp.com",
+      projectId: "hookmebysam",
+      appId: "1:512221711818:web:d0c40fcb9f934c4e249333"
+    });
+    var auth = firebase.auth();
+    var BACKEND = 'https://matchmaker-viwb.onrender.com';
+    var $ = function (id) { return document.getElementById(id); };
+    function say(text, kind) { var s = $('status'); s.textContent = text; s.className = 'status ' + (kind || ''); }
+    $('googleBtn').onclick = function () {
+      say('Opening Google…');
+      auth.signInWithPopup(new firebase.auth.GoogleAuthProvider()).catch(function (e) { say(e.code === 'auth/popup-closed-by-user' ? 'Google sign-in was closed.' : e.message, 'err'); });
+    };
+    $('emailBtn').onclick = function () {
+      say('Signing in…');
+      auth.signInWithEmailAndPassword($('email').value.trim(), $('password').value).catch(function () { say('That email and password didn’t work.', 'err'); });
+    };
+    $('confirmText').oninput = function () { $('deleteBtn').disabled = $('confirmText').value.trim().toUpperCase() !== 'DELETE'; };
+    $('signOutBtn').onclick = function () { auth.signOut(); };
+    $('deleteBtn').onclick = function () {
+      var btn = $('deleteBtn');
+      btn.disabled = true; say('Deleting your account… this can take up to a minute.');
+      auth.currentUser.getIdToken(true).then(function (token) {
+        return fetch(BACKEND + '/account/delete', { method: 'POST', headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + token }, body: '{}' });
+      }).then(function (res) {
+        return res.json().catch(function () { return {}; }).then(function (data) {
+          if (!res.ok) throw new Error(data.error || 'Something went wrong. Please try again or email us.');
+          $('confirmBox').hidden = true; $('signInBox').hidden = true;
+          say('Your account has been deleted. We’re sorry to see you go.', 'ok');
+          auth.signOut().catch(function () {});
+        });
+      }).catch(function (e) { btn.disabled = false; say(e.message, 'err'); });
+    };
+    auth.onAuthStateChanged(function (user) {
+      $('signInBox').hidden = Boolean(user);
+      $('confirmBox').hidden = !user;
+      if (user) { $('who').textContent = user.email || user.phoneNumber || 'your account'; say(''); }
+    });
+  </script>
+</body>
+</html>

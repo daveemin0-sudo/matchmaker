@@ -2757,7 +2757,10 @@ app.post('/account/delete', requireAuth, async (req, res) => {
     await deleteQueryDocs(db.collection('blocks').where('blockedBy', '==', uid));
     await deleteQueryDocs(db.collection('blocks').where('blockedUserId', '==', uid));
     await deleteQueryDocs(db.collection('reports').where('reportedBy', '==', uid));
-    await deleteQueryDocs(db.collection('reports').where('reportedUserId', '==', uid));
+    // Reports other members made ABOUT this person are theirs, and are kept (Privacy Policy:
+    // records of serious harm), so deleting an account can't erase evidence of abuse.
+    await Promise.all((await db.collection('reports').where('reportedUserId', '==', uid).get()).docs
+      .map(d => d.ref.set({ reportedUserDeleted: true, reportedUserName: 'Deleted account' }, { merge: true }).catch(() => {})));
     const ownTokens = await db.collection('fcm_tokens').doc(uid).collection('tokens').get();
     await Promise.all(ownTokens.docs.map(d => db.collection('fcm_devices').doc(d.id).delete().catch(() => {})));
     await deleteQueryDocs(db.collection('fcm_tokens').doc(uid).collection('tokens'));

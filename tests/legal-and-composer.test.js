@@ -73,3 +73,15 @@ test('unsent text stays with its chat and shows as "Draft:" in the inbox', () =>
   assert.match(app, /if \(chatInput\) chatInput\.value = getChatDraft\(profileId\);/);
   assert.match(app, /<b class="convo-draft">Draft:<\/b>/);
 });
+
+test('Google Play: a public page to delete an account without the app, linked from the legal pages', () => {
+  const page = read('delete-account.html');
+  assert.match(page, /<link rel="canonical" href="https:\/\/hookmebysam\.com\/delete-account">/);
+  assert.match(page, /BACKEND \+ '\/account\/delete'/);
+  assert.match(page, /Type <strong>DELETE<\/strong> to confirm/);
+  assert.match(page, /What gets deleted/);
+  assert.match(page, /What we keep, and for how long/);
+  assert.match(page, /hookmebysam@gmail\.com\?subject=Delete%20my%20account/);
+  for (const f of ['terms', 'privacy', 'guidelines', 'copyright']) assert.match(read(f + '.html'), /href="\/delete-account"/);
+  assert.match(L.privacy.body, /hookmebysam\.com\/delete-account/);
+});
