@@ -58,10 +58,10 @@ test('calls announced by push are loaded before ringing, show the right kind, an
   assert.match(push, /collection\('calls'\)\.doc\(data\.callId\)\.get\(\)/, 'push handler loads the call document');
   assert.doesNotMatch(push, /showIncomingCallPrompt\(data\.callId, data\)/, 'never rings with the bare push payload');
   const app = read('script.js');
-  const prompt = app.slice(app.indexOf('function showIncomingCallPrompt'), app.indexOf('function showIncomingCallPrompt') + 900);
+  const prompt = app.slice(app.indexOf('function showIncomingCallPrompt'), app.indexOf('function showIncomingCallPrompt') + 1800);
   assert.match(prompt, /data\.type === 'video' \|\| data\.callType === 'video'/);
   const accept = app.slice(app.indexOf('async function acceptIncomingCall'), app.indexOf('async function acceptIncomingCall') + 1500);
-  assert.match(accept, /if \(!incoming\.offer && incoming\.matchId && incoming\.callId\)/, 'answering fetches a missing offer');
+  assert.match(accept, /if \(incoming\.matchId && incoming\.callId\) \{[\s\S]*cref\.get\(\{ source: 'server' \}\)/, 'answering always checks the call is still ringing (and fetches the offer)');
 });
 
 test('the h logo is in every place the app shows its icon, and every referenced file exists', () => {

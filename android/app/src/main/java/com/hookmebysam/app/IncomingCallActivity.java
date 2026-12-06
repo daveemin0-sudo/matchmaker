@@ -147,7 +147,7 @@ public class IncomingCallActivity extends AppCompatActivity {
 
     private void decline() {
         PushLog.add(this, "  declined on the call screen");
-        NotificationHelper.cancelCall(this, callId, false);
+        NotificationHelper.declineCall(this, callId, null);
         // The call screen shares the app's task: go back to whatever was on screen before.
         moveTaskToBack(true);
         finish();

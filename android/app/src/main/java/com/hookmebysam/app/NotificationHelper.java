@@ -207,6 +207,39 @@ public final class NotificationHelper {
     }
 
     /** Stops a ringing call. missed=true (the caller hung up) leaves a "Missed call" notification. */
+    /**
+     * Decline from the phone (call screen or notification): stop ringing, tell the app if it's
+     * running (it may be ringing too), and tell the server so the caller sees "declined" now.
+     * Runs the network part on its own thread; onDone runs when it's finished.
+     */
+    static void declineCall(Context ctx, String callId, Runnable onDone) {
+        Map<String, String> data = callId != null ? RINGING.get(callId) : null;
+        cancelCall(ctx, callId, false);
+        Map<String, String> ev = new HashMap<>();
+        ev.put("type", "call_ended");
+        ev.put("callId", callId == null ? "" : callId);
+        ev.put("declinedHere", "1");
+        HookPushPlugin.deliverPush(ev);
+        final String token = data != null ? data.get("actionToken") : null;
+        final Context app = ctx.getApplicationContext();
+        if (token == null || token.isEmpty() || callId == null) {
+            PushLog.add(app, "  declined (no token: the caller sees it when the call times out)");
+            if (onDone != null) onDone.run();
+            return;
+        }
+        new Thread(() -> {
+            try {
+                MessageActionReceiver.Result r = MessageActionReceiver.post(MessageActionReceiver.BACKEND_URL + "/push/call-decline",
+                        new org.json.JSONObject().put("token", token).put("callId", callId).toString(), 10_000, 20_000);
+                PushLog.add(app, "  decline sent to the caller: HTTP " + r.code);
+            } catch (Exception e) {
+                PushLog.add(app, "  decline not sent: " + e.getClass().getSimpleName());
+            } finally {
+                if (onDone != null) onDone.run();
+            }
+        }).start();
+    }
+
     static void cancelCall(Context ctx, String callId, boolean missed) {
         NotificationManager nm = (NotificationManager) ctx.getSystemService(Context.NOTIFICATION_SERVICE);
         if (callId == null || callId.isEmpty()) {

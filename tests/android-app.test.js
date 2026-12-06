@@ -456,3 +456,46 @@ test('native: a Mute button, and muted chats show no notification but still repo
   assert.match(app, /syncChatMuteToAccount\(partnerId, mutedChatIds\.has\(partnerId\)\);/);
   assert.match(app, /applyAccountMutes\(\(d\.data\(\) \|\| \{\}\)\.mutedChats\)/);
 });
+
+/* ---------- Decline and hang-up reach everyone ---------- */
+
+test('Decline on the phone’s call screen ends the call for the caller (even with the app closed)', async () => {
+  matched();
+  await register('bob', PHONE, 'android');
+  store.set('matches/ada_bob/calls/c1', { callerId: 'ada', calleeId: 'bob', status: 'ringing' });
+  await h.request('POST', '/fcm/incoming-call', { toUserId: 'bob', matchId: 'ada_bob', callId: 'c1', callType: 'video' }, asUser('ada'));
+  const push = state.pushes.find(p => p.data.type === 'incoming_call');
+  assert.ok(push.data.actionToken, 'the call push carries the token Decline needs');
+  const r = await h.request('POST', '/push/call-decline', { token: push.data.actionToken, callId: 'c1' });
+  assert.equal(r.status, 200);
+  assert.equal(store.get('matches/ada_bob/calls/c1').status, 'declined');
+  // a call already over stays as it was; someone else's call can't be touched
+  store.set('matches/ada_bob/calls/c2', { callerId: 'ada', calleeId: 'bob', status: 'ended' });
+  assert.equal((await h.request('POST', '/push/call-decline', { token: push.data.actionToken, callId: 'c2' })).json.status, 'ended');
+  store.set('matches/ada_bob/calls/c3', { callerId: 'bob', calleeId: 'ada', status: 'ringing' });
+  assert.equal((await h.request('POST', '/push/call-decline', { token: push.data.actionToken, callId: 'c3' })).status, 404);
+  assert.equal(store.get('matches/ada_bob/calls/c3').status, 'ringing');
+});
+
+test('ringing stops everywhere when the call stops, and an ended call can’t be answered', () => {
+  const app = read('script.js');
+  const cfg = read('firebase-config.js');
+  const native = (f) => read('android/app/src/main/java/com/hookmebysam/app/' + f);
+  assert.match(native('NotificationHelper.java'), /static void declineCall\(Context ctx, String callId, Runnable onDone\)[\s\S]*ev\.put\("declinedHere", "1"\)[\s\S]*"\/push\/call-decline"/);
+  assert.match(native('CallActionReceiver.java'), /NotificationHelper\.declineCall\(context, intent\.getStringExtra\("callId"\), pending::finish\)/);
+  assert.match(native('IncomingCallActivity.java'), /NotificationHelper\.declineCall\(this, callId, null\)/);
+  assert.match(cfg, /if \(data\.type === 'call_ended'\) \{[\s\S]*declineIncomingCall\(\);[\s\S]*dismissIncomingCall\(data\.callId \|\| null, 'ended'\)/);
+  assert.match(app, /function watchRingingCall\(callId, data\)[\s\S]*if \(st !== 'ringing'\) dismissIncomingCall\(/);
+  assert.match(app, /if \(data\.status !== 'ringing'\) \{[\s\S]{0,200}dismissIncomingCall\(/, 'the calls listener stops a prompt whose call ended');
+  assert.match(app, /if \(nativeApp && document\.visibilityState === 'hidden'\) return;\n  playRingtone\(\);/, 'the app does not ring on top of the phone');
+  const dismiss = new Function('state', `
+    let pendingIncomingCall = state.pending; const window = {}; const calls = [];
+    const stopRingtone = () => calls.push('stop'); const cancelNativeCallRinging = (id) => calls.push('native:' + id);
+    const closeSheetDialog = () => {}; const document = { getElementById: () => null }; const showToast = (m) => calls.push('toast:' + m);
+    ${app.match(/function dismissIncomingCall\([\s\S]*?\n}/)[0]}
+    return { r1: dismissIncomingCall('other', 'ended'), r2: dismissIncomingCall('c1', 'ended'), calls, left: pendingIncomingCall };`)({ pending: { callId: 'c1' } });
+  assert.equal(dismiss.r1, false, 'another call is left alone');
+  assert.equal(dismiss.r2, true);
+  assert.deepEqual(dismiss.calls, ['stop', 'native:c1', 'toast:Missed call']);
+  assert.equal(dismiss.left, null);
+});
