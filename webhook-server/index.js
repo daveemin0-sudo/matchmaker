@@ -2570,12 +2570,102 @@ app.post('/fcm/new-message', requireAuth, async (req, res) => {
     await sendPushToUser(partnerId, {
       title: `💬 ${String(senderName).slice(0, 80)}`,
       body: preview,
-      data: { type: 'new_message', matchId: String(matchId) }
+      data: {
+        type: 'new_message', matchId: String(matchId), fromUserId: req.user.uid,
+        // Lets the notification's Reply / Mark as read buttons act for the recipient, in this chat only.
+        actionToken: makePushActionToken(partnerId, String(matchId))
+      }
     });
     return res.json({ success: true });
   } catch (err) {
     console.error('Message push error:', err.message);
     return res.status(500).json({ error: 'Could not send message notification.' });
+  }
+});
+
+// ---------- Reply / Mark as read from a notification ----------
+// The phone has no sign-in of its own outside the app, so each message notification carries a
+// token the server signed: "this person may reply in, or mark read, this one chat", valid 7 days.
+const PUSH_ACTION_TTL_MS = 7 * 24 * 60 * 60 * 1000;
+const PUSH_ACTION_SECRET = (process.env.PUSH_ACTION_SECRET || '').trim()
+  || (serviceAccount && serviceAccount.private_key
+    ? crypto.createHash('sha256').update('hookme-push-action:' + serviceAccount.private_key).digest('hex')
+    : crypto.randomBytes(32).toString('hex')); // no credentials (tests): tokens last until a restart
+function _b64url(buf) { return Buffer.from(buf).toString('base64').replace(/=+$/, '').replace(/\+/g, '-').replace(/\//g, '_'); }
+function makePushActionToken(uid, matchId, now = Date.now()) {
+  const body = _b64url(JSON.stringify({ u: String(uid), m: String(matchId), e: now + PUSH_ACTION_TTL_MS }));
+  const sig = _b64url(crypto.createHmac('sha256', PUSH_ACTION_SECRET).update(body).digest());
+  return body + '.' + sig;
+}
+function readPushActionToken(token, now = Date.now()) {
+  const [body, sig] = String(token || '').split('.');
+  if (!body || !sig || body.length > 600) return null;
+  const want = _b64url(crypto.createHmac('sha256', PUSH_ACTION_SECRET).update(body).digest());
+  if (want.length !== sig.length || !crypto.timingSafeEqual(Buffer.from(want), Buffer.from(sig))) return null;
+  try {
+    const p = JSON.parse(Buffer.from(body.replace(/-/g, '+').replace(/_/g, '/'), 'base64').toString('utf8'));
+    if (!p || typeof p.u !== 'string' || typeof p.m !== 'string' || !(p.e > now)) return null;
+    const users = p.m.split('_');
+    if (users.length !== 2 || !users.includes(p.u)) return null;
+    return { uid: p.u, matchId: p.m, partnerId: users.find(x => x !== p.u) || '' };
+  } catch (_) { return null; }
+}
+
+async function markMatchReadFor(uid, matchId) {
+  const snap = await db.collection('matches').doc(matchId).collection('messages').where('read', '==', false).limit(200).get();
+  const theirs = snap.docs.filter(d => (d.data() || {}).sender !== uid);
+  if (!theirs.length) return 0;
+  const batch = db.batch();
+  theirs.forEach(d => batch.update(d.ref, { read: true }));
+  await batch.commit();
+  return theirs.length;
+}
+
+app.post('/push/read', async (req, res) => {
+  const t = readPushActionToken(req.body?.token);
+  if (!t) return res.status(401).json({ success: false, error: 'This notification has expired. Open the app.' });
+  if (!rateLimit(`push-read:${t.uid}`, 60, 60 * 1000)) return res.status(429).json({ success: false, error: 'Too many requests.' });
+  try {
+    await assertActiveMatchAccess(t.uid, t.partnerId, t.matchId);
+    const marked = await markMatchReadFor(t.uid, t.matchId);
+    return res.json({ success: true, marked });
+  } catch (err) {
+    if (err.code === 'MATCH_ACCESS_DENIED') return res.status(403).json({ success: false, error: 'This chat is no longer available.' });
+    console.error('Push read error:', err.message);
+    return res.status(500).json({ success: false, error: 'Could not mark as read.' });
+  }
+});
+
+app.post('/push/reply', async (req, res) => {
+  const t = readPushActionToken(req.body?.token);
+  if (!t) return res.status(401).json({ success: false, error: 'This notification has expired. Open the app.' });
+  const text = String(req.body?.text || '').replace(/\r\n/g, '\n').trim().slice(0, 2000);
+  if (!text) return res.status(400).json({ success: false, error: 'Type a message.' });
+  if (!rateLimit(`push-reply:${t.uid}`, 30, 60 * 1000)) return res.status(429).json({ success: false, error: 'Too many messages. Slow down a little.' });
+  try {
+    const matchSnap = await assertActiveMatchAccess(t.uid, t.partnerId, t.matchId);
+    if (matchSnap.data()?.blocked === true) return res.status(403).json({ success: false, error: 'This chat is no longer available.' });
+    const ts = admin.firestore.FieldValue.serverTimestamp();
+    // Same shape as a message sent in the app (firebase-config.js sendRealtimeMessage).
+    await db.collection('matches').doc(t.matchId).collection('messages').add({
+      sender: t.uid, text, isVoice: false, audioUrl: '', imageUrl: '', videoUrl: '', isVideo: false,
+      duration: '', read: false, timestamp: ts, sentFrom: 'notification'
+    });
+    await db.collection('matches').doc(t.matchId).set({ lastMessage: text.slice(0, 200), lastSender: t.uid, lastUpdated: ts }, { merge: true });
+    // Replying means you've seen theirs, like WhatsApp.
+    await markMatchReadFor(t.uid, t.matchId).catch(() => {});
+    const me = await db.collection('users').doc(t.uid).get();
+    const myName = me.data()?.displayName || me.data()?.name || 'Your match';
+    await sendPushToUser(t.partnerId, {
+      title: `💬 ${String(myName).slice(0, 80)}`,
+      body: text.slice(0, 60),
+      data: { type: 'new_message', matchId: t.matchId, fromUserId: t.uid, actionToken: makePushActionToken(t.partnerId, t.matchId) }
+    }).catch(err => console.warn('Reply push failed:', err.message));
+    return res.json({ success: true });
+  } catch (err) {
+    if (err.code === 'MATCH_ACCESS_DENIED') return res.status(403).json({ success: false, error: 'This chat is no longer available.' });
+    console.error('Push reply error:', err.message);
+    return res.status(500).json({ success: false, error: 'Could not send. Open the app to try again.' });
   }
 });
 
