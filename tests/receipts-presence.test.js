@@ -41,7 +41,7 @@ test('a reply proves it arrived, not that it was read; read receipts off hides r
 
 test('messages from the server keep their real state (it used to mark every message read)', () => {
   const map = pick(app, 'mapRemoteChatMessage');
-  assert.match(map, /read: isMe \? m\.read === true : true,/);
+  assert.match(map, /read: isMe \? m\.read === true : \(m\.read === true \|\| isChatOnScreen\(profileId\) \|\|/, 'theirs are read only once you had the chat open');
   assert.match(map, /delivered: isMe \? Boolean\(m\.deliveredAt \|\| m\.read === true\) : true,/);
   assert.match(map, /pending: Boolean\(m\._pending\)/);
   assert.match(cfg, /_pending: Boolean\(doc\.metadata && doc\.metadata\.hasPendingWrites\)/);
@@ -173,4 +173,24 @@ test('server: read receipts off — replying or "Mark as read" from a notificati
   await h.request('POST', '/push/reply', { token, text: 'hey' });
   assert.equal(store.get('matches/ada_bob/messages/m1').read, false, 'still unread for Ada');
   assert.equal(store.get('matches/ada_bob/messages/m1').deliveredAt, '__SERVER_TS__', 'but delivered');
+});
+
+test('messages arriving while you are in the chat list stay unread and are not reported read', () => {
+  const app = read('script.js');
+  const cfg = read('firebase-config.js');
+  assert.match(app, /if \(onScreen && typeof markMessagesReadInFirestore === 'function'\) \{/);
+  assert.match(app, /lastReadTimestamp: onScreen \? Date\.now\(\) : \(conversations\[profileId\]\?\.lastReadTimestamp \|\| 0\)/);
+  assert.match(pick(cfg, 'markMessagesReadInFirestore'), /if \(partner && !isChatOnScreen\(partner\)\) return;/);
+  const on = new Function('appState', 'document', `${pick(app, 'isChatOnScreen')}; return isChatOnScreen;`);
+  const doc = (active, vis = 'visible') => ({ visibilityState: vis, getElementById: () => ({ classList: { contains: () => active } }) });
+  assert.equal(on({ currentChatId: 'bob' }, doc(true))('bob'), true);
+  assert.equal(on({ currentChatId: 'bob' }, doc(false))('bob'), false, 'back in the list');
+  assert.equal(on({ currentChatId: 'bob' }, doc(true, 'hidden'))('bob'), false, 'app in the background');
+  assert.equal(on({ currentChatId: 'bob' }, doc(true))('cat'), false);
+});
+
+test('no pop-up for a message in the chat you have open', () => {
+  const cfg = read('firebase-config.js');
+  assert.match(cfg, /!\(typeof isForOpenChat === 'function' && isForOpenChat\(data\)\)\) \{\n        showToast\(body \|\| title, 'info'\);/);
+  assert.match(cfg, /!\(typeof isForOpenChat === 'function' && isForOpenChat\(data\)\)\) \{\n    \/\/ Not for the chat that's open/);
 });

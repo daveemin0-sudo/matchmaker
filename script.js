@@ -6724,6 +6724,28 @@ function reportDeliveredFromMatches(realMatches, uid) {
 }
 window.reportDeliveredFromMatches = reportDeliveredFromMatches;
 
+// The chat with this person is on screen and the app is in front: only then is a message read.
+function isChatOnScreen(partnerId) {
+  if (!partnerId || appState.currentChatId !== partnerId) return false;
+  if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return false;
+  const scr = typeof document !== 'undefined' ? document.getElementById('chatScreen') : null;
+  return scr ? scr.classList.contains('active') : appState.currentScreen === 'chat';
+}
+window.isChatOnScreen = isChatOnScreen;
+
+// A push/message for the chat that's open on screen: it appears right there, no pop-up needed.
+function isForOpenChat(data) {
+  if (!data) return false;
+  const me = (typeof fbAuth !== 'undefined' && fbAuth?.currentUser?.uid) || '';
+  let pid = data.fromUserId || data.callerId || '';
+  if (!pid && data.matchId) {
+    const parts = String(data.matchId).split('_');
+    pid = parts.length === 2 && me && parts.includes(me) ? parts.find(x => x !== me) : String(data.matchId);
+  }
+  return isChatOnScreen(pid);
+}
+window.isForOpenChat = isForOpenChat;
+
 function mapRemoteChatMessage(m, uid, profileId) {
           const senderId = m.sender || m.senderId;
             let isMe = false;
@@ -6762,8 +6784,10 @@ function mapRemoteChatMessage(m, uid, profileId) {
               duration: m.duration || '0:05',
               durationSeconds: Number(m.durationSeconds) || 0,
               callId: m.callId || '',
-              // Mine: what the other person's phone reported. Theirs: on screen, so read here.
-              read: isMe ? m.read === true : true,
+              // Mine: what the other person's phone reported. Theirs: read once you've had the
+              // chat open (on screen, or before the last time you left it), not just loaded.
+              read: isMe ? m.read === true : (m.read === true || isChatOnScreen(profileId) ||
+                ((m.timestamp?.toMillis ? m.timestamp.toMillis() : 0) <= (conversations[profileId]?.lastReadTimestamp || 0))),
               delivered: isMe ? Boolean(m.deliveredAt || m.read === true) : true,
               pending: Boolean(m._pending),
               deliveredAtMs: m.deliveredAt?.toMillis ? m.deliveredAt.toMillis() : (typeof m.deliveredAt === 'number' ? m.deliveredAt : 0),
@@ -6988,14 +7012,17 @@ function openChat(profileId, { fromHistory = false } = {}) {
           finalMsgs = Array.from(msgMap.values()).sort((a, b) => (a.timestamp || 0) - (b.timestamp || 0));
         }
 
+        const onScreen = isChatOnScreen(profileId);
         conversations[profileId] = {
           messages: finalMsgs,
-          lastReadTimestamp: conversations[profileId]?.lastReadTimestamp || Date.now()
+          lastReadTimestamp: onScreen ? Date.now() : (conversations[profileId]?.lastReadTimestamp || 0)
         };
-        // Mark newly received messages as read
-        if (typeof markMessagesReadInFirestore === 'function') {
+        // Read only while the chat is on screen. This listener stays on after going back to the
+        // list, and used to mark everything that arrived there as read.
+        if (onScreen && typeof markMessagesReadInFirestore === 'function') {
           markMessagesReadInFirestore(matchId);
         }
+        if (!onScreen) { updateMatchesNotificationBadge(); renderChatsInbox(); }
 
         // Only sort chats to top if a genuinely new incoming/outgoing message arrived while listening
         // Merely opening an existing chat to read old messages must NOT move it to the top!

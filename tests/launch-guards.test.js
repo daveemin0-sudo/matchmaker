@@ -26,7 +26,7 @@ test('phone verification never invents, shows or auto-fills a code', () => {
 
 test('read receipts use a query that needs no undefined composite index', () => {
   const cfg = read('firebase-config.js');
-  const fn = cfg.slice(cfg.indexOf('async function markMessagesReadInFirestore'), cfg.indexOf('async function markMessagesReadInFirestore') + 1200);
+  const fn = cfg.slice(cfg.indexOf('async function markMessagesReadInFirestore'), cfg.indexOf('async function markMessagesReadInFirestore') + 2000);
   assert.doesNotMatch(fn, /where\('sender', '!='/);
   assert.match(fn, /where\('read', '==', false\)/);
 });
