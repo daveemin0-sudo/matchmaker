@@ -62,6 +62,12 @@ service cloud.firestore {
       allow create, update, delete: if false;
     }
 
+    // ── view_once: links to view-once photos/videos. Server-only: the recipient gets the
+    // link once through POST /viewonce/open, the sender never again.
+    match /view_once/{id} {
+      allow read, write: if false;
+    }
+
     // ── voice_intros: audio kept by the backend when Cloud Storage is not provisioned.
     // Served through GET /profiles/{uid}/voice-intro, which enforces blocks.
     match /voice_intros/{userId} {

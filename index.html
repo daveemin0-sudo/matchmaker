@@ -39,22 +39,22 @@
     <link rel="icon" type="image/png" href="favicon.png">
   <link rel="apple-touch-icon" href="apple-touch-icon.png">
   <link rel="manifest" href="manifest.json">
-  <link rel="stylesheet" href="style.css?v=108.0">
-  <link rel="stylesheet" href="premium.css?v=108.0">
+  <link rel="stylesheet" href="style.css?v=109.0">
+  <link rel="stylesheet" href="premium.css?v=109.0">
   <link rel="preload" href="fonts/plus-jakarta-sans-latin-wght-normal.woff2" as="font" type="font/woff2" crossorigin>
-  <link rel="stylesheet" href="css/tokens.css?v=108.0">
-  <link rel="stylesheet" href="css/base.css?v=108.0">
-  <link rel="stylesheet" href="css/components.css?v=108.0">
-  <link rel="stylesheet" href="css/shell.css?v=108.0">
-  <link rel="stylesheet" href="css/auth.css?v=108.0">
-  <link rel="stylesheet" href="css/discovery.css?v=108.0">
-  <link rel="stylesheet" href="css/matches.css?v=108.0">
-  <link rel="stylesheet" href="css/paywall.css?v=108.0">
-  <link rel="stylesheet" href="css/inbox.css?v=108.0">
-  <link rel="stylesheet" href="css/chat.css?v=108.0">
-  <link rel="stylesheet" href="css/call.css?v=108.0">
-  <link rel="stylesheet" href="css/account.css?v=108.0">
-  <link rel="stylesheet" href="css/theme-bold.css?v=108.0">
+  <link rel="stylesheet" href="css/tokens.css?v=109.0">
+  <link rel="stylesheet" href="css/base.css?v=109.0">
+  <link rel="stylesheet" href="css/components.css?v=109.0">
+  <link rel="stylesheet" href="css/shell.css?v=109.0">
+  <link rel="stylesheet" href="css/auth.css?v=109.0">
+  <link rel="stylesheet" href="css/discovery.css?v=109.0">
+  <link rel="stylesheet" href="css/matches.css?v=109.0">
+  <link rel="stylesheet" href="css/paywall.css?v=109.0">
+  <link rel="stylesheet" href="css/inbox.css?v=109.0">
+  <link rel="stylesheet" href="css/chat.css?v=109.0">
+  <link rel="stylesheet" href="css/call.css?v=109.0">
+  <link rel="stylesheet" href="css/account.css?v=109.0">
+  <link rel="stylesheet" href="css/theme-bold.css?v=109.0">
   <meta name="theme-color" content="#0A0710" id="metaThemeColor">
   <!-- No automatic reload when an app update arrives: the service worker fetches the page,
        scripts and styles from the network first, so the app already opened on the newest code.
@@ -903,6 +903,9 @@
             </button>
             <input type="file" id="mpxExtraFileInput" accept="image/*,video/*" multiple hidden onchange="mpxHandleExtraFiles(event)">
             <input class="input mpx-caption-input" id="mpxCaptionInput" type="text" placeholder="Add a caption" aria-label="Caption" maxlength="500" autocomplete="off" autocorrect="on" spellcheck="true" enterkeyhint="send" onkeydown="if(event.key==='Enter'){event.preventDefault();confirmMediaSend();}">
+            <button type="button" class="viewer-btn mpx-viewonce-btn" id="mpxViewOnceBtn" aria-pressed="false" onclick="toggleViewOnce()" aria-label="View once" title="View once: they can open it one time">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9.5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-dasharray="3 2.2"/><path d="M10.6 9.2 12.6 8v8" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+            </button>
             <button type="button" class="chat-send-btn mpx-send-fab" id="mpxSendFab" onclick="confirmMediaSend()" aria-label="Send">
               <svg class="i" aria-hidden="true"><use href="#i-send"/></svg>
             </button>
@@ -2052,10 +2055,10 @@
   <script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-storage-compat.js"></script>
 
   <!-- Firebase & Paystack Adapter Module -->
-  <script src="firebase-config.js?v=108.0"></script>
+  <script src="firebase-config.js?v=109.0"></script>
 
   <!-- Main Application Logic -->
-  <script src="script.js?v=108.0"></script>
+  <script src="script.js?v=109.0"></script>
 
     <!-- =====================================================
          MODAL: PREVIEW AS MATCH (Interactive Discovery Card Preview)

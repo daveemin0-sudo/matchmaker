@@ -1196,7 +1196,7 @@ function syncMatchedUsersFromConversations() {
         placeholder: !knownName || !knownImage,
         age: convo.partner?.age || knownProfile?.age || null,
         bio: convo.partner?.bio || knownProfile?.bio || '',
-        lastMessage: lastMsg?.text || (lastMsg?.imageUrl ? '📷 Photo' : (lastMsg?.videoUrl ? '🎥 Video' : (lastMsg?.audioUrl ? '🎵 Voice note' : ''))),
+        lastMessage: lastMsg?.text || (lastMsg?.viewOnce ? (lastMsg.viewOnceKind === 'video' ? '📹 Video (view once)' : '📷 Photo (view once)') : null) || (lastMsg?.imageUrl ? '📷 Photo' : (lastMsg?.videoUrl ? '🎥 Video' : (lastMsg?.audioUrl ? '🎵 Voice note' : ''))),
         lastSender: lastMsg?.senderId || lastMsg?.sender || '',
         lastUpdated: lastMsg?.timestamp || Date.now()
       });
@@ -5238,6 +5238,8 @@ function _buildConvoItemHtml(u, filterQuery) {
         lastMsgRaw = `${isMissed ? 'Missed ' : ''}${isVideo ? 'video' : 'voice'} call${!isMissed && durSec ? ` (${formatCallDuration(durSec)})` : ''}`;
         lastMsgRaw = lastMsgRaw.charAt(0).toUpperCase() + lastMsgRaw.slice(1);
       }
+    } else if (last.viewOnce) {
+      previewIcon = last.viewOnceKind === 'video' ? 'video' : 'image'; lastMsgRaw = (last.viewOnceKind === 'video' ? 'Video' : 'Photo') + ' (view once)';
     } else if (last.isVoice) {
       previewIcon = 'mic'; lastMsgRaw = 'Voice note';
     } else if (last.videoUrl || last.isVideo) {
@@ -6698,6 +6700,11 @@ function mapRemoteChatMessage(m, uid, profileId) {
               read: isMe ? m.read === true : true,
               delivered: isMe ? Boolean(m.deliveredAt || m.read === true) : true,
               pending: Boolean(m._pending),
+              viewOnce: m.viewOnce === true,
+              viewOnceId: m.viewOnceId || '',
+              viewOnceKind: m.viewOnceKind || '',
+              viewOnceOpened: m.viewOnceOpened === true,
+              viewOnceExpired: m.viewOnceExpired === true,
               timestamp: m.timestamp?.toMillis ? m.timestamp.toMillis() : (typeof m.timestamp === 'number' ? m.timestamp : Date.now()),
               reactions: m.reactions || {},
               firestoreId: m.id || null,
@@ -7838,6 +7845,20 @@ function renderChatThread() {
           </span>
           <span class="call-card-meta">${escHtml(timeStr)}</span>
         </button>`;
+    } else if (msg.viewOnce) {
+      // View once: never shows the media in the chat. Theirs: tap to open, once.
+      const kindWord = msg.viewOnceKind === 'video' ? 'Video' : 'Photo';
+      const openedHere = msg.viewOnceOpened || (msg.viewOnceId && _viewOnceOpenedSet().has(String(msg.viewOnceId)));
+      const state = msg._uploadFailed ? 'Not sent' : msg.viewOnceExpired && !openedHere ? 'Expired' : openedHere ? 'Opened' : '';
+      const canOpen = !isSent && !state && msg.viewOnceId;
+      bubbleHtml = `
+        <div class="msg-bubble msg-viewonce ${isSent ? 'sent' : 'received'} ${state ? 'is-done' : ''}" ${canOpen ? `role="button" tabindex="0" aria-label="Open view once ${kindWord.toLowerCase()}" onclick="openViewOnce('${escHtml(msg.viewOnceId)}','${msgId}')" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();this.click();}"` : ''} ${pressEvents}>
+          ${quoteHtml}
+          <div class="msg-text-wrap">
+            <span class="msg-text vo-line">${VIEW_ONCE_ICON}<b>${kindWord}</b>${state ? `<span class="vo-state">${state}</span>` : (isSent ? '' : '<span class="vo-state">Tap to view</span>')}</span>
+            ${timeBadgeHtml}
+          </div>
+        </div>`;
     } else if (msg.imageUrl || msg.videoUrl) {
       const isVideoMsg = Boolean(msg.videoUrl || msg.isVideo);
       const mediaSrc = msg.videoUrl || msg.imageUrl;
@@ -8340,7 +8361,7 @@ function startReplyToMessage(msgId) {
                   {};
   const partnerName = partner.name || document.getElementById('chatPartnerName')?.textContent?.trim() || 'Match';
   const senderName = isSent ? 'You' : partnerName;
-  const previewText = msg.imageUrl ? 'Photo' : (msg.isVoice ? 'Voice note' : (msg.isCall ? (msg.callType === 'video' ? 'Video call' : 'Voice call') : (msg.text || '')));
+  const previewText = msg.viewOnce ? (msg.viewOnceKind === 'video' ? 'Video (view once)' : 'Photo (view once)') : msg.imageUrl ? 'Photo' : (msg.isVoice ? 'Voice note' : (msg.isCall ? (msg.callType === 'video' ? 'Video call' : 'Voice call') : (msg.text || '')));
 
   _replyingToState = {
     id: msgId,
@@ -9493,6 +9514,7 @@ function openMediaPreview() {
   // Clear caption
   const captionEl = document.getElementById('mpxCaptionInput');
   if (captionEl) captionEl.value = '';
+  setViewOnce(false);
 
   overlay.style.display = 'flex';
   // Re-trigger animation
@@ -9614,6 +9636,162 @@ function mpxHandleExtraFiles(event) {
 }
 window.mpxHandleExtraFiles = mpxHandleExtraFiles;
 
+// ---------- View once ----------
+var _mpxViewOnce = false;
+var VIEW_ONCE_ICON = '<svg class="vo-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9.5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-dasharray="3 2.2"/><path d="M10.6 9.2 12.6 8v8" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+function setViewOnce(on) {
+  _mpxViewOnce = Boolean(on);
+  const btn = document.getElementById('mpxViewOnceBtn');
+  if (btn) { btn.setAttribute('aria-pressed', String(_mpxViewOnce)); btn.classList.toggle('is-on', _mpxViewOnce); }
+  const cap = document.getElementById('mpxCaptionInput');
+  if (cap) {
+    cap.disabled = _mpxViewOnce;
+    cap.placeholder = _mpxViewOnce ? 'View once: they can open it one time' : 'Add a caption';
+    if (_mpxViewOnce) cap.value = '';
+  }
+}
+function toggleViewOnce() {
+  setViewOnce(!_mpxViewOnce);
+  if (_mpxViewOnce) showToast('View once: they can open it one time, then it’s gone.', 'info', 3500);
+}
+window.toggleViewOnce = toggleViewOnce;
+
+function _viewOnceOpenedSet() { try { return new Set(JSON.parse(localStorage.getItem('hmbs_vo_opened') || '[]')); } catch (_) { return new Set(); } }
+function _rememberViewOnceOpened(id) {
+  const set = _viewOnceOpenedSet(); set.add(String(id));
+  try { localStorage.setItem('hmbs_vo_opened', JSON.stringify([...set].slice(-300))); } catch (_) {}
+}
+
+// Upload like any photo or video, then hand the link to the server, which posts the message.
+// The link never goes into the chat itself.
+async function sendViewOnceItems(items, partnerId) {
+  if (typeof fbAuth === 'undefined' || !fbAuth?.currentUser || typeof canUploadMedia !== 'function' || !canUploadMedia()) {
+    showToast('View once needs you to be signed in and online.', 'error');
+    return;
+  }
+  for (const { file, isVideo } of items) {
+    if (isVideo && file.size > 30 * 1024 * 1024) { showToast('Video exceeds 30MB limit.', 'error'); continue; }
+    if (!conversations[partnerId]) conversations[partnerId] = { messages: [] };
+    const localId = 'local_vo_' + Date.now() + '_' + Math.random().toString(36).slice(2, 7);
+    conversations[partnerId].messages.push({ id: localId, sender: 'me', text: '', viewOnce: true, viewOnceKind: isVideo ? 'video' : 'image', isVideo, read: false, timestamp: Date.now(), _uploading: true });
+    movePartnerToTop(partnerId);
+    renderChatThread(); renderConversationList(); renderChatsInbox(); saveToStorage();
+
+    const fail = (msg) => {
+      const m = conversations[partnerId]?.messages?.find(x => x.id === localId);
+      if (m) { m._uploading = false; m._uploadFailed = true; renderChatThread(); saveToStorage(); }
+      showToast(msg, 'error', 6000);
+    };
+    try {
+      let up = file;
+      if (!isVideo) {
+        const dataUrl = await compressImageForChat(file, 1280, 0.8).catch(() => '');
+        if (dataUrl && dataUrl.startsWith('data:')) up = new File([await (await fetch(dataUrl)).blob()], 'photo.jpg', { type: 'image/jpeg' });
+      }
+      if (isVideo && !window._backendMediaUpload && typeof refreshMediaHost === 'function') await refreshMediaHost();
+      const matchId = [fbAuth.currentUser.uid, partnerId].sort().join('_');
+      try { up._hmMsgId = localId; } catch (_) {}
+      const url = await Promise.race([
+        uploadFileToBackend(up, `chat_media/${matchId}`, false, isVideo ? (file.type || 'video/mp4') : 'image/jpeg'),
+        new Promise(r => setTimeout(() => r(null), isVideo ? 300000 : 60000))
+      ]);
+      if (!url || !/^https:\/\//.test(url)) { fail(isVideo ? videoUploadProblem() : 'Photo could not be uploaded. Please try again.'); continue; }
+      const headers = await getBackendAuthHeaders();
+      const res = await fetch(`${BACKEND_URL}/viewonce/send`, { method: 'POST', headers, body: JSON.stringify({ toUserId: partnerId, url, kind: isVideo ? 'video' : 'image', localId }) });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data.success) { fail(data.error || 'Could not send. Please try again.'); continue; }
+      const m = conversations[partnerId]?.messages?.find(x => x.id === localId);
+      if (m) { delete m._uploading; m.viewOnceId = data.id; renderChatThread(); saveToStorage(); }
+    } catch (e) {
+      fail('Could not send. Check your connection and try again.');
+    }
+  }
+}
+
+// Recipient taps it: the server hands over the link once, then it can't be opened again.
+async function openViewOnce(viewOnceId, msgId) {
+  if (!viewOnceId) return;
+  if (_viewOnceOpenedSet().has(String(viewOnceId))) { showToast('You already opened this.', 'info'); return; }
+  let data = {};
+  try {
+    const headers = await getBackendAuthHeaders();
+    const res = await fetch(`${BACKEND_URL}/viewonce/open`, { method: 'POST', headers, body: JSON.stringify({ id: viewOnceId }) });
+    data = await res.json().catch(() => ({}));
+    if (!res.ok || !data.success || !data.url) {
+      if (res.status === 410) { _rememberViewOnceOpened(viewOnceId); _markViewOnceLocal(msgId, res.status); }
+      showToast(data.error || 'Could not open. Please try again.', res.status === 410 ? 'info' : 'error');
+      return;
+    }
+  } catch (_) { showToast('Could not open. Check your connection.', 'error'); return; }
+  _rememberViewOnceOpened(viewOnceId);
+  _markViewOnceLocal(msgId, 200);
+  showViewOnceViewer(data.url, data.kind === 'video');
+}
+window.openViewOnce = openViewOnce;
+function _markViewOnceLocal(msgId, status) {
+  const pid = appState.currentChatId;
+  const m = pid && conversations[pid]?.messages?.find(x => x.id === msgId || x.firestoreId === msgId);
+  if (m) { m.viewOnceOpened = true; renderChatThread(); saveToStorage(); }
+}
+
+function _nativeSecure(on) {
+  try { const p = typeof nativePushPlugin === 'function' ? nativePushPlugin() : null; if (p && typeof p.setSecure === 'function') p.setSecure({ on }); } catch (_) {}
+}
+function showViewOnceViewer(url, isVideo) {
+  document.getElementById('viewOnceViewer')?.remove();
+  _nativeSecure(true);
+  const ov = document.createElement('div');
+  ov.id = 'viewOnceViewer';
+  ov.className = 'viewer vo-viewer';
+  ov.setAttribute('role', 'dialog');
+  ov.setAttribute('aria-modal', 'true');
+  ov.setAttribute('aria-label', 'View once');
+  ov.innerHTML = `
+    <div class="viewer-bar">
+      <span class="viewer-title vo-title">${VIEW_ONCE_ICON}View once</span>
+      <button type="button" class="viewer-btn vo-report" aria-label="Report">${'<svg class="i" aria-hidden="true"><use href="#i-flag"/></svg>'}</button>
+      <button type="button" class="viewer-btn vo-close" aria-label="Close"><svg class="i" aria-hidden="true"><use href="#i-x"/></svg></button>
+    </div>
+    <div class="viewer-stage vo-stage"><div class="vo-media"></div></div>
+    <p class="vo-note">This disappears when you close it.</p>`;
+  const box = ov.querySelector('.vo-media');
+  let media;
+  if (isVideo) {
+    media = document.createElement('video');
+    media.src = url; media.controls = true; media.autoplay = true; media.playsInline = true;
+    media.setAttribute('controlsList', 'nodownload noplaybackrate'); media.disablePictureInPicture = true;
+  } else {
+    media = document.createElement('img');
+    media.alt = 'View once photo'; media.crossOrigin = 'anonymous'; media.src = url;
+  }
+  media.draggable = false;
+  media.addEventListener('contextmenu', e => e.preventDefault());
+  box.appendChild(media);
+  // Same protection as other photos: possible nudity stays blurred until you choose to see it.
+  if (!isVideo && typeof nsfwBlurEnabled === 'function' && nsfwBlurEnabled()) {
+    box.classList.add('nsfw-checking');
+    nsfwScore(url).then(sc => { if (sc >= NSFW_BLUR_AT) _blurBox(box, url); else box.classList.remove('nsfw-checking'); })
+      .catch(() => box.classList.remove('nsfw-checking'));
+  }
+  let closed = false;
+  const close = () => {
+    if (closed) return; closed = true;
+    try { if (media.pause) media.pause(); media.removeAttribute('src'); } catch (_) {}
+    document.removeEventListener('visibilitychange', onHide);
+    _nativeSecure(false);
+    if (typeof dialogClosed === 'function') dialogClosed(ov);
+    ov.remove();
+  };
+  // Leaving the app closes it, like WhatsApp.
+  const onHide = () => { if (document.visibilityState === 'hidden') close(); };
+  document.addEventListener('visibilitychange', onHide);
+  ov.querySelector('.vo-close').addEventListener('click', close);
+  ov.querySelector('.vo-report').addEventListener('click', () => { close(); if (typeof reportUser === 'function') reportUser(); });
+  document.body.appendChild(ov);
+  if (typeof dialogOpened === 'function') dialogOpened(ov, { close });
+}
+window.showViewOnceViewer = showViewOnceViewer;
+
 /**
  * Confirmed send — closes the preview and sends each queued item
  * using the real upload logic.
@@ -9623,10 +9801,12 @@ async function confirmMediaSend() {
 
   const captionText = (document.getElementById('mpxCaptionInput')?.value || '').trim();
   const queueSnapshot = [..._mpxQueue]; // copy before close clears it
+  const viewOnce = _mpxViewOnce;
 
   closeMediaPreview();
 
   const partnerId = appState.currentChatId;
+  if (viewOnce) { await sendViewOnceItems(queueSnapshot, partnerId); return; }
 
   for (const item of queueSnapshot) {
     const { file, isVideo } = item;
@@ -16766,6 +16946,9 @@ function populateForwardModalList(actionLabel = 'Forward') {
 }
 
 function forwardMessagePrompt(msgId) {
+  const pid = appState.currentChatId;
+  const fm = pid && conversations[pid]?.messages?.find(m => m.id === msgId || m.firestoreId === msgId);
+  if (fm && fm.viewOnce) { showToast('View once messages can’t be forwarded.', 'info'); return; }
   _pendingForwardMsgId = msgId;
   const modal = document.getElementById('forwardModal');
   const title = document.getElementById('forwardModalTitle');

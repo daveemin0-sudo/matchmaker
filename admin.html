@@ -247,7 +247,11 @@
     }
     @media (min-width: 821px) { .tabbar { display: none; } }
     @media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }
-  </style>
+  .evidence { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 6px; }
+.evidence video { width: 160px; max-height: 120px; border-radius: 8px; background: #000; }
+.evidence .thumb img { filter: blur(6px); }
+.evidence .thumb:hover img { filter: none; }
+</style>
 </head>
 <body>
   <svg width="0" height="0" style="position:absolute" aria-hidden="true">
@@ -605,6 +609,18 @@ function trustLabel(t) {
   if (t > 1.1) return '<span class="chip green">verified reporter</span>';
   return "";
 }
+// View once media a reporter received from this person, kept for review (photos open in the
+// in-page viewer, videos play inline).
+function evidenceHtml(r, g) {
+  const ev = (r.evidence || []).filter(e => e && e.url);
+  if (!ev.length) return "";
+  const eg = g + "e" + String(r.id || Math.random()).replace(/[^a-z0-9]/gi, "");
+  groups[eg] = ev.filter(e => e.kind !== "video").map((e, k) => ({ url: e.url, label: "View once photo " + (k + 1) }));
+  let pi = 0;
+  return `<div class="evidence"><span class="meta">View once kept as evidence:</span>${ev.map(e => e.kind === "video"
+    ? `<video src="${esc(e.url)}" controls preload="none" playsinline></video>`
+    : `<button type="button" class="thumb" data-group="${esc(eg)}" data-index="${pi++}" aria-label="View evidence photo"><img src="${esc(sized(e.url, 120))}" alt="" loading="lazy"></button>`).join("")}</div>`;
+}
 function caseCardHtml(c, i) {
   const g = "r" + i;
   groups[g] = (c.photos && c.photos.length ? c.photos : [c.image]).filter(Boolean).map((u, k) => ({ url: u, label: c.name + " · photo " + (k + 1) }));
@@ -619,7 +635,7 @@ function caseCardHtml(c, i) {
       ${c.hidden && !closed ? '<span class="chip red">Hidden automatically</span>' : ""}
     </div>
     <div class="reasons">${reasons}</div>
-    <div class="case-reports">${(c.reports || []).map(r => `<div class="case-report"><b>${esc(REASON_LABEL[r.reason] || r.reason)}</b>${r.details ? ` <span>“${esc(r.details)}”</span>` : ""}
+    <div class="case-reports">${(c.reports || []).map(r => `<div class="case-report"><b>${esc(REASON_LABEL[r.reason] || r.reason)}</b>${r.details ? ` <span>“${esc(r.details)}”</span>` : ""}${evidenceHtml(r, g)}
       <div class="meta">${esc(timeAgo(r.createdAt))}${trustLabel(r.trust)}</div></div>`).join("") || '<span class="faint">No details.</span>'}</div>
     ${closed ? "" : `<div class="ractions" style="justify-content:flex-end">
       <button class="btn btn-ghost btn-sm" data-case="restore">${c.hidden ? "Restore profile" : "Dismiss reports"}</button>
