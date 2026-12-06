@@ -6933,10 +6933,37 @@ function applyChatCustomBackground(chatId) {
     container.style.backgroundPosition = 'center';
     container.style.backgroundRepeat = 'no-repeat';
   } else {
+    // Back to the app's wallpaper: clear every inline override, not just the image,
+    // or the doodles would show once, stretched, instead of repeating.
     container.style.backgroundImage = '';
+    container.style.backgroundSize = '';
+    container.style.backgroundPosition = '';
+    container.style.backgroundRepeat = '';
   }
 }
 window.applyChatCustomBackground = applyChatCustomBackground;
+
+// App-wide chat wallpaper: doodles (default), plain, or a colour with doodles.
+var CHAT_WALLPAPERS = ['doodle', 'plain', 'blush', 'ocean', 'sage', 'lavender'];
+function getChatWallpaper() {
+  try { const v = localStorage.getItem('hmbs_chat_wallpaper'); return CHAT_WALLPAPERS.includes(v) ? v : 'doodle'; } catch (_) { return 'doodle'; }
+}
+function applyChatWallpaper() {
+  if (typeof document === 'undefined') return;
+  const wp = getChatWallpaper();
+  if (wp === 'doodle') document.documentElement.removeAttribute('data-wallpaper');
+  else document.documentElement.setAttribute('data-wallpaper', wp);
+  document.querySelectorAll('[data-wp]').forEach(b => b.setAttribute('aria-checked', String(b.dataset.wp === wp)));
+}
+function setChatWallpaper(wp) {
+  if (!CHAT_WALLPAPERS.includes(wp)) wp = 'doodle';
+  try { localStorage.setItem('hmbs_chat_wallpaper', wp); } catch (_) {}
+  applyChatWallpaper();
+}
+window.getChatWallpaper = getChatWallpaper;
+window.setChatWallpaper = setChatWallpaper;
+window.applyChatWallpaper = applyChatWallpaper;
+applyChatWallpaper();
 
 function removeChatCustomBackground(chatId) {
   const id = chatId || appState.currentChatId;
@@ -12889,6 +12916,7 @@ async function callImagenAPI(promptText) {
 
 function renderSettingsScreen() {
   if (typeof applyDataSaverUI === 'function') applyDataSaverUI();
+  if (typeof applyChatWallpaper === 'function') applyChatWallpaper();
   try { renderVerificationStatus(); } catch (_) {}
   const avatar = document.getElementById('settingsAvatar');
   const nameEl = document.getElementById('settingsProfileName');

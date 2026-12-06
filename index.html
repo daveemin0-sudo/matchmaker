@@ -39,22 +39,22 @@
     <link rel="icon" type="image/png" href="favicon.png">
   <link rel="apple-touch-icon" href="apple-touch-icon.png">
   <link rel="manifest" href="manifest.json">
-  <link rel="stylesheet" href="style.css?v=106.0">
-  <link rel="stylesheet" href="premium.css?v=106.0">
+  <link rel="stylesheet" href="style.css?v=107.0">
+  <link rel="stylesheet" href="premium.css?v=107.0">
   <link rel="preload" href="fonts/plus-jakarta-sans-latin-wght-normal.woff2" as="font" type="font/woff2" crossorigin>
-  <link rel="stylesheet" href="css/tokens.css?v=106.0">
-  <link rel="stylesheet" href="css/base.css?v=106.0">
-  <link rel="stylesheet" href="css/components.css?v=106.0">
-  <link rel="stylesheet" href="css/shell.css?v=106.0">
-  <link rel="stylesheet" href="css/auth.css?v=106.0">
-  <link rel="stylesheet" href="css/discovery.css?v=106.0">
-  <link rel="stylesheet" href="css/matches.css?v=106.0">
-  <link rel="stylesheet" href="css/paywall.css?v=106.0">
-  <link rel="stylesheet" href="css/inbox.css?v=106.0">
-  <link rel="stylesheet" href="css/chat.css?v=106.0">
-  <link rel="stylesheet" href="css/call.css?v=106.0">
-  <link rel="stylesheet" href="css/account.css?v=106.0">
-  <link rel="stylesheet" href="css/theme-bold.css?v=106.0">
+  <link rel="stylesheet" href="css/tokens.css?v=107.0">
+  <link rel="stylesheet" href="css/base.css?v=107.0">
+  <link rel="stylesheet" href="css/components.css?v=107.0">
+  <link rel="stylesheet" href="css/shell.css?v=107.0">
+  <link rel="stylesheet" href="css/auth.css?v=107.0">
+  <link rel="stylesheet" href="css/discovery.css?v=107.0">
+  <link rel="stylesheet" href="css/matches.css?v=107.0">
+  <link rel="stylesheet" href="css/paywall.css?v=107.0">
+  <link rel="stylesheet" href="css/inbox.css?v=107.0">
+  <link rel="stylesheet" href="css/chat.css?v=107.0">
+  <link rel="stylesheet" href="css/call.css?v=107.0">
+  <link rel="stylesheet" href="css/account.css?v=107.0">
+  <link rel="stylesheet" href="css/theme-bold.css?v=107.0">
   <meta name="theme-color" content="#0A0710" id="metaThemeColor">
   <!-- No automatic reload when an app update arrives: the service worker fetches the page,
        scripts and styles from the network first, so the app already opened on the newest code.
@@ -1394,6 +1394,19 @@
                   </span>
                 </span>
               </div>
+              <div class="row row-stack" id="settingsWallpaperRow">
+                <span class="row-icon"><svg class="i" aria-hidden="true"><use href="#i-image"/></svg></span>
+                <span class="row-body"><span class="row-title" id="wallpaperTitle">Chat wallpaper</span><span class="row-sub">Changes with light and dark theme</span>
+                  <span class="wp-swatches" role="radiogroup" aria-labelledby="wallpaperTitle">
+                    <button type="button" class="wp-swatch" role="radio" data-wp="doodle" aria-checked="true" onclick="setChatWallpaper('doodle')"><span class="wp-swatch-tile" aria-hidden="true"></span>Doodles</button>
+                    <button type="button" class="wp-swatch" role="radio" data-wp="plain" aria-checked="false" onclick="setChatWallpaper('plain')"><span class="wp-swatch-tile" aria-hidden="true"></span>Plain</button>
+                    <button type="button" class="wp-swatch" role="radio" data-wp="blush" aria-checked="false" onclick="setChatWallpaper('blush')"><span class="wp-swatch-tile" aria-hidden="true"></span>Blush</button>
+                    <button type="button" class="wp-swatch" role="radio" data-wp="ocean" aria-checked="false" onclick="setChatWallpaper('ocean')"><span class="wp-swatch-tile" aria-hidden="true"></span>Ocean</button>
+                    <button type="button" class="wp-swatch" role="radio" data-wp="sage" aria-checked="false" onclick="setChatWallpaper('sage')"><span class="wp-swatch-tile" aria-hidden="true"></span>Sage</button>
+                    <button type="button" class="wp-swatch" role="radio" data-wp="lavender" aria-checked="false" onclick="setChatWallpaper('lavender')"><span class="wp-swatch-tile" aria-hidden="true"></span>Lilac</button>
+                  </span>
+                </span>
+              </div>
               <div class="row row-stack" id="settingsDataSaverRow">
                 <span class="row-icon"><svg class="i" aria-hidden="true"><use href="#i-wifi-off"/></svg></span>
                 <span class="row-body"><span class="row-title" id="dataSaverTitle">Data saver</span><span class="row-sub" id="dataSaverLabel">Turns on by itself when the connection is slow</span>
@@ -2025,10 +2038,10 @@
   <script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-storage-compat.js"></script>
 
   <!-- Firebase & Paystack Adapter Module -->
-  <script src="firebase-config.js?v=106.0"></script>
+  <script src="firebase-config.js?v=107.0"></script>
 
   <!-- Main Application Logic -->
-  <script src="script.js?v=106.0"></script>
+  <script src="script.js?v=107.0"></script>
 
     <!-- =====================================================
          MODAL: PREVIEW AS MATCH (Interactive Discovery Card Preview)

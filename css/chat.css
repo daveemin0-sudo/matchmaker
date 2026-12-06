@@ -51,7 +51,6 @@
   display: flex; flex-direction: column; gap: var(--s-1);
   padding: var(--s-4) var(--s-3);
   overflow-y: auto; overscroll-behavior: contain;
-  background: var(--bg) center / cover no-repeat;
 }
 .chat-date-separator { align-self: center; margin: var(--s-3) 0 var(--s-2); }
 .chat-date-separator > span {
@@ -403,3 +402,44 @@
 #dateShareModal .phone-field { margin-top: var(--s-2); }
 #dateCheckInModal .sheet-foot { display: flex; flex-direction: column; gap: var(--s-2); }
 #dateShareModal .sheet-foot { display: flex; flex-direction: column; gap: var(--s-2); }
+
+/* ---------- Chat wallpaper (like WhatsApp's doodles) ----------
+   A faint pattern drawn in code (a few KB, no download), one for each theme, over an
+   optional colour. Settings > App > Chat wallpaper; a photo set for one chat still wins. */
+:root {
+  --chat-doodles: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='320' height='320' viewBox='0 0 320 320' fill='none' stroke='%23FFFFFF' stroke-width='1.4' stroke-linecap='round' stroke-linejoin='round' stroke-opacity='0.075'%3E%3Cg transform='translate(18 20) rotate(-12 12 12) scale(1.15)'%3E%3Cpath d='M19 14c1.49-1.46 3-3.21 3-5.5A5.5 5.5 0 0 0 16.5 3c-1.76 0-3 .5-4.5 2-1.5-1.5-2.74-2-4.5-2A5.5 5.5 0 0 0 2 8.5c0 2.3 1.5 4.05 3 5.5l7 7Z'/%3E%3C/g%3E%3Cg transform='translate(112 8) rotate(8 12 12) scale(1.0)'%3E%3Cpath d='M7.9 20A9 9 0 1 0 4 16.1L2 22Z'/%3E%3C/g%3E%3Cg transform='translate(214 26) rotate(-6 12 12) scale(1.05)'%3E%3Cpath d='M10 2v2M14 2v2M6 2v2M16 8a1 1 0 0 1 1 1v8a4 4 0 0 1-4 4H7a4 4 0 0 1-4-4V9a1 1 0 0 1 1-1h14a4 4 0 1 1 0 8h-1'/%3E%3C/g%3E%3Cg transform='translate(282 92) rotate(14 12 12) scale(0.8)'%3E%3Cpath d='m12 2 3.09 6.26L22 9.27l-5 4.87 1.18 6.88L12 17.77l-6.18 3.25L7 14.14 2 9.27l6.91-1.01Z'/%3E%3C/g%3E%3Cg transform='translate(40 104) rotate(10 12 12) scale(1.0)'%3E%3Cpath d='M9 18V5l12-2v13'/%3E%3Ccircle cx='6' cy='18' r='3'/%3E%3Ccircle cx='18' cy='16' r='3'/%3E%3C/g%3E%3Cg transform='translate(150 92) rotate(-4 12 12) scale(1.2)'%3E%3Cpath d='M12 10c-2.5 0-4-1.8-4-4 1.5.6 2.5.4 4-1.5 1.5 1.9 2.5 2.1 4 1.5 0 2.2-1.5 4-4 4ZM12 10v12M12 16c-2-.3-3.5-1.5-4-3.5 2 0 3.3.8 4 2M12 18c2-.3 3.5-1.5 4-3.5-2 0-3.3.8-4 2'/%3E%3C/g%3E%3Cg transform='translate(236 128) rotate(0 12 12) scale(0.8)'%3E%3Cpath d='M12 4v6M9 7h6'/%3E%3C/g%3E%3Cg transform='translate(266 170) rotate(-10 12 12) scale(0.95)'%3E%3Cpath d='M14.5 4h-5L7 7H4a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2h-3l-2.5-3z'/%3E%3Ccircle cx='12' cy='13' r='3'/%3E%3C/g%3E%3Cg transform='translate(12 196) rotate(6 12 12) scale(1.0)'%3E%3Ccircle cx='12' cy='12' r='10'/%3E%3Cpath d='M8 14s1.5 2 4 2 4-2 4-2M9 9h.01M15 9h.01'/%3E%3C/g%3E%3Cg transform='translate(98 170) rotate(-14 12 12) scale(0.95)'%3E%3Cpath d='M20 10c0 6-8 12-8 12s-8-6-8-12a8 8 0 0 1 16 0Z'/%3E%3Ccircle cx='12' cy='10' r='3'/%3E%3C/g%3E%3Cg transform='translate(178 182) rotate(0 12 12) scale(0.9)'%3E%3Cpath d='M7 5v14M17 5v14M7 12h10'/%3E%3C/g%3E%3Cg transform='translate(214 240) rotate(10 12 12) scale(1.0)'%3E%3Cpath d='M20 12v10H4V12M2 7h20v5H2zM12 22V7M12 7H7.5a2.5 2.5 0 0 1 0-5C11 2 12 7 12 7zM12 7h4.5a2.5 2.5 0 0 0 0-5C13 2 12 7 12 7z'/%3E%3C/g%3E%3Cg transform='translate(58 262) rotate(-8 12 12) scale(1.05)'%3E%3Cpath d='M8 22h8M7 10h10M12 15v7M12 15a5 5 0 0 0 5-5c0-2-.5-4-2-8H9c-1.5 4-2 6-2 8a5 5 0 0 0 5 5Z'/%3E%3C/g%3E%3Cg transform='translate(140 262) rotate(12 12 12) scale(0.95)'%3E%3Cpath d='M22 2 11 13M22 2l-7 20-4-9-9-4 20-7z'/%3E%3C/g%3E%3Cg transform='translate(286 262) rotate(-18 12 12) scale(0.85)'%3E%3Cpath d='M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z'/%3E%3C/g%3E%3Cg transform='translate(196 124) rotate(18 12 12) scale(0.7)'%3E%3Cpath d='M19 14c1.49-1.46 3-3.21 3-5.5A5.5 5.5 0 0 0 16.5 3c-1.76 0-3 .5-4.5 2-1.5-1.5-2.74-2-4.5-2A5.5 5.5 0 0 0 2 8.5c0 2.3 1.5 4.05 3 5.5l7 7Z'/%3E%3C/g%3E%3Cg transform='translate(74 40) rotate(30 12 12) scale(0.7)'%3E%3Cpath d='M12 4v6M9 7h6'/%3E%3C/g%3E%3Cg transform='translate(150 214) rotate(0 12 12) scale(0.6)'%3E%3Cpath d='M12 4v6M9 7h6'/%3E%3C/g%3E%3Cg transform='translate(264 4) rotate(-20 12 12) scale(0.6)'%3E%3Cpath d='M19 14c1.49-1.46 3-3.21 3-5.5A5.5 5.5 0 0 0 16.5 3c-1.76 0-3 .5-4.5 2-1.5-1.5-2.74-2-4.5-2A5.5 5.5 0 0 0 2 8.5c0 2.3 1.5 4.05 3 5.5l7 7Z'/%3E%3C/g%3E%3Cg transform='translate(18 290) rotate(-6 12 12) scale(0.6)'%3E%3Cpath d='M7.9 20A9 9 0 1 0 4 16.1L2 22Z'/%3E%3C/g%3E%3C/svg%3E");
+  --chat-wp-bg: var(--bg);
+}
+html[data-theme="light"] { --chat-doodles: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='320' height='320' viewBox='0 0 320 320' fill='none' stroke='%237A4A40' stroke-width='1.4' stroke-linecap='round' stroke-linejoin='round' stroke-opacity='0.13'%3E%3Cg transform='translate(18 20) rotate(-12 12 12) scale(1.15)'%3E%3Cpath d='M19 14c1.49-1.46 3-3.21 3-5.5A5.5 5.5 0 0 0 16.5 3c-1.76 0-3 .5-4.5 2-1.5-1.5-2.74-2-4.5-2A5.5 5.5 0 0 0 2 8.5c0 2.3 1.5 4.05 3 5.5l7 7Z'/%3E%3C/g%3E%3Cg transform='translate(112 8) rotate(8 12 12) scale(1.0)'%3E%3Cpath d='M7.9 20A9 9 0 1 0 4 16.1L2 22Z'/%3E%3C/g%3E%3Cg transform='translate(214 26) rotate(-6 12 12) scale(1.05)'%3E%3Cpath d='M10 2v2M14 2v2M6 2v2M16 8a1 1 0 0 1 1 1v8a4 4 0 0 1-4 4H7a4 4 0 0 1-4-4V9a1 1 0 0 1 1-1h14a4 4 0 1 1 0 8h-1'/%3E%3C/g%3E%3Cg transform='translate(282 92) rotate(14 12 12) scale(0.8)'%3E%3Cpath d='m12 2 3.09 6.26L22 9.27l-5 4.87 1.18 6.88L12 17.77l-6.18 3.25L7 14.14 2 9.27l6.91-1.01Z'/%3E%3C/g%3E%3Cg transform='translate(40 104) rotate(10 12 12) scale(1.0)'%3E%3Cpath d='M9 18V5l12-2v13'/%3E%3Ccircle cx='6' cy='18' r='3'/%3E%3Ccircle cx='18' cy='16' r='3'/%3E%3C/g%3E%3Cg transform='translate(150 92) rotate(-4 12 12) scale(1.2)'%3E%3Cpath d='M12 10c-2.5 0-4-1.8-4-4 1.5.6 2.5.4 4-1.5 1.5 1.9 2.5 2.1 4 1.5 0 2.2-1.5 4-4 4ZM12 10v12M12 16c-2-.3-3.5-1.5-4-3.5 2 0 3.3.8 4 2M12 18c2-.3 3.5-1.5 4-3.5-2 0-3.3.8-4 2'/%3E%3C/g%3E%3Cg transform='translate(236 128) rotate(0 12 12) scale(0.8)'%3E%3Cpath d='M12 4v6M9 7h6'/%3E%3C/g%3E%3Cg transform='translate(266 170) rotate(-10 12 12) scale(0.95)'%3E%3Cpath d='M14.5 4h-5L7 7H4a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2h-3l-2.5-3z'/%3E%3Ccircle cx='12' cy='13' r='3'/%3E%3C/g%3E%3Cg transform='translate(12 196) rotate(6 12 12) scale(1.0)'%3E%3Ccircle cx='12' cy='12' r='10'/%3E%3Cpath d='M8 14s1.5 2 4 2 4-2 4-2M9 9h.01M15 9h.01'/%3E%3C/g%3E%3Cg transform='translate(98 170) rotate(-14 12 12) scale(0.95)'%3E%3Cpath d='M20 10c0 6-8 12-8 12s-8-6-8-12a8 8 0 0 1 16 0Z'/%3E%3Ccircle cx='12' cy='10' r='3'/%3E%3C/g%3E%3Cg transform='translate(178 182) rotate(0 12 12) scale(0.9)'%3E%3Cpath d='M7 5v14M17 5v14M7 12h10'/%3E%3C/g%3E%3Cg transform='translate(214 240) rotate(10 12 12) scale(1.0)'%3E%3Cpath d='M20 12v10H4V12M2 7h20v5H2zM12 22V7M12 7H7.5a2.5 2.5 0 0 1 0-5C11 2 12 7 12 7zM12 7h4.5a2.5 2.5 0 0 0 0-5C13 2 12 7 12 7z'/%3E%3C/g%3E%3Cg transform='translate(58 262) rotate(-8 12 12) scale(1.05)'%3E%3Cpath d='M8 22h8M7 10h10M12 15v7M12 15a5 5 0 0 0 5-5c0-2-.5-4-2-8H9c-1.5 4-2 6-2 8a5 5 0 0 0 5 5Z'/%3E%3C/g%3E%3Cg transform='translate(140 262) rotate(12 12 12) scale(0.95)'%3E%3Cpath d='M22 2 11 13M22 2l-7 20-4-9-9-4 20-7z'/%3E%3C/g%3E%3Cg transform='translate(286 262) rotate(-18 12 12) scale(0.85)'%3E%3Cpath d='M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z'/%3E%3C/g%3E%3Cg transform='translate(196 124) rotate(18 12 12) scale(0.7)'%3E%3Cpath d='M19 14c1.49-1.46 3-3.21 3-5.5A5.5 5.5 0 0 0 16.5 3c-1.76 0-3 .5-4.5 2-1.5-1.5-2.74-2-4.5-2A5.5 5.5 0 0 0 2 8.5c0 2.3 1.5 4.05 3 5.5l7 7Z'/%3E%3C/g%3E%3Cg transform='translate(74 40) rotate(30 12 12) scale(0.7)'%3E%3Cpath d='M12 4v6M9 7h6'/%3E%3C/g%3E%3Cg transform='translate(150 214) rotate(0 12 12) scale(0.6)'%3E%3Cpath d='M12 4v6M9 7h6'/%3E%3C/g%3E%3Cg transform='translate(264 4) rotate(-20 12 12) scale(0.6)'%3E%3Cpath d='M19 14c1.49-1.46 3-3.21 3-5.5A5.5 5.5 0 0 0 16.5 3c-1.76 0-3 .5-4.5 2-1.5-1.5-2.74-2-4.5-2A5.5 5.5 0 0 0 2 8.5c0 2.3 1.5 4.05 3 5.5l7 7Z'/%3E%3C/g%3E%3Cg transform='translate(18 290) rotate(-6 12 12) scale(0.6)'%3E%3Cpath d='M7.9 20A9 9 0 1 0 4 16.1L2 22Z'/%3E%3C/g%3E%3C/svg%3E"); }
+:root { --wp-blush: #2A1A1F; --wp-ocean: #13212B; --wp-sage: #16221A; --wp-lavender: #1E1A2B; }
+html[data-theme="light"] { --wp-blush: #F7E4E4; --wp-ocean: #DDEBF3; --wp-sage: #E2EEE0; --wp-lavender: #E9E4F5; }
+html[data-wallpaper="blush"]    { --chat-wp-bg: var(--wp-blush); }
+html[data-wallpaper="ocean"]    { --chat-wp-bg: var(--wp-ocean); }
+html[data-wallpaper="sage"]     { --chat-wp-bg: var(--wp-sage); }
+html[data-wallpaper="lavender"] { --chat-wp-bg: var(--wp-lavender); }
+.chat-messages-area {
+  background-color: var(--chat-wp-bg);
+  background-image: var(--chat-doodles);
+  background-size: 260px 260px;
+  background-repeat: repeat;
+  background-position: 0 0;
+}
+html[data-wallpaper="plain"] .chat-messages-area { background-image: none; }
+
+/* Settings: wallpaper swatches */
+.wp-swatches { display: flex; gap: 6px; margin-top: var(--s-2); overflow-x: auto; padding: 5px 4px; scrollbar-width: none; }
+.wp-swatch {
+  flex: 1 1 0; min-width: 40px; max-width: 64px; display: flex; flex-direction: column; align-items: center; gap: 4px;
+  background: none; border: 0; padding: 0; color: var(--text-2); font-size: var(--fs-xs); font-weight: 600; cursor: pointer;
+}
+.wp-swatch-tile {
+  width: 100%; aspect-ratio: 3 / 4; border-radius: var(--r-sm); border: 1px solid var(--border);
+  background-color: var(--sw, var(--bg)); background-image: var(--chat-doodles); background-size: 130px 130px;
+}
+.wp-swatch[data-wp="plain"] .wp-swatch-tile { background-image: none; }
+.wp-swatch[aria-checked="true"] { color: var(--text-1); }
+.wp-swatch[aria-checked="true"] .wp-swatch-tile { outline: 2px solid var(--primary); outline-offset: 2px; }
+.wp-swatch[data-wp="blush"] .wp-swatch-tile { --sw: var(--wp-blush); }
+.wp-swatch[data-wp="ocean"] .wp-swatch-tile { --sw: var(--wp-ocean); }
+.wp-swatch[data-wp="sage"] .wp-swatch-tile { --sw: var(--wp-sage); }
+.wp-swatch[data-wp="lavender"] .wp-swatch-tile { --sw: var(--wp-lavender); }
