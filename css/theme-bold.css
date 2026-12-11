@@ -683,3 +683,26 @@ img.img-fallback { object-fit: cover; }
 .nsfw-cover span { font-size: .8rem; opacity: .85; }
 .story-viewer-overlay > .nsfw-cover { z-index: 4; background: rgba(0,0,0,0.25); }
 .story-viewer-overlay > .nsfw-cover b { font-size: 1.15rem; }
+
+/* ── Polish pass (v117) ─────────────────────────────────────────── */
+/* Chat header: no status line when last seen is unknown, so the name sits centred. */
+.chat-partner-status:empty { display: none; }
+
+/* Match cards: the photo fills the card and the name sits on it, like Tinder/Hinge. */
+.match-card { position: relative; border: 0; box-shadow: 0 6px 18px rgba(0,0,0,.18); transition: transform .18s ease, box-shadow .18s ease; }
+.match-card:active { transform: scale(.98); }
+.match-card-open { position: relative; }
+.match-card-photo { aspect-ratio: 3 / 4; }
+.match-card-photo::after {
+  content: ""; position: absolute; inset: 0; pointer-events: none;
+  background: linear-gradient(to top, rgba(0,0,0,.82) 0%, rgba(0,0,0,.35) 32%, rgba(0,0,0,0) 55%);
+}
+.match-card-body { position: absolute; left: 0; right: 0; bottom: 0; z-index: 1; padding: var(--s-3); }
+.match-card-name { color: #fff; font-size: 17px; text-shadow: 0 1px 6px rgba(0,0,0,.35); }
+.match-card-sub { color: rgba(255,255,255,.85); }
+.match-card-common { color: #ffd166; }
+.match-card-online { top: var(--s-2); bottom: auto; z-index: 1; }
+/* Profile of someone you already matched with: one "Message" button instead of Pass/Like. */
+#detailSheetActionsBar.is-matched > .circ-btn { display: none; }
+#detailSheetActionsBar .detail-message-btn { flex: 1; max-width: 360px; gap: 8px; }
+#detailSheetActionsBar .detail-message-btn[hidden] { display: none; }

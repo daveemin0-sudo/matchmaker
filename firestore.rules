@@ -167,7 +167,10 @@ service cloud.firestore {
           (resource.data.sender == request.auth.uid
             && request.resource.data.diff(resource.data).affectedKeys()
               .hasOnly(['text','edited','editedAt','deleted','reactions','read','readAt'])
-            && (!('text' in request.resource.data) || request.resource.data.text.size() <= 5000))
+            && (!('text' in request.resource.data) || request.resource.data.text.size() <= 5000)
+            // Editing the words is allowed for 15 minutes after sending (like WhatsApp).
+            && (!('text' in request.resource.data.diff(resource.data).affectedKeys())
+              || request.time < resource.data.timestamp + duration.value(16, 'm')))
           || request.resource.data.diff(resource.data).affectedKeys().hasOnly(['read','readAt','reactions'])
           // "Delete for me": either participant may add their OWN id to hiddenFor, nothing else.
           || (request.resource.data.diff(resource.data).affectedKeys().hasOnly(['hiddenFor'])

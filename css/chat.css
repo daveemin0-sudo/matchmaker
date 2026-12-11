@@ -147,15 +147,36 @@
 .quote-thumb-wrap { flex: none; width: 44px; height: 44px; border-radius: var(--r-xs); overflow: hidden; }
 .quote-thumb-img { width: 100%; height: 100%; object-fit: cover; display: block; }
 
-/* Reactions under a bubble */
-.msg-reaction-bar { display: flex; flex-wrap: wrap; gap: 4px; margin-top: -6px; padding: 0 var(--s-2); position: relative; }
+/* Reactions: one small pill tucked under the bubble's corner, like WhatsApp */
+.msg-reaction-bar { display: flex; margin-top: -10px; padding: 0 var(--s-3); position: relative; z-index: 1; }
+.msg-row.sent .msg-reaction-bar { justify-content: flex-end; }
 .msg-reaction-pill {
-  display: inline-flex; align-items: center; gap: 3px;
-  min-height: 24px; padding: 0 8px;
-  border: 1px solid var(--border-strong); border-radius: var(--r-pill);
-  background: var(--surface); color: var(--text); font-size: var(--fs-sm);
+  display: inline-flex; align-items: center; gap: 4px;
+  min-height: 26px; padding: 0 7px;
+  border: 2px solid var(--bg); border-radius: var(--r-pill);
+  background: var(--surface-2, var(--surface)); color: var(--text); font-size: 15px; line-height: 1;
+  box-shadow: 0 1px 3px rgba(0,0,0,.25);
+  animation: reactPop .28s cubic-bezier(.3,1.6,.5,1) both;
 }
-.msg-reaction-pill span { font-size: var(--fs-xs); font-weight: 700; color: var(--text-2); }
+.msg-reaction-pill .msg-reaction-emojis { letter-spacing: -1px; }
+.msg-reaction-pill span:not(.msg-reaction-emojis) { font-size: var(--fs-xs); font-weight: 700; color: var(--text-2); }
+.msg-reaction-pill.is-mine { background: color-mix(in srgb, var(--accent, #c42a50) 22%, var(--surface)); }
+@keyframes reactPop { from { transform: scale(.4); opacity: 0; } to { transform: scale(1); opacity: 1; } }
+.reaction-btn.is-picked { background: color-mix(in srgb, var(--accent, #c42a50) 28%, transparent); border-radius: 50%; }
+.reaction-btn { transition: transform .15s ease; }
+.reaction-btn:hover, .reaction-btn:active { transform: scale(1.25); }
+
+/* Emoji-only messages: big, no bubble, like WhatsApp */
+.msg-bubble.msg-jumbo { background: transparent !important; box-shadow: none !important; border: 0 !important; padding: 2px 2px 0; }
+.msg-bubble.msg-jumbo::before, .msg-bubble.msg-jumbo::after { display: none !important; }
+.msg-bubble.msg-jumbo .msg-text { font-size: 44px; line-height: 1.15; }
+.msg-bubble.msg-jumbo-1 .msg-text { font-size: 56px; }
+.msg-bubble.msg-jumbo-3 .msg-text { font-size: 38px; }
+.msg-bubble.msg-jumbo .msg-time-badge {
+  display: inline-flex; align-self: flex-end; padding: 2px 8px; border-radius: var(--r-pill);
+  background: color-mix(in srgb, var(--surface) 85%, transparent); color: var(--text-2);
+}
+.msg-bubble.msg-jumbo .msg-time-badge .msg-time { color: var(--text-2); }
 
 .msg-failed-retry-bar {
   display: inline-flex; align-items: center; gap: 6px; min-height: 32px; padding: 0 var(--s-2);

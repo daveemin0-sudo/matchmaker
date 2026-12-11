@@ -4868,7 +4868,7 @@ let _activePresenceListener = null;
 const _matchesPresenceListeners = {};
 
 function formatLastSeen(timestampMs) {
-  if (!timestampMs || timestampMs <= 0) return 'Offline';
+  if (!timestampMs || timestampMs <= 0) return ''; // unknown: show nothing, like WhatsApp
   const diffSec = Math.floor((Date.now() - timestampMs) / 1000);
   if (diffSec < 90) return 'Active just now';
   if (diffSec < 3600) return `Active ${Math.floor(diffSec / 60)}m ago`;
@@ -4881,7 +4881,7 @@ function formatLastSeen(timestampMs) {
     const d = new Date(timestampMs);
     const sameYear = d.getFullYear() === new Date().getFullYear();
     return 'Last seen ' + d.toLocaleDateString('en-GB', sameYear ? { day: 'numeric', month: 'short' } : { day: 'numeric', month: 'short', year: 'numeric' });
-  } catch (_) { return 'Offline'; }
+  } catch (_) { return ''; }
 }
 
 // ---------- Privacy: last seen & online, read receipts ----------
@@ -4987,7 +4987,7 @@ function getUserOnlineStatus(partnerOrId) {
   // 3. Genuine fallback: offline (NEVER generate fake online or fake random hours ago)
   return {
     isOnline: false,
-    label: 'Offline',
+    label: '',
     lastSeen: 0
   };
 }
@@ -5210,6 +5210,10 @@ function matchLastMessagePreview(u) {
   let clearedAt = 0;
   try { clearedAt = parseInt(localStorage.getItem('hmbs_cleared_' + u.id) || '0', 10) || 0; } catch (_) {}
   if (clearedAt && (!at || at <= clearedAt)) return null;
+  // The newest message was deleted on this phone: don't bring it back from the summary.
+  let hiddenUpTo = 0;
+  try { hiddenUpTo = parseInt(localStorage.getItem('hmbs_previewhide_' + u.id) || '0', 10) || 0; } catch (_) {}
+  if (hiddenUpTo && (!at || at <= hiddenUpTo + 5000)) return null;
   const myUid = (typeof fbAuth !== 'undefined' && fbAuth && fbAuth.currentUser) ? fbAuth.currentUser.uid
     : ((typeof currentUser !== 'undefined' && currentUser && currentUser.id) || window.__currentAuthUid || '');
   const mine = Boolean(myUid && u.lastSender && u.lastSender === myUid);
@@ -5222,6 +5226,10 @@ function matchLastMessagePreview(u) {
   return { text: text.replace(/^(📷|🎥|📹|🎤|📞)\s*/u, ''), icon, mine, at };
 }
 window.matchLastMessagePreview = matchLastMessagePreview;
+
+function _hidePreviewUpTo(partnerId, atMs) {
+  try { localStorage.setItem('hmbs_previewhide_' + partnerId, String(Math.max(atMs, Date.now()))); } catch (_) {}
+}
 
 function _buildConvoItemHtml(u, filterQuery) {
   const hist = conversations[u.id]?.messages || [];
@@ -5243,7 +5251,9 @@ function _buildConvoItemHtml(u, filterQuery) {
     } else if (last.viewOnce) {
       previewIcon = last.viewOnceKind === 'video' ? 'video' : 'image'; lastMsgRaw = (last.viewOnceKind === 'video' ? 'Video' : 'Photo') + ' (view once)';
     } else if (last.isVoice) {
-      previewIcon = 'mic'; lastMsgRaw = 'Voice note';
+      // Like WhatsApp: the mic and how long it is.
+      const vd = String(last.duration || '').trim();
+      previewIcon = 'mic'; lastMsgRaw = /^\d{1,2}:\d{2}$/.test(vd) && vd !== '0:00' ? `Voice note (${vd})` : 'Voice note';
     } else if (last.videoUrl || last.isVideo) {
       previewIcon = 'video'; lastMsgRaw = 'Video';
     } else if (last.imageUrl) {
@@ -5981,8 +5991,13 @@ function loadNsfwModel() {
 async function nsfwScore(url) {
   const cached = nsfwCachedScore(url);
   if (cached !== null) return cached;
-  const { tf, model } = await loadNsfwModel();
+  // Never leave a photo blurred because the check is slow or the model can't load: give up after 12s.
+  const { tf, model } = await Promise.race([
+    loadNsfwModel(),
+    new Promise((_, reject) => setTimeout(() => reject(new Error('nsfw timeout')), 12000))
+  ]);
   const img = await new Promise((resolve, reject) => {
+    setTimeout(() => reject(new Error('image timeout')), 8000);
     const i = new Image();
     if (!/^(data:|blob:)/.test(url)) i.crossOrigin = 'anonymous';
     i.onload = () => resolve(i); i.onerror = () => reject(new Error('image'));
@@ -7216,6 +7231,11 @@ function getWhatsAppDateHeader(timestamp, fallbackTime) {
   if (isSameDay(msgDate, yesterday)) {
     return 'Yesterday';
   }
+  // Within the last week: the weekday ("Wednesday"), like WhatsApp.
+  const startOfToday = new Date(today.getFullYear(), today.getMonth(), today.getDate()).getTime();
+  if (msgDate.getTime() >= startOfToday - 6 * 86400000 && msgDate.getTime() < startOfToday) {
+    return ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'][msgDate.getDay()];
+  }
 
   const months = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
   return `${months[msgDate.getMonth()]} ${msgDate.getDate()}, ${msgDate.getFullYear()}`;
@@ -7814,6 +7834,18 @@ function dismissScamShield(msgId) {
 }
 window.dismissScamShield = dismissScamShield;
 
+// A message of only 1–3 emoji is shown big with no bubble, like WhatsApp. Returns the count or 0.
+function isJumboEmoji(text) {
+  const t = String(text || '').trim();
+  if (!t || t.length > 40 || /[0-9#*]/.test(t)) return 0;
+  if (!/^(?:\p{Extended_Pictographic}|\p{Emoji_Modifier}|\p{Regional_Indicator}|\u200d|\ufe0f|\u20e3|\s)+$/u.test(t)) return 0;
+  let n = 0;
+  try { n = [...new Intl.Segmenter(undefined, { granularity: 'grapheme' }).segment(t.replace(/\s+/g, ''))].length; }
+  catch (_) { n = (t.match(/\p{Extended_Pictographic}/gu) || []).length; }
+  return n >= 1 && n <= 3 ? n : 0;
+}
+window.isJumboEmoji = isJumboEmoji;
+
 function renderChatThread() {
   const container = document.getElementById('chatMessages');
   if (!container) return;
@@ -7885,11 +7917,14 @@ function renderChatThread() {
 
     // Reactions
     const reactions = msg.reactions || {};
-    const reactionKeys = Object.keys(reactions).filter(k => reactions[k]?.length > 0);
+    const reactionKeys = Object.keys(reactions).filter(k => Array.isArray(reactions[k]) && reactions[k].length > 0)
+      .sort((a, b) => reactions[b].length - reactions[a].length);
+    const reactionTotal = reactionKeys.reduce((n, k) => n + reactions[k].length, 0);
+    const myReactId = (typeof fbAuth !== 'undefined' && fbAuth?.currentUser?.uid) || currentUser?.id || 'local_me';
+    const iReacted = reactionKeys.some(k => reactions[k].includes(myReactId));
+    // One pill tucked under the bubble, like WhatsApp: the emojis, then a count only when it's more than one.
     const reactionBar = reactionKeys.length > 0
-      ? `<div class="msg-reaction-bar">${reactionKeys.map(emoji =>
-          `<button type="button" class="msg-reaction-pill" aria-label="${escHtml(emoji)} reacted ${reactions[emoji].length} time${reactions[emoji].length === 1 ? '' : 's'}" onclick="event.stopPropagation();openReactionSheet('${matchId}','${msgId}','${emoji}')">${emoji} <span>${reactions[emoji].length}</span></button>`
-        ).join('')}</div>`
+      ? `<div class="msg-reaction-bar"><button type="button" class="msg-reaction-pill ${iReacted ? 'is-mine' : ''}" aria-label="Reactions: ${escHtml(reactionKeys.join(' '))}. See who reacted" onclick="event.stopPropagation();openReactionSheet('${matchId}','${msgId}','${reactionKeys[0]}')"><span class="msg-reaction-emojis">${reactionKeys.slice(0, 3).join('')}</span>${reactionTotal > 1 ? `<span>${reactionTotal}</span>` : ''}</button></div>`
       : '';
 
     const pressEvents = `onmousedown="startLongPress(event,'${matchId}','${msgId}')" onmouseup="cancelLongPress()" onmouseleave="cancelLongPress()" ontouchstart="startLongPress(event,'${matchId}','${msgId}')" ontouchmove="handleTouchMove(event)" ontouchend="cancelLongPress()" oncontextmenu="event.preventDefault();showReactionPicker(event,'${matchId}','${msgId}')"`;
@@ -8044,8 +8079,9 @@ function renderChatThread() {
           </div>
         </div>`;
     } else {
+      const jumbo = !quoteHtml && isJumboEmoji(msg.text);
       bubbleHtml = `
-        <div class="msg-bubble ${isSent ? 'sent' : 'received'}" ${pressEvents}>
+        <div class="msg-bubble ${isSent ? 'sent' : 'received'} ${jumbo ? `msg-jumbo msg-jumbo-${jumbo}` : ''}" ${pressEvents}>
           ${quoteHtml}
           <div class="msg-text-wrap">
             <span class="msg-text">${escHtml(msg.text)}${editedHtml}</span>
@@ -11953,14 +11989,21 @@ function sendMessage() {
       } else {
         msgIdx = hist.findIndex(m => m.firestoreId === msgId);
       }
+      if (msgIdx !== -1 && hist[msgIdx] && !canEditMessage(hist[msgIdx])) {
+        showToast('Messages can only be edited for 15 minutes after sending', 'info');
+        cancelEditMessage();
+        return;
+      }
       if (msgIdx !== -1 && hist[msgIdx]) {
         hist[msgIdx].text = text;
         hist[msgIdx].edited = true;
       }
     }
+    const editedLatest = Boolean(hist && msgIdx === hist.length - 1);
 
     if (typeof editRealtimeMessage === 'function' && matchId && !msgId.startsWith('local_')) {
-      editRealtimeMessage(matchId, msgId, text);
+      Promise.resolve(editRealtimeMessage(matchId, msgId, text))
+        .then(() => { if (editedLatest && typeof refreshMatchPreview === 'function') refreshMatchPreview(matchId); });
     } else if (typeof fbDb !== 'undefined' && fbDb && matchId && !msgId.startsWith('local_')) {
       fbDb.collection('matches').doc(matchId).collection('messages').doc(msgId)
         .update({ text, edited: true }).catch(() => {});
@@ -14641,7 +14684,21 @@ function openProfileDetailSheet(profileId, event, opts = {}) {
   // Reset scroll to top
   content.scrollTop = 0;
   const detailActions = document.getElementById('detailSheetActionsBar');
-  if (detailActions) detailActions.hidden = Boolean(opts.hideActions);
+  // Already matched: Pass/Like make no sense, so offer "Message" instead (like Tinder/Hinge).
+  const alreadyMatched = !opts.likerId && Array.isArray(matchedUsers) && matchedUsers.some(u => u && u.id === profile.id);
+  if (detailActions) {
+    detailActions.hidden = Boolean(opts.hideActions);
+    detailActions.classList.toggle('is-matched', alreadyMatched);
+    let msgBtn = document.getElementById('detailMessageBtn');
+    if (!msgBtn) {
+      msgBtn = document.createElement('button');
+      msgBtn.type = 'button'; msgBtn.id = 'detailMessageBtn'; msgBtn.className = 'btn btn-primary btn-lg detail-message-btn';
+      detailActions.appendChild(msgBtn);
+    }
+    msgBtn.innerHTML = `<svg class="i" aria-hidden="true"><use href="#i-message-circle"/></svg>Message ${escHtml(profile.name || '')}`;
+    msgBtn.onclick = () => { const pid = profile.id; closeProfileDetailSheet(); if (!(appState.currentScreen === 'chat' && appState.currentChatId === pid)) openChat(pid); };
+    msgBtn.hidden = !alreadyMatched;
+  }
   // Someone from "Likes you" already liked me: no note needed, a like is a match.
   appState.detailLikerId = opts.likerId || null;
   const noteBtn = document.getElementById('detailNoteBtn');
@@ -17098,6 +17155,24 @@ _reactionPickerOpen = false;
 let _editingState = null;
 let _pendingForwardMsgId = null;
 
+// Like WhatsApp: your own text can be edited for 15 minutes after sending, then never again.
+// The security rules enforce the same window, so an old message can't be rewritten another way.
+const MESSAGE_EDIT_WINDOW_MS = 15 * 60 * 1000;
+function messageTimeMs(m) {
+  const t = m && m.timestamp;
+  if (typeof t === 'number') return t;
+  if (t && typeof t.toMillis === 'function') return t.toMillis();
+  if (t && t.seconds) return t.seconds * 1000;
+  if (typeof t === 'string') return new Date(t).getTime() || 0;
+  return 0;
+}
+function canEditMessage(m) {
+  if (!m || m.sender !== 'me' || m.isCall || m.viewOnce || m.deleted || m.imageUrl || m.videoUrl || m.isVoice || !m.text) return false;
+  const at = messageTimeMs(m);
+  return at > 0 && (Date.now() - at) < MESSAGE_EDIT_WINDOW_MS;
+}
+window.canEditMessage = canEditMessage;
+
 const REACTION_EMOJIS_SET = ['\u2764\uFE0F', '\uD83D\uDE02', '\uD83D\uDE2E', '\uD83D\uDE22', '\uD83D\uDC4D', '\uD83D\uDD25'];
 
 function stepDetailPhoto(dir) {
@@ -17245,8 +17320,10 @@ function showReactionPicker(event, matchId, msgId) {
   // Reactions
   const emojiRow = document.createElement('div');
   emojiRow.className = 'reaction-row';
+  const _myRid = (typeof fbAuth !== 'undefined' && fbAuth?.currentUser?.uid) || currentUser?.id || 'local_me';
+  const _myPick = msg && msg.reactions ? Object.keys(msg.reactions).find(k => Array.isArray(msg.reactions[k]) && msg.reactions[k].includes(_myRid)) : '';
   emojiRow.innerHTML = REACTION_EMOJIS_SET.map(emoji =>
-    `<button type="button" class="reaction-btn" aria-label="React ${emoji}" onclick="event.stopPropagation();toggleMsgReaction('${matchId}','${msgId}','${emoji}');closeReactionPicker();">${emoji}</button>`
+    `<button type="button" class="reaction-btn ${emoji === _myPick ? 'is-picked' : ''}" aria-label="React ${emoji}" onclick="event.stopPropagation();toggleMsgReaction('${matchId}','${msgId}','${emoji}');closeReactionPicker();">${emoji}</button>`
   ).join('') + `<button type="button" class="reaction-btn reaction-more" aria-label="More emoji" onclick="event.stopPropagation();closeReactionPicker();openEmojiSheet((e) => toggleMsgReaction('${matchId}','${msgId}', e));">${ic('plus')}</button>`;
   picker.appendChild(emojiRow);
 
@@ -17257,7 +17334,7 @@ function showReactionPicker(event, matchId, msgId) {
   let actionsHtml = `
     <button type="button" class="menu-item" role="menuitem" onclick="event.stopPropagation();startReplyToMessage('${msgId}');closeReactionPicker();">${ic('reply')}Reply</button>`;
 
-  if (isSent && isText) {
+  if (isSent && isText && canEditMessage(msg)) {
     actionsHtml += `
       <button type="button" class="menu-item" role="menuitem" onclick="event.stopPropagation();startEditMessage('${matchId}','${msgId}');closeReactionPicker();">${ic('pencil')}Edit message</button>`;
   }
@@ -17315,6 +17392,7 @@ document.addEventListener('pointerdown', (e) => {
 function startEditMessage(matchId, msgId) {
   const { msg, idx } = getMessageInfo(msgId);
   if (!msg || idx === -1) return;
+  if (!canEditMessage(msg)) { showToast('Messages can only be edited for 15 minutes after sending', 'info'); return; }
 
   _editingState = { matchId, msgId, originalText: msg.text, msgIdx: idx };
 
@@ -17413,11 +17491,15 @@ async function deleteMessagePrompt(matchId, msgId) {
     : ((typeof getActiveMatchId === 'function' ? getActiveMatchId() : null) || (myUid && appState.currentChatId ? [myUid, appState.currentChatId].sort().join('_') : null));
 
   // Remove it from this chat right away.
+  const wasLatest = Boolean(hist && idx === hist.length - 1);
   if (hist && idx !== -1 && hist[idx]) hist.splice(idx, 1);
+  // The chat list must not keep showing a message you deleted (it falls back to the match summary).
+  if (wasLatest && appState.currentChatId) _hidePreviewUpTo(appState.currentChatId, messageTimeMs(msg) || Date.now());
 
   if (mode === 'everyone' && isMine) {
     if (targetFirestoreId && activeMatchId && typeof deleteRealtimeMessage === 'function') {
-      deleteRealtimeMessage(activeMatchId, targetFirestoreId);
+      Promise.resolve(deleteRealtimeMessage(activeMatchId, targetFirestoreId))
+        .then(() => { if (wasLatest && typeof refreshMatchPreview === 'function') refreshMatchPreview(activeMatchId); });
     }
   } else {
     // Delete for me: remembered on this phone and on the message (only your own id is added),
@@ -17584,7 +17666,13 @@ async function toggleMsgReaction(matchId, msgId, emoji) {
     if (reactors.includes(myId)) {
       msg.reactions[emoji] = reactors.filter(id => id !== myId);
     } else {
-      msg.reactions[emoji] = [...reactors, myId];
+      // One reaction per person, like WhatsApp: picking a new one replaces your old one.
+      Object.keys(msg.reactions).forEach(k => {
+        if (Array.isArray(msg.reactions[k])) msg.reactions[k] = msg.reactions[k].filter(id => id !== myId);
+        if (!msg.reactions[k] || !msg.reactions[k].length) delete msg.reactions[k];
+      });
+      msg.reactions[emoji] = [...reactors.filter(id => id !== myId), myId];
+      if (navigator.vibrate) { try { navigator.vibrate(12); } catch (_) {} }
     }
     saveToStorage();
     renderChatThread();

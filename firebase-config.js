@@ -986,6 +986,28 @@ async function deleteRealtimeMessage(matchId, messageId) {
   }
 }
 
+// After the newest message is deleted or edited, point the match summary (what the chat list
+// shows) at the newest message that's still there, so nobody sees words that no longer exist.
+async function refreshMatchPreview(matchId) {
+  if (!fbDb || !matchId || !fbAuth?.currentUser) return;
+  try {
+    const matchRef = fbDb.collection('matches').doc(matchId);
+    const snap = await matchRef.collection('messages').orderBy('timestamp', 'desc').limit(10).get();
+    const doc = snap.docs.find(d => { const m = d.data() || {}; return !m.deleted && !m.viewOnceOpened; });
+    if (!doc) {
+      await matchRef.set({ lastMessage: '', lastSender: '' }, { merge: true });
+      return;
+    }
+    const m = doc.data() || {};
+    const text = m.text || (m.viewOnce ? (m.viewOnceKind === 'video' ? '📹 Video (view once)' : '📷 Photo (view once)')
+      : (m.isVoice ? '🎤 Voice note' : (m.videoUrl ? '📹 Video' : (m.imageUrl ? '📷 Photo' : ''))));
+    await matchRef.set({ lastMessage: text, lastSender: m.sender || '', lastUpdated: m.timestamp || firebase.firestore.FieldValue.serverTimestamp() }, { merge: true });
+  } catch (err) {
+    console.warn('refreshMatchPreview failed:', err.message);
+  }
+}
+window.refreshMatchPreview = refreshMatchPreview;
+
 async function editRealtimeMessage(matchId, messageId, newText) {
   if (!fbDb || !matchId || !messageId) return;
   try {
@@ -1038,9 +1060,14 @@ async function reactRealtimeMessage(matchId, messageId, emoji, fallbackLocalId) 
       if (currentList.includes(uid)) {
         updatedList = currentList.filter(id => id !== uid);
       } else {
+        // One reaction per person: remove my earlier one first.
+        Object.keys(reactions).forEach(k => {
+          if (Array.isArray(reactions[k])) reactions[k] = reactions[k].filter(id => id !== uid);
+          if (!reactions[k] || !reactions[k].length) delete reactions[k];
+        });
         updatedList = [...currentList, uid];
       }
-      reactions[emoji] = updatedList;
+      if (updatedList.length) reactions[emoji] = updatedList; else delete reactions[emoji];
       transaction.update(msgRef, { reactions: reactions });
       console.log("reactRealtimeMessage: updated reaction", { resolvedId, emoji, count: updatedList.length });
     });

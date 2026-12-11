@@ -5,7 +5,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const { initializeTestEnvironment, assertSucceeds, assertFails } = require('@firebase/rules-unit-testing');
-const { doc, getDoc, setDoc, updateDoc, deleteDoc } = require('firebase/firestore');
+const { doc, getDoc, setDoc, updateDoc, deleteDoc, Timestamp } = require('firebase/firestore');
 
 let env;
 const MATCH = 'alice_bob'; // sorted uids
@@ -24,7 +24,8 @@ test.beforeEach(async () => {
     await setDoc(doc(db, 'users/alice'), { name: 'Alice', email: 'alice@example.com', phone: '+2348000000001', isVip: false, accountStatus: 'active' });
     await setDoc(doc(db, 'users/bob'), { name: 'Bob', email: 'bob@example.com' });
     await setDoc(doc(db, `matches/${MATCH}`), { users: ['alice', 'bob'] });
-    await setDoc(doc(db, `matches/${MATCH}/messages/m1`), { sender: 'alice', text: 'hello', read: false });
+    await setDoc(doc(db, `matches/${MATCH}/messages/m1`), { sender: 'alice', text: 'hello', read: false, timestamp: Timestamp.now() });
+    await setDoc(doc(db, `matches/${MATCH}/messages/old`), { sender: 'alice', text: 'last week', read: false, timestamp: Timestamp.fromMillis(Date.now() - 7 * 86400000) });
   });
 });
 
@@ -66,6 +67,12 @@ test('the sender edits their own message; either participant marks read or react
   await assertSucceeds(updateDoc(doc(as('bob'), `matches/${MATCH}/messages/m1`), { read: true }));
   await assertSucceeds(updateDoc(doc(as('bob'), `matches/${MATCH}/messages/m1`), { reactions: { '👍': ['bob'] } }));
   await assertFails(updateDoc(doc(as('carol'), `matches/${MATCH}/messages/m1`), { read: true }));
+});
+
+test('a message can only be edited for 15 minutes (like WhatsApp); reacting still works later', async () => {
+  await assertFails(updateDoc(doc(as('alice'), `matches/${MATCH}/messages/old`), { text: 'rewritten', edited: true }));
+  await assertSucceeds(updateDoc(doc(as('alice'), `matches/${MATCH}/messages/old`), { deleted: true }));
+  await assertSucceeds(updateDoc(doc(as('bob'), `matches/${MATCH}/messages/old`), { reactions: { '❤️': ['bob'] } }));
 });
 
 test('only the sender can delete a message', async () => {
