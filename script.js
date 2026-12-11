@@ -10760,6 +10760,15 @@ async function startPeerCall(type) {
     activeCallType = type;
     activeCallDirection = 'outgoing';
     pendingRemoteCandidates = [];
+    // Stop ringing after CALL_RING_TIMEOUT_MS like other call apps: end it as unanswered on
+    // both sides (the call doc leaves 'ringing', so the other phone stops and can't answer late).
+    clearTimeout(window._callRingTimer);
+    const ringingCallId = callRef.id;
+    window._callRingTimer = setTimeout(() => {
+      if (!activeCallIsRinging || activeCallId !== ringingCallId) return;
+      showToast('No answer', 'info');
+      endCall(false, 'no_answer');
+    }, CALL_RING_TIMEOUT_MS);
 
     await wireCallPeerConnection(type, pc, callRef, mediaPromise);
     resetCallExtras(type);
@@ -10817,6 +10826,9 @@ async function startPeerCall(type) {
         endCall(true, 'declined');
       } else if (data.status === 'ended') {
         endCall(false);
+      } else if (data.status === 'missed' && activeCallIsRinging) {
+        showToast('No answer', 'info');
+        endCall(false, 'no_answer');
       } else {
         handleCallDocUpdate(data);
       }
@@ -10831,11 +10843,15 @@ async function startPeerCall(type) {
 
 // The ringing stops everywhere the moment the call stops ringing: the caller hung up, it was
 // declined on the phone's own call screen or on another device, or it was answered elsewhere.
+// How long a call rings before it ends unanswered (WhatsApp-like; matches the Android ring screen).
+const CALL_RING_TIMEOUT_MS = 45000;
+
 function dismissIncomingCall(callId, reason) {
   const pending = pendingIncomingCall;
   if (!pending || (callId && String(pending.callId) !== String(callId))) return false;
   stopRingtone();
   if (typeof cancelNativeCallRinging === 'function') cancelNativeCallRinging(pending.callId);
+  clearTimeout(pending._ringTimer);
   if (pending._unwatch) { try { pending._unwatch(); } catch (_) {} }
   closeSheetDialog('incomingCallPrompt');
   document.getElementById('incomingCallPrompt')?.remove();
@@ -10868,10 +10884,31 @@ function watchRingingCall(callId, data) {
   } catch (_) {}
 }
 
+function startIncomingRingTimeout(callId, data) {
+  const pending = pendingIncomingCall;
+  if (!pending) return;
+  // Ring timeout on this side too: once it's up, mark the call missed so it can't be answered later.
+  const startedMs = (data.createdAt && typeof data.createdAt.toMillis === 'function') ? data.createdAt.toMillis() : (Number(data.createdAt) || Date.now());
+  const ringLeft = Math.max(1000, Math.min(CALL_RING_TIMEOUT_MS, startedMs + CALL_RING_TIMEOUT_MS - Date.now()));
+  pending._ringTimer = setTimeout(() => {
+    if (!pendingIncomingCall || String(pendingIncomingCall.callId) !== String(callId)) return;
+    if (fbDb && data.matchId) {
+      const cref = fbDb.collection('matches').doc(data.matchId).collection('calls').doc(String(callId));
+      cref.get().then(snap => {
+        if (snap.exists && (snap.data() || {}).status === 'ringing') {
+          return cref.update({ status: 'missed', endedAt: firebase.firestore.FieldValue.serverTimestamp() });
+        }
+      }).catch(() => {});
+    }
+    dismissIncomingCall(callId, 'ended');
+  }, ringLeft);
+}
+
 function showIncomingCallPrompt(callId, data) {
   if (pendingIncomingCall || activePeerConnection) return;
   pendingIncomingCall = { callId, ...data };
   watchRingingCall(callId, data);
+  startIncomingRingTimeout(callId, data);
   // Already answered on the phone's call screen (Android app): connect, don't ask again.
   if (window._nativeAnsweredCallId && window._nativeAnsweredCallId === String(callId)) {
     window._nativeAnsweredCallId = null;
