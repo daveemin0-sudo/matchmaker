@@ -4,7 +4,7 @@
    feature changes, update the matching section and LEGAL_UPDATED. */
 (function () {
   var CONTACT = 'hookmebysam@gmail.com';
-  var ADDRESS = 'Musheyo, Ibeju-Lekki, Lagos State, Nigeria';
+  var ADDRESS = '7 Musheyo, Ibeju-Lekki, Lagos State, Nigeria';
   var UPDATED = '5 December 2026';
   var mail = function (subject) { return '<a href="mailto:' + CONTACT + (subject ? '?subject=' + encodeURIComponent(subject) : '') + '">' + CONTACT + '</a>'; };
   var meta = '<p class="prose-meta">Last updated ' + UPDATED + '</p>';
