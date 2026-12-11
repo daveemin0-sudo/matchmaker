@@ -60,3 +60,25 @@ test('an already-matched profile offers Message instead of Pass/Like', () => {
 test('unknown last seen shows nothing instead of "Offline"', () => {
   assert.doesNotMatch(fn('formatLastSeen'), /'Offline'/);
 });
+
+test('Afterglow look: one signature gradient, readable, used for sending and acting', () => {
+  const tokens = fs.readFileSync(path.join(__dirname, '..', 'css', 'tokens.css'), 'utf8');
+  const bold = fs.readFileSync(path.join(__dirname, '..', 'css', 'theme-bold.css'), 'utf8');
+  const glow = tokens.match(/--glow: linear-gradient\(([^;]+)\);/);
+  assert.ok(glow, '--glow token');
+  // White text must stay readable (≥ 4.5:1) on every colour stop of the gradient.
+  const lum = h => { const c = [1, 3, 5].map(i => parseInt(h.slice(i, i + 2), 16) / 255).map(x => x <= 0.03928 ? x / 12.92 : ((x + 0.055) / 1.055) ** 2.4); return 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2]; };
+  for (const hex of glow[1].match(/#[0-9A-Fa-f]{6}/g)) {
+    assert.ok(1.05 / (lum(hex) + 0.05) >= 4.5, `white on ${hex}`);
+  }
+  for (const sel of ['.msg-bubble.sent', '.btn-primary', '.circ-btn.btn-like', '.nav-tab.active .nav-icon-wrap', '.chat-mic-btn']) {
+    assert.ok(bold.includes(sel), sel);
+  }
+  assert.match(bold, /\.msg-bubble\.msg-jumbo\.sent[^{]*\{ background: transparent !important/, 'big emoji keeps no bubble');
+});
+
+test('back-to-back messages from one person are grouped', () => {
+  assert.match(src, /container\.innerHTML = html;\n  groupMessageRows\(container\);/);
+  const bold = fs.readFileSync(path.join(__dirname, '..', 'css', 'theme-bold.css'), 'utf8');
+  assert.match(bold, /\.msg-row\.sent\.grp-cont \.msg-bubble/);
+});
