@@ -105,3 +105,8 @@
 }
 .fullpage-body { flex: 1; min-height: 0; overflow-y: auto; max-width: var(--content-max); width: 100%; margin: 0 auto; }
 @media (hover: none) and (pointer: coarse) { .convo-more { display: none; } .convo-open { padding-right: var(--s-4); } } /* touch: long-press or swipe a chat for its options, like WhatsApp */
+
+/* Pinned chats and "marked unread" */
+.convo-badges { display: inline-flex; align-items: center; gap: 6px; min-height: 20px; }
+.convo-pin { width: 16px; height: 16px; color: var(--text-3); transform: rotate(35deg); }
+.count-badge.count-badge-dot { min-width: 12px; width: 12px; height: 12px; padding: 0; }

@@ -39,22 +39,22 @@
     <link rel="icon" type="image/png" href="favicon.png">
   <link rel="apple-touch-icon" href="apple-touch-icon.png">
   <link rel="manifest" href="manifest.json">
-  <link rel="stylesheet" href="style.css?v=119.0">
-  <link rel="stylesheet" href="premium.css?v=119.0">
+  <link rel="stylesheet" href="style.css?v=120.0">
+  <link rel="stylesheet" href="premium.css?v=120.0">
   <link rel="preload" href="fonts/plus-jakarta-sans-latin-wght-normal.woff2" as="font" type="font/woff2" crossorigin>
-  <link rel="stylesheet" href="css/tokens.css?v=119.0">
-  <link rel="stylesheet" href="css/base.css?v=119.0">
-  <link rel="stylesheet" href="css/components.css?v=119.0">
-  <link rel="stylesheet" href="css/shell.css?v=119.0">
-  <link rel="stylesheet" href="css/auth.css?v=119.0">
-  <link rel="stylesheet" href="css/discovery.css?v=119.0">
-  <link rel="stylesheet" href="css/matches.css?v=119.0">
-  <link rel="stylesheet" href="css/paywall.css?v=119.0">
-  <link rel="stylesheet" href="css/inbox.css?v=119.0">
-  <link rel="stylesheet" href="css/chat.css?v=119.0">
-  <link rel="stylesheet" href="css/call.css?v=119.0">
-  <link rel="stylesheet" href="css/account.css?v=119.0">
-  <link rel="stylesheet" href="css/theme-bold.css?v=119.0">
+  <link rel="stylesheet" href="css/tokens.css?v=120.0">
+  <link rel="stylesheet" href="css/base.css?v=120.0">
+  <link rel="stylesheet" href="css/components.css?v=120.0">
+  <link rel="stylesheet" href="css/shell.css?v=120.0">
+  <link rel="stylesheet" href="css/auth.css?v=120.0">
+  <link rel="stylesheet" href="css/discovery.css?v=120.0">
+  <link rel="stylesheet" href="css/matches.css?v=120.0">
+  <link rel="stylesheet" href="css/paywall.css?v=120.0">
+  <link rel="stylesheet" href="css/inbox.css?v=120.0">
+  <link rel="stylesheet" href="css/chat.css?v=120.0">
+  <link rel="stylesheet" href="css/call.css?v=120.0">
+  <link rel="stylesheet" href="css/account.css?v=120.0">
+  <link rel="stylesheet" href="css/theme-bold.css?v=120.0">
   <meta name="theme-color" content="#0A0710" id="metaThemeColor">
   <!-- No automatic reload when an app update arrives: the service worker fetches the page,
        scripts and styles from the network first, so the app already opened on the newest code.
@@ -768,6 +768,10 @@
 
         <!-- Messages -->
         <div class="chat-messages-area" id="chatMessages" role="log" aria-live="polite" aria-label="Messages"></div>
+        <button type="button" class="chat-scroll-down" id="chatScrollDownBtn" hidden onclick="scrollChatToBottom()" aria-label="Go to the latest message">
+          <svg class="i" aria-hidden="true"><use href="#i-chevron-down"/></svg>
+          <span class="scroll-down-count count-badge" hidden>0</span>
+        </button>
 
         <!-- Replying to… -->
         <div class="chat-context-bar chat-reply-bar" id="chatReplyBar" style="display:none">
@@ -885,6 +889,12 @@
               <svg class="i" aria-hidden="true"><use href="#i-x"/></svg>
             </button>
             <h2 class="viewer-title" id="mpxTitle">Send to <span id="mpxRecipientName"></span></h2>
+            <div class="mpx-edit-tools" id="mpxEditTools" role="toolbar" aria-label="Edit photo">
+              <button type="button" class="viewer-btn" onclick="mpxEditPhoto('crop')" aria-label="Crop and rotate" title="Crop and rotate"><svg class="i" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 2v14a2 2 0 0 0 2 2h14"/><path d="M18 22V8a2 2 0 0 0-2-2H2"/></svg></button>
+              <button type="button" class="viewer-btn" onclick="mpxEditPhoto('emoji')" aria-label="Add a sticker" title="Sticker"><svg class="i" aria-hidden="true"><use href="#i-smile"/></svg></button>
+              <button type="button" class="viewer-btn mpx-aa" onclick="mpxEditPhoto('text')" aria-label="Add text" title="Text">Aa</button>
+              <button type="button" class="viewer-btn" onclick="mpxEditPhoto('draw')" aria-label="Draw" title="Draw"><svg class="i" aria-hidden="true"><use href="#i-pencil"/></svg></button>
+            </div>
           </div>
           <div class="mpx-preview-area" id="mpxPreviewArea">
             <img id="mpxPreviewImg" class="mpx-preview-img" src="" alt="Preview of the photo you are sending" style="display:none">
@@ -2059,10 +2069,11 @@
   <script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-storage-compat.js"></script>
 
   <!-- Firebase & Paystack Adapter Module -->
-  <script src="firebase-config.js?v=119.0"></script>
+  <script src="firebase-config.js?v=120.0"></script>
 
   <!-- Main Application Logic -->
-  <script src="script.js?v=119.0"></script>
+  <script src="script.js?v=120.0"></script>
+  <script src="photo-editor.js?v=120.0"></script>
 
     <!-- =====================================================
          MODAL: PREVIEW AS MATCH (Interactive Discovery Card Preview)
