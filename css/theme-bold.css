@@ -877,3 +877,7 @@ html[data-theme="light"] .chat-input-pill { box-shadow: 0 2px 10px rgba(60,20,35
 /* Sign-in hero and onboarding progress carry the glow too */
 .gate { background: var(--glow) !important; }
 .progress-dot.active, .progress-dot.done { background: var(--glow); }
+/* The chat header (and its ⋮ menu) must sit above the messages. Its blur makes it a
+   layer of its own, so without a z-index the bubbles were painted over the open menu. */
+.chat-partner-bar { z-index: 20; }
+.chat-select-bar { z-index: 30; }
