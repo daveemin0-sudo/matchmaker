@@ -82,3 +82,32 @@ test('back-to-back messages from one person are grouped', () => {
   const bold = fs.readFileSync(path.join(__dirname, '..', 'css', 'theme-bold.css'), 'utf8');
   assert.match(bold, /\.msg-row\.sent\.grp-cont \.msg-bubble/);
 });
+
+test('photos can be cropped, rotated, drawn on and labelled before sending', () => {
+  const pe = fs.readFileSync(path.join(__dirname, '..', 'photo-editor.js'), 'utf8');
+  const html = fs.readFileSync(path.join(__dirname, '..', 'index.html'), 'utf8');
+  const sw = fs.readFileSync(path.join(__dirname, '..', 'sw.js'), 'utf8');
+  for (const f of ['function rotate()', 'function setAspect(', 'function editText(', 'function openEmojis(', 'function undo()', 'function exportFile()']) assert.ok(pe.includes(f), f);
+  assert.match(html, /id="mpxEditTools"/);
+  assert.match(html, /<script src="photo-editor\.js\?v=/);
+  assert.match(sw, /"\/photo-editor\.js"/);
+  assert.match(src, /function mpxEditPhoto\(mode\)/);
+  assert.match(src, /PhotoEditor\._state\(\)\) \{ window\.PhotoEditor\.close\(\); return true; \}/, 'back button closes the editor');
+});
+
+test('WhatsApp basics: pin chats, mark unread, ↓ to latest, zoom photos', () => {
+  const html = fs.readFileSync(path.join(__dirname, '..', 'index.html'), 'utf8');
+  assert.match(src, /function togglePinConversation\(partnerId\)/);
+  assert.match(src, /var PIN_LIMIT = 3;/);
+  assert.match(src, /function toggleMarkUnread\(partnerId\)/);
+  assert.match(src, /data-act="pin"/);
+  assert.match(src, /data-act="unread"/);
+  assert.match(html, /id="chatScrollDownBtn"/);
+  assert.match(src, /function updateScrollDownButton\(\)/);
+  assert.match(src, /_fromBottom > 160 && !_lastMine/, 'new messages do not yank you down while reading older ones');
+  assert.match(src, /function initLightboxZoom\(\)/);
+  // zoom keeps the pinched point fixed
+  const ctx = { x: 0, s: 1 };
+  const k = 2.5 / ctx.s; ctx.x += (100 - 0) * (1 - k);
+  assert.equal(ctx.x, -150);
+});

@@ -55,7 +55,8 @@ test('an admin can delete a mistake', async () => {
 test('app: pinned, verified, read-only chat at the top of Messages, counted in the badge', () => {
   const app = fs.readFileSync(path.join(__dirname, '..', 'script.js'), 'utf8');
   // Not pinned: placed among the chats by the time of its newest message.
-  assert.match(app, /if \(!officialPlaced && officialAt >= getLatestChatTimestamp\(u\)\) \{ rows\.push\(officialRow\); officialPlaced = true; \}/);
+  // (Chats you pinned yourself still stay above it.)
+  assert.match(app, /if \(!officialPlaced && !pinnedChatIds\.has\(String\(u\.id\)\) && officialAt >= getLatestChatTimestamp\(u\)\) \{ rows\.push\(officialRow\); officialPlaced = true; \}/);
   assert.match(app, /col\.innerHTML = archivedBannerHtml \+ rows\.join\(''\);/);
   assert.match(app, /col\.innerHTML = officialRowHtml\(filterQuery \|\| ''\) \+ `\s*<div class="empty">/, 'also shown before the first match');
   assert.match(app, /Only Hook Me by Sam can send messages/);

@@ -1909,6 +1909,8 @@ function updateBottomNav(screenId) {
 }
 
 function closeAnyOpenModal() {
+  // Photo editor over the send preview: back leaves the editor, keeping the photo as it was.
+  if (window.PhotoEditor && window.PhotoEditor._state()) { window.PhotoEditor.close(); return true; }
   // 0. Reaction picker / action sheet popup
   if (document.getElementById('reactionPickerPopup') || document.querySelector('.msg-action-backdrop') || (typeof _reactionPickerOpen !== 'undefined' && _reactionPickerOpen)) {
     if (typeof closeReactionPicker === 'function') closeReactionPicker();
@@ -4496,6 +4498,38 @@ function refreshStack() {
 // REAL-TIME NOTIFICATIONS & CONVERSATION ORDERING HELPERS
 // ==========================================================
 
+// Pinned chats (up to 3, top of Messages) and "Mark as unread", like WhatsApp. Kept on this phone.
+var PIN_LIMIT = 3;
+function _loadIdSet(key) { try { return new Set(JSON.parse(localStorage.getItem(key) || '[]')); } catch (_) { return new Set(); } }
+function _saveIdSet(key, set) { try { localStorage.setItem(key, JSON.stringify([...set])); } catch (_) {} }
+var pinnedChatIds = _loadIdSet('hmbs_pinned_chats');
+var markedUnreadIds = _loadIdSet('hmbs_marked_unread');
+function togglePinConversation(partnerId) {
+  const id = String(partnerId);
+  if (pinnedChatIds.has(id)) { pinnedChatIds.delete(id); showToast('Chat unpinned', 'info'); }
+  else {
+    if (pinnedChatIds.size >= PIN_LIMIT) { showToast(`You can pin up to ${PIN_LIMIT} chats`, 'info'); return; }
+    pinnedChatIds.add(id); showToast('Chat pinned', 'success');
+  }
+  _saveIdSet('hmbs_pinned_chats', pinnedChatIds);
+  if (typeof renderChatsInbox === 'function') renderChatsInbox();
+}
+function toggleMarkUnread(partnerId) {
+  const id = String(partnerId);
+  if (markedUnreadIds.has(id) || getUnreadMessagesCount(id) > 0) {
+    markedUnreadIds.delete(id);
+    if (getUnreadMessagesCount(id) > 0 && typeof markConversationAsRead === 'function') markConversationAsRead(id);
+  } else markedUnreadIds.add(id);
+  _saveIdSet('hmbs_marked_unread', markedUnreadIds);
+  if (typeof renderChatsInbox === 'function') renderChatsInbox();
+  if (typeof updateMatchesNotificationBadge === 'function') updateMatchesNotificationBadge();
+}
+function clearMarkedUnread(partnerId) {
+  if (markedUnreadIds.delete(String(partnerId))) _saveIdSet('hmbs_marked_unread', markedUnreadIds);
+}
+window.togglePinConversation = togglePinConversation;
+window.toggleMarkUnread = toggleMarkUnread;
+
 function getUnreadMessagesCount(partnerId) {
   const msgs = conversations[partnerId]?.messages || [];
   return msgs.filter(m => m.sender === 'them' && m.read === false).length;
@@ -5285,7 +5319,9 @@ function _buildConvoItemHtml(u, filterQuery) {
   }
 
   const unreadCount = getUnreadMessagesCount(u.id);
-  const isUnread = unreadCount > 0;
+  const markedUnread = unreadCount === 0 && markedUnreadIds.has(String(u.id));
+  const isUnread = unreadCount > 0 || markedUnread;
+  const isPinned = pinnedChatIds.has(String(u.id));
   const isOnline = getUserOnlineStatus(u).isOnline;
 
   let timeDisplay = '';
@@ -5351,7 +5387,10 @@ function _buildConvoItemHtml(u, filterQuery) {
           </span>
           <span class="convo-meta">
             <span class="convo-time ${isUnread ? 'convo-time-unread' : ''}">${isMuted ? '<svg class="i" role="img" aria-label="Muted"><use href="#i-bell-off"/></svg>' : ''}${timeDisplay}</span>
-            ${isUnread ? `<span class="count-badge" aria-label="${unreadLabel} unread">${unreadLabel}</span>` : ''}
+            <span class="convo-badges">
+              ${isPinned ? '<svg class="i convo-pin" role="img" aria-label="Pinned" viewBox="0 0 24 24"><path d="M12 17v5M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>' : ''}
+              ${unreadCount > 0 ? `<span class="count-badge" aria-label="${unreadLabel} unread">${unreadLabel}</span>` : (markedUnread ? '<span class="count-badge count-badge-dot" aria-label="Marked unread"></span>' : '')}
+            </span>
           </span>
         </button>
         <button type="button" class="convo-more" aria-label="Options for ${escHtml(u.name)}" aria-haspopup="dialog" onclick="event.stopPropagation();openConvoActionSheet(${idArg}, ${nameArg})">
@@ -5487,6 +5526,8 @@ function openConvoActionSheet(partnerId, partnerName) {
   const isArchived = archivedChatIds.has(partnerId);
   const isMuted = Boolean(typeof mutedChatIds !== 'undefined' && mutedChatIds && mutedChatIds.has(partnerId));
   const name = partnerName || partner.name || 'Chat';
+  const isPinned = pinnedChatIds.has(String(partnerId));
+  const hasUnread = getUnreadMessagesCount(partnerId) > 0 || markedUnreadIds.has(String(partnerId));
 
   const overlay = document.createElement('div');
   overlay.id = 'convoActionSheetOverlay';
@@ -5501,6 +5542,8 @@ function openConvoActionSheet(partnerId, partnerName) {
       </div>
       <div class="sheet-actions">
         <button type="button" class="sheet-action" data-act="open"><svg class="i" aria-hidden="true"><use href="#i-message-circle"/></svg>Open chat</button>
+        <button type="button" class="sheet-action" data-act="pin"><svg class="i" aria-hidden="true" viewBox="0 0 24 24"><path d="M12 17v5M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>${isPinned ? 'Unpin chat' : 'Pin chat'}</button>
+        <button type="button" class="sheet-action" data-act="unread"><svg class="i" aria-hidden="true"><use href="#i-${hasUnread ? 'check-check' : 'message-square'}"/></svg>${hasUnread ? 'Mark as read' : 'Mark as unread'}</button>
         <button type="button" class="sheet-action" data-act="mute"><svg class="i" aria-hidden="true"><use href="#i-${isMuted ? 'bell' : 'bell-off'}"/></svg>${isMuted ? 'Unmute notifications' : 'Mute notifications'}</button>
         <button type="button" class="sheet-action" data-act="archive"><svg class="i" aria-hidden="true"><use href="#i-${isArchived ? 'archive-restore' : 'archive'}"/></svg>${isArchived ? 'Unarchive chat' : 'Archive chat'}</button>
         <button type="button" class="sheet-action is-danger" data-act="delete"><svg class="i" aria-hidden="true"><use href="#i-trash-2"/></svg>Delete chat</button>
@@ -5513,6 +5556,8 @@ function openConvoActionSheet(partnerId, partnerName) {
     if (!act) return;
     closeConvoActionSheet();
     if (act === 'open') openChat(partnerId);
+    else if (act === 'pin') togglePinConversation(partnerId);
+    else if (act === 'unread') toggleMarkUnread(partnerId);
     else if (act === 'mute') toggleMuteConversation(partnerId);
     else if (act === 'archive') toggleArchiveConversation(partnerId);
     else if (act === 'delete') confirmDeleteConversation(partnerId, name);
@@ -5748,7 +5793,8 @@ function renderChatsInbox(filterQuery) {
       </button>`;
   }
 
-  const listToRender = filterQuery ? matchedUsers : unarchivedUsers;
+  const listToRender = (filterQuery ? matchedUsers : unarchivedUsers).slice()
+    .sort((a, b) => (pinnedChatIds.has(String(b.id)) ? 1 : 0) - (pinnedChatIds.has(String(a.id)) ? 1 : 0));
   // The official Hook Me by Sam chat isn't pinned: like any chat (and WhatsApp's official
   // account), it sits by the time of its newest message.
   const officialRow = officialRowHtml(filterQuery || '');
@@ -5756,7 +5802,7 @@ function renderChatsInbox(filterQuery) {
   const rows = [];
   let officialPlaced = !officialRow;
   for (const u of listToRender) {
-    if (!officialPlaced && officialAt >= getLatestChatTimestamp(u)) { rows.push(officialRow); officialPlaced = true; }
+    if (!officialPlaced && !pinnedChatIds.has(String(u.id)) && officialAt >= getLatestChatTimestamp(u)) { rows.push(officialRow); officialPlaced = true; }
     const html = _buildConvoItemHtml(u, filterQuery || '');
     if (html) rows.push(html);
   }
@@ -6846,6 +6892,7 @@ function clearChatNotifications(partnerId) {
 window.clearChatNotifications = clearChatNotifications;
 
 function openChat(profileId, { fromHistory = false } = {}) {
+  if (typeof clearMarkedUnread === 'function') clearMarkedUnread(profileId);
   // Message notifications carry the chat's id ("uidA_uidB"); a chat is opened by the other person's id.
   if (typeof profileId === 'string' && profileId.includes('_')) {
     const me = (typeof fbAuth !== 'undefined' && fbAuth?.currentUser?.uid) || currentUser?.id || '';
@@ -7851,6 +7898,12 @@ function renderChatThread() {
   if (!container) return;
 
   const partnerId = appState.currentChatId;
+  // Reading older messages? Stay where you are when something new comes in (like WhatsApp),
+  // and count the new ones on the ↓ button instead of yanking you to the bottom.
+  const _sameChat = container.dataset.chatFor === String(partnerId);
+  const _fromBottom = _sameChat ? container.scrollHeight - container.scrollTop - container.clientHeight : 0;
+  const _theirsBefore = _sameChat ? Number(container.dataset.theirs || 0) : -1;
+  container.dataset.chatFor = String(partnerId);
   applyChatCustomBackground(partnerId);
 
   const hist = conversations[appState.currentChatId]?.messages || [];
@@ -8118,8 +8171,40 @@ function renderChatThread() {
 
   container.innerHTML = html;
   groupMessageRows(container);
-  container.scrollTop = container.scrollHeight;
+  const _theirsNow = hist.filter(m => m.sender === 'them').length;
+  const _lastMine = hist.length && hist[hist.length - 1].sender === 'me';
+  container.dataset.theirs = String(_theirsNow);
+  if (_sameChat && _fromBottom > 160 && !_lastMine) {
+    container.scrollTop = container.scrollHeight - container.clientHeight - _fromBottom;
+    if (_theirsBefore >= 0 && _theirsNow > _theirsBefore) _chatNewBelow += _theirsNow - _theirsBefore;
+  } else {
+    container.scrollTop = container.scrollHeight;
+    _chatNewBelow = 0;
+  }
+  updateScrollDownButton();
 }
+
+// The ↓ button over a chat: back to the newest message, with how many arrived meanwhile.
+var _chatNewBelow = 0;
+function updateScrollDownButton() {
+  const c = document.getElementById('chatMessages');
+  const btn = document.getElementById('chatScrollDownBtn');
+  if (!c || !btn) return;
+  const far = c.scrollHeight - c.scrollTop - c.clientHeight > 260;
+  if (!far) _chatNewBelow = 0;
+  btn.hidden = !far;
+  const n = btn.querySelector('.scroll-down-count');
+  if (n) { n.hidden = _chatNewBelow <= 0; n.textContent = _chatNewBelow > 99 ? '99+' : String(_chatNewBelow); }
+  btn.setAttribute('aria-label', _chatNewBelow > 0 ? `${_chatNewBelow} new message${_chatNewBelow === 1 ? '' : 's'}. Go to the latest` : 'Go to the latest message');
+}
+function scrollChatToBottom() {
+  const c = document.getElementById('chatMessages');
+  if (!c) return;
+  _chatNewBelow = 0;
+  try { c.scrollTo({ top: c.scrollHeight, behavior: 'smooth' }); } catch (_) { c.scrollTop = c.scrollHeight; }
+}
+window.scrollChatToBottom = scrollChatToBottom;
+document.addEventListener('scroll', e => { if (e.target && e.target.id === 'chatMessages') updateScrollDownButton(); }, true);
 
 // Back-to-back messages from the same person read as one run, like WhatsApp/iMessage:
 // tighter gaps, and the bubble "tail" corner only on the last one of the run.
@@ -8951,6 +9036,9 @@ function openImageLightbox(src, msgId, isVideo = false) {
   _lightboxCurrentMsgId = msgId || '';
   _lightboxIsVideo = Boolean(isVideo);
   _lightboxRotation = 0;
+  resetLightboxZoom();
+  const _lbImg0 = document.getElementById('lightboxImg');
+  if (_lbImg0) _lbImg0.style.transform = '';
 
   const menu = document.getElementById('lightboxDropdownMenu');
   if (menu) menu.style.display = 'none';
@@ -9044,6 +9132,7 @@ function openImageLightbox(src, msgId, isVideo = false) {
   if (replyInput) { replyInput.value = ''; lightboxReplyTyping(replyInput); }
 
   initLightboxSwipeGestures();
+  initLightboxZoom();
 }
 window.openImageLightbox = openImageLightbox;
 
@@ -9084,6 +9173,7 @@ function initLightboxSwipeGestures() {
   function onTouchStart(e) {
     if (e.target.closest('button, input, textarea, a, .lightbox-top-bar, .lightbox-bottom-bar')) return;
     if (!e.touches || e.touches.length === 0) return;
+    if (e.touches.length > 1 || _lbZoom.s > 1.01) { _lightboxSwipeStartY = 0; return; } // zooming/panning, not dismissing
 
     _lightboxSwipeStartY = e.touches[0].clientY;
     _lightboxSwipeStartX = e.touches[0].clientX;
@@ -9095,6 +9185,7 @@ function initLightboxSwipeGestures() {
 
   function onTouchMove(e) {
     if (!_lightboxSwipeStartY || !e.touches || e.touches.length === 0) return;
+    if (e.touches.length > 1 || _lbZoom.s > 1.01) { _lightboxSwipeStartY = 0; return; }
     const currentY = e.touches[0].clientY;
     const currentX = e.touches[0].clientX;
     const dy = currentY - _lightboxSwipeStartY;
@@ -9295,6 +9386,90 @@ function viewLightboxInChat() {
   }
 }
 window.viewLightboxInChat = viewLightboxInChat;
+
+// ---------- Zoom in the photo viewer: pinch, double-tap, or scroll on a computer ----------
+var _lbZoom = { s: 1, x: 0, y: 0 };
+var _lbZoomBound = false;
+function _lbApply(animate) {
+  const img = document.getElementById('lightboxImg');
+  if (!img) return;
+  img.style.transition = animate ? 'transform 0.22s cubic-bezier(0.2, 0.8, 0.2, 1)' : 'none';
+  img.style.transform = `translate3d(${_lbZoom.x}px, ${_lbZoom.y}px, 0) scale(${_lbZoom.s}) rotate(${_lightboxRotation || 0}deg)`;
+  img.style.cursor = _lbZoom.s > 1.01 ? 'grab' : '';
+}
+function _lbClamp() {
+  const img = document.getElementById('lightboxImg');
+  if (!img) return;
+  _lbZoom.s = Math.min(5, Math.max(1, _lbZoom.s));
+  if (_lbZoom.s <= 1.01) { _lbZoom = { s: 1, x: 0, y: 0 }; return; }
+  const maxX = (img.clientWidth * (_lbZoom.s - 1)) / 2, maxY = (img.clientHeight * (_lbZoom.s - 1)) / 2;
+  _lbZoom.x = Math.max(-maxX, Math.min(maxX, _lbZoom.x));
+  _lbZoom.y = Math.max(-maxY, Math.min(maxY, _lbZoom.y));
+}
+// Zoom so the point (px, py) on screen stays under the finger/cursor.
+function _lbZoomAt(newS, px, py) {
+  const img = document.getElementById('lightboxImg');
+  if (!img) return;
+  const r = img.getBoundingClientRect();
+  const cx = r.left + r.width / 2, cy = r.top + r.height / 2;
+  const k = newS / _lbZoom.s;
+  _lbZoom.x += (px - cx) * (1 - k);
+  _lbZoom.y += (py - cy) * (1 - k);
+  _lbZoom.s = newS;
+  _lbClamp();
+}
+function resetLightboxZoom() { _lbZoom = { s: 1, x: 0, y: 0 }; }
+function initLightboxZoom() {
+  if (_lbZoomBound) return;
+  const img = document.getElementById('lightboxImg');
+  if (!img) return;
+  _lbZoomBound = true;
+  let pinch = null, pan = null, lastTap = 0;
+  const dist = t => Math.hypot(t[1].clientX - t[0].clientX, t[1].clientY - t[0].clientY);
+  img.addEventListener('touchstart', e => {
+    if (e.touches.length === 2) {
+      pinch = { d: dist(e.touches), s: _lbZoom.s, mx: (e.touches[0].clientX + e.touches[1].clientX) / 2, my: (e.touches[0].clientY + e.touches[1].clientY) / 2 };
+      pan = null;
+    } else if (e.touches.length === 1) {
+      const now = Date.now(), t = e.touches[0];
+      if (now - lastTap < 280) {
+        e.preventDefault();
+        if (_lbZoom.s > 1.01) resetLightboxZoom(); else _lbZoomAt(2.5, t.clientX, t.clientY);
+        _lbApply(true); lastTap = 0; return;
+      }
+      lastTap = now;
+      if (_lbZoom.s > 1.01) pan = { x: t.clientX, y: t.clientY, ox: _lbZoom.x, oy: _lbZoom.y };
+    }
+  }, { passive: false });
+  img.addEventListener('touchmove', e => {
+    if (pinch && e.touches.length === 2) {
+      e.preventDefault();
+      _lbZoom.s = pinch.s; // zoom from the starting scale around the pinch centre
+      _lbZoomAt(Math.min(5, Math.max(1, pinch.s * dist(e.touches) / pinch.d)), pinch.mx, pinch.my);
+      _lbApply(false);
+    } else if (pan && e.touches.length === 1) {
+      e.preventDefault();
+      _lbZoom.x = pan.ox + (e.touches[0].clientX - pan.x);
+      _lbZoom.y = pan.oy + (e.touches[0].clientY - pan.y);
+      _lbClamp(); _lbApply(false);
+    }
+  }, { passive: false });
+  img.addEventListener('touchend', e => { if (e.touches.length < 2) pinch = null; if (!e.touches.length) pan = null; _lbClamp(); _lbApply(true); });
+  img.addEventListener('dblclick', e => {
+    if (_lbZoom.s > 1.01) resetLightboxZoom(); else _lbZoomAt(2.5, e.clientX, e.clientY);
+    _lbApply(true);
+  });
+  img.addEventListener('wheel', e => {
+    e.preventDefault();
+    _lbZoomAt(_lbZoom.s * (e.deltaY < 0 ? 1.15 : 0.87), e.clientX, e.clientY);
+    _lbApply(false);
+  }, { passive: false });
+  let mpan = null;
+  img.addEventListener('mousedown', e => { if (_lbZoom.s > 1.01) { e.preventDefault(); mpan = { x: e.clientX, y: e.clientY, ox: _lbZoom.x, oy: _lbZoom.y }; } });
+  window.addEventListener('mousemove', e => { if (!mpan) return; _lbZoom.x = mpan.ox + e.clientX - mpan.x; _lbZoom.y = mpan.oy + e.clientY - mpan.y; _lbClamp(); _lbApply(false); });
+  window.addEventListener('mouseup', () => { mpan = null; });
+}
+window.resetLightboxZoom = resetLightboxZoom;
 
 function rotateLightboxImage() {
   const menu = document.getElementById('lightboxDropdownMenu');
@@ -9783,7 +9958,32 @@ function _mpxRenderActive() {
     if (vidEl) { vidEl.pause(); vidEl.style.display = 'none'; vidEl.src = ''; }
     if (imgEl) { imgEl.style.display = 'block'; imgEl.src = item.objectUrl; }
   }
+  // Edit tools (crop, sticker, text, draw) are for photos only.
+  const tools = document.getElementById('mpxEditTools');
+  if (tools) tools.hidden = Boolean(item.isVideo) || !window.PhotoEditor;
 }
+
+// Open the photo editor on the photo being previewed; "Done" swaps in the edited copy.
+function mpxEditPhoto(mode) {
+  const item = _mpxQueue[_mpxActiveIdx];
+  if (!item || item.isVideo || !window.PhotoEditor) return;
+  const idx = _mpxActiveIdx;
+  window.PhotoEditor.open(item.original || item.file, {
+    mode,
+    onDone(file) {
+      const it = _mpxQueue[idx];
+      if (!it) return;
+      if (!it.original) it.original = it.file;
+      if (it.objectUrl && it.objectUrl !== it.originalUrl) URL.revokeObjectURL(it.objectUrl);
+      it.file = file;
+      it.objectUrl = URL.createObjectURL(file);
+      it.edited = true;
+      _mpxRenderActive();
+      _mpxRenderFilmstrip();
+    }
+  });
+}
+window.mpxEditPhoto = mpxEditPhoto;
 
 /** Renders the horizontal filmstrip thumbnails */
 function _mpxRenderFilmstrip() {
