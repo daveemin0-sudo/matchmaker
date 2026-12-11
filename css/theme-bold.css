@@ -881,3 +881,135 @@ html[data-theme="light"] .chat-input-pill { box-shadow: 0 2px 10px rgba(60,20,35
    layer of its own, so without a z-index the bubbles were painted over the open menu. */
 .chat-partner-bar { z-index: 20; }
 .chat-select-bar { z-index: 30; }
+
+/* ==========================================================================
+   App colour (Settings → App → App colour). Four palettes; each sets only
+   colour tokens, for dark and for light. <html data-palette="…"> is set at boot.
+   Midnight Rose is the default.
+   ========================================================================== */
+html[data-palette] .app-shell { background-image: none; }
+
+/* 1 · Midnight Rose: true black / plain white, crimson glow */
+html[data-palette="midnight"], html[data-palette="midnight"] [data-theme="dark"] {
+  --bg: #000000; --surface: #111113; --surface-raised: #1C1C1F; --surface-sunken: #000000;
+  --border: rgba(255,255,255,.08); --border-strong: rgba(255,255,255,.16);
+  --text: #FFFFFF; --text-2: #C7C7CC; --text-3: #8E8E93;
+  --glow: linear-gradient(135deg, #D6305A 0%, #C42A50 55%, #B8287A 100%); --glow-shadow: 0 8px 22px rgba(196,42,80,.35);
+}
+html[data-palette="midnight"][data-theme="light"], html[data-palette="midnight"] [data-theme="light"] {
+  --bg: #FFFFFF; --surface: #FFFFFF; --surface-raised: #F2F2F7; --surface-sunken: #F2F2F7;
+  --border: rgba(0,0,0,.08); --border-strong: rgba(0,0,0,.16);
+  --text: #000000; --text-2: #3C3C43; --text-3: #6E6E73; --glow-shadow: 0 8px 20px rgba(196,42,80,.24);
+}
+html[data-palette="midnight"][data-theme="light"] .msg-bubble.received { background: #F2F2F7; }
+
+/* 2 · Onyx & Gold: black with gold for what you send and tap */
+html[data-palette="onyx"], html[data-palette="onyx"] [data-theme="dark"] {
+  --bg: #080808; --surface: #141414; --surface-raised: #1F1F1F; --surface-sunken: #050505;
+  --border: rgba(255,255,255,.08); --border-strong: rgba(255,255,255,.16);
+  --text: #FAFAFA; --text-2: #C9C9C9; --text-3: #8F8F8F;
+  --primary: #E8B04B; --primary-text: #F2C46D; --primary-soft: rgba(232,176,75,.16); --on-primary: #1A1300;
+  --glow: linear-gradient(135deg, #F6D27A 0%, #E8B04B 55%, #C98F2E 100%); --glow-shadow: 0 8px 22px rgba(232,176,75,.28);
+}
+html[data-palette="onyx"][data-theme="light"], html[data-palette="onyx"] [data-theme="light"] {
+  --bg: #FFFFFF; --surface: #FFFFFF; --surface-raised: #F4F4F4; --surface-sunken: #F4F4F4;
+  --border: rgba(0,0,0,.08); --border-strong: rgba(0,0,0,.16);
+  --text: #0A0A0A; --text-2: #3D3D3D; --text-3: #6B6B6B;
+  --primary: #B07A16; --primary-text: #8A5E0E; --primary-soft: rgba(176,122,22,.12); --on-primary: #1A1300;
+}
+html[data-palette="onyx"] :is(.msg-bubble.sent, .msg-bubble.sent .msg-text, .msg-bubble.sent .msg-link, .btn-primary, .nav-tab.active .nav-icon-wrap, .chat-mic-btn, .chat-send-btn, .circ-btn.btn-like, .count-badge, .pe-save, .detail-message-btn) { color: #1A1300 !important; }
+html[data-palette="onyx"] .msg-bubble.sent .msg-time-badge, html[data-palette="onyx"] .msg-bubble.sent .msg-time-badge * { color: rgba(26,19,0,.72) !important; }
+html[data-palette="onyx"] .msg-bubble.sent .vn-play-btn { color: #1A1300; }
+
+/* 3 · Graphite: soft charcoal / soft grey, one flat crimson */
+html[data-palette="graphite"], html[data-palette="graphite"] [data-theme="dark"] {
+  --bg: #1B1B1F; --surface: #25252A; --surface-raised: #303036; --surface-sunken: #141417;
+  --border: rgba(255,255,255,.08); --border-strong: rgba(255,255,255,.16);
+  --text: #F5F5F7; --text-2: #C3C4C9; --text-3: #9A9BA1;
+  --primary: #D12A55; --glow: #D12A55; --glow-shadow: 0 6px 16px rgba(209,42,85,.28);
+}
+html[data-palette="graphite"][data-theme="light"], html[data-palette="graphite"] [data-theme="light"] {
+  --bg: #F2F2F3; --surface: #FFFFFF; --surface-raised: #FFFFFF; --surface-sunken: #E8E8EA;
+  --border: rgba(0,0,0,.08); --border-strong: rgba(0,0,0,.16);
+  --text: #111214; --text-2: #45464B; --text-3: #6F7076; --glow: #C4254E;
+}
+
+/* 4 · Ink Blue: deep night blue, pink-to-violet glow */
+html[data-palette="ink"], html[data-palette="ink"] [data-theme="dark"] {
+  --bg: #0B1222; --surface: #131C31; --surface-raised: #1C2742; --surface-sunken: #070C17;
+  --border: rgba(160,190,255,.10); --border-strong: rgba(160,190,255,.20);
+  --text: #F4F7FF; --text-2: #BFC8DA; --text-3: #8A95AB;
+  --glow: linear-gradient(135deg, #D62F63 0%, #B5309A 50%, #6E3FD6 100%); --glow-shadow: 0 8px 22px rgba(124,63,214,.35);
+}
+html[data-palette="ink"][data-theme="light"], html[data-palette="ink"] [data-theme="light"] {
+  --bg: #EEF2FA; --surface: #FFFFFF; --surface-raised: #FFFFFF; --surface-sunken: #E3E9F5;
+  --border: rgba(20,40,80,.09); --border-strong: rgba(20,40,80,.18);
+  --text: #0B1220; --text-2: #3B4658; --text-3: #667085;
+}
+
+/* Settings: the palette picker */
+.palette-picker { display: grid; grid-template-columns: repeat(4, 1fr); gap: var(--s-2); margin-top: var(--s-3); }
+.palette-opt {
+  display: flex; flex-direction: column; align-items: center; gap: 6px; padding: 8px 4px;
+  border: 2px solid transparent; border-radius: 16px; background: transparent; color: var(--text-2);
+  font: inherit; font-size: 12px; font-weight: 700; cursor: pointer;
+}
+.palette-opt[aria-checked="true"] { border-color: var(--primary); color: var(--text); background: var(--primary-soft); }
+.palette-swatch { position: relative; width: 48px; height: 48px; border-radius: 50%; overflow: hidden; box-shadow: 0 0 0 1px var(--border-strong); }
+.palette-swatch::before { content: ""; position: absolute; inset: 0; background: var(--sw-bg); }
+.palette-swatch::after { content: ""; position: absolute; right: -6px; bottom: -6px; width: 30px; height: 30px; border-radius: 50%; background: var(--sw-accent); border: 3px solid var(--sw-bg); }
+
+/* ==========================================================================
+   Gold themes (Gold and Platinum): a hand-drawn scene behind the app and the
+   chats, with colours taken from it. <html data-scene="…">; works over either
+   light or dark. Scenes live in img/scenes/*.svg.
+   ========================================================================== */
+html[data-scene] { --scene-dim: rgba(0,0,0,.72); --scene-chat-dim: rgba(0,0,0,.28); }
+html[data-scene][data-theme="light"] { --scene-dim: rgba(255,255,255,.86); --scene-chat-dim: rgba(255,255,255,.30); }
+html[data-scene] .app-shell {
+  background-image: linear-gradient(var(--scene-dim), var(--scene-dim)), var(--scene-img) !important;
+  background-size: cover !important; background-position: center bottom !important; background-attachment: fixed;
+}
+html[data-scene] .screen, html[data-scene] .main-header, html[data-scene] .screen-header { background: transparent !important; }
+html[data-scene] .chat-messages-area {
+  background-image: linear-gradient(var(--scene-chat-dim), var(--scene-chat-dim)), var(--scene-img) !important;
+  background-size: cover !important; background-position: center bottom !important; background-repeat: no-repeat !important;
+}
+html[data-scene] .chat-date-separator > span, html[data-scene] .msg-call-card { -webkit-backdrop-filter: blur(10px); backdrop-filter: blur(10px); }
+
+html[data-scene="ocean"]   { --scene-img: url("../img/scenes/ocean.svg");   --glow: linear-gradient(135deg, #0B6FB5, #0A6E8A); --primary: #0B6FB5; --glow-shadow: 0 8px 22px rgba(11,111,181,.38); }
+html[data-scene="savanna"] { --scene-img: url("../img/scenes/savanna.svg"); --glow: linear-gradient(135deg, #C8402F, #B2307A); --primary: #C8402F; --glow-shadow: 0 8px 22px rgba(200,64,47,.38); }
+html[data-scene="aurora"]  { --scene-img: url("../img/scenes/aurora.svg");  --glow: linear-gradient(135deg, #187A5C, #6B3FD1); --primary: #6B3FD1; --glow-shadow: 0 8px 22px rgba(107,63,209,.38); }
+html[data-scene="forest"]  { --scene-img: url("../img/scenes/forest.svg");  --glow: linear-gradient(135deg, #2E7556, #1F6B4C); --primary: #2E7556; --glow-shadow: 0 8px 22px rgba(46,117,86,.38); }
+html[data-scene="reef"]    { --scene-img: url("../img/scenes/reef.svg");    --glow: linear-gradient(135deg, #C83F60, #B8461F); --primary: #C83F60; --glow-shadow: 0 8px 22px rgba(200,63,96,.38); }
+html[data-scene="desert"]  { --scene-img: url("../img/scenes/desert.svg");  --glow: linear-gradient(135deg, #B04A27, #8E3F8C); --primary: #B04A27; --glow-shadow: 0 8px 22px rgba(176,74,39,.38); }
+/* Dark backgrounds pulled from each scene */
+html[data-scene="ocean"]:not([data-theme="light"])   { --bg: #06122B; --surface: #0D1E3D; --surface-raised: #142A50; }
+html[data-scene="savanna"]:not([data-theme="light"]) { --bg: #1A0816; --surface: #2A0F24; --surface-raised: #3A1632; }
+html[data-scene="aurora"]:not([data-theme="light"])  { --bg: #030712; --surface: #0C1626; --surface-raised: #152238; }
+html[data-scene="forest"]:not([data-theme="light"])  { --bg: #0B1F1A; --surface: #132C25; --surface-raised: #1C3A31; }
+html[data-scene="reef"]:not([data-theme="light"])    { --bg: #04263A; --surface: #0A3550; --surface-raised: #104566; }
+html[data-scene="desert"]:not([data-theme="light"])  { --bg: #1C1240; --surface: #261A52; --surface-raised: #312366; }
+html[data-scene]:not([data-theme="light"]) { --surface-sunken: var(--bg); --border: rgba(255,255,255,.10); --border-strong: rgba(255,255,255,.18); --text: #FFFFFF; --text-2: #D2D6E0; --text-3: #A3A9B8; }
+
+/* Settings: the Gold themes grid */
+.scene-picker { display: grid; grid-template-columns: repeat(3, 1fr); gap: var(--s-2); margin-top: var(--s-3); }
+.scene-opt {
+  position: relative; display: flex; flex-direction: column; gap: 6px; padding: 0; border: 0; background: transparent;
+  color: var(--text-2); font: inherit; font-size: 12px; font-weight: 700; cursor: pointer; text-align: center;
+}
+.scene-thumb {
+  display: block; aspect-ratio: 9 / 13; border-radius: 16px; background-size: cover; background-position: center bottom;
+  box-shadow: 0 0 0 2px transparent, 0 4px 12px rgba(0,0,0,.25); transition: box-shadow 140ms, transform 140ms;
+}
+.scene-opt:active .scene-thumb { transform: scale(.96); }
+.scene-opt[aria-checked="true"] { color: var(--text); }
+.scene-opt[aria-checked="true"] .scene-thumb { box-shadow: 0 0 0 3px var(--primary), 0 4px 12px rgba(0,0,0,.25); }
+.scene-lock {
+  position: absolute; top: 8px; right: 8px; width: 26px; height: 26px; display: grid; place-items: center;
+  border-radius: 50%; background: rgba(0,0,0,.55); color: #FFD27A;
+}
+.scene-lock .i { width: 14px; height: 14px; }
+.scene-gold-tag { display: inline-flex; align-items: center; gap: 4px; margin-left: 6px; padding: 1px 8px; border-radius: var(--r-pill); background: var(--gold-soft, rgba(255,210,122,.16)); color: var(--gold, #FFD27A); font-size: 11px; font-weight: 800; vertical-align: middle; }
+/* The typing field takes the colour of its rounded box (no white rectangle inside it). */
+.chat-input-pill :is(input, textarea) { background: transparent !important; }
