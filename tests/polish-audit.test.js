@@ -112,28 +112,34 @@ test('WhatsApp basics: pin chats, mark unread, ↓ to latest, zoom photos', () =
   assert.equal(ctx.x, -150);
 });
 
-test('App colours (free) and Gold themes: readable, saved, and Gold-only scenes', () => {
+test('App themes: free colours, 24 readable Gold themes, Gold-only, saved for next launch', () => {
   const bold = fs.readFileSync(path.join(__dirname, '..', 'css', 'theme-bold.css'), 'utf8');
   const html = fs.readFileSync(path.join(__dirname, '..', 'index.html'), 'utf8');
   const lum = h => { const c = [1, 3, 5].map(i => parseInt(h.slice(i, i + 2), 16) / 255).map(x => x <= 0.03928 ? x / 12.92 : ((x + 0.055) / 1.055) ** 2.4); return 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2]; };
   const ratio = (a, b) => { const [x, y] = [lum(a), lum(b)].sort((p, q) => q - p); return (x + 0.05) / (y + 0.05); };
-  // White text on every colour stop of every white-text gradient (Onyx uses dark text, checked separately).
+  // Free palettes: white on every stop of the white-text gradients; dark text on Onyx gold.
   const block = (sel) => { const i = bold.indexOf(sel); return bold.slice(i, bold.indexOf('}', i)); };
-  for (const sel of ['html[data-palette="midnight"], html', 'html[data-palette="graphite"], html', 'html[data-palette="ink"], html',
-                     'html[data-scene="ocean"]', 'html[data-scene="savanna"]', 'html[data-scene="aurora"]', 'html[data-scene="forest"]', 'html[data-scene="reef"]', 'html[data-scene="desert"]', 'html[data-scene="lagos"]', 'html[data-scene="lights"]']) {
-    const glow = (block(sel).match(/--glow: ([^;]+);/) || [])[1];
-    assert.ok(glow, sel);
-    for (const hex of glow.match(/#[0-9A-Fa-f]{6}/g)) assert.ok(ratio('#FFFFFF', hex) >= 4.5, `${sel}: white on ${hex}`);
+  for (const sel of ['html[data-palette="midnight"], html', 'html[data-palette="graphite"], html', 'html[data-palette="ink"], html']) {
+    for (const hex of block(sel).match(/--glow: ([^;]+);/)[1].match(/#[0-9A-Fa-f]{6}/g)) assert.ok(ratio('#FFFFFF', hex) >= 4.5, `${sel}: ${hex}`);
   }
-  for (const hex of block('html[data-palette="onyx"], html').match(/--glow: ([^;]+);/)[1].match(/#[0-9A-Fa-f]{6}/g)) assert.ok(ratio('#1A1300', hex) >= 4.5, `onyx: dark on ${hex}`);
-  // Secondary text stays readable on each palette's background and raised surface (dark mode).
-  for (const [bg, raised, t3] of [['#000000', '#1C1C1F', '#8E8E93'], ['#080808', '#1F1F1F', '#8F8F8F'], ['#1B1B1F', '#303036', '#9A9BA1'], ['#0B1222', '#1C2742', '#8A95AB']]) {
-    assert.ok(ratio(t3, bg) >= 4.5 && ratio(t3, raised) >= 4.5, t3);
+  for (const hex of block('html[data-palette="onyx"], html').match(/--glow: ([^;]+);/)[1].match(/#[0-9A-Fa-f]{6}/g)) assert.ok(ratio('#1A1300', hex) >= 4.5, `onyx ${hex}`);
+  // Every Gold theme: secondary and tertiary text readable on its background and raised surface,
+  // and the text on its accent readable on both ends of the accent gradient.
+  const themes = JSON.parse(src.match(/const APP_THEMES = (\[.*?\]);/)[1]);
+  assert.equal(themes.length, 24);
+  for (const t of themes) {
+    for (const k of ['text2', 'text3']) assert.ok(ratio(t[k], t.bg) >= 4.5 && ratio(t[k], t.raised) >= 4.5, `${t.id} ${k}`);
+    assert.ok(ratio(t.on, t.a) >= 4.5 && ratio(t.on, t.b) >= 4.5, `${t.id} accent text`);
+    assert.ok(['light', 'dark'].includes(t.mode), t.id);
+    if (!t.img.startsWith('grad:')) assert.ok(fs.existsSync(path.join(__dirname, '..', 'img', t.img)), t.img);
   }
+  assert.deepEqual([...new Set(themes.map(t => t.group))].sort(), ['colour', 'pattern', 'scene']);
   assert.match(html, /document\.documentElement\.setAttribute\('data-palette', \/\^\(midnight\|onyx\|graphite\|ink\)\$\/\.test\(pal \|\| ''\) \? pal : 'midnight'\);/, 'Midnight Rose is the default');
   assert.match(src, /function canUseScenes\(\) \{ return typeof hasVipLevel === 'function' && hasVipLevel\('gold'\); \}/);
-  assert.match(src, /const sc = canUseScenes\(\) \? getScene\(\) : '';/, 'a scene never shows without Gold');
-  assert.match(src, /if \(typeof applyScene === 'function'\) applyScene\(\); \/\/ a Gold theme switches off if the membership ended/);
-  for (const s of ['ocean', 'savanna', 'aurora', 'forest', 'reef', 'desert']) assert.ok(fs.existsSync(path.join(__dirname, '..', 'img', 'scenes', s + '.svg')), s);
+  assert.match(src, /const sc = canUseScenes\(\) \? getScene\(\) : '';/, 'a Gold theme never shows without Gold');
+  assert.match(src, /applyScene\(\); applyThemePreference\(\); \} \/\/ a Gold theme switches off if the membership ended/);
+  assert.match(html, /localStorage\.getItem\('hmbs_theme_css'\)/, 'next launch starts in the theme');
+  assert.match(html, /id="settingsAppThemeRow" onclick="openThemesPage\(\)"/);
+  assert.match(src, /function openThemesPage\(\)/);
   assert.match(html, /<th scope="row">Gold themes<\/th>/);
 });

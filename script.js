@@ -1791,6 +1791,8 @@ function systemPrefersLight() {
   try { return Boolean(window.matchMedia && window.matchMedia('(prefers-color-scheme: light)').matches); } catch (_) { return false; }
 }
 function resolveTheme(pref) {
+  const forced = typeof forcedThemeMode === 'function' ? forcedThemeMode() : null;
+  if (forced && !pref) return forced;
   const p = pref || getThemePreference();
   if (p === 'system') return systemPrefersLight() ? 'light' : 'dark';
   return p;
@@ -1801,6 +1803,7 @@ function applyThemePreference() {
 function setThemePreference(pref) {
   if (pref !== 'light' && pref !== 'dark') pref = 'system';
   try { localStorage.setItem(THEME_PREF_KEY, pref); } catch (_) {}
+  if (typeof getScene === 'function' && getScene()) clearScene(); // choosing light/dark leaves a Gold theme
   applyThemePreference();
 }
 // ---------- App colour: Midnight Rose (default), Onyx & Gold, Graphite, Ink Blue ----------
@@ -1821,45 +1824,173 @@ function setPalette(p) {
   try { localStorage.setItem('hmbs_palette', p); } catch (_) {}
   document.documentElement.setAttribute('data-palette', p);
   syncPaletteUi();
-  setTheme(appState.theme || resolveTheme()); // repaint the phone's status bar in the new colour
+  setTheme(resolveTheme()); // repaint the phone's status bar in the new colour
 }
 window.setPalette = setPalette;
 
-// ---------- Gold themes: scenes for Gold and Platinum members ----------
-const SCENES = { lagos: 'Lagos', lights: 'City lights', ocean: 'Ocean', savanna: 'Savanna', aurora: 'Aurora', forest: 'Forest', reef: 'Coral reef', desert: 'Desert' };
+// ---------- App themes (Settings → App theme), like Snapchat's ----------
+// Free: the four app colours (each follows light/dark). Gold and Platinum: 24 themes, each
+// with its own colours and light-or-dark look: scenes, patterns (Adire, Ankara…) and colours.
+// A theme's colours are written into one <style> (and saved, so the next launch starts in it).
+const APP_THEMES = [{"id":"lagos","name":"Lagos","group":"scene","mode":"dark","bg":"#070A1E","surface":"#10153A","raised":"#19204F","text":"#FFFFFF","text2":"#D2D6E0","text3":"#A3A9B8","a":"#B8461F","b":"#6B3FD1","on":"#FFFFFF","img":"scenes/lagos.svg"},{"id":"lights","name":"City lights","group":"scene","mode":"dark","bg":"#0A0716","surface":"#160F28","raised":"#22183C","text":"#FFFFFF","text2":"#D2D6E0","text3":"#A3A9B8","a":"#C83F60","b":"#8E3F8C","on":"#FFFFFF","img":"scenes/lights.svg"},{"id":"ocean","name":"Ocean","group":"scene","mode":"dark","bg":"#071330","surface":"#0D1E3D","raised":"#142A50","text":"#FFFFFF","text2":"#D2D6E0","text3":"#A3A9B8","a":"#0B6FB5","b":"#0A6E8A","on":"#FFFFFF","img":"scenes/ocean.svg"},{"id":"savanna","name":"Savanna","group":"scene","mode":"dark","bg":"#1A0816","surface":"#2A0F24","raised":"#3A1632","text":"#FFFFFF","text2":"#D2D6E0","text3":"#A3A9B8","a":"#C8402F","b":"#B2307A","on":"#FFFFFF","img":"scenes/savanna.svg"},{"id":"aurora","name":"Aurora","group":"scene","mode":"dark","bg":"#030712","surface":"#0C1626","raised":"#152238","text":"#FFFFFF","text2":"#D2D6E0","text3":"#A3A9B8","a":"#187A5C","b":"#6B3FD1","on":"#FFFFFF","img":"scenes/aurora.svg"},{"id":"forest","name":"Forest","group":"scene","mode":"dark","bg":"#0B1F1A","surface":"#132C25","raised":"#1C3A31","text":"#FFFFFF","text2":"#D2D6E0","text3":"#A3A9B8","a":"#2E7556","b":"#1F6B4C","on":"#FFFFFF","img":"scenes/forest.svg"},{"id":"reef","name":"Coral reef","group":"scene","mode":"dark","bg":"#04263A","surface":"#0A3550","raised":"#104566","text":"#FFFFFF","text2":"#D2D6E0","text3":"#A9B4C4","a":"#C83F60","b":"#B8461F","on":"#FFFFFF","img":"scenes/reef.svg"},{"id":"desert","name":"Desert","group":"scene","mode":"dark","bg":"#150E30","surface":"#201744","raised":"#2B2058","text":"#FFFFFF","text2":"#D2D6E0","text3":"#A9AEC2","a":"#B04A27","b":"#8E3F8C","on":"#FFFFFF","img":"scenes/desert.svg"},{"id":"adire","name":"Adire","group":"pattern","mode":"dark","bg":"#0B1530","surface":"#13204A","raised":"#1C2C60","text":"#FFFFFF","text2":"#CFD8F0","text3":"#A2AFD0","a":"#3D6AD6","b":"#2A4FB8","on":"#FFFFFF","img":"scenes/adire.svg"},{"id":"ankara","name":"Ankara","group":"pattern","mode":"dark","bg":"#1A0E08","surface":"#2A170D","raised":"#3A2214","text":"#FFFFFF","text2":"#EAD6C8","text3":"#BFA392","a":"#C24E1C","b":"#9E2F6E","on":"#FFFFFF","img":"scenes/ankara.svg"},{"id":"detty","name":"Detty December","group":"pattern","mode":"dark","bg":"#06261A","surface":"#0C3524","raised":"#134631","text":"#FFFFFF","text2":"#CFE6D9","text3":"#A3C2B1","a":"#C8102E","b":"#A50E28","on":"#FFFFFF","img":"scenes/detty.svg"},{"id":"roses","name":"Rose garden","group":"pattern","mode":"dark","bg":"#1A0710","surface":"#2A0C1A","raised":"#3A1224","text":"#FFFFFF","text2":"#EBCBD7","text3":"#BF97A7","a":"#C2185B","b":"#8E1446","on":"#FFFFFF","img":"scenes/roses.svg"},{"id":"loveletter","name":"Love letter","group":"pattern","mode":"light","bg":"#FFF1F5","surface":"#FFFFFF","raised":"#FFE3EC","text":"#2A0E18","text2":"#6B3A4C","text3":"#835363","a":"#C92D64","b":"#A3285A","on":"#FFFFFF","img":"scenes/loveletter.svg"},{"id":"snow","name":"Snowfall","group":"pattern","mode":"light","bg":"#EAF4FF","surface":"#FFFFFF","raised":"#DDEBFA","text":"#0B1A2E","text2":"#3A4A60","text3":"#53647B","a":"#1E6FD9","b":"#1559B3","on":"#FFFFFF","img":"scenes/snow.svg"},{"id":"morning","name":"Morning dew","group":"colour","mode":"light","bg":"#E8FBF4","surface":"#FFFFFF","raised":"#D6F5EA","text":"#0B2A22","text2":"#2F5A4E","text3":"#466A60","a":"#0F7A66","b":"#0B6B8A","on":"#FFFFFF","img":"grad:#C9F7E6,#D8F0FF"},{"id":"candy","name":"Cotton candy","group":"colour","mode":"light","bg":"#FFEFF7","surface":"#FFFFFF","raised":"#FFDDEE","text":"#2E0E1E","text2":"#6B3552","text3":"#7F4A64","a":"#D61F7A","b":"#A0249C","on":"#FFFFFF","img":"grad:#FFD6EB,#E9D8FF"},{"id":"lemonade","name":"Lemonade","group":"colour","mode":"light","bg":"#FFF8DC","surface":"#FFFFFF","raised":"#FFEFB0","text":"#2B2200","text2":"#5C4D10","text3":"#665615","a":"#F2C230","b":"#E8A317","on":"#2B2200","img":"grad:#FFF1A8,#FFE0B0"},{"id":"lavender","name":"Lavender field","group":"colour","mode":"light","bg":"#F6EEFF","surface":"#FFFFFF","raised":"#EADCFF","text":"#1E0E33","text2":"#4E3A6B","text3":"#5F4C7C","a":"#8A3FD1","b":"#6B2FB8","on":"#FFFFFF","img":"grad:#EBDDFF,#FFE0F3"},{"id":"arctic","name":"Arctic sky","group":"colour","mode":"light","bg":"#EAF6FF","surface":"#FFFFFF","raised":"#D7EDFF","text":"#0A1E33","text2":"#34506E","text3":"#45607D","a":"#1A72C0","b":"#1A63B0","on":"#FFFFFF","img":"grad:#D6EEFF,#E7F7FF"},{"id":"peach","name":"Peach","group":"colour","mode":"light","bg":"#FFF1EA","surface":"#FFFFFF","raised":"#FFDFD0","text":"#2E140A","text2":"#6B4030","text3":"#7A4C3C","a":"#C44A24","b":"#A93C1C","on":"#FFFFFF","img":"grad:#FFE0CF,#FFD3E0"},{"id":"cherry","name":"Black cherry","group":"colour","mode":"dark","bg":"#1A0612","surface":"#2A0B1D","raised":"#3B1029","text":"#FFFFFF","text2":"#EBC9DA","text3":"#BF96AB","a":"#C81D62","b":"#A3124F","on":"#FFFFFF","img":"grad:#2A0B1D,#4A1030"},{"id":"deepsea","name":"Deep sea","group":"colour","mode":"dark","bg":"#04211E","surface":"#0A302B","raised":"#11403A","text":"#FFFFFF","text2":"#C8E6E0","text3":"#98BDB6","a":"#0B7A6A","b":"#0B6E7A","on":"#FFFFFF","img":"grad:#0A302B,#0B4A55"},{"id":"moonlit","name":"Moonlit","group":"colour","mode":"dark","bg":"#071A2E","surface":"#0E2640","raised":"#163454","text":"#FFFFFF","text2":"#C9D8EA","text3":"#9BB0C8","a":"#2277D1","b":"#1A5FAE","on":"#FFFFFF","img":"grad:#0E2640,#1A3A66"},{"id":"electric","name":"Electric violet","group":"colour","mode":"dark","bg":"#170A2E","surface":"#231343","raised":"#2F1B58","text":"#FFFFFF","text2":"#DACCF2","text3":"#AE9DCC","a":"#8A3FD1","b":"#7A2FC2","on":"#FFFFFF","img":"grad:#231343,#3E1C70"}];
+const SCENES = Object.fromEntries(APP_THEMES.map(t => [t.id, t.name]));
+function themeById(id) { return APP_THEMES.find(t => t.id === id) || null; }
 function canUseScenes() { return typeof hasVipLevel === 'function' && hasVipLevel('gold'); }
 function getScene() {
   let v = null;
   try { v = localStorage.getItem('hmbs_scene'); } catch (_) {}
-  return SCENES[v] ? v : '';
+  return themeById(v) ? v : '';
+}
+function _hexA(hex, a) { const n = parseInt(hex.slice(1), 16); return `rgba(${n >> 16},${(n >> 8) & 255},${n & 255},${a})`; }
+function themeCss(t) {
+  const light = t.mode === 'light';
+  const img = t.img.startsWith('grad:') ? `linear-gradient(160deg, ${t.img.slice(5)})` : `url("/img/${t.img}")`;
+  const vars = {
+    '--bg': t.bg, '--surface': t.surface, '--surface-raised': t.raised, '--surface-sunken': light ? t.raised : t.bg,
+    '--border': light ? 'rgba(0,0,0,.09)' : 'rgba(255,255,255,.10)', '--border-strong': light ? 'rgba(0,0,0,.18)' : 'rgba(255,255,255,.18)',
+    '--text': t.text, '--text-2': t.text2, '--text-3': t.text3,
+    '--primary': t.a, '--primary-text': light ? t.b : t.text, '--primary-soft': _hexA(t.a, light ? .12 : .18), '--on-primary': t.on,
+    '--glow': `linear-gradient(135deg, ${t.a}, ${t.b})`, '--glow-shadow': `0 8px 22px ${_hexA(t.a, .35)}`,
+    '--scene-img': img, '--scene-tint': _hexA(t.a, light ? .16 : .26),
+    '--scene-chat-dim': t.group === 'pattern' ? (light ? 'rgba(255,255,255,.35)' : 'rgba(0,0,0,.42)') : (light ? 'rgba(255,255,255,.2)' : 'rgba(0,0,0,.22)')
+  };
+  const body = Object.entries(vars).map(([k, v]) => `${k}:${v} !important`).join(';');
+  let css = `html[data-scene],html[data-scene] body,html[data-scene] .app-shell,html[data-scene] [data-theme]{${body}}`;
+  if (t.on !== '#FFFFFF') css += `html[data-scene] :is(.msg-bubble.sent,.msg-bubble.sent .msg-text,.msg-bubble.sent .msg-link,.btn-primary,.nav-tab.active .nav-icon-wrap,.chat-mic-btn,.chat-send-btn,.circ-btn.btn-like,.count-badge,.pe-save,.detail-message-btn){color:${t.on} !important}html[data-scene] .msg-bubble.sent .msg-time-badge,html[data-scene] .msg-bubble.sent .msg-time-badge *{color:${_hexA(t.on, .72)} !important}`;
+  return css;
 }
 function applyScene() {
   const sc = canUseScenes() ? getScene() : '';
-  if (sc) document.documentElement.setAttribute('data-scene', sc);
-  else document.documentElement.removeAttribute('data-scene');
-  const unlocked = canUseScenes();
-  document.querySelectorAll('[data-scene-opt]').forEach(b => {
-    b.setAttribute('aria-checked', b.dataset.sceneOpt === sc ? 'true' : 'false');
-    const lock = b.querySelector('.scene-lock');
-    if (lock) lock.hidden = unlocked;
-    b.setAttribute('aria-label', SCENES[b.dataset.sceneOpt] + (unlocked ? '' : ' (Gold)'));
-  });
-  const label = document.getElementById('sceneLabel');
-  if (label) label.textContent = sc ? `${SCENES[sc]} is on. Tap it again to go back to your app colour.` : (unlocked ? 'Scenes behind your app and chats.' : 'Scenes behind your app and chats. Included with Gold and Platinum.');
+  const t = themeById(sc);
+  let tag = document.getElementById('appThemeVars');
+  if (t) {
+    if (!tag) { tag = document.createElement('style'); tag.id = 'appThemeVars'; document.head.appendChild(tag); }
+    const css = themeCss(t);
+    if (tag.textContent !== css) tag.textContent = css;
+    document.documentElement.setAttribute('data-scene', sc);
+    try { localStorage.setItem('hmbs_theme_css', css); localStorage.setItem('hmbs_theme_mode', t.mode); } catch (_) {}
+  } else {
+    document.documentElement.removeAttribute('data-scene');
+    if (tag) tag.textContent = '';
+  }
+  syncThemesPage();
+  const label = document.getElementById('appThemeLabel');
+  if (label) label.textContent = t ? `${t.name} (Gold)` : `${PALETTES[getPalette()]} · ${getThemePreference() === 'system' ? 'follows your phone' : (getThemePreference() === 'light' ? 'light' : 'dark')}`;
 }
+// A Gold theme brings its own light or dark look.
+function forcedThemeMode() { const t = canUseScenes() ? themeById(getScene()) : null; return t ? t.mode : null; }
 function setScene(sc) {
   if (!canUseScenes()) {
     showToast('Gold themes come with Gold and Platinum', 'gold');
     if (typeof openPaywall === 'function') openPaywall();
     return;
   }
-  const next = getScene() === sc ? '' : (SCENES[sc] ? sc : ''); // tapping the active one turns it off
+  const next = themeById(sc) ? sc : '';
   try { if (next) localStorage.setItem('hmbs_scene', next); else localStorage.removeItem('hmbs_scene'); } catch (_) {}
   applyScene();
-  setTheme(appState.theme || resolveTheme());
+  setTheme(resolveTheme());
+}
+function clearScene() {
+  try { localStorage.removeItem('hmbs_scene'); } catch (_) {}
+  applyScene();
 }
 window.setScene = setScene;
 window.applyScene = applyScene;
+
+// ---------- The App themes page ----------
+function _themePreviewHtml(v) {
+  return `<span class="tp-card" style="--p-bg:${v.bg};--p-img:${v.img};--p-in:${v.raised};--p-acc:${v.acc};--p-line:${v.line}">
+    <span class="tp-top"><span class="tp-av"></span><span class="tp-name"></span></span>
+    <span class="tp-bub tp-in"></span><span class="tp-bub tp-out"></span><span class="tp-bub tp-in tp-short"></span><span class="tp-bub tp-out tp-short"></span>
+    <span class="tp-bar"><span class="tp-pill"></span><span class="tp-mic"></span></span></span>`;
+}
+function _goldPreview(t) {
+  const light = t.mode === 'light';
+  const img = t.img.startsWith('grad:') ? `linear-gradient(160deg, ${t.img.slice(5)})` : `url('/img/${t.img}')`;
+  return _themePreviewHtml({ bg: t.bg, img, raised: t.raised, acc: `linear-gradient(135deg, ${t.a}, ${t.b})`, line: light ? 'rgba(0,0,0,.12)' : 'rgba(255,255,255,.16)' });
+}
+const FREE_PREVIEWS = {
+  midnight: { dark: ['#000000', '#1C1C1F'], light: ['#FFFFFF', '#F2F2F7'], acc: 'linear-gradient(135deg,#D6305A,#B8287A)' },
+  onyx: { dark: ['#080808', '#1F1F1F'], light: ['#FFFFFF', '#F4F4F4'], acc: 'linear-gradient(135deg,#F6D27A,#C98F2E)' },
+  graphite: { dark: ['#1B1B1F', '#303036'], light: ['#F2F2F3', '#FFFFFF'], acc: '#D12A55' },
+  ink: { dark: ['#0B1222', '#1C2742'], light: ['#EEF2FA', '#FFFFFF'], acc: 'linear-gradient(135deg,#D62F63,#6E3FD6)' },
+};
+function _freePreview(id, mode) {
+  const f = FREE_PREVIEWS[id], [bg, raised] = f[mode];
+  return _themePreviewHtml({ bg, img: 'none', raised, acc: f.acc, line: mode === 'light' ? 'rgba(0,0,0,.12)' : 'rgba(255,255,255,.16)' });
+}
+function _themeOpt(attrs, previewHtml, name, locked) {
+  return `<button type="button" role="radio" class="theme-opt" ${attrs} aria-checked="false">${previewHtml}${locked ? '<span class="theme-lock" aria-hidden="true"><svg class="i"><use href="#i-lock"/></svg></span>' : ''}<span class="theme-name">${escHtml(name)}</span></button>`;
+}
+function openThemesPage() {
+  document.getElementById('themesPage')?.remove();
+  const unlocked = canUseScenes();
+  const mode = resolveTheme();
+  const groups = [['scene', 'Scenes'], ['pattern', 'Patterns'], ['colour', 'Colours']];
+  const goldHtml = groups.map(([g, title]) => `
+      <h3 class="themes-sub">${title}</h3>
+      <div class="themes-grid" role="radiogroup" aria-label="Gold ${title.toLowerCase()}">
+        ${APP_THEMES.filter(t => t.group === g).map(t => _themeOpt(`data-gold-theme="${t.id}"`, _goldPreview(t), t.name, !unlocked)).join('')}
+      </div>`).join('');
+  const page = document.createElement('div');
+  page.id = 'themesPage';
+  page.className = 'themes-page';
+  page.setAttribute('role', 'dialog'); page.setAttribute('aria-modal', 'true'); page.setAttribute('aria-labelledby', 'themesTitle');
+  page.innerHTML = `
+    <header class="themes-head">
+      <button type="button" class="header-btn" data-act="close" aria-label="Back"><svg class="i" aria-hidden="true"><use href="#i-arrow-left"/></svg></button>
+      <h2 id="themesTitle">App themes</h2><span class="themes-head-gap"></span>
+    </header>
+    <div class="themes-body">
+      <section>
+        <h2 class="themes-sec">Free</h2>
+        <p class="themes-note">Follow your phone's light or dark setting.</p>
+        <div class="themes-grid" role="radiogroup" aria-label="Free app colours">
+          ${Object.keys(FREE_PREVIEWS).map(id => _themeOpt(`data-free-theme="${id}"`, _freePreview(id, mode), PALETTES[id], false)).join('')}
+        </div>
+      </section>
+      <section>
+        <h2 class="themes-sec"><svg class="i" aria-hidden="true"><use href="#i-crown"/></svg>Gold themes</h2>
+        ${unlocked ? '<p class="themes-note">Each brings its own colours and chat background.</p>'
+          : '<div class="themes-unlock"><span>24 themes, with Gold and Platinum.</span><button type="button" class="btn btn-primary btn-sm" data-act="upgrade">Get Gold</button></div>'}
+        ${goldHtml}
+      </section>
+      <section>
+        <h2 class="themes-sec">Light or dark</h2>
+        <div class="themes-grid" role="radiogroup" aria-label="Light or dark">
+          ${_themeOpt('data-mode-opt="system"', `<span class="tp-split">${_freePreview(getPalette(), 'light')}${_freePreview(getPalette(), 'dark')}</span>`, 'Match phone', false)}
+          ${_themeOpt('data-mode-opt="light"', _freePreview(getPalette(), 'light'), 'Light', false)}
+          ${_themeOpt('data-mode-opt="dark"', _freePreview(getPalette(), 'dark'), 'Dark', false)}
+        </div>
+      </section>
+    </div>`;
+  const close = () => { if (typeof dialogClosed === 'function') dialogClosed(page); page.remove(); };
+  page.addEventListener('click', e => {
+    const act = e.target.closest('[data-act]')?.dataset.act;
+    if (act === 'close') return close();
+    if (act === 'upgrade') { close(); if (typeof openPaywall === 'function') openPaywall(); return; }
+    const free = e.target.closest('[data-free-theme]');
+    if (free) { clearScene(); setPalette(free.dataset.freeTheme); return; }
+    const gold = e.target.closest('[data-gold-theme]');
+    if (gold) { setScene(gold.dataset.goldTheme); return; }
+    const m = e.target.closest('[data-mode-opt]');
+    if (m) { clearScene(); setThemePreference(m.dataset.modeOpt); }
+  });
+  document.body.appendChild(page);
+  if (typeof dialogOpened === 'function') dialogOpened(page, { close });
+  syncThemesPage();
+  page.querySelector('[aria-checked="true"]')?.scrollIntoView({ block: 'center' });
+}
+function syncThemesPage() {
+  const page = document.getElementById('themesPage');
+  if (!page) return;
+  const sc = canUseScenes() ? getScene() : '';
+  const pal = getPalette(), pref = getThemePreference();
+  page.querySelectorAll('[data-gold-theme]').forEach(b => b.setAttribute('aria-checked', String(b.dataset.goldTheme === sc)));
+  page.querySelectorAll('[data-free-theme]').forEach(b => b.setAttribute('aria-checked', String(!sc && b.dataset.freeTheme === pal)));
+  page.querySelectorAll('[data-mode-opt]').forEach(b => b.setAttribute('aria-checked', String(!sc && b.dataset.modeOpt === pref)));
+}
+window.openThemesPage = openThemesPage;
 window.getPalette = getPalette;
 
 window.getThemePreference = getThemePreference;
@@ -1983,6 +2114,7 @@ function closeAnyOpenModal() {
   // Photo editor over the send preview: back leaves the editor, keeping the photo as it was.
   if (window.PhotoEditor && window.PhotoEditor._state()) { window.PhotoEditor.close(); return true; }
   if (typeof _selectMode !== 'undefined' && _selectMode) { exitSelectMode(); return true; }
+  const _tp = document.getElementById('themesPage'); if (_tp) { _tp.querySelector('[data-act="close"]')?.click(); return true; }
   // 0. Reaction picker / action sheet popup
   if (document.getElementById('reactionPickerPopup') || document.querySelector('.msg-action-backdrop') || (typeof _reactionPickerOpen !== 'undefined' && _reactionPickerOpen)) {
     if (typeof closeReactionPicker === 'function') closeReactionPicker();
@@ -2529,7 +2661,7 @@ async function handleLogin() {
             const vipExpiryMs = uData.vipExpiry?.toMillis ? uData.vipExpiry.toMillis() : 0;
             appState.isVip = Boolean(uData.isVip && (!vipExpiryMs || vipExpiryMs > Date.now()));
             appState.vipLevel = appState.isVip ? (['plus', 'gold', 'platinum'].includes(uData.vipLevel) ? uData.vipLevel : 'gold') : null;
-            if (typeof applyScene === 'function') applyScene(); // a Gold theme switches off if the membership ended
+            if (typeof applyScene === 'function') { applyScene(); applyThemePreference(); } // a Gold theme switches off if the membership ended
             currentUser.isVerified = uData.isVerified === true;
             currentUser.photoVerification = uData.photoVerification || '';
             currentUser.photoVerificationNote = uData.photoVerificationNote || '';
@@ -15372,7 +15504,7 @@ const VIP_LEVEL_RANK = { plus: 1, gold: 2, platinum: 3 };
 const VIP_LEVEL_TITLE = { plus: 'Hook Me Plus', gold: 'Hook Me Gold', platinum: 'Hook Me Platinum' };
 const VIP_LEVEL_PERKS = {
   plus: ['Unlimited likes', 'Unlimited rewinds'],
-  gold: ['Unlimited likes and rewinds', 'See who liked you', '1 free Boost every week: 30 minutes at the front of Discover', 'Gold themes: Lagos night, ocean, savanna, aurora and more'],
+  gold: ['Unlimited likes and rewinds', 'See who liked you', '1 free Boost every week: 30 minutes at the front of Discover', '24 Gold themes: Lagos, Adire, Ankara, ocean and more'],
   platinum: ['Everything in Gold', 'Add a note to your like, before you match', 'Your likes are shown first in their Discover']
 };
 function vipLevel() { return appState.isVip ? (VIP_LEVEL_RANK[appState.vipLevel] ? appState.vipLevel : 'gold') : null; }
