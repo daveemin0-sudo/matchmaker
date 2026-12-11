@@ -39,22 +39,22 @@
     <link rel="icon" type="image/png" href="favicon.png">
   <link rel="apple-touch-icon" href="apple-touch-icon.png">
   <link rel="manifest" href="manifest.json">
-  <link rel="stylesheet" href="style.css?v=123.0">
-  <link rel="stylesheet" href="premium.css?v=123.0">
+  <link rel="stylesheet" href="style.css?v=124.0">
+  <link rel="stylesheet" href="premium.css?v=124.0">
   <link rel="preload" href="fonts/plus-jakarta-sans-latin-wght-normal.woff2" as="font" type="font/woff2" crossorigin>
-  <link rel="stylesheet" href="css/tokens.css?v=123.0">
-  <link rel="stylesheet" href="css/base.css?v=123.0">
-  <link rel="stylesheet" href="css/components.css?v=123.0">
-  <link rel="stylesheet" href="css/shell.css?v=123.0">
-  <link rel="stylesheet" href="css/auth.css?v=123.0">
-  <link rel="stylesheet" href="css/discovery.css?v=123.0">
-  <link rel="stylesheet" href="css/matches.css?v=123.0">
-  <link rel="stylesheet" href="css/paywall.css?v=123.0">
-  <link rel="stylesheet" href="css/inbox.css?v=123.0">
-  <link rel="stylesheet" href="css/chat.css?v=123.0">
-  <link rel="stylesheet" href="css/call.css?v=123.0">
-  <link rel="stylesheet" href="css/account.css?v=123.0">
-  <link rel="stylesheet" href="css/theme-bold.css?v=123.0">
+  <link rel="stylesheet" href="css/tokens.css?v=124.0">
+  <link rel="stylesheet" href="css/base.css?v=124.0">
+  <link rel="stylesheet" href="css/components.css?v=124.0">
+  <link rel="stylesheet" href="css/shell.css?v=124.0">
+  <link rel="stylesheet" href="css/auth.css?v=124.0">
+  <link rel="stylesheet" href="css/discovery.css?v=124.0">
+  <link rel="stylesheet" href="css/matches.css?v=124.0">
+  <link rel="stylesheet" href="css/paywall.css?v=124.0">
+  <link rel="stylesheet" href="css/inbox.css?v=124.0">
+  <link rel="stylesheet" href="css/chat.css?v=124.0">
+  <link rel="stylesheet" href="css/call.css?v=124.0">
+  <link rel="stylesheet" href="css/account.css?v=124.0">
+  <link rel="stylesheet" href="css/theme-bold.css?v=124.0">
   <meta name="theme-color" content="#0A0710" id="metaThemeColor">
   <!-- No automatic reload when an app update arrives: the service worker fetches the page,
        scripts and styles from the network first, so the app already opened on the newest code.
@@ -115,7 +115,7 @@
         var pal = localStorage.getItem('hmbs_palette');
         document.documentElement.setAttribute('data-palette', /^(midnight|onyx|graphite|ink)$/.test(pal || '') ? pal : 'midnight');
         var scene = localStorage.getItem('hmbs_scene');
-        if (/^(ocean|savanna|aurora|forest|reef|desert)$/.test(scene || '')) document.documentElement.setAttribute('data-scene', scene);
+        if (/^(lagos|lights|ocean|savanna|aurora|forest|reef|desert)$/.test(scene || '')) document.documentElement.setAttribute('data-scene', scene);
         var metaTheme = document.getElementById('metaThemeColor');
         if (metaTheme) metaTheme.setAttribute('content', savedTheme === 'light' ? '#FAF5EC' : '#07040C');
       } catch(e) {}
@@ -1438,6 +1438,8 @@
                 <span class="row-icon"><svg class="i" aria-hidden="true"><use href="#i-crown"/></svg></span>
                 <span class="row-body"><span class="row-title" id="sceneTitle">Gold themes<span class="scene-gold-tag">Gold</span></span><span class="row-sub" id="sceneLabel">Scenes behind your app and chats. Included with Gold and Platinum.</span>
                   <span class="scene-picker" role="radiogroup" aria-labelledby="sceneTitle">
+                    <button type="button" role="radio" class="scene-opt" data-scene-opt="lagos" aria-checked="false" onclick="setScene('lagos')"><span class="scene-thumb" style="background-image:url('img/scenes/lagos.svg')"></span><span class="scene-lock" aria-hidden="true"><svg class="i"><use href="#i-lock"/></svg></span>Lagos</button>
+                    <button type="button" role="radio" class="scene-opt" data-scene-opt="lights" aria-checked="false" onclick="setScene('lights')"><span class="scene-thumb" style="background-image:url('img/scenes/lights.svg')"></span><span class="scene-lock" aria-hidden="true"><svg class="i"><use href="#i-lock"/></svg></span>City lights</button>
                     <button type="button" role="radio" class="scene-opt" data-scene-opt="ocean" aria-checked="false" onclick="setScene('ocean')"><span class="scene-thumb" style="background-image:url('img/scenes/ocean.svg')"></span><span class="scene-lock" aria-hidden="true"><svg class="i"><use href="#i-lock"/></svg></span>Ocean</button>
                     <button type="button" role="radio" class="scene-opt" data-scene-opt="savanna" aria-checked="false" onclick="setScene('savanna')"><span class="scene-thumb" style="background-image:url('img/scenes/savanna.svg')"></span><span class="scene-lock" aria-hidden="true"><svg class="i"><use href="#i-lock"/></svg></span>Savanna</button>
                     <button type="button" role="radio" class="scene-opt" data-scene-opt="aurora" aria-checked="false" onclick="setScene('aurora')"><span class="scene-thumb" style="background-image:url('img/scenes/aurora.svg')"></span><span class="scene-lock" aria-hidden="true"><svg class="i"><use href="#i-lock"/></svg></span>Aurora</button>
@@ -2106,11 +2108,11 @@
   <script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-storage-compat.js"></script>
 
   <!-- Firebase & Paystack Adapter Module -->
-  <script src="firebase-config.js?v=123.0"></script>
+  <script src="firebase-config.js?v=124.0"></script>
 
   <!-- Main Application Logic -->
-  <script src="script.js?v=123.0"></script>
-  <script src="photo-editor.js?v=123.0"></script>
+  <script src="script.js?v=124.0"></script>
+  <script src="photo-editor.js?v=124.0"></script>
 
     <!-- =====================================================
          MODAL: PREVIEW AS MATCH (Interactive Discovery Card Preview)
