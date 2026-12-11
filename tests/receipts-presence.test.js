@@ -83,7 +83,7 @@ test('last seen: minutes, hours, yesterday, days, then a date', () => {
   assert.equal(fmt(now - 30 * 3600e3), 'Active yesterday');
   assert.equal(fmt(now - 4 * 86400e3), 'Active 4d ago');
   assert.match(fmt(now - 20 * 86400e3), /^Last seen \d{1,2} [A-Z][a-z]{2}( \d{4})?$/);
-  assert.equal(fmt(0), 'Offline');
+  assert.equal(fmt(0), ''); // unknown: show nothing, like WhatsApp
 });
 
 test('privacy: hide last seen and you see nobody’s; their hidden status shows nothing', () => {
