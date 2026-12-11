@@ -39,22 +39,22 @@
     <link rel="icon" type="image/png" href="favicon.png">
   <link rel="apple-touch-icon" href="apple-touch-icon.png">
   <link rel="manifest" href="manifest.json">
-  <link rel="stylesheet" href="style.css?v=122.0">
-  <link rel="stylesheet" href="premium.css?v=122.0">
+  <link rel="stylesheet" href="style.css?v=123.0">
+  <link rel="stylesheet" href="premium.css?v=123.0">
   <link rel="preload" href="fonts/plus-jakarta-sans-latin-wght-normal.woff2" as="font" type="font/woff2" crossorigin>
-  <link rel="stylesheet" href="css/tokens.css?v=122.0">
-  <link rel="stylesheet" href="css/base.css?v=122.0">
-  <link rel="stylesheet" href="css/components.css?v=122.0">
-  <link rel="stylesheet" href="css/shell.css?v=122.0">
-  <link rel="stylesheet" href="css/auth.css?v=122.0">
-  <link rel="stylesheet" href="css/discovery.css?v=122.0">
-  <link rel="stylesheet" href="css/matches.css?v=122.0">
-  <link rel="stylesheet" href="css/paywall.css?v=122.0">
-  <link rel="stylesheet" href="css/inbox.css?v=122.0">
-  <link rel="stylesheet" href="css/chat.css?v=122.0">
-  <link rel="stylesheet" href="css/call.css?v=122.0">
-  <link rel="stylesheet" href="css/account.css?v=122.0">
-  <link rel="stylesheet" href="css/theme-bold.css?v=122.0">
+  <link rel="stylesheet" href="css/tokens.css?v=123.0">
+  <link rel="stylesheet" href="css/base.css?v=123.0">
+  <link rel="stylesheet" href="css/components.css?v=123.0">
+  <link rel="stylesheet" href="css/shell.css?v=123.0">
+  <link rel="stylesheet" href="css/auth.css?v=123.0">
+  <link rel="stylesheet" href="css/discovery.css?v=123.0">
+  <link rel="stylesheet" href="css/matches.css?v=123.0">
+  <link rel="stylesheet" href="css/paywall.css?v=123.0">
+  <link rel="stylesheet" href="css/inbox.css?v=123.0">
+  <link rel="stylesheet" href="css/chat.css?v=123.0">
+  <link rel="stylesheet" href="css/call.css?v=123.0">
+  <link rel="stylesheet" href="css/account.css?v=123.0">
+  <link rel="stylesheet" href="css/theme-bold.css?v=123.0">
   <meta name="theme-color" content="#0A0710" id="metaThemeColor">
   <!-- No automatic reload when an app update arrives: the service worker fetches the page,
        scripts and styles from the network first, so the app already opened on the newest code.
@@ -112,6 +112,10 @@
           ? ((window.matchMedia && window.matchMedia('(prefers-color-scheme: light)').matches) ? 'light' : 'dark')
           : (themePref === 'light' ? 'light' : 'dark');
         document.documentElement.setAttribute('data-theme', savedTheme);
+        var pal = localStorage.getItem('hmbs_palette');
+        document.documentElement.setAttribute('data-palette', /^(midnight|onyx|graphite|ink)$/.test(pal || '') ? pal : 'midnight');
+        var scene = localStorage.getItem('hmbs_scene');
+        if (/^(ocean|savanna|aurora|forest|reef|desert)$/.test(scene || '')) document.documentElement.setAttribute('data-scene', scene);
         var metaTheme = document.getElementById('metaThemeColor');
         if (metaTheme) metaTheme.setAttribute('content', savedTheme === 'light' ? '#FAF5EC' : '#07040C');
       } catch(e) {}
@@ -1419,6 +1423,30 @@
                   </span>
                 </span>
               </div>
+              <div class="row row-stack" id="settingsPaletteRow">
+                <span class="row-icon"><svg class="i" aria-hidden="true"><use href="#i-sparkles"/></svg></span>
+                <span class="row-body"><span class="row-title" id="paletteTitle">App colour</span><span class="row-sub" id="paletteLabel">Midnight Rose</span>
+                  <span class="palette-picker" role="radiogroup" aria-labelledby="paletteTitle">
+                    <button type="button" role="radio" class="palette-opt" data-palette-opt="midnight" aria-checked="true" onclick="setPalette('midnight')"><span class="palette-swatch" style="--sw-bg:#000;--sw-accent:linear-gradient(135deg,#D6305A,#B8287A)"></span>Midnight</button>
+                    <button type="button" role="radio" class="palette-opt" data-palette-opt="onyx" aria-checked="false" onclick="setPalette('onyx')"><span class="palette-swatch" style="--sw-bg:#080808;--sw-accent:linear-gradient(135deg,#F6D27A,#C98F2E)"></span>Onyx</button>
+                    <button type="button" role="radio" class="palette-opt" data-palette-opt="graphite" aria-checked="false" onclick="setPalette('graphite')"><span class="palette-swatch" style="--sw-bg:#25252A;--sw-accent:#D12A55"></span>Graphite</button>
+                    <button type="button" role="radio" class="palette-opt" data-palette-opt="ink" aria-checked="false" onclick="setPalette('ink')"><span class="palette-swatch" style="--sw-bg:#0B1222;--sw-accent:linear-gradient(135deg,#D62F63,#6E3FD6)"></span>Ink Blue</button>
+                  </span>
+                </span>
+              </div>
+              <div class="row row-stack" id="settingsSceneRow">
+                <span class="row-icon"><svg class="i" aria-hidden="true"><use href="#i-crown"/></svg></span>
+                <span class="row-body"><span class="row-title" id="sceneTitle">Gold themes<span class="scene-gold-tag">Gold</span></span><span class="row-sub" id="sceneLabel">Scenes behind your app and chats. Included with Gold and Platinum.</span>
+                  <span class="scene-picker" role="radiogroup" aria-labelledby="sceneTitle">
+                    <button type="button" role="radio" class="scene-opt" data-scene-opt="ocean" aria-checked="false" onclick="setScene('ocean')"><span class="scene-thumb" style="background-image:url('img/scenes/ocean.svg')"></span><span class="scene-lock" aria-hidden="true"><svg class="i"><use href="#i-lock"/></svg></span>Ocean</button>
+                    <button type="button" role="radio" class="scene-opt" data-scene-opt="savanna" aria-checked="false" onclick="setScene('savanna')"><span class="scene-thumb" style="background-image:url('img/scenes/savanna.svg')"></span><span class="scene-lock" aria-hidden="true"><svg class="i"><use href="#i-lock"/></svg></span>Savanna</button>
+                    <button type="button" role="radio" class="scene-opt" data-scene-opt="aurora" aria-checked="false" onclick="setScene('aurora')"><span class="scene-thumb" style="background-image:url('img/scenes/aurora.svg')"></span><span class="scene-lock" aria-hidden="true"><svg class="i"><use href="#i-lock"/></svg></span>Aurora</button>
+                    <button type="button" role="radio" class="scene-opt" data-scene-opt="forest" aria-checked="false" onclick="setScene('forest')"><span class="scene-thumb" style="background-image:url('img/scenes/forest.svg')"></span><span class="scene-lock" aria-hidden="true"><svg class="i"><use href="#i-lock"/></svg></span>Forest</button>
+                    <button type="button" role="radio" class="scene-opt" data-scene-opt="reef" aria-checked="false" onclick="setScene('reef')"><span class="scene-thumb" style="background-image:url('img/scenes/reef.svg')"></span><span class="scene-lock" aria-hidden="true"><svg class="i"><use href="#i-lock"/></svg></span>Coral reef</button>
+                    <button type="button" role="radio" class="scene-opt" data-scene-opt="desert" aria-checked="false" onclick="setScene('desert')"><span class="scene-thumb" style="background-image:url('img/scenes/desert.svg')"></span><span class="scene-lock" aria-hidden="true"><svg class="i"><use href="#i-lock"/></svg></span>Desert</button>
+                  </span>
+                </span>
+              </div>
               <div class="row row-stack" id="settingsWallpaperRow">
                 <span class="row-icon"><svg class="i" aria-hidden="true"><use href="#i-image"/></svg></span>
                 <span class="row-body"><span class="row-title" id="wallpaperTitle">Chat wallpaper</span><span class="row-sub">Changes with light and dark theme</span>
@@ -1626,6 +1654,7 @@
               <tr><th scope="row">Rewinds</th><td>1</td><td>Unlimited</td><td class="compare-gold">Unlimited</td><td>Unlimited</td></tr>
               <tr><th scope="row">See who liked you</th><td>—</td><td>—</td><td class="compare-gold">✓</td><td>✓</td></tr>
               <tr><th scope="row">1 Boost every week</th><td>—</td><td>—</td><td class="compare-gold">✓</td><td>✓</td></tr>
+              <tr><th scope="row">Gold themes</th><td>—</td><td>—</td><td class="compare-gold">✓</td><td>✓</td></tr>
               <tr><th scope="row">Add a note to your like</th><td>—</td><td>—</td><td>—</td><td>✓</td></tr>
               <tr><th scope="row">Your likes shown first</th><td>—</td><td>—</td><td>—</td><td>✓</td></tr>
             </tbody>
@@ -2077,11 +2106,11 @@
   <script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-storage-compat.js"></script>
 
   <!-- Firebase & Paystack Adapter Module -->
-  <script src="firebase-config.js?v=122.0"></script>
+  <script src="firebase-config.js?v=123.0"></script>
 
   <!-- Main Application Logic -->
-  <script src="script.js?v=122.0"></script>
-  <script src="photo-editor.js?v=122.0"></script>
+  <script src="script.js?v=123.0"></script>
+  <script src="photo-editor.js?v=123.0"></script>
 
     <!-- =====================================================
          MODAL: PREVIEW AS MATCH (Interactive Discovery Card Preview)

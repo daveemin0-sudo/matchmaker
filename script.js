@@ -1698,6 +1698,16 @@ function nativePlugin(name) {
   if (cap.Plugins && cap.Plugins[name]) return cap.Plugins[name];
   try { return typeof cap.registerPlugin === 'function' ? cap.registerPlugin(name) : null; } catch (_) { return null; }
 }
+// The page background of the current colour + light/dark, as #RRGGBB, for the phone's bars.
+function currentBgColor(theme) {
+  try {
+    const v = getComputedStyle(document.body || document.documentElement).getPropertyValue('--bg').trim();
+    if (/^#[0-9a-f]{6}$/i.test(v)) return v.toUpperCase();
+    if (/^#[0-9a-f]{3}$/i.test(v)) return ('#' + v.slice(1).split('').map(c => c + c).join('')).toUpperCase();
+  } catch (_) {}
+  return theme === 'light' ? SYSTEM_BAR_COLORS.light : SYSTEM_BAR_COLORS.dark;
+}
+
 function syncSystemBars(theme) {
   const bars = nativePlugin('SystemBars');
   const hook = nativePlugin('HookPush');
@@ -1706,7 +1716,7 @@ function syncSystemBars(theme) {
   const setWindow = () => {
     if (!hook || typeof hook.setWindowBackground !== 'function') return;
     // Only in app builds that have it; older builds just say "not implemented", which is fine.
-    Promise.resolve().then(() => hook.setWindowBackground({ color: isLight ? SYSTEM_BAR_COLORS.light : SYSTEM_BAR_COLORS.dark })).catch(() => {});
+    Promise.resolve().then(() => hook.setWindowBackground({ color: currentBgColor(theme) })).catch(() => {});
   };
   try {
     if (bars && typeof bars.setStyle === 'function') {
@@ -1737,9 +1747,11 @@ function setTheme(theme) {
   });
 
   const metaTheme = document.getElementById('metaThemeColor');
-  if (metaTheme) metaTheme.setAttribute('content', theme === 'light' ? '#FAF5EC' : '#0A0710');
+  if (metaTheme) metaTheme.setAttribute('content', currentBgColor(theme));
 
   syncSystemBars(theme);
+  if (typeof syncPaletteUi === 'function') syncPaletteUi();
+  if (typeof applyScene === 'function') applyScene();
 
   const darkBtn = document.getElementById('themeBtnDark');
   const lightBtn = document.getElementById('themeBtnLight');
@@ -1791,6 +1803,65 @@ function setThemePreference(pref) {
   try { localStorage.setItem(THEME_PREF_KEY, pref); } catch (_) {}
   applyThemePreference();
 }
+// ---------- App colour: Midnight Rose (default), Onyx & Gold, Graphite, Ink Blue ----------
+const PALETTES = { midnight: 'Midnight Rose', onyx: 'Onyx & Gold', graphite: 'Graphite', ink: 'Ink Blue' };
+function getPalette() {
+  let p = null;
+  try { p = localStorage.getItem('hmbs_palette'); } catch (_) {}
+  return PALETTES[p] ? p : 'midnight';
+}
+function syncPaletteUi() {
+  const p = getPalette();
+  document.querySelectorAll('[data-palette-opt]').forEach(b => b.setAttribute('aria-checked', b.dataset.paletteOpt === p ? 'true' : 'false'));
+  const label = document.getElementById('paletteLabel');
+  if (label) label.textContent = PALETTES[p];
+}
+function setPalette(p) {
+  if (!PALETTES[p]) p = 'midnight';
+  try { localStorage.setItem('hmbs_palette', p); } catch (_) {}
+  document.documentElement.setAttribute('data-palette', p);
+  syncPaletteUi();
+  setTheme(appState.theme || resolveTheme()); // repaint the phone's status bar in the new colour
+}
+window.setPalette = setPalette;
+
+// ---------- Gold themes: scenes for Gold and Platinum members ----------
+const SCENES = { ocean: 'Ocean', savanna: 'Savanna', aurora: 'Aurora', forest: 'Forest', reef: 'Coral reef', desert: 'Desert' };
+function canUseScenes() { return typeof hasVipLevel === 'function' && hasVipLevel('gold'); }
+function getScene() {
+  let v = null;
+  try { v = localStorage.getItem('hmbs_scene'); } catch (_) {}
+  return SCENES[v] ? v : '';
+}
+function applyScene() {
+  const sc = canUseScenes() ? getScene() : '';
+  if (sc) document.documentElement.setAttribute('data-scene', sc);
+  else document.documentElement.removeAttribute('data-scene');
+  const unlocked = canUseScenes();
+  document.querySelectorAll('[data-scene-opt]').forEach(b => {
+    b.setAttribute('aria-checked', b.dataset.sceneOpt === sc ? 'true' : 'false');
+    const lock = b.querySelector('.scene-lock');
+    if (lock) lock.hidden = unlocked;
+    b.setAttribute('aria-label', SCENES[b.dataset.sceneOpt] + (unlocked ? '' : ' (Gold)'));
+  });
+  const label = document.getElementById('sceneLabel');
+  if (label) label.textContent = sc ? `${SCENES[sc]} is on. Tap it again to go back to your app colour.` : (unlocked ? 'Scenes behind your app and chats.' : 'Scenes behind your app and chats. Included with Gold and Platinum.');
+}
+function setScene(sc) {
+  if (!canUseScenes()) {
+    showToast('Gold themes come with Gold and Platinum', 'gold');
+    if (typeof openPaywall === 'function') openPaywall();
+    return;
+  }
+  const next = getScene() === sc ? '' : (SCENES[sc] ? sc : ''); // tapping the active one turns it off
+  try { if (next) localStorage.setItem('hmbs_scene', next); else localStorage.removeItem('hmbs_scene'); } catch (_) {}
+  applyScene();
+  setTheme(appState.theme || resolveTheme());
+}
+window.setScene = setScene;
+window.applyScene = applyScene;
+window.getPalette = getPalette;
+
 window.getThemePreference = getThemePreference;
 window.setThemePreference = setThemePreference;
 window.applyThemePreference = applyThemePreference;
@@ -2458,6 +2529,7 @@ async function handleLogin() {
             const vipExpiryMs = uData.vipExpiry?.toMillis ? uData.vipExpiry.toMillis() : 0;
             appState.isVip = Boolean(uData.isVip && (!vipExpiryMs || vipExpiryMs > Date.now()));
             appState.vipLevel = appState.isVip ? (['plus', 'gold', 'platinum'].includes(uData.vipLevel) ? uData.vipLevel : 'gold') : null;
+            if (typeof applyScene === 'function') applyScene(); // a Gold theme switches off if the membership ended
             currentUser.isVerified = uData.isVerified === true;
             currentUser.photoVerification = uData.photoVerification || '';
             currentUser.photoVerificationNote = uData.photoVerificationNote || '';
@@ -15300,7 +15372,7 @@ const VIP_LEVEL_RANK = { plus: 1, gold: 2, platinum: 3 };
 const VIP_LEVEL_TITLE = { plus: 'Hook Me Plus', gold: 'Hook Me Gold', platinum: 'Hook Me Platinum' };
 const VIP_LEVEL_PERKS = {
   plus: ['Unlimited likes', 'Unlimited rewinds'],
-  gold: ['Unlimited likes and rewinds', 'See who liked you', '1 free Boost every week: 30 minutes at the front of Discover'],
+  gold: ['Unlimited likes and rewinds', 'See who liked you', '1 free Boost every week: 30 minutes at the front of Discover', 'Gold themes: ocean, savanna, aurora and more'],
   platinum: ['Everything in Gold', 'Add a note to your like, before you match', 'Your likes are shown first in their Discover']
 };
 function vipLevel() { return appState.isVip ? (VIP_LEVEL_RANK[appState.vipLevel] ? appState.vipLevel : 'gold') : null; }
