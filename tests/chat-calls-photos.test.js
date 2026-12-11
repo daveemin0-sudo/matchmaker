@@ -31,7 +31,7 @@ test('a call record sits where the call started, before messages sent during it'
 });
 
 test('delete: your messages "for me" or "for everyone"; theirs only "for me"', () => {
-  const del = pick('deleteMessagePrompt');
+  const del = pick('deleteMessagePrompt') + pick('_deleteOneMessage'); // one message or several picked together
   assert.match(del, /const isMine = msg\.sender === 'me'/);
   assert.match(del, /chooseDeleteMode\(isMine\)/);
   assert.match(del, /if \(mode === 'everyone' && isMine\)/);

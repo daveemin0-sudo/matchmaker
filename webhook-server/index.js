@@ -4,6 +4,7 @@ const express = require('express');
 const crypto = require('crypto');
 const admin = require('firebase-admin');
 const fetch = require('node-fetch');
+const linkPreview = require('./link-preview');
 
 const app = express();
 const PORT = Number(process.env.PORT || 3001);
@@ -2087,6 +2088,24 @@ function announcementOut(d) {
   return { id: d.id, title: v.title || '', body: v.body || '', imageUrl: v.imageUrl || '', ctaLabel: v.ctaLabel || '', ctaAction: v.ctaAction || '', ctaUrl: v.ctaUrl || '',
     createdAt: Number(v.createdAtMs) || (v.createdAt?.toMillis ? v.createdAt.toMillis() : 0), notified: v.notified || 0 };
 }
+
+// Link preview for a chat message (title, description, picture, site). Private addresses
+// are refused at connection time; see link-preview.js.
+app.get('/links/preview', requireAuth, async (req, res) => {
+  if (!rateLimit('link-preview:' + req.user.uid, 60, 10 * 60 * 1000)) return res.status(429).json({ success: false, error: 'Too many requests. Please try again later.' });
+  const url = String(req.query.url || '');
+  if (!url || url.length > 2048) return res.status(400).json({ success: false, error: 'No link.' });
+  try {
+    const out = await linkPreview.getPreview(url, fetch);
+    if (!out.ok) return res.json({ success: true, preview: null });
+    const { title, description, image, site } = out;
+    res.set('Cache-Control', 'private, max-age=3600');
+    return res.json({ success: true, preview: { url: out.url, title, description, image, site } });
+  } catch (err) {
+    console.error('link preview error:', err.message);
+    return res.json({ success: true, preview: null });
+  }
+});
 
 app.get('/announcements', requireAuth, async (req, res) => {
   try {

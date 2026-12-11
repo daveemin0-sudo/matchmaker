@@ -1911,6 +1911,7 @@ function updateBottomNav(screenId) {
 function closeAnyOpenModal() {
   // Photo editor over the send preview: back leaves the editor, keeping the photo as it was.
   if (window.PhotoEditor && window.PhotoEditor._state()) { window.PhotoEditor.close(); return true; }
+  if (typeof _selectMode !== 'undefined' && _selectMode) { exitSelectMode(); return true; }
   // 0. Reaction picker / action sheet popup
   if (document.getElementById('reactionPickerPopup') || document.querySelector('.msg-action-backdrop') || (typeof _reactionPickerOpen !== 'undefined' && _reactionPickerOpen)) {
     if (typeof closeReactionPicker === 'function') closeReactionPicker();
@@ -6892,6 +6893,7 @@ function clearChatNotifications(partnerId) {
 window.clearChatNotifications = clearChatNotifications;
 
 function openChat(profileId, { fromHistory = false } = {}) {
+  if (typeof _selectMode !== 'undefined' && _selectMode) exitSelectMode();
   if (typeof clearMarkedUnread === 'function') clearMarkedUnread(profileId);
   // Message notifications carry the chat's id ("uidA_uidB"); a chat is opened by the other person's id.
   if (typeof profileId === 'string' && profileId.includes('_')) {
@@ -7881,6 +7883,216 @@ function dismissScamShield(msgId) {
 }
 window.dismissScamShield = dismissScamShield;
 
+// ---------- Select several messages (like WhatsApp): copy, forward or delete them together ----------
+var _selectMode = false;
+var _selectedIds = new Set();
+function enterSelectMode(firstId) {
+  _selectMode = true;
+  _selectedIds = new Set(firstId ? [String(firstId)] : []);
+  document.getElementById('chatScreen')?.classList.add('is-selecting');
+  const bar = document.getElementById('chatSelectBar');
+  if (bar) bar.hidden = false;
+  _applySelection();
+  if (navigator.vibrate) { try { navigator.vibrate(10); } catch (_) {} }
+}
+function exitSelectMode() {
+  _selectMode = false;
+  _selectedIds.clear();
+  document.getElementById('chatScreen')?.classList.remove('is-selecting');
+  const bar = document.getElementById('chatSelectBar');
+  if (bar) bar.hidden = true;
+  document.querySelectorAll('#chatMessages .msg-row.is-selected').forEach(r => { r.classList.remove('is-selected'); r.removeAttribute('aria-selected'); });
+}
+function _applySelection() {
+  document.querySelectorAll('#chatMessages .msg-row').forEach(r => {
+    const on = _selectedIds.has(String(r.dataset.msgId));
+    r.classList.toggle('is-selected', on);
+    r.setAttribute('aria-selected', on ? 'true' : 'false');
+  });
+  const n = _selectedIds.size;
+  const count = document.getElementById('chatSelectCount');
+  if (count) count.textContent = n === 1 ? '1 selected' : `${n} selected`;
+  const msgs = [..._selectedIds].map(id => getMessageInfo(id).msg).filter(Boolean);
+  const bar = document.getElementById('chatSelectBar');
+  if (bar) {
+    bar.querySelector('[data-sel="copy"]').hidden = !msgs.some(m => m.text && !m.isCall);
+    bar.querySelector('[data-sel="forward"]').hidden = !msgs.length || msgs.every(m => m.viewOnce || m.isCall);
+    bar.querySelectorAll('[data-sel]').forEach(b => { if (b.dataset.sel !== 'close') b.disabled = !n; });
+  }
+}
+function toggleSelectMessage(msgId) {
+  const id = String(msgId);
+  if (_selectedIds.has(id)) _selectedIds.delete(id); else _selectedIds.add(id);
+  if (!_selectedIds.size) { exitSelectMode(); return; }
+  _applySelection();
+}
+async function selectionAction(act) {
+  const ids = [..._selectedIds];
+  const msgs = ids.map(id => ({ id, msg: getMessageInfo(id).msg })).filter(x => x.msg)
+    .sort((a, b) => messageTimeMs(a.msg) - messageTimeMs(b.msg));
+  if (act === 'close') return exitSelectMode();
+  if (!msgs.length) return;
+  if (act === 'copy') {
+    const text = msgs.map(x => x.msg.text).filter(Boolean).join('\n');
+    try { await navigator.clipboard.writeText(text); } catch (_) {}
+    showToast(msgs.length > 1 ? 'Messages copied' : 'Copied', 'success');
+    exitSelectMode();
+  } else if (act === 'forward') {
+    const ok = msgs.filter(x => !x.msg.viewOnce && !x.msg.isCall).map(x => x.id);
+    if (!ok.length) { showToast('These messages can’t be forwarded.', 'info'); return; }
+    exitSelectMode();
+    forwardMessagePrompt(ok);
+  } else if (act === 'delete') {
+    const myUid = (typeof fbAuth !== 'undefined' && fbAuth?.currentUser?.uid) || null;
+    const allMine = msgs.every(x => x.msg.sender === 'me' || (myUid && x.msg.senderId === myUid));
+    const mode = await chooseDeleteMode(allMine, msgs.length);
+    if (!mode) return;
+    const matchId = (typeof getActiveMatchId === 'function' ? getActiveMatchId() : null) || null;
+    msgs.forEach(x => _deleteOneMessage(matchId, x.id, mode));
+    exitSelectMode();
+    saveToStorage();
+    renderChatThread();
+    renderConversationList();
+    showToast(msgs.length > 1 ? `${msgs.length} messages deleted` : 'Message deleted', 'success');
+  }
+}
+window.enterSelectMode = enterSelectMode;
+window.exitSelectMode = exitSelectMode;
+window.selectionAction = selectionAction;
+// In select mode, a tap on a message picks it (and does nothing else).
+document.addEventListener('click', e => {
+  if (!_selectMode) return;
+  const row = e.target.closest && e.target.closest('#chatMessages .msg-row');
+  if (!row) return;
+  e.preventDefault(); e.stopPropagation();
+  toggleSelectMessage(row.dataset.msgId);
+}, true);
+
+// ---------- Links in messages: tappable, with a preview card (like WhatsApp) ----------
+// "https://…", "http://…" and "www.…" become links. Text is escaped first; only the URL
+// itself becomes an <a>, so nothing in a message can inject markup.
+var LINK_RE = /\b((?:https?:\/\/|www\.)[^\s<>"'`]+[^\s<>"'`.,;:!?)\]}])/gi;
+function _normUrl(u) { return /^https?:\/\//i.test(u) ? u : 'https://' + u; }
+function firstUrlIn(text) {
+  LINK_RE.lastIndex = 0;
+  const m = LINK_RE.exec(String(text || ''));
+  if (!m) return '';
+  try { const u = new URL(_normUrl(m[1])); return /^https?:$/.test(u.protocol) ? u.toString() : ''; } catch (_) { return ''; }
+}
+function linkifyText(text, isSent) {
+  const t = String(text || '');
+  let out = '', last = 0, m;
+  LINK_RE.lastIndex = 0;
+  while ((m = LINK_RE.exec(t))) {
+    let url = '';
+    try { const u = new URL(_normUrl(m[1])); if (/^https?:$/.test(u.protocol)) url = u.toString(); } catch (_) {}
+    out += escHtml(t.slice(last, m.index));
+    out += url
+      ? `<a class="msg-link" href="${escHtml(url)}" target="_blank" rel="noopener noreferrer nofollow" onclick="return openChatLink(event, this.href, ${isSent ? 'true' : 'false'})">${escHtml(m[1])}</a>`
+      : escHtml(m[1]);
+    last = m.index + m[1].length;
+  }
+  return out + escHtml(t.slice(last));
+}
+window.linkifyText = linkifyText;
+
+var _linkPreviewCache = (() => { try { return JSON.parse(localStorage.getItem('hmbs_link_previews') || '{}'); } catch (_) { return {}; } })();
+var _linkPreviewPending = {};
+function _saveLinkPreviews() {
+  try {
+    const keys = Object.keys(_linkPreviewCache);
+    if (keys.length > 200) keys.slice(0, keys.length - 200).forEach(k => delete _linkPreviewCache[k]);
+    localStorage.setItem('hmbs_link_previews', JSON.stringify(_linkPreviewCache));
+  } catch (_) {}
+}
+function linkPreviewCardHtml(p, isSent) {
+  if (!p) return '';
+  let host = '';
+  try { host = new URL(p.url).hostname.replace(/^www\./, ''); } catch (_) {}
+  return `<a class="lp-card" href="${escHtml(p.url)}" target="_blank" rel="noopener noreferrer nofollow" onclick="return openChatLink(event, this.href, ${isSent ? 'true' : 'false'})">
+      ${p.image ? `<span class="lp-img"><img src="${escHtml(p.image)}" alt="" loading="lazy" referrerpolicy="no-referrer" onerror="this.parentNode.remove()"></span>` : ''}
+      <span class="lp-body">
+        ${p.title ? `<span class="lp-title">${escHtml(p.title)}</span>` : ''}
+        ${p.description ? `<span class="lp-desc">${escHtml(p.description)}</span>` : ''}
+        <span class="lp-site">${escHtml(host || p.site || '')}</span>
+      </span>
+    </a>`;
+}
+function linkPreviewSlotHtml(url, isSent) {
+  const c = _linkPreviewCache[url];
+  if (c && c.p) return linkPreviewCardHtml(c.p, isSent);
+  if (c && c.none) return '';
+  return `<span class="lp-slot" data-lp-url="${escHtml(url)}" data-lp-sent="${isSent ? '1' : ''}"></span>`;
+}
+async function fetchLinkPreview(url) {
+  if (_linkPreviewCache[url]) return _linkPreviewCache[url].p || null;
+  if (_linkPreviewPending[url]) return _linkPreviewPending[url];
+  if (typeof BACKEND_URL === 'undefined' || typeof getBackendAuthHeaders !== 'function' || typeof fbAuth === 'undefined' || !fbAuth?.currentUser) return null;
+  _linkPreviewPending[url] = (async () => {
+    try {
+      const headers = await getBackendAuthHeaders();
+      const res = await fetch(`${BACKEND_URL}/links/preview?url=${encodeURIComponent(url)}`, { headers });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data.success) return null; // try again another time
+      _linkPreviewCache[url] = data.preview ? { p: data.preview } : { none: 1 };
+      _saveLinkPreviews();
+      return data.preview || null;
+    } catch (_) { return null; } finally { delete _linkPreviewPending[url]; }
+  })();
+  return _linkPreviewPending[url];
+}
+function hydrateLinkPreviews(root) {
+  (root || document).querySelectorAll('.lp-slot[data-lp-url]').forEach(async slot => {
+    const url = slot.getAttribute('data-lp-url');
+    const p = await fetchLinkPreview(url);
+    if (!p || !slot.isConnected) { if (_linkPreviewCache[url]?.none && slot.isConnected) slot.remove(); return; }
+    const c = document.getElementById('chatMessages');
+    const nearBottom = c && c.scrollHeight - c.scrollTop - c.clientHeight < 80;
+    slot.outerHTML = linkPreviewCardHtml(p, slot.getAttribute('data-lp-sent') === '1');
+    if (nearBottom && c) c.scrollTop = c.scrollHeight;
+  });
+}
+window.hydrateLinkPreviews = hydrateLinkPreviews;
+
+// Links from a match open only after a quick safety check: where it really goes, and a
+// reminder never to type passwords or pay through links from someone you haven't met.
+function openChatLink(event, href, isSent) {
+  if (event) { event.preventDefault(); event.stopPropagation(); }
+  let u;
+  try { u = new URL(href); } catch (_) { return false; }
+  if (!/^https?:$/.test(u.protocol)) return false;
+  const go = () => { try { window.open(u.toString(), '_blank', 'noopener,noreferrer'); } catch (_) {} };
+  if (isSent) { go(); return false; }
+  document.getElementById('linkSafetySheet')?.remove();
+  const ov = document.createElement('div');
+  ov.id = 'linkSafetySheet'; ov.className = 'sheet-overlay open'; ov.style.display = 'flex';
+  ov.innerHTML = `
+    <div class="sheet" role="dialog" aria-modal="true" aria-labelledby="linkSafetyTitle">
+      <div class="sheet-grabber" aria-hidden="true"></div>
+      <div class="sheet-head"><h2 class="sheet-title" id="linkSafetyTitle">Open this link?</h2>
+        <button type="button" class="btn btn-icon btn-ghost" data-act="close" aria-label="Close"><svg class="i" aria-hidden="true"><use href="#i-x"/></svg></button></div>
+      <div class="sheet-body">
+        <p class="link-safety-host"><svg class="i" aria-hidden="true"><use href="#i-globe"/></svg><b></b></p>
+        <p class="link-safety-url"></p>
+        <p class="link-safety-tip"><svg class="i" aria-hidden="true"><use href="#i-shield-alert"/></svg>Never type a password or code, or pay, on a page someone sent you here.</p>
+      </div>
+      <div class="sheet-foot"><button type="button" class="btn" data-act="close">Cancel</button><button type="button" class="btn btn-primary" data-act="open">Open link</button></div>
+    </div>`;
+  ov.querySelector('.link-safety-host b').textContent = u.hostname.replace(/^www\./, '');
+  ov.querySelector('.link-safety-url').textContent = u.toString().slice(0, 300);
+  const close = () => { if (typeof dialogClosed === 'function') dialogClosed(ov); ov.remove(); };
+  ov.addEventListener('click', e => {
+    if (e.target === ov) return close();
+    const act = e.target.closest('[data-act]')?.dataset.act;
+    if (act === 'close') close();
+    if (act === 'open') { close(); go(); }
+  });
+  document.body.appendChild(ov);
+  if (typeof dialogOpened === 'function') dialogOpened(ov, { close });
+  return false;
+}
+window.openChatLink = openChatLink;
+
 // A message of only 1–3 emoji is shown big with no bubble, like WhatsApp. Returns the count or 0.
 function isJumboEmoji(text) {
   const t = String(text || '').trim();
@@ -8133,11 +8345,13 @@ function renderChatThread() {
         </div>`;
     } else {
       const jumbo = !quoteHtml && isJumboEmoji(msg.text);
+      const firstLink = jumbo ? '' : firstUrlIn(msg.text);
       bubbleHtml = `
-        <div class="msg-bubble ${isSent ? 'sent' : 'received'} ${jumbo ? `msg-jumbo msg-jumbo-${jumbo}` : ''}" ${pressEvents}>
+        <div class="msg-bubble ${isSent ? 'sent' : 'received'} ${jumbo ? `msg-jumbo msg-jumbo-${jumbo}` : ''} ${firstLink ? 'has-link' : ''}" ${pressEvents}>
           ${quoteHtml}
+          ${firstLink ? linkPreviewSlotHtml(firstLink, isSent) : ''}
           <div class="msg-text-wrap">
-            <span class="msg-text">${escHtml(msg.text)}${editedHtml}</span>
+            <span class="msg-text">${linkifyText(msg.text, isSent)}${editedHtml}</span>
             ${timeBadgeHtml}
           </div>
         </div>`;
@@ -8171,6 +8385,8 @@ function renderChatThread() {
 
   container.innerHTML = html;
   groupMessageRows(container);
+  hydrateLinkPreviews(container);
+  if (_selectMode) _applySelection();
   const _theirsNow = hist.filter(m => m.sender === 'them').length;
   const _lastMine = hist.length && hist[hist.length - 1].sender === 'me';
   container.dataset.theirs = String(_theirsNow);
@@ -17437,6 +17653,7 @@ let _longPressStartY = 0;
 
 function startLongPress(event, matchId, msgId) {
   clearTimeout(_longPressTimer);
+  if (_selectMode) return; // in select mode a tap picks the message instead
   if (event && event.touches && event.touches[0]) {
     _longPressStartX = event.touches[0].clientX;
     _longPressStartY = event.touches[0].clientY;
@@ -17570,6 +17787,7 @@ function showReactionPicker(event, matchId, msgId) {
     <button type="button" class="menu-item" role="menuitem" onclick="event.stopPropagation();forwardMessagePrompt('${msgId}');closeReactionPicker();">${ic('forward')}Forward</button>
     <button type="button" class="menu-item" role="menuitem" onclick="event.stopPropagation();shareMessageOutside('${msgId}');closeReactionPicker();">${ic('share-2')}Share</button>${(msg && msg.text && !msg.isCall) ? `
     <button type="button" class="menu-item" role="menuitem" onclick="event.stopPropagation();copyMessageText('${msgId}');closeReactionPicker();">${ic('copy')}Copy text</button>` : ''}
+    <button type="button" class="menu-item" role="menuitem" onclick="event.stopPropagation();closeReactionPicker();enterSelectMode('${msgId}');">${ic('circle-check')}Select</button>
     <button type="button" class="menu-item is-danger" role="menuitem" onclick="event.stopPropagation();deleteMessagePrompt('${matchId}','${msgId}');closeReactionPicker();">${ic('trash-2')}Delete</button>
   `;
   actionsList.innerHTML = actionsHtml;
@@ -17662,7 +17880,7 @@ function _rememberHiddenMessage(...ids) {
   try { localStorage.setItem(HIDDEN_MSGS_KEY(), JSON.stringify([...set].slice(-2000))); } catch (_) {}
 }
 
-function chooseDeleteMode(canDeleteForEveryone) {
+function chooseDeleteMode(canDeleteForEveryone, count = 1) {
   return new Promise((resolve) => {
     document.getElementById('deleteChoiceSheet')?.remove();
     const ov = document.createElement('div');
@@ -17672,7 +17890,7 @@ function chooseDeleteMode(canDeleteForEveryone) {
     ov.innerHTML = `
       <div class="sheet" role="dialog" aria-modal="true" aria-labelledby="deleteChoiceTitle">
         <div class="sheet-body">
-          <h2 class="sheet-title" id="deleteChoiceTitle">Delete message?</h2>
+          <h2 class="sheet-title" id="deleteChoiceTitle">${count > 1 ? `Delete ${count} messages?` : 'Delete message?'}</h2>
           <p class="u-muted" style="margin:8px 0 16px">${canDeleteForEveryone
             ? 'Delete for everyone removes it from both chats.'
             : 'This removes it from your chat only. They will still see it.'}</p>
@@ -17699,12 +17917,23 @@ function chooseDeleteMode(canDeleteForEveryone) {
 }
 
 async function deleteMessagePrompt(matchId, msgId) {
-  const { msg, idx, hist } = getMessageInfo(msgId);
+  const { msg } = getMessageInfo(msgId);
   if (!msg) return;
   const myUid = (typeof fbAuth !== 'undefined' && fbAuth?.currentUser?.uid) || null;
   const isMine = msg.sender === 'me' || (myUid && (msg.senderId === myUid));
   const mode = await chooseDeleteMode(isMine);
   if (!mode) return;
+  _deleteOneMessage(matchId, msgId, mode);
+  saveToStorage();
+  renderChatThread();
+  renderConversationList();
+}
+
+function _deleteOneMessage(matchId, msgId, mode) {
+  const { msg, idx, hist } = getMessageInfo(msgId);
+  if (!msg) return;
+  const myUid = (typeof fbAuth !== 'undefined' && fbAuth?.currentUser?.uid) || null;
+  const isMine = msg.sender === 'me' || (myUid && (msg.senderId === myUid));
 
   const targetFirestoreId = msg?.firestoreId && !String(msg.firestoreId).startsWith('local_')
     ? msg.firestoreId
@@ -17733,10 +17962,6 @@ async function deleteMessagePrompt(matchId, msgId) {
         .catch((err) => console.warn('Could not save "delete for me":', err.message));
     }
   }
-
-  saveToStorage();
-  renderChatThread();
-  renderConversationList();
 }
 
 function copyMessageText(msgId) {
@@ -17823,13 +18048,20 @@ function closeForwardModal() {
 
 async function forwardMessageToUser(targetUserId) {
   if (!_pendingForwardMsgId) return;
+  // One message, or several picked in select mode (sent in the order they were written).
+  const ids = [].concat(_pendingForwardMsgId);
+  const sources = ids.map(id => getMessageInfo(id).msg).filter(m => m && !m.viewOnce && !m.isCall && !m.deleted)
+    .sort((a, b) => messageTimeMs(a) - messageTimeMs(b));
+  if (!sources.length) { closeForwardModal(); return; }
+  const targetUserForToast = matchedUsers.find(u => u.id === targetUserId);
+  for (const sourceMsg of sources) _forwardOneMessage(sourceMsg, targetUserId);
+  closeForwardModal();
+  renderConversationList();
+  if (appState.currentChatId === targetUserId) renderChatThread();
+  showToast(`Sent ${sources.length > 1 ? sources.length + ' messages ' : ''}to ${targetUserForToast ? targetUserForToast.name : 'contact'}`, 'gold');
+}
 
-  const { msg: sourceMsg } = getMessageInfo(_pendingForwardMsgId);
-  if (!sourceMsg) {
-    closeForwardModal();
-    return;
-  }
-
+function _forwardOneMessage(sourceMsg, targetUserId) {
   const targetUser = matchedUsers.find(u => u.id === targetUserId);
   const targetName = targetUser ? targetUser.name : 'contact';
 
@@ -17863,13 +18095,7 @@ async function forwardMessageToUser(targetUserId) {
     sendRealtimeMessage(matchId, forwardedMsg.text, forwardedMsg.isVoice, forwardedMsg.audioUrl, forwardedMsg.imageUrl,
       null, forwardedMsg.videoUrl, forwardedMsg.isVideo, localId, forwardedMsg.duration);
   }
-
-  closeForwardModal();
-  renderConversationList();
-  if (appState.currentChatId === targetUserId) {
-    renderChatThread();
-  }
-  showToast(`Sent to ${targetName}`, 'gold');
+  void targetName;
 }
 
 async function toggleMsgReaction(matchId, msgId, emoji) {

@@ -30,8 +30,8 @@ test('messages can only be edited for 15 minutes, in the app and in the rules', 
 });
 
 test('a deleted newest message disappears from the chat list too', () => {
-  assert.match(fn('deleteMessagePrompt'), /_hidePreviewUpTo\(/);
-  assert.match(fn('deleteMessagePrompt'), /refreshMatchPreview\(activeMatchId\)/);
+  assert.match(fn('_deleteOneMessage'), /_hidePreviewUpTo\(/);
+  assert.match(fn('_deleteOneMessage'), /refreshMatchPreview\(activeMatchId\)/);
   assert.match(fn('matchLastMessagePreview'), /hmbs_previewhide_/);
   assert.match(fb, /async function refreshMatchPreview\(matchId\)/);
 });
