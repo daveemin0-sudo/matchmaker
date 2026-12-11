@@ -32,17 +32,17 @@
   color-scheme: dark;
 
   /* ---- Colour: dark (default) ---- */
-  /* "Lagos Bold": neutral charcoal so photos and crimson carry the colour. */
-  --bg:             #0F0F12;
-  --surface:        #18181D;
-  --surface-raised: #222229;
-  --surface-sunken: #0A0A0C;
-  --border:         rgba(255, 255, 255, 0.10);
-  --border-strong:  rgba(255, 255, 255, 0.20);
+  /* "Afterglow": a warm plum night (Lagos after dark) so photos and the crimson glow carry the colour. */
+  --bg:             #140B11;
+  --surface:        #1E131A;
+  --surface-raised: #2A1B24;
+  --surface-sunken: #0C060A;
+  --border:         rgba(255, 214, 230, 0.09);
+  --border-strong:  rgba(255, 214, 230, 0.18);
 
-  --text:   #F7F5F8;
-  --text-2: #C4C3CC;
-  --text-3: #9C9BA7;
+  --text:   #FBF4F7;
+  --text-2: #D0C2CA;
+  --text-3: #A6949F;
 
   --primary:         #C42A50;   /* brand crimson (logo): buttons, selected states */
   --primary-hover:   #B3254A;
@@ -50,6 +50,10 @@
   --primary-text:    #FF7090;   /* primary used AS TEXT/ICON on dark surfaces */
   --primary-soft:    rgba(196, 42, 80, 0.18);
   --on-primary:      #FFFFFF;
+  /* The signature: coral-red → crimson → berry. White text passes 4.5:1 on every stop. */
+  --glow: linear-gradient(135deg, #D63A4C 0%, #C42A50 48%, #B8287A 100%);
+  --glow-shadow: 0 8px 22px rgba(196, 42, 80, 0.38);
+  --glow-soft: radial-gradient(120% 55% at 50% -12%, rgba(196, 42, 80, 0.20), rgba(184, 40, 122, 0.06) 45%, transparent 70%);
 
   --gold:      #FFD27A;         /* highlights: premium, things in common, super like */
   --gold-text: #FFD27A;
@@ -127,12 +131,14 @@ html[data-theme="light"],
 [data-theme="light"] {
   color-scheme: light;
 
-  --bg:             #FAF6F3;
+  --bg:             #FFF7F8;
   --surface:        #FFFFFF;
   --surface-raised: #FFFFFF;
-  --surface-sunken: #F1EAE5;
-  --border:         rgba(30, 21, 25, 0.12);
-  --border-strong:  rgba(30, 21, 25, 0.24);
+  --surface-sunken: #F8ECEF;
+  --border:         rgba(60, 20, 35, 0.10);
+  --border-strong:  rgba(60, 20, 35, 0.20);
+  --glow-shadow: 0 8px 20px rgba(196, 42, 80, 0.26);
+  --glow-soft: radial-gradient(120% 55% at 50% -12%, rgba(196, 42, 80, 0.10), rgba(184, 40, 122, 0.03) 45%, transparent 70%);
 
   --text:   #1E1519;
   --text-2: #54454D;

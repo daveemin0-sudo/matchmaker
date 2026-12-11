@@ -8117,8 +8117,30 @@ function renderChatThread() {
   });
 
   container.innerHTML = html;
+  groupMessageRows(container);
   container.scrollTop = container.scrollHeight;
 }
+
+// Back-to-back messages from the same person read as one run, like WhatsApp/iMessage:
+// tighter gaps, and the bubble "tail" corner only on the last one of the run.
+function groupMessageRows(container) {
+  if (!container) return;
+  const kids = Array.from(container.children);
+  let prev = null;
+  kids.forEach(el => {
+    const isRow = el.classList && el.classList.contains('msg-row');
+    if (!isRow) { prev = null; return; }
+    el.classList.remove('grp-cont', 'grp-more');
+    const side = el.classList.contains('sent') ? 'sent' : 'received';
+    const isCall = Boolean(el.querySelector('.msg-call-card'));
+    if (prev && prev.side === side && !isCall && !prev.isCall) {
+      el.classList.add('grp-cont');
+      prev.el.classList.add('grp-more');
+    }
+    prev = { el, side, isCall };
+  });
+}
+window.groupMessageRows = groupMessageRows;
 
 // ==========================================================
 // TAP-TO-RETRY ENGINE FOR FAILED MESSAGES & VOICE NOTES
