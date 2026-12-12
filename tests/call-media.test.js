@@ -16,6 +16,7 @@ function extract(startMarker, endMarker) {
 
 const failSrc = extract('function failCallMedia(', '// Call (TURN) servers.');
 const wireSrc = extract('async function wireCallPeerConnection(', '\nasync function ');
+const controlSrc = extract('function wireCallControlChannel(', 'async function wireCallPeerConnection(');
 
 function sandbox({ relay = false } = {}) {
   const timers = [];
@@ -46,7 +47,7 @@ function sandbox({ relay = false } = {}) {
   ctx.showToast = (msg, kind) => ctx.toasts.push({ msg, kind });
   ctx.endCall = (toast, status) => { ctx.endCalls.push(status || null); ctx.activePeerConnection = null; };
   vm.createContext(ctx);
-  vm.runInContext(`${failSrc}\n${wireSrc}`, ctx);
+  vm.runInContext(`${failSrc}\n${controlSrc}\n${wireSrc}`, ctx);
   // Fire every pending, uncleared timer whose delay is at most ms.
   ctx.advance = (ms) => {
     let ran = true;
@@ -146,4 +147,72 @@ test('failed calls are logged and rendered as "didn\'t connect", with no duratio
   assert.match(src, /status === 'failed'\) \{\s*displayText = `\$\{isVideo \? 'Video' : 'Voice'\} call didn't connect`/);
   assert.match(src, /const isFailed = msg\.callStatus === 'failed';/);
   assert.match(src, /last\.callStatus === 'failed'/);
+});
+
+// Hanging up travels over a direct line between the two devices, not only the call document.
+function controlPc() {
+  const pc = {
+    iceConnectionState: 'new',
+    addTrack() {}, getSenders: () => [],
+    addIceCandidate: async () => {},
+    sctp: { transport: { state: 'connected' } },
+    channels: [],
+    createDataChannel(label, opts) { const ch = { label, opts, readyState: 'open', sent: [], send(d) { this.sent.push(d); } }; this.channels.push(ch); return ch; },
+  };
+  return pc;
+}
+
+test('the hang-up line is set up before the offer/answer, the same way on both sides', async () => {
+  const ctx = sandbox();
+  const pc = controlPc();
+  const callRef = { collection: () => ({ add: async () => {}, onSnapshot: () => () => {} }) };
+  ctx.activePeerConnection = pc;
+  await ctx.wireCallPeerConnection('audio', pc, callRef);
+  assert.equal(pc.channels.length, 1);
+  assert.deepEqual(JSON.parse(JSON.stringify(pc.channels[0].opts)), { negotiated: true, id: 0 });
+});
+
+test('"bye" from the other side ends the call at once', async () => {
+  const ctx = sandbox();
+  const pc = controlPc();
+  ctx.activePeerConnection = pc;
+  ctx.wireCallControlChannel(pc);
+  pc.__control.onmessage({ data: 'something else' });
+  assert.deepEqual(ctx.endCalls, []);
+  pc.__control.onmessage({ data: 'bye' });
+  assert.deepEqual(ctx.endCalls, [null]);
+});
+
+test('the line closing ends the call only when they closed it, not on a network drop', () => {
+  const ctx = sandbox();
+  const pc = controlPc();
+  ctx.activePeerConnection = pc;
+  ctx.wireCallControlChannel(pc);
+  pc.__control.onclose();
+  assert.deepEqual(ctx.endCalls, [], 'secure link still up: a drop, left to the reconnect logic');
+  pc.sctp.transport.state = 'closed';
+  pc.__control.onclose();
+  assert.deepEqual(ctx.endCalls, [null]);
+});
+
+test('sending "bye" works only on an open line and never throws', () => {
+  const ctx = sandbox();
+  const pc = controlPc();
+  ctx.wireCallControlChannel(pc);
+  assert.equal(ctx.sendCallBye(pc), true);
+  assert.deepEqual(pc.__control.sent, ['bye']);
+  pc.__control.readyState = 'closed';
+  assert.equal(ctx.sendCallBye(pc), false);
+  assert.equal(ctx.sendCallBye(null), false);
+  assert.equal(ctx.sendCallBye({}), false);
+});
+
+test('hanging up tells the other side first: "bye", then "ended" in the call document, then tidying up', () => {
+  const end = extract('function endCall(showToastMessage = true, explicitStatus = null) {', '\nfunction endVideoCall');
+  const bye = end.indexOf('sendCallBye(activePeerConnection)');
+  const ended = end.indexOf("status: 'ended'");
+  const log = end.indexOf('logCallInChat(');
+  assert.ok(bye > 0 && ended > bye && log > ended, 'bye, then the call document, before the call log');
+  assert.equal(end.split("status: 'ended'").length, 2, 'the call document is written once');
+  assert.match(end, /if \(byeSent\) setTimeout\(\(\) => \{ try \{ closingPc\.close\(\); \} catch \(_\) \{\} \}, 300\);/);
 });

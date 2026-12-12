@@ -11398,6 +11398,35 @@ function startCallMedia(type) {
     .catch(() => gum({ video: true, audio: true }));
 }
 
+// A direct line between the two devices, used to hang up. Hanging up used to travel only
+// through the call document (write, then the other side's listener), which on a slow mobile
+// connection took 3 to 4 seconds; this arrives in a fraction of a second. Negotiated (same id
+// on both sides), so it needs no signalling of its own. It must exist before the offer/answer.
+// The call document still carries "ended" as well, for older versions and as a fallback.
+function wireCallControlChannel(pc) {
+  if (!pc || typeof pc.createDataChannel !== 'function') return;
+  try {
+    const ch = pc.createDataChannel('hm-control', { negotiated: true, id: 0 });
+    pc.__control = ch;
+    ch.onmessage = e => {
+      if (e && e.data === 'bye' && activePeerConnection === pc) endCall(false);
+    };
+    ch.onclose = () => {
+      // Their side closed the call on purpose (a network drop doesn't close the secure link;
+      // that case is handled by the reconnect logic instead).
+      const dtls = pc.sctp && pc.sctp.transport;
+      if (activePeerConnection === pc && dtls && dtls.state === 'closed') endCall(false);
+    };
+  } catch (_) {}
+}
+
+// Tell the other side we hung up, over the direct line, before our connection closes.
+function sendCallBye(pc) {
+  const ch = pc && pc.__control;
+  if (!ch || ch.readyState !== 'open') return false;
+  try { ch.send('bye'); return true; } catch (_) { return false; }
+}
+
 async function wireCallPeerConnection(type, pc, callRef, streamPromise) {
   let stream = streamPromise ? await streamPromise : null;
   // A microphone/camera request that is never answered (e.g. hidden behind the lock screen)
@@ -11440,6 +11469,7 @@ async function wireCallPeerConnection(type, pc, callRef, streamPromise) {
 
   activeMediaStream = stream;
   activeMediaStream.getTracks().forEach(track => pc.addTrack(track, activeMediaStream));
+  wireCallControlChannel(pc);
 
   // Sharper video: a higher bitrate ceiling, and keep resolution and frame rate balanced.
   if (type === 'video' && pc.getSenders) pc.getSenders().forEach(tuneVideoSender);
@@ -11637,8 +11667,11 @@ async function startPeerCall(type) {
     // both sides (the call doc leaves 'ringing', so the other phone stops and can't answer late).
     clearTimeout(window._callRingTimer);
     const ringingCallId = callRef.id;
-    window._callRingTimer = setTimeout(() => {
+    window._callRingTimer = setTimeout(async () => {
       if (!activeCallIsRinging || activeCallId !== ringingCallId) return;
+      // The other phone may have picked up just now and still be connecting: give up only if
+      // the call is still ringing, and close it in the same step so it can't be answered late.
+      if (!(await endCallIfStillRinging(callRef)) || !activeCallIsRinging || activeCallId !== ringingCallId) return;
       showToast('No answer', 'info');
       endCall(false, 'no_answer');
     }, CALL_RING_TIMEOUT_MS);
@@ -11683,7 +11716,23 @@ async function startPeerCall(type) {
     activeCallListener = callRef.onSnapshot(async snap => {
       if (!snap.exists || !activePeerConnection) return;
       const data = snap.data() || {};
+      if (data.status === 'connecting' && !data.answer && activeCallIsRinging) {
+        // They picked up (often from the phone's own call screen, while the app is still
+        // opening). Stop ringing and wait for their side to connect instead of timing out.
+        activeCallIsRinging = false;
+        clearTimeout(window._callRingTimer);
+        stopRingtone();
+        updateCallUi(type, 'Connecting…');
+        const connectingId = callRef.id;
+        clearTimeout(window._callConnectTimer);
+        window._callConnectTimer = setTimeout(() => {
+          if (activeCallId !== connectingId || pc.currentRemoteDescription) return;
+          showToast('The call could not connect. Please try again.', 'error');
+          endCall(false, 'failed');
+        }, CALL_CONNECT_TIMEOUT_MS);
+      }
       if (data.answer && !pc.currentRemoteDescription) {
+        clearTimeout(window._callConnectTimer);
         activeCallIsRinging = false;
         try {
           await pc.setRemoteDescription(new RTCSessionDescription(data.answer));
@@ -11718,6 +11767,37 @@ async function startPeerCall(type) {
 // declined on the phone's own call screen or on another device, or it was answered elsewhere.
 // How long a call rings before it ends unanswered (WhatsApp-like; matches the Android ring screen).
 const CALL_RING_TIMEOUT_MS = 45000;
+// Once they've picked up, how long their side may take to connect (opening the app from the
+// lock screen, starting the camera) before the call is given up as failed.
+const CALL_CONNECT_TIMEOUT_MS = 45000;
+
+// Ring timeout on the caller's side: end the call only if it is still ringing, in one step, so
+// a pick-up at the last second either wins (the call connects) or sees the call has ended.
+async function endCallIfStillRinging(callRef) {
+  if (!fbDb || !callRef || typeof fbDb.runTransaction !== 'function') return true;
+  try {
+    return await fbDb.runTransaction(async tx => {
+      const snap = await tx.get(callRef);
+      if (!snap.exists || (snap.data() || {}).status !== 'ringing') return false;
+      tx.update(callRef, { status: 'ended', endedAt: firebase.firestore.FieldValue.serverTimestamp() });
+      return true;
+    });
+  } catch (_) {
+    return true; // offline: behave as before
+  }
+}
+
+// Answering: take the call while it is still ringing ("connecting"), so the caller stops its
+// ring timer and waits. Returns false if it has already ended or was answered elsewhere.
+async function claimRingingCall(cref) {
+  if (!fbDb || !cref || typeof fbDb.runTransaction !== 'function') return true;
+  return fbDb.runTransaction(async tx => {
+    const snap = await tx.get(cref);
+    if (!snap.exists || (snap.data() || {}).status !== 'ringing') return false;
+    tx.update(cref, { status: 'connecting', answeredAt: firebase.firestore.FieldValue.serverTimestamp() });
+    return true;
+  });
+}
 
 function dismissIncomingCall(callId, reason) {
   const pending = pendingIncomingCall;
@@ -11752,7 +11832,7 @@ function watchRingingCall(callId, data) {
   try {
     pendingIncomingCall._unwatch = fbDb.collection('matches').doc(data.matchId).collection('calls').doc(String(callId)).onSnapshot(snap => {
       const st = snap.exists ? (snap.data() || {}).status : 'gone';
-      if (st !== 'ringing') dismissIncomingCall(callId, st === 'declined' ? 'declined' : 'ended');
+      if (st !== 'ringing') dismissIncomingCall(callId, st === 'declined' ? 'declined' : (st === 'connecting' || st === 'active') ? 'answered' : 'ended');
     }, () => {});
   } catch (_) {}
 }
@@ -11846,7 +11926,7 @@ async function acceptIncomingCall(incomingOverride) {
       // From the server, not this phone's saved copy, which can still say "ringing".
       const cref = fbDb.collection('matches').doc(incoming.matchId).collection('calls').doc(incoming.callId);
       const snap = await cref.get({ source: 'server' }).catch(() => cref.get());
-      if (!snap.exists || snap.data()?.status !== 'ringing') {
+      if (!snap.exists || snap.data()?.status !== 'ringing' || !(await claimRingingCall(cref))) {
         if (typeof nativeCallEnded === 'function') nativeCallEnded();
         showToast('That call has already ended.', 'info');
         return;
@@ -11907,10 +11987,20 @@ async function acceptIncomingCall(incomingOverride) {
     const answer = await pc.createAnswer();
     answer.sdp = tuneCallSdp(answer.sdp);
     await pc.setLocalDescription(answer);
-    await callRef.update({
-      answer: { type: answer.type, sdp: answer.sdp },
-      status: 'active'
+    const stillOn = await fbDb.runTransaction(async tx => {
+      const cur = await tx.get(callRef);
+      const st = cur.exists ? (cur.data() || {}).status : 'gone';
+      if (st !== 'ringing' && st !== 'connecting') return false;
+      tx.update(callRef, { answer: { type: answer.type, sdp: answer.sdp }, status: 'active' });
+      return true;
     });
+    if (!stillOn) {
+      // The caller gave up before this side was ready: say so, rather than a call that looks
+      // connected but carries nothing.
+      showToast('That call has already ended.', 'info');
+      endCall(false);
+      return;
+    }
 
     activeCallListener = callRef.onSnapshot(snap => {
       if (!snap.exists) return;
@@ -11978,7 +12068,7 @@ async function listenForIncomingCalls() {
         const data = change.doc.data() || {};
         if (data.status !== 'ringing') {
           const cParts = change.doc.ref.path.split('/');
-          dismissIncomingCall(cParts[cParts.indexOf('calls') + 1], data.status === 'declined' ? 'declined' : 'ended');
+          dismissIncomingCall(cParts[cParts.indexOf('calls') + 1], data.status === 'declined' ? 'declined' : (data.status === 'connecting' || data.status === 'active') ? 'answered' : 'ended');
           return;
         }
         if (!data.callerId || !data.offer) return;
@@ -12114,6 +12204,17 @@ window.expandCall = expandCall;
 
 function endCall(showToastMessage = true, explicitStatus = null) {
   if (typeof nativeCallEnded === 'function') nativeCallEnded();
+  // Tell the other side first, before any local tidying up: over the direct line, and in the
+  // call document (queued ahead of the call-log write below, so it isn't held up behind it).
+  const byeSent = sendCallBye(activePeerConnection);
+  if (activeCallDocRef && fbAuth?.currentUser) {
+    activeCallDocRef.update({
+      status: 'ended',
+      endedAt: firebase.firestore.FieldValue.serverTimestamp()
+    }).catch(() => {});
+  }
+  clearTimeout(window._callRingTimer);
+  clearTimeout(window._callConnectTimer);
   callScreenMode(false);
   _isInitiatingCall = false;
   isCallMinimized = false;
@@ -12146,12 +12247,6 @@ function endCall(showToastMessage = true, explicitStatus = null) {
     });
   }
 
-  if (activeCallDocRef && fbAuth?.currentUser) {
-    activeCallDocRef.update({
-      status: 'ended',
-      endedAt: firebase.firestore.FieldValue.serverTimestamp()
-    }).catch(() => {});
-  }
   // If call is ended while still ringing, notify callee device to dismiss ringing push notification
   if (activeCallPartnerId && activeCallIsRinging && fbAuth?.currentUser) {
     const partnerId = activeCallPartnerId;
@@ -12173,8 +12268,11 @@ function endCall(showToastMessage = true, explicitStatus = null) {
   activeCallMatchId = null;
   closeCallListeners();
   if (activePeerConnection) {
-    try { activePeerConnection.close(); } catch (_) {}
+    const closingPc = activePeerConnection;
     activePeerConnection = null;
+    // Give the "bye" a moment to leave before the connection closes (media stops right away).
+    if (byeSent) setTimeout(() => { try { closingPc.close(); } catch (_) {} }, 300);
+    else { try { closingPc.close(); } catch (_) {} }
   }
   if (activeMediaStream) {
     activeMediaStream.getTracks().forEach(track => {
