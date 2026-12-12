@@ -189,6 +189,12 @@ public class HookPushPlugin extends Plugin {
         });
     }
 
+    /** The font chosen in the phone's settings (a Samsung font), so the web app can use it too. */
+    @PluginMethod
+    public void getPhoneFont(PluginCall call) {
+        new Thread(() -> call.resolve(PhoneFont.find()), "phone-font").start();
+    }
+
     @PluginMethod
     public void checkPermission(PluginCall call) {
         call.resolve(status());

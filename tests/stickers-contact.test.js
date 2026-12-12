@@ -106,3 +106,13 @@ test('new files are cached by the service worker and theme-bold.css still loads 
   const links = [...html.matchAll(/<link rel="stylesheet" href="([^"?]+)/g)].map((m) => m[1]);
   assert.equal(links[links.length - 1], 'css/theme-bold.css');
 });
+
+test('the Android app hands the phone\'s font file to the web app', () => {
+  const java = read('android/app/src/main/java/com/hookmebysam/app/PhoneFont.java');
+  const plugin = read('android/app/src/main/java/com/hookmebysam/app/HookPushPlugin.java');
+  assert.match(java, /\/data\/app_fonts\//);
+  assert.match(java, /b\.sameAs\(ref\) \|\| b\.sameAs\(ref2\)/, 'only the font actually in use is picked');
+  assert.match(plugin, /public void getPhoneFont\(PluginCall call\)/);
+  assert.match(src, /new FontFace\('HMPhoneFont', bytes\(r\.regular\)/);
+  assert.match(read('css/tokens.css'), /html\[data-font="phone"\]\.has-phone-font \{ --font-ui: "HMPhoneFont"/);
+});

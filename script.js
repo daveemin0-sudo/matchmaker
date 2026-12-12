@@ -1960,7 +1960,7 @@ function openThemesPage() {
       </section>
       <section>
         <h2 class="themes-sec">Text</h2>
-        <p class="themes-note">Phone font uses the font you picked in your phone's settings.</p>
+        <p class="themes-note">Phone font uses the font you picked in your phone's settings.${window.__phoneFontStatus ? ` <span class="themes-font-status">(${escHtml(window.__phoneFontStatus)})</span>` : ''}</p>
         <div class="themes-grid" role="radiogroup" aria-label="Text font">
           ${_themeOpt('data-font-opt="phone"', '<span class="tp-card tp-font" style="font-family:-apple-system,BlinkMacSystemFont,sans-serif"><b>Aa</b><small>Hey, how far?</small></span>', 'Phone font', false)}
           ${_themeOpt('data-font-opt="app"', '<span class="tp-card tp-font" style="font-family:\'Plus Jakarta Sans\',sans-serif"><b style="font-family:\'Bricolage Grotesque\',sans-serif">Aa</b><small>Hey, how far?</small></span>', 'Hook Me font', false)}
@@ -2010,10 +2010,37 @@ function setAppFont(v) {
   const font = v === 'app' ? 'app' : 'phone';
   try { localStorage.setItem('hmbs_font', font); } catch (_) {}
   document.documentElement.setAttribute('data-font', font);
+  if (font === 'phone') loadNativePhoneFont();
   syncThemesPage();
 }
 window.getAppFont = getAppFont;
 window.setAppFont = setAppFont;
+
+/* In the Android app, a Samsung font chosen in the phone's settings doesn't reach the WebView
+   by itself (WhatsApp is a native app, so it gets it for free). The app reads the active font
+   file and hands it over; it is then used as the "Phone font". */
+var _phoneFontLoaded = false;
+async function loadNativePhoneFont() {
+  if (_phoneFontLoaded || getAppFont() !== 'phone' || typeof FontFace === 'undefined') return;
+  const p = typeof nativePushPlugin === 'function' ? nativePushPlugin() : null;
+  if (!p || typeof p.getPhoneFont !== 'function') return;
+  _phoneFontLoaded = true;
+  try {
+    const r = await p.getPhoneFont();
+    window.__phoneFontStatus = r && (r.found ? 'Using ' + (r.name || 'your phone font') : (r.why || 'not found'));
+    if (!r || !r.found || !r.regular) return;
+    const bytes = (b64) => { const bin = atob(b64); const u = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) u[i] = bin.charCodeAt(i); return u.buffer; };
+    const faces = [new FontFace('HMPhoneFont', bytes(r.regular), { weight: r.bold ? '100 599' : '100 900' })];
+    if (r.bold) faces.push(new FontFace('HMPhoneFont', bytes(r.bold), { weight: '600 900' }));
+    for (const f of faces) { await f.load(); document.fonts.add(f); }
+    document.documentElement.classList.add('has-phone-font');
+  } catch (e) {
+    window.__phoneFontStatus = 'error: ' + (e && e.message);
+    _phoneFontLoaded = false;
+  }
+}
+window.loadNativePhoneFont = loadNativePhoneFont;
+setTimeout(loadNativePhoneFont, 0);
 window.openThemesPage = openThemesPage;
 window.getPalette = getPalette;
 
