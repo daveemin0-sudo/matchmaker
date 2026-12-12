@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
   <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover, interactive-widget=resizes-content">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover, interactive-widget=resizes-content">
   <meta name="description" content="hookmebysam — Nigeria's #1 premium dating &amp; matchmaking app. Meet real people nearby, swipe, match, and connect.">
   <meta name="keywords" content="dating app, matchmaking, nigeria, lagos, relationships, meet people nearby">
     <meta name="mobile-web-app-capable" content="yes">
@@ -37,23 +37,23 @@
     <link rel="icon" type="image/png" href="favicon.png">
   <link rel="apple-touch-icon" href="apple-touch-icon.png">
   <link rel="manifest" href="manifest.json">
-  <link rel="stylesheet" href="style.css?v=131.0">
-  <link rel="stylesheet" href="premium.css?v=131.0">
+  <link rel="stylesheet" href="style.css?v=132.0">
+  <link rel="stylesheet" href="premium.css?v=132.0">
   <link rel="preload" href="fonts/plus-jakarta-sans-latin-wght-normal.woff2" as="font" type="font/woff2" crossorigin>
-  <link rel="stylesheet" href="css/tokens.css?v=131.0">
-  <link rel="stylesheet" href="css/base.css?v=131.0">
-  <link rel="stylesheet" href="css/components.css?v=131.0">
-  <link rel="stylesheet" href="css/shell.css?v=131.0">
-  <link rel="stylesheet" href="css/auth.css?v=131.0">
-  <link rel="stylesheet" href="css/discovery.css?v=131.0">
-  <link rel="stylesheet" href="css/matches.css?v=131.0">
-  <link rel="stylesheet" href="css/paywall.css?v=131.0">
-  <link rel="stylesheet" href="css/inbox.css?v=131.0">
-  <link rel="stylesheet" href="css/chat.css?v=131.0">
-  <link rel="stylesheet" href="css/call.css?v=131.0">
-  <link rel="stylesheet" href="css/account.css?v=131.0">
-  <link rel="stylesheet" href="css/social.css?v=131.0">
-  <link rel="stylesheet" href="css/theme-bold.css?v=131.0">
+  <link rel="stylesheet" href="css/tokens.css?v=132.0">
+  <link rel="stylesheet" href="css/base.css?v=132.0">
+  <link rel="stylesheet" href="css/components.css?v=132.0">
+  <link rel="stylesheet" href="css/shell.css?v=132.0">
+  <link rel="stylesheet" href="css/auth.css?v=132.0">
+  <link rel="stylesheet" href="css/discovery.css?v=132.0">
+  <link rel="stylesheet" href="css/matches.css?v=132.0">
+  <link rel="stylesheet" href="css/paywall.css?v=132.0">
+  <link rel="stylesheet" href="css/inbox.css?v=132.0">
+  <link rel="stylesheet" href="css/chat.css?v=132.0">
+  <link rel="stylesheet" href="css/call.css?v=132.0">
+  <link rel="stylesheet" href="css/account.css?v=132.0">
+  <link rel="stylesheet" href="css/social.css?v=132.0">
+  <link rel="stylesheet" href="css/theme-bold.css?v=132.0">
   <meta name="theme-color" content="#0A0710" id="metaThemeColor">
   <!-- No automatic reload when an app update arrives: the service worker fetches the page,
        scripts and styles from the network first, so the app already opened on the newest code.
@@ -257,7 +257,7 @@
           <div class="auth-hero lp-hero">
             <div class="lp-top">
               <span class="lp-tile" aria-hidden="true"><svg class="i i-logo"><use href="#i-logo"/></svg></span>
-              <span class="lp-chip"><i aria-hidden="true"></i>Made in Lagos</span>
+              <span class="lp-chip">Made in Lagos</span>
             </div>
             <div class="lp-mark">
               <h1 class="lp-word" aria-label="Hook Me by Sam"><span aria-hidden="true">HOOK</span><span aria-hidden="true">ME<i>.</i></span></h1>
@@ -701,7 +701,7 @@
           <!-- Mutual matches -->
           <section class="matches-section" aria-labelledby="matchesHeading">
             <div class="section-bar">
-              <h2 class="sec-title" id="matchesHeading">Matches <span class="count-badge count-badge-quiet" id="matchesCount">0</span></h2>
+              <h2 class="sec-title" id="matchesHeading">Your matches <span class="count-badge count-badge-quiet" id="matchesCount">0</span></h2>
               <button type="button" class="btn btn-ghost btn-sm" onclick="switchTab('chatsList')">
                 <svg class="i" aria-hidden="true"><use href="#i-message-circle"/></svg>
                 Open messages
@@ -1564,8 +1564,7 @@
 
           <footer class="acct-foot">
             <nav class="acct-foot-links" aria-label="Legal">
-              <button type="button" class="link-btn" onclick="showLegalModal('terms')">Terms</button>
-              <button type="button" class="link-btn" onclick="showLegalModal('privacy')">Privacy</button>
+              <!-- Terms and Privacy are rows just above; not repeated here. -->
               <button type="button" class="link-btn" onclick="showLegalModal('guidelines')">Community Guidelines</button>
               <button type="button" class="link-btn" onclick="showLegalModal('copyright')">Copyright</button>
               <a class="link-btn" href="/contact">Contact</a>
@@ -2121,13 +2120,13 @@
   <script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-storage-compat.js"></script>
 
   <!-- Firebase & Paystack Adapter Module -->
-  <script src="firebase-config.js?v=131.0"></script>
+  <script src="firebase-config.js?v=132.0"></script>
 
   <!-- Main Application Logic -->
-  <script src="script.js?v=131.0"></script>
-  <script src="photo-editor.js?v=131.0"></script>
-  <script src="stickers.js?v=131.0"></script>
-  <script src="profile-view.js?v=131.0"></script>
+  <script src="script.js?v=132.0"></script>
+  <script src="photo-editor.js?v=132.0"></script>
+  <script src="stickers.js?v=132.0"></script>
+  <script src="profile-view.js?v=132.0"></script>
 
     <!-- =====================================================
          MODAL: PREVIEW AS MATCH (Interactive Discovery Card Preview)

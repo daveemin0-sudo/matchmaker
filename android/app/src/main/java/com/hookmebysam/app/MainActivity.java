@@ -114,6 +114,13 @@ public class MainActivity extends BridgeActivity {
         // Before super: the plugin hands the intent to the web app and then clears it.
         handleCallIntent(getIntent());
         super.onCreate(savedInstanceState);
+        // An app, not a web page: no pinch or double-tap zoom anywhere (photos zoom in their own viewers).
+        try {
+            android.webkit.WebSettings ws = getBridge().getWebView().getSettings();
+            ws.setSupportZoom(false);
+            ws.setBuiltInZoomControls(false);
+            ws.setDisplayZoomControls(false);
+        } catch (Exception ignored) {}
         NotificationHelper.ensureChannels(this);
         if (pendingConnecting != null) {
             showConnecting(pendingConnecting);
