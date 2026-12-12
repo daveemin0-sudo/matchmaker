@@ -76,6 +76,7 @@ final class FontTracer {
     }
 
     /** Path (y down, baseline 0) to TrueType contours (y up) made of straight segments. */
+    @androidx.annotation.RequiresApi(26) // only called from build(), which returns early below API 26
     private static void trace(Path path, Glyph g) {
         if (path.isEmpty()) return;
         float[] a = path.approximate(TOLERANCE);
