@@ -1959,14 +1959,6 @@ function openThemesPage() {
         ${goldHtml}
       </section>
       <section>
-        <h2 class="themes-sec">Text</h2>
-        <p class="themes-note">Phone font uses the font you picked in your phone's settings.${window.__phoneFontStatus ? ` <span class="themes-font-status">(${escHtml(window.__phoneFontStatus)})</span>` : ''}</p>
-        <div class="themes-grid" role="radiogroup" aria-label="Text font">
-          ${_themeOpt('data-font-opt="phone"', '<span class="tp-card tp-font" style="font-family:-apple-system,BlinkMacSystemFont,sans-serif"><b>Aa</b><small>Hey, how far?</small></span>', 'Phone font', false)}
-          ${_themeOpt('data-font-opt="app"', '<span class="tp-card tp-font" style="font-family:\'Plus Jakarta Sans\',sans-serif"><b style="font-family:\'Bricolage Grotesque\',sans-serif">Aa</b><small>Hey, how far?</small></span>', 'Hook Me font', false)}
-        </div>
-      </section>
-      <section>
         <h2 class="themes-sec">Light or dark</h2>
         <div class="themes-grid" role="radiogroup" aria-label="Light or dark">
           ${_themeOpt('data-mode-opt="system"', `<span class="tp-split">${_freePreview(getPalette(), 'light')}${_freePreview(getPalette(), 'dark')}</span>`, 'Match phone', false)}
@@ -1984,8 +1976,6 @@ function openThemesPage() {
     if (free) { clearScene(); setPalette(free.dataset.freeTheme); return; }
     const gold = e.target.closest('[data-gold-theme]');
     if (gold) { setScene(gold.dataset.goldTheme); return; }
-    const f = e.target.closest('[data-font-opt]');
-    if (f) { setAppFont(f.dataset.fontOpt); return; }
     const m = e.target.closest('[data-mode-opt]');
     if (m) { clearScene(); setThemePreference(m.dataset.modeOpt); }
   });
@@ -2002,45 +1992,119 @@ function syncThemesPage() {
   page.querySelectorAll('[data-gold-theme]').forEach(b => b.setAttribute('aria-checked', String(b.dataset.goldTheme === sc)));
   page.querySelectorAll('[data-free-theme]').forEach(b => b.setAttribute('aria-checked', String(!sc && b.dataset.freeTheme === pal)));
   page.querySelectorAll('[data-mode-opt]').forEach(b => b.setAttribute('aria-checked', String(!sc && b.dataset.modeOpt === pref)));
-  page.querySelectorAll('[data-font-opt]').forEach(b => b.setAttribute('aria-checked', String(b.dataset.fontOpt === getAppFont())));
 }
 /* Text font: 'phone' (default, follows the phone's font setting) or 'app' (Hook Me's own fonts). */
-function getAppFont() { try { return localStorage.getItem('hmbs_font') === 'app' ? 'app' : 'phone'; } catch (_) { return 'phone'; } }
+function getAppFont() { return 'phone'; } // the app always follows the phone's font now
 function setAppFont(v) {
   const font = v === 'app' ? 'app' : 'phone';
   try { localStorage.setItem('hmbs_font', font); } catch (_) {}
   document.documentElement.setAttribute('data-font', font);
-  if (font === 'phone') loadNativePhoneFont();
+  if (font === 'phone') { _phoneFontLoaded = false; loadNativePhoneFont(); }
   syncThemesPage();
 }
 window.getAppFont = getAppFont;
 window.setAppFont = setAppFont;
 
-/* In the Android app, a Samsung font chosen in the phone's settings doesn't reach the WebView
-   by itself (WhatsApp is a native app, so it gets it for free). The app reads the active font
-   file and hands it over; it is then used as the "Phone font". */
+/* The phone's font, everywhere in the app (like WhatsApp). In the Android app a font chosen in
+   the phone's settings (e.g. a Samsung font) doesn't reach the WebView by itself, so the app
+   hands it over: the font file when it can be read, otherwise a copy traced from the letters
+   the phone draws. It is kept on the phone so the next launch shows it at once. */
 var _phoneFontLoaded = false;
+const PHONE_FONT_CACHE = 'hmbs_phone_font_v2';
+function _b64ToBuffer(b64) { const bin = atob(b64); const u = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) u[i] = bin.charCodeAt(i); return u.buffer; }
+var _phoneFontKey = '';
+async function _applyPhoneFont(r) {
+  if (!r || !r.found || !r.regular || typeof FontFace === 'undefined') return false;
+  const key = r.regular.length + ':' + r.regular.slice(-48) + ':' + (r.bold ? r.bold.length : 0);
+  if (key === _phoneFontKey && document.documentElement.classList.contains('has-phone-font')) return true;
+  const loadFace = async (b64, weight) => { const f = new FontFace('HMPhoneFont', _b64ToBuffer(b64), { weight }); await f.load(); return f; };
+  let regular, bold = null;
+  try { regular = await loadFace(r.regular, r.bold ? '100 549' : '100 900'); } catch (_) { return false; }
+  if (r.bold) {
+    try { bold = await loadFace(r.bold, '550 900'); }
+    catch (_) { try { regular = await loadFace(r.regular, '100 900'); } catch (e) { return false; } }
+  }
+  document.fonts.forEach(f => { if (f.family === 'HMPhoneFont' || f.family === '"HMPhoneFont"') document.fonts.delete(f); });
+  document.fonts.add(regular);
+  if (bold) document.fonts.add(bold);
+  document.documentElement.classList.add('has-phone-font');
+  _phoneFontKey = key;
+  return true;
+}
 async function loadNativePhoneFont() {
-  if (_phoneFontLoaded || getAppFont() !== 'phone' || typeof FontFace === 'undefined') return;
+  if (_phoneFontLoaded) return;
+  _phoneFontLoaded = true;
+  let cached = null;
+  try { cached = JSON.parse(localStorage.getItem(PHONE_FONT_CACHE) || 'null'); } catch (_) {}
+  if (cached) _applyPhoneFont(cached);
   const p = typeof nativePushPlugin === 'function' ? nativePushPlugin() : null;
   if (!p || typeof p.getPhoneFont !== 'function') return;
-  _phoneFontLoaded = true;
   try {
-    const r = await p.getPhoneFont();
-    window.__phoneFontStatus = r && (r.found ? 'Using ' + (r.name || 'your phone font') : (r.why || 'not found'));
-    if (!r || !r.found || !r.regular) return;
-    const bytes = (b64) => { const bin = atob(b64); const u = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) u[i] = bin.charCodeAt(i); return u.buffer; };
-    const faces = [new FontFace('HMPhoneFont', bytes(r.regular), { weight: r.bold ? '100 599' : '100 900' })];
-    if (r.bold) faces.push(new FontFace('HMPhoneFont', bytes(r.bold), { weight: '600 900' }));
-    for (const f of faces) { await f.load(); document.fonts.add(f); }
-    document.documentElement.classList.add('has-phone-font');
+    let r = await p.getPhoneFont();
+    let ok = await _applyPhoneFont(r);
+    if (!ok && r && r.source === 'file') { r = await p.getPhoneFont({ traced: true }); ok = await _applyPhoneFont(r); }
+    window.__phoneFontStatus = ok ? ('Using ' + (r.name || 'your phone font') + (r.source ? ' (' + r.source + ')' : '')) : ((r && r.why) || 'not available');
+    if (ok) {
+      const keep = { found: true, regular: r.regular, bold: r.bold || '', name: r.name || '', source: r.source || '' };
+      const same = cached && cached.regular === keep.regular && (cached.bold || '') === keep.bold;
+      if (!same) { try { localStorage.setItem(PHONE_FONT_CACHE, JSON.stringify(keep)); } catch (_) { try { localStorage.removeItem(PHONE_FONT_CACHE); } catch (e) {} } }
+    } else {
+      // The phone is back on its standard font: stop using the old one.
+      try { localStorage.removeItem(PHONE_FONT_CACHE); } catch (_) {}
+      if (cached && r && r.found === false) { document.documentElement.classList.remove('has-phone-font'); _phoneFontKey = ''; }
+    }
   } catch (e) {
     window.__phoneFontStatus = 'error: ' + (e && e.message);
-    _phoneFontLoaded = false;
   }
 }
 window.loadNativePhoneFont = loadNativePhoneFont;
-setTimeout(loadNativePhoneFont, 0);
+loadNativePhoneFont();
+// Changing the font in the phone's settings while the app is open: pick it up on return.
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') { _phoneFontLoaded = false; setTimeout(loadNativePhoneFont, 400); } });
+
+/* Text size: Small / Medium / Large, like WhatsApp. Every size in the app follows it. */
+const TEXT_SIZES = [['small', 'Small'], ['medium', 'Medium'], ['large', 'Large']];
+function getTextSize() { try { const v = localStorage.getItem('hmbs_text_size'); return v === 'small' || v === 'large' ? v : 'medium'; } catch (_) { return 'medium'; } }
+function setTextSize(v) {
+  const size = v === 'small' || v === 'large' ? v : 'medium';
+  try { localStorage.setItem('hmbs_text_size', size); } catch (_) {}
+  document.documentElement.setAttribute('data-text-size', size);
+  const label = document.getElementById('textSizeLabel');
+  if (label) label.textContent = (TEXT_SIZES.find(t => t[0] === size) || [0, 'Medium'])[1];
+}
+function openTextSizeSheet() {
+  document.getElementById('textSizeSheet')?.remove();
+  const before = getTextSize();
+  const ov = document.createElement('div');
+  ov.id = 'textSizeSheet';
+  ov.className = 'ts-wrap';
+  ov.innerHTML = `
+    <div class="ts-dialog" role="dialog" aria-modal="true" aria-labelledby="tsTitle">
+      <h2 id="tsTitle">Text size</h2>
+      <div class="ts-preview" aria-hidden="true">
+        <span class="ts-bubble in">How far? You don land?</span>
+        <span class="ts-bubble out">I don land o 😄</span>
+      </div>
+      <div class="ts-opts" role="radiogroup" aria-label="Text size">
+        ${TEXT_SIZES.map(([v, l]) => `<button type="button" role="radio" class="ts-opt" data-ts="${v}" aria-checked="${v === before}"><span class="ts-radio"></span><span>${l}</span></button>`).join('')}
+      </div>
+      <div class="ts-acts"><button type="button" class="ts-btn" data-ts-act="cancel">Cancel</button><button type="button" class="ts-btn is-primary" data-ts-act="ok">OK</button></div>
+    </div>`;
+  const close = (keep) => { if (!keep) setTextSize(before); if (typeof dialogClosed === 'function') dialogClosed(ov); ov.remove(); };
+  ov.addEventListener('click', (e) => {
+    const o = e.target.closest('[data-ts]');
+    if (o) { setTextSize(o.dataset.ts); ov.querySelectorAll('[data-ts]').forEach(b => b.setAttribute('aria-checked', String(b === o))); return; }
+    const a = e.target.closest('[data-ts-act]');
+    if (a) return close(a.dataset.tsAct === 'ok');
+    if (e.target === ov) close(false);
+  });
+  document.body.appendChild(ov);
+  if (typeof dialogOpened === 'function') dialogOpened(ov, { close: () => close(false), focus: '.ts-opt[aria-checked="true"]' });
+}
+window.getTextSize = getTextSize;
+window.setTextSize = setTextSize;
+window.openTextSizeSheet = openTextSizeSheet;
+setTimeout(() => setTextSize(getTextSize()), 0);
 window.openThemesPage = openThemesPage;
 window.getPalette = getPalette;
 
@@ -2130,10 +2194,10 @@ window.mediaUrl = mediaUrl;
   } catch (_) {}
 })();
 
-// The "Phone font" option was removed: Android doesn't give apps like this one the font
-// chosen in Samsung's (or other) settings, so it only ever showed the plain Android font.
+// The app always uses the phone's font (see loadNativePhoneFont). This used to remove the
+// attribute, which silently switched the phone font off at every start.
 function applyFontPreference() {
-  document.documentElement.removeAttribute('data-font');
+  document.documentElement.setAttribute('data-font', 'phone');
   try { localStorage.removeItem('hmbs_font_pref'); } catch (_) {}
 }
 window.applyFontPreference = applyFontPreference;

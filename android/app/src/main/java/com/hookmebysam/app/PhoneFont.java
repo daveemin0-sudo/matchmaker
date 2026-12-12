@@ -34,7 +34,52 @@ final class PhoneFont {
 
     private PhoneFont() {}
 
-    static JSObject find() {
+    /**
+     * @param traced skip the font files and trace the letters (used when the page could not
+     *               load the files, e.g. a font file Chrome refuses).
+     */
+    static JSObject find(boolean traced) {
+        JSObject r = traced ? new JSObject() : fromFiles();
+        if (r.optBoolean("found", false)) return r;
+        String why = r.optString("why", "");
+        JSObject t = fromTracing();
+        if (!t.optBoolean("found", false) && why.length() > 0) t.put("why", why + "; " + t.optString("why", ""));
+        return t;
+    }
+
+    /** Traces the phone's default font, unless it is plain Roboto (the WebView already has that). */
+    private static JSObject fromTracing() {
+        JSObject r = new JSObject();
+        r.put("found", false);
+        try {
+            Typeface regular = Typeface.DEFAULT;
+            File roboto = new File("/system/fonts/Roboto-Regular.ttf");
+            if (roboto.canRead()) {
+                try {
+                    if (draw(Typeface.createFromFile(roboto)).sameAs(draw(regular))) { r.put("why", "the phone uses its standard font"); return r; }
+                } catch (RuntimeException ignored) {}
+            }
+            byte[] reg = FontTracer.build(regular, false, "HMPhoneFont");
+            if (reg == null) { r.put("why", "could not trace the phone font"); return r; }
+            r.put("found", true);
+            r.put("source", "traced");
+            r.put("name", "your phone font");
+            r.put("regular", Base64.encodeToString(reg, Base64.NO_WRAP));
+            Typeface boldTf = Typeface.create(Typeface.DEFAULT, Typeface.BOLD);
+            Paint a = new Paint(), b = new Paint();
+            a.setTextSize(40f); b.setTextSize(40f); a.setTypeface(regular); b.setTypeface(boldTf);
+            // Only a real bold is traced; otherwise the page makes the bold itself.
+            if (a.measureText(SAMPLE) != b.measureText(SAMPLE)) {
+                byte[] bold = FontTracer.build(boldTf, true, "HMPhoneFont");
+                if (bold != null) r.put("bold", Base64.encodeToString(bold, Base64.NO_WRAP));
+            }
+        } catch (Throwable t) {
+            r.put("why", t.getClass().getSimpleName() + ": " + t.getMessage());
+        }
+        return r;
+    }
+
+    private static JSObject fromFiles() {
         JSObject r = new JSObject();
         r.put("found", false);
         try {
@@ -56,6 +101,7 @@ final class PhoneFont {
                 byte[] reg = read(regular);
                 if (reg == null) continue;
                 r.put("found", true);
+                r.put("source", "file");
                 r.put("name", dir.getName());
                 r.put("regular", Base64.encodeToString(reg, Base64.NO_WRAP));
                 File bold = boldIn(dir);

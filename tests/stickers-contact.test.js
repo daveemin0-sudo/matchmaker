@@ -85,12 +85,20 @@ test('chat header: the photo opens the photo, the name opens the contact page', 
   assert.match(profile, /class="ci-avatar"/);
 });
 
-test('the app uses the phone font by default, with Hook Me fonts as a choice', () => {
-  assert.match(html, /setAttribute\('data-font', localStorage\.getItem\('hmbs_font'\) === 'app' \? 'app' : 'phone'\)/);
+test('the app always follows the phone font; the switch is gone and text size is Small / Medium / Large', () => {
+  assert.match(html, /setAttribute\('data-font', 'phone'\)/);
   const tokens = read('css/tokens.css');
   assert.match(tokens, /html\[data-font="phone"\] \{\n  --font-ui: -apple-system, BlinkMacSystemFont, sans-serif;/);
-  assert.match(src, /data-font-opt="phone"/);
-  assert.match(src, /function setAppFont\(v\)/);
+  assert.doesNotMatch(src, /data-font-opt=/, 'no Phone font / Hook Me font choice');
+  assert.doesNotMatch(src, /removeAttribute\('data-font'\)/, 'nothing switches the phone font off');
+  const inline = html.slice(0, html.indexOf('<link rel="icon"'));
+  assert.doesNotMatch(inline.replace(/var\(--font-ui,[^)]*\)/g, ''), /font-family:\s*system-ui/, 'no element is pinned to the plain system font');
+  assert.match(html, /id="settingsTextSizeRow" onclick="openTextSizeSheet\(\)"/);
+  assert.match(html, /setAttribute\('data-text-size'/);
+  for (const [v, px] of [['small', '14.5px'], ['medium', '16px'], ['large', '18px']]) {
+    assert.ok(tokens.includes(`html[data-text-size="${v}"] { font-size: ${px} !important; }`), v);
+  }
+  assert.match(src, /function openTextSizeSheet\(\)/);
 });
 
 test('the chat wallpaper fills the screen behind the typing bar', () => {
@@ -113,6 +121,10 @@ test('the Android app hands the phone\'s font file to the web app', () => {
   assert.match(java, /\/data\/app_fonts\//);
   assert.match(java, /b\.sameAs\(ref\) \|\| b\.sameAs\(ref2\)/, 'only the font actually in use is picked');
   assert.match(plugin, /public void getPhoneFont\(PluginCall call\)/);
-  assert.match(src, /new FontFace\('HMPhoneFont', bytes\(r\.regular\)/);
+  assert.match(src, /new FontFace\('HMPhoneFont', _b64ToBuffer\(b64\), \{ weight \}\)/);
+  assert.match(src, /r = await p\.getPhoneFont\(\{ traced: true \}\)/, 'falls back to the traced font if the file is refused');
+  const tracer = read('android/app/src/main/java/com/hookmebysam/app/FontTracer.java');
+  assert.match(tracer, /p\.getTextPath\(s, 0, 1, 0, 0, path\)/);
+  assert.match(java, /static JSObject find\(boolean traced\)/);
   assert.match(read('css/tokens.css'), /html\[data-font="phone"\]\.has-phone-font \{ --font-ui: "HMPhoneFont"/);
 });
