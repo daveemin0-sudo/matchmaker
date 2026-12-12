@@ -122,7 +122,7 @@ jobs:
           disable-animations: true
           emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
           working-directory: android
-          script: ./gradlew :app:connectedDebugAndroidTest --no-daemon --stacktrace
+          script: ./gradlew :app:connectedDebugAndroidTest --no-daemon --stacktrace; s=$?; adb logcat -d -v time | grep -iE "AndroidRuntime|FATAL|HMDIAG|Cannot fix|TestRunner|hookmebysam.app " | tail -300; exit $s
 
       - name: Upload emulator test report
         if: always()
