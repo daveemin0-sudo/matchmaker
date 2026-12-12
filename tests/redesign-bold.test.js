@@ -26,7 +26,7 @@ test('one app name everywhere people can see it', () => {
     assert.doesNotMatch(src, /<b>hookme<\/b>|HookMeBySam|HookMe Gold|hookmebysam is for adults|Welcome to hookmebysam/);
   }
   assert.match(html, /<h1 class="gate-title" id="ageGateTitle">Hook Me by Sam is for adults<\/h1>/);
-  assert.match(html, /<h1 class="auth-title">Swipe\. Match\. <em>Vibe\.<\/em><\/h1>/);
+  assert.match(html, /<h1 class="lp-word" aria-label="Hook Me by Sam">/);
 });
 
 test('four tabs: Settings opens from a gear on Profile and counts as the Profile tab', () => {
