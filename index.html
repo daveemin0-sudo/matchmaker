@@ -23,39 +23,37 @@
   <!-- Fonts: self-hosted via CSS @font-face to avoid Google Fonts privacy tracking -->
   <!-- Fraunces & Plus Jakarta Sans system-safe fallbacks defined in style.css -->
   <style>
-    /* System font inheritance — allows Android devices to inherit user-configured system fonts */
-    :root {
-      --font-display: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
-      --font-body: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
-    }
+    /* Every piece of text uses the app font, which is the phone's own font (see css/tokens.css,
+       html[data-font="phone"]). This used to name system-ui directly on every div, span and p,
+       which kept a phone font like Samsung's Rosemary out of messages, dates and lists. */
     *, *::before, *::after {
       font-family: inherit;
     }
     html, body, button, input, textarea, select, h1, h2, h3, h4, h5, h6, p, span, div {
-      font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+      font-family: var(--font-ui, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif);
     }
   </style>
   <link rel="icon" type="image/svg+xml" href="logo.svg">
     <link rel="icon" type="image/png" href="favicon.png">
   <link rel="apple-touch-icon" href="apple-touch-icon.png">
   <link rel="manifest" href="manifest.json">
-  <link rel="stylesheet" href="style.css?v=128.0">
-  <link rel="stylesheet" href="premium.css?v=128.0">
+  <link rel="stylesheet" href="style.css?v=129.0">
+  <link rel="stylesheet" href="premium.css?v=129.0">
   <link rel="preload" href="fonts/plus-jakarta-sans-latin-wght-normal.woff2" as="font" type="font/woff2" crossorigin>
-  <link rel="stylesheet" href="css/tokens.css?v=128.0">
-  <link rel="stylesheet" href="css/base.css?v=128.0">
-  <link rel="stylesheet" href="css/components.css?v=128.0">
-  <link rel="stylesheet" href="css/shell.css?v=128.0">
-  <link rel="stylesheet" href="css/auth.css?v=128.0">
-  <link rel="stylesheet" href="css/discovery.css?v=128.0">
-  <link rel="stylesheet" href="css/matches.css?v=128.0">
-  <link rel="stylesheet" href="css/paywall.css?v=128.0">
-  <link rel="stylesheet" href="css/inbox.css?v=128.0">
-  <link rel="stylesheet" href="css/chat.css?v=128.0">
-  <link rel="stylesheet" href="css/call.css?v=128.0">
-  <link rel="stylesheet" href="css/account.css?v=128.0">
-  <link rel="stylesheet" href="css/social.css?v=128.0">
-  <link rel="stylesheet" href="css/theme-bold.css?v=128.0">
+  <link rel="stylesheet" href="css/tokens.css?v=129.0">
+  <link rel="stylesheet" href="css/base.css?v=129.0">
+  <link rel="stylesheet" href="css/components.css?v=129.0">
+  <link rel="stylesheet" href="css/shell.css?v=129.0">
+  <link rel="stylesheet" href="css/auth.css?v=129.0">
+  <link rel="stylesheet" href="css/discovery.css?v=129.0">
+  <link rel="stylesheet" href="css/matches.css?v=129.0">
+  <link rel="stylesheet" href="css/paywall.css?v=129.0">
+  <link rel="stylesheet" href="css/inbox.css?v=129.0">
+  <link rel="stylesheet" href="css/chat.css?v=129.0">
+  <link rel="stylesheet" href="css/call.css?v=129.0">
+  <link rel="stylesheet" href="css/account.css?v=129.0">
+  <link rel="stylesheet" href="css/social.css?v=129.0">
+  <link rel="stylesheet" href="css/theme-bold.css?v=129.0">
   <meta name="theme-color" content="#0A0710" id="metaThemeColor">
   <!-- No automatic reload when an app update arrives: the service worker fetches the page,
        scripts and styles from the network first, so the app already opened on the newest code.
@@ -113,7 +111,9 @@
           ? ((window.matchMedia && window.matchMedia('(prefers-color-scheme: light)').matches) ? 'light' : 'dark')
           : (themePref === 'light' ? 'light' : 'dark');
         document.documentElement.setAttribute('data-theme', savedTheme);
-        document.documentElement.setAttribute('data-font', localStorage.getItem('hmbs_font') === 'app' ? 'app' : 'phone');
+        document.documentElement.setAttribute('data-font', 'phone');
+        var ts = localStorage.getItem('hmbs_text_size');
+        document.documentElement.setAttribute('data-text-size', ts === 'small' || ts === 'large' ? ts : 'medium');
         var pal = localStorage.getItem('hmbs_palette');
         document.documentElement.setAttribute('data-palette', /^(midnight|onyx|graphite|ink)$/.test(pal || '') ? pal : 'midnight');
         // A Gold theme: start in its colours and its light/dark look (checked again once the plan loads).
@@ -1443,6 +1443,11 @@
                 <span class="row-body"><span class="row-title">App theme</span><span class="row-sub" id="appThemeLabel">Midnight Rose</span></span>
                 <svg class="i row-chev" aria-hidden="true"><use href="#i-chevron-right"/></svg>
               </button>
+              <button type="button" class="row" id="settingsTextSizeRow" onclick="openTextSizeSheet()">
+                <span class="row-icon"><svg class="i" aria-hidden="true"><use href="#i-type"/></svg></span>
+                <span class="row-body"><span class="row-title">Text size</span><span class="row-sub" id="textSizeLabel">Medium</span></span>
+                <svg class="i row-chev" aria-hidden="true"><use href="#i-chevron-right"/></svg>
+              </button>
               <div class="row row-stack" id="settingsWallpaperRow">
                 <span class="row-icon"><svg class="i" aria-hidden="true"><use href="#i-image"/></svg></span>
                 <span class="row-body"><span class="row-title" id="wallpaperTitle">Chat wallpaper</span><span class="row-sub">Changes with light and dark theme</span>
@@ -2102,13 +2107,13 @@
   <script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-storage-compat.js"></script>
 
   <!-- Firebase & Paystack Adapter Module -->
-  <script src="firebase-config.js?v=128.0"></script>
+  <script src="firebase-config.js?v=129.0"></script>
 
   <!-- Main Application Logic -->
-  <script src="script.js?v=128.0"></script>
-  <script src="photo-editor.js?v=128.0"></script>
-  <script src="stickers.js?v=128.0"></script>
-  <script src="profile-view.js?v=128.0"></script>
+  <script src="script.js?v=129.0"></script>
+  <script src="photo-editor.js?v=129.0"></script>
+  <script src="stickers.js?v=129.0"></script>
+  <script src="profile-view.js?v=129.0"></script>
 
     <!-- =====================================================
          MODAL: PREVIEW AS MATCH (Interactive Discovery Card Preview)

@@ -244,3 +244,8 @@ html[data-font="phone"].has-phone-font { --font-ui: "HMPhoneFont", -apple-system
 @media (prefers-reduced-motion: reduce) {
   :root { --dur-1: 0ms; --dur-2: 0ms; --dur-3: 0ms; }
 }
+
+/* Text size (Settings > Text size). Sizes in the app are in rem, so they all follow. */
+html[data-text-size="small"] { font-size: 14.5px !important; }
+html[data-text-size="medium"] { font-size: 16px !important; }
+html[data-text-size="large"] { font-size: 18px !important; }
