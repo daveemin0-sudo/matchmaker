@@ -1709,8 +1709,110 @@ function cancelNativeCallRinging(callId) {
 }
 window.cancelNativeCallRinging = cancelNativeCallRinging;
 
+/* First time on a phone: "Set up calls" walk-through, like other apps do after sign-up.
+   One step at a time (notifications, microphone and camera, full screen calls, and battery
+   only if it's on Restricted): a few words on why, then Allow. Skipped steps can be finished
+   later in Settings > Calls on this phone. Shown once per phone. */
+const PHONE_SETUP_KEY = 'hmbs_phone_setup_v1';
+let _phoneSetupRun = null;
+function runPhoneSetup() {
+  if (_phoneSetupRun) return _phoneSetupRun;
+  _phoneSetupRun = (async () => {
+    const plugin = nativePushPlugin();
+    if (!plugin) return;
+    try { if (localStorage.getItem(PHONE_SETUP_KEY)) return; } catch (_) {}
+    let d = {};
+    try { d = await plugin.getDiagnostics(); } catch (_) {}
+    // Back from the phone's settings page: carry on.
+    const backFromSettings = () => new Promise((resolve) => {
+      let left = false;
+      const on = () => {
+        if (document.visibilityState === 'hidden') { left = true; return; }
+        if (left) { document.removeEventListener('visibilitychange', on); setTimeout(resolve, 300); }
+      };
+      document.addEventListener('visibilitychange', on);
+      setTimeout(() => { document.removeEventListener('visibilitychange', on); resolve(); }, 120000);
+    });
+    const steps = [];
+    if (d.display !== 'granted') steps.push({ icon: 'bell', title: 'Turn on notifications',
+      text: 'So you know the moment someone messages you, likes you back or calls.',
+      allow: () => requestNotifPermission() });
+    if (d.microphone === false) steps.push({ icon: 'mic', title: 'Allow microphone and camera',
+      text: 'For voice notes, and voice and video calls. Only used when you record or are in a call.',
+      allow: () => plugin.requestCallPermissions() });
+    if (d.fullScreen === false) steps.push({ icon: 'phone', title: 'Show calls full screen',
+      text: 'Calls fill the screen like a normal phone call, even when your phone is locked. On the next screen, turn on “Allow full screen notifications”, then come back.',
+      allow: async () => { await plugin.openFullScreenSettings(); await backFromSettings(); } });
+    if (d.backgroundRestricted === true) steps.push({ icon: 'zap', title: 'Let calls through',
+      text: 'Battery for Hook Me by Sam is set to Restricted, so calls can’t ring. On the next screen tap Battery and choose Optimized, then come back.',
+      allow: async () => { await plugin.openAppSettings(); await backFromSettings(); } });
+    if (!steps.length) { try { localStorage.setItem(PHONE_SETUP_KEY, '1'); } catch (_) {} return; }
+
+    const ov = document.createElement('div');
+    ov.className = 'ps-wrap';
+    ov.id = 'phoneSetup';
+    ov.innerHTML = '<div class="ps" role="dialog" aria-modal="true" aria-labelledby="psTitle"></div>';
+    document.body.appendChild(ov);
+    const box = ov.querySelector('.ps');
+    let skipped = 0;
+    const show = (i) => new Promise((resolve) => {
+      const st = steps[i];
+      box.innerHTML = `
+        <p class="ps-count">${i + 1} of ${steps.length}</p>
+        <span class="ps-icon" aria-hidden="true"><svg class="i"><use href="#i-${st.icon}"/></svg></span>
+        <h2 class="ps-title" id="psTitle"></h2>
+        <p class="ps-text"></p>
+        <div class="ps-acts"><button type="button" class="btn btn-primary btn-lg btn-block" data-ps="allow">Allow</button>
+        <button type="button" class="btn btn-ghost btn-block" data-ps="skip">Not now</button></div>`;
+      box.querySelector('.ps-title').textContent = st.title;
+      box.querySelector('.ps-text').textContent = st.text;
+      box.querySelector('[data-ps="allow"]').onclick = async (e) => { e.currentTarget.disabled = true; try { await st.allow(); } catch (_) {} resolve(); };
+      box.querySelector('[data-ps="skip"]').onclick = () => { skipped++; resolve(); };
+    });
+    ov.classList.add('open');
+    if (typeof dialogOpened === 'function') dialogOpened(ov, { close: () => {} });
+    for (let i = 0; i < steps.length; i++) await show(i);
+    box.innerHTML = `
+      <span class="ps-icon is-done" aria-hidden="true"><svg class="i"><use href="#i-check"/></svg></span>
+      <h2 class="ps-title" id="psTitle">${skipped ? 'Almost there' : 'You’re all set'}</h2>
+      <p class="ps-text">${skipped ? 'You can finish the rest any time in Settings, under Calls on this phone.' : 'Messages and calls will reach you, even when the app is closed.'}</p>
+      <div class="ps-acts"><button type="button" class="btn btn-primary btn-lg btn-block" data-ps="done">Done</button></div>`;
+    await new Promise((resolve) => { box.querySelector('[data-ps="done"]').onclick = resolve; });
+    try { localStorage.setItem(PHONE_SETUP_KEY, '1'); localStorage.setItem(FULLSCREEN_ASKED_KEY, String(Date.now())); } catch (_) {}
+    if (typeof dialogClosed === 'function') dialogClosed(ov);
+    ov.remove();
+  })();
+  return _phoneSetupRun;
+}
+window.runPhoneSetup = runPhoneSetup;
+
+/* Leaving the app: after a minute in the background, Hook Me stops its live connection to the
+   server (chats, matches, online status), so it doesn't keep the phone's radio awake. Messages
+   and calls still arrive as push notifications, like WhatsApp; everything catches up as soon as
+   the app is opened again. Not during a call, and only once anything being sent has gone. */
+let _bgNetTimer = 0, _bgNetOff = false;
+document.addEventListener('visibilitychange', () => {
+  if (!nativePushPlugin() || typeof fbDb === 'undefined' || !fbDb) return;
+  clearTimeout(_bgNetTimer);
+  if (document.visibilityState === 'hidden') {
+    _bgNetTimer = setTimeout(async () => {
+      if (document.visibilityState !== 'hidden') return;
+      if (typeof activePeerConnection !== 'undefined' && activePeerConnection) return;
+      try { await fbDb.waitForPendingWrites(); } catch (_) {}
+      if (document.visibilityState !== 'hidden') return;
+      try { await fbDb.disableNetwork(); _bgNetOff = true; } catch (_) {}
+    }, 60000);
+  } else if (_bgNetOff) {
+    _bgNetOff = false;
+    fbDb.enableNetwork().catch(() => {});
+  }
+});
+
 async function initNativePush() {
   const plugin = nativePushPlugin();
+  // First time on this phone: a short walk-through asks for each permission in turn
+  // (notifications, microphone and camera, full screen calls), so nothing is left for Settings.
+  if (typeof runPhoneSetup === 'function') { try { await runPhoneSetup(); } catch (_) {} }
   const permission = await requestNotifPermission();
   if (permission !== 'granted') return (window._pushStatus = { ok: false, reason: 'permission-' + permission });
   let token = null;
@@ -1741,18 +1843,19 @@ async function maybeAskFullScreenCalls() {
   const plugin = nativePushPlugin();
   const status = await refreshNativeNotifPermission();
   if (!plugin || !status) return;
-  // Samsung and others hold back pushes for apps on "Optimized" battery: calls then only
-  // arrive when the app is opened. Ask once a week until it is Unrestricted.
+  // Calls are sent as high-priority pushes, which Android delivers even to an app on
+  // "Optimized" battery (that's how WhatsApp rings without Unrestricted). Only "Restricted"
+  // stops them, so that's the one battery setting we ask about.
   let diag = null;
   try { diag = await plugin.getDiagnostics(); } catch (_) {}
-  if (diag && diag.batteryUnrestricted === false && typeof confirmDialog === 'function') {
+  if (diag && diag.backgroundRestricted === true && typeof confirmDialog === 'function') {
     let asked = 0;
     try { asked = Number(localStorage.getItem(BATTERY_ASKED_KEY) || 0); } catch (_) {}
     if (asked < Date.now() - 7 * 24 * 3600 * 1000) {
       try { localStorage.setItem(BATTERY_ASKED_KEY, String(Date.now())); } catch (_) {}
       const go = await confirmDialog({
-        title: 'Let calls reach you',
-        message: 'So calls ring even when Hook Me by Sam is closed:\n1. Tap Open settings\n2. Tap Battery\n3. Choose Unrestricted',
+        title: 'Calls can’t reach you',
+        message: 'Battery for Hook Me by Sam is set to Restricted, so calls can’t ring.\n1. Tap Open settings\n2. Tap Battery\n3. Choose Optimized',
         confirmLabel: 'Open settings',
         cancelLabel: 'Not now'
       });
@@ -1792,8 +1895,10 @@ async function openCallCheck() {
       sub: 'Calls fill the screen when the phone is locked.' },
     { ok: d.microphone !== false, title: 'Microphone allowed', fix: 'requestCallPermissions',
       sub: d.microphone === false ? 'Needed to answer calls. Tap Fix and allow it.' : 'Calls can use your microphone.' },
-    { ok: d.batteryUnrestricted === true, title: 'Battery: Unrestricted', fix: 'openAppSettings',
-      sub: d.batteryUnrestricted ? 'Calls reach the app while it is closed.' : 'Open Battery and choose Unrestricted, or calls arrive late.' },
+    { ok: d.backgroundRestricted !== true, title: 'Battery', fix: 'openAppSettings',
+      sub: d.backgroundRestricted === true
+        ? 'Set to Restricted, so calls can’t ring. Tap Fix, then Battery, and choose Optimized.'
+        : (d.batteryUnrestricted ? 'Unrestricted. Optimized also works and uses less battery.' : 'Optimized. Calls still ring when the app is closed.') },
   ];
   document.getElementById('callCheckSheet')?.remove();
   const ov = document.createElement('div');

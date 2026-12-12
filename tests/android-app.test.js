@@ -230,8 +230,9 @@ test('the Android build has the Firebase config for this app, so it can receive 
 
 test('Settings "Calls on this phone" shows what the phone allows with no technical log', () => {
   const cfg = read('firebase-config.js');
-  assert.match(cfg, /async function openCallCheck\(\)[\s\S]*getDiagnostics\(\)[\s\S]*batteryUnrestricted[\s\S]*All set/);
-  assert.match(cfg, /diag\.batteryUnrestricted === false/, 'asks for Unrestricted battery on first launch');
+  assert.match(cfg, /async function openCallCheck\(\)[\s\S]*getDiagnostics\(\)[\s\S]*backgroundRestricted[\s\S]*All set/);
+  assert.match(cfg, /diag\.backgroundRestricted === true/, 'asks about battery only when it is Restricted (Optimized is fine)');
+  assert.doesNotMatch(cfg, /choose Unrestricted/, 'never asks for Unrestricted battery');
   assert.match(read('index.html'), /id="callCheckRow" onclick="openCallCheck\(\)"/);
   const dir = 'android/app/src/main/java/com/hookmebysam/app/';
   assert.match(read(dir + 'HookMessagingService.java'), /PushLog\.add\(this, "received "/);
@@ -498,4 +499,21 @@ test('ringing stops everywhere when the call stops, and an ended call can’t be
   assert.equal(dismiss.r2, true);
   assert.deepEqual(dismiss.calls, ['stop', 'native:c1', 'toast:Missed call']);
   assert.equal(dismiss.left, null);
+});
+
+test('first time on a phone: one walk-through asks for each permission in turn', () => {
+  const cfg = read('firebase-config.js');
+  assert.match(cfg, /if \(typeof runPhoneSetup === 'function'\) \{ try \{ await runPhoneSetup\(\); \} catch \(_\) \{\} \}/);
+  for (const t of ['Turn on notifications', 'Allow microphone and camera', 'Show calls full screen', 'Let calls through']) assert.ok(cfg.includes(t), t);
+  assert.match(cfg, /if \(d\.backgroundRestricted === true\) steps\.push/, 'battery only when Restricted');
+  assert.match(cfg, /localStorage\.setItem\(PHONE_SETUP_KEY, '1'\)/, 'shown once per phone');
+});
+
+test('in the background the app drops its live connection (pushes still arrive), not during a call', () => {
+  const cfg = read('firebase-config.js');
+  assert.match(cfg, /await fbDb\.waitForPendingWrites\(\);[\s\S]{0,120}await fbDb\.disableNetwork\(\)/);
+  assert.match(cfg, /if \(typeof activePeerConnection !== 'undefined' && activePeerConnection\) return;/);
+  assert.match(cfg, /fbDb\.enableNetwork\(\)/);
+  const plugin = read('android/app/src/main/java/com/hookmebysam/app/HookPushPlugin.java');
+  assert.match(plugin, /o\.put\("backgroundRestricted", restricted\);/);
 });
