@@ -272,6 +272,10 @@ public class HookPushPlugin extends Plugin {
         o.put("messagesChannel", NotificationHelper.channelState(getContext(), NotificationHelper.CH_MESSAGES));
         o.put("microphone", micGranted());
         o.put("device", Build.MANUFACTURER + " " + Build.MODEL + ", Android " + Build.VERSION.RELEASE);
+        try {
+            android.content.pm.PackageInfo pi = getContext().getPackageManager().getPackageInfo(getContext().getPackageName(), 0);
+            o.put("appVersion", pi.versionName + " (" + (Build.VERSION.SDK_INT >= 28 ? pi.getLongVersionCode() : pi.versionCode) + ")");
+        } catch (Exception ignored) {}
         o.put("log", String.join("\n", PushLog.entries(getContext())));
         call.resolve(o);
     }

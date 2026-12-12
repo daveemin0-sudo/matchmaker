@@ -1869,6 +1869,8 @@ function themeCss(t) {
     '--primary': t.a, '--primary-text': light ? t.b : t.text, '--primary-soft': _hexA(t.a, light ? .12 : .18), '--on-primary': t.on,
     '--glow': `linear-gradient(135deg, ${t.a}, ${t.b})`, '--glow-shadow': `0 8px 22px ${_hexA(t.a, .35)}`,
     '--scene-img': img, '--scene-tint': _hexA(t.a, light ? .16 : .26),
+    // Blue "read" ticks that show on this theme's sent bubbles (dark blue on light bubbles).
+    '--read-tick': t.on !== '#FFFFFF' ? '#062A5E' : '#A8E6FF',
     // Busy art is dimmed more behind chats and lists so messages and names stay easy to read.
     '--scene-chat-dim': (t.group === 'pattern' || t.group === 'art') ? (light ? 'rgba(255,255,255,.42)' : 'rgba(0,0,0,.42)') : (light ? 'rgba(255,255,255,.2)' : 'rgba(0,0,0,.22)'),
     '--scene-dim': _hexA(t.bg, t.group === 'colour' ? 0 : ((t.group === 'pattern' || t.group === 'art') ? .62 : .5))
@@ -2449,6 +2451,17 @@ function hmbsHandleBack() {
   return false;
 }
 window.hmbsHandleBack = hmbsHandleBack;
+
+// Settings footer: "Version 1.0.4 (5)" in the app (from the APK), the web build on the website.
+async function showAppVersion() {
+  const el = document.getElementById('appVersionLine');
+  if (!el) return;
+  const web = ((document.querySelector('script[src*="script.js"]')?.getAttribute('src') || '').split('v=')[1] || '');
+  let app = '';
+  try { const p = typeof nativePushPlugin === 'function' ? nativePushPlugin() : null; if (p) app = (await p.getDiagnostics())?.appVersion || ''; } catch (_) {}
+  el.textContent = app ? `Version ${app} · web ${web}` : (web ? `Version ${web}` : '');
+}
+setTimeout(showAppVersion, 1500);
 
 function initNavigationHistory() {
   if (window._navHistoryInitialized) return;

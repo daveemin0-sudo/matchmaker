@@ -129,8 +129,13 @@ public class MainActivity extends BridgeActivity {
             public void handleOnBackPressed() {
                 android.webkit.WebView wv = getBridge() != null ? getBridge().getWebView() : null;
                 if (wv == null) { moveTaskToBack(true); return; }
-                wv.evaluateJavascript("(function(){try{return window.hmbsHandleBack?window.hmbsHandleBack():false}catch(e){return false}})()", value -> {
-                    if (!"true".equals(value)) moveTaskToBack(true);
+                // The page answers "true" (handled) or "false:<screen>" (nothing to go back to).
+                // Each press is written to the push log (Settings > Calls on this phone) so a
+                // Back that leaves the app can be traced.
+                wv.evaluateJavascript("(function(){try{if(!window.hmbsHandleBack)return 'nohandler';var r=window.hmbsHandleBack();return r===true?'true':'false:'+((typeof appState!=='undefined'&&appState.currentScreen)||'')}catch(e){return 'error:'+e.message}})()", value -> {
+                    String v = value == null ? "null" : value.replace("\"", "");
+                    PushLog.add(MainActivity.this, "back: " + v);
+                    if (!"true".equals(v)) moveTaskToBack(true);
                 });
             }
         });

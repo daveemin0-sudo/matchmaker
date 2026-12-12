@@ -210,8 +210,9 @@ test('review fixes: matches cards line up, no repeated links, honest counts', ()
 test('Android Back is handled by the app: close, go back a screen, and only leave from Discover', () => {
   const main = read('android/app/src/main/java/com/hookmebysam/app/MainActivity.java');
   assert.match(main, /getOnBackPressedDispatcher\(\)\.addCallback\(this, new androidx\.activity\.OnBackPressedCallback\(true\)/);
-  assert.match(main, /window\.hmbsHandleBack\?window\.hmbsHandleBack\(\):false/);
-  assert.match(main, /if \(!"true"\.equals\(value\)\) moveTaskToBack\(true\);/, 'leaves by going to the background, not closing');
+  assert.match(main, /var r=window\.hmbsHandleBack\(\);return r===true\?'true'/);
+  assert.match(main, /PushLog\.add\(MainActivity\.this, "back: " \+ v\);/, 'each Back press is logged for support');
+  assert.match(main, /if \(!"true"\.equals\(v\)\) moveTaskToBack\(true\);/, 'leaves by going to the background, not closing');
   assert.match(src, /function hmbsHandleBack\(\) \{\n  try \{\n    if \(closeAnyOpenModal\(\)\) return true;/);
   assert.match(src, /if \(scr === 'chat'\) \{[\s\S]{0,300}showScreen\('chatsList'/);
   assert.match(src, /if \(scr === 'settings'\) \{ showScreen\('profile'/);
@@ -221,4 +222,12 @@ test('search: Message only for matches, everyone else opens as a profile to like
   assert.match(src, /\$\{matched\s*\? `<button[^`]*openSearchResult\(\$\{a\(u\.id\)\}\)"><svg class="i" aria-hidden="true"><use href="#i-message-circle"\/><\/svg>Message<\/button>`/);
   assert.match(src, /if \(!top \|\| top\.id !== detailId\) \{\s*likeOrPassDirectly\(appState\.activeDetailProfile/, 'Like in the sheet likes the person shown, not the top Discover card');
   assert.match(read('firebase-config.js'), /if \(matchSnap && !matchSnap\.exists\) \{[\s\S]{0,160}only message people you’ve matched with/);
+});
+
+test('time and ticks over photos, videos, stickers and big emoji are white on a dark pill in every theme', () => {
+  const css = read('css/theme-bold.css');
+  assert.match(css, /html body \.msg-bubble:is\(\.sent, \.received\) \.msg-img-overlay-meta \.msg-time-badge \*,/);
+  assert.match(css, /html body \.msg-sticker:is\(\.sent, \.received\) \.msg-time-badge \* \{ color: #FFFFFF !important; opacity: 1 !important; \}/);
+  assert.match(read('css/chat.css'), /\.msg-bubble\.sent \.msg-receipt-ticks\.read \{ opacity: 1; color: var\(--read-tick, #A8E6FF\) !important; \}/);
+  assert.match(src, /'--read-tick': t\.on !== '#FFFFFF' \? '#062A5E' : '#A8E6FF',/, 'dark blue read ticks on light bubbles');
 });
