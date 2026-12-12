@@ -954,10 +954,22 @@ html[data-palette="ink"][data-theme="light"], html[data-palette="ink"] [data-the
    ========================================================================== */
 /* Main screens get the scene's colours and a soft glow of its accent at the top (no picture
    behind lists, which breaks into strips); the full picture is the chat background. */
+/* The art fills the whole app (like Snapchat themes), under a wash of the theme's own
+   background colour so names and messages stay readable; rows and cards become see-through. */
 html[data-scene] .app-shell {
-  background-image: radial-gradient(130% 42% at 50% -8%, var(--scene-tint), transparent 72%) !important;
-  background-repeat: no-repeat !important; background-size: 100% 520px !important;
+  background-color: var(--bg) !important;
+  background-image: linear-gradient(var(--scene-dim), var(--scene-dim)), var(--scene-img) !important;
+  background-size: cover !important; background-position: center !important; background-repeat: no-repeat !important;
+  background-attachment: fixed !important;
 }
+html[data-scene] :is(.screen, .main-header, .screen-header, .inbox-search, .inbox-new, .convo-swipe-wrapper, .convo-item, .matches-grid, .settings-body) { background-color: transparent !important; }
+html[data-scene] .convo-item.convo-official { background-color: color-mix(in srgb, var(--primary) 10%, transparent) !important; }
+html[data-scene] .convo-swipe-wrapper:not(:has(.convo-item[style*="translateX(-"])) .convo-swipe-actions { visibility: hidden; }
+html[data-scene] :is(.acct-card, .acct-me, .match-card) {
+  background-color: color-mix(in srgb, var(--surface) 70%, transparent) !important;
+  -webkit-backdrop-filter: blur(14px) saturate(1.2); backdrop-filter: blur(14px) saturate(1.2);
+}
+html[data-scene] .convo-name, html[data-scene] .screen-header-title, html[data-scene] .sec-title { text-shadow: 0 1px 8px var(--scene-dim); }
 html[data-scene] .chat-messages-area {
   background-image: linear-gradient(var(--scene-chat-dim), var(--scene-chat-dim)), var(--scene-img) !important;
   background-size: cover !important; background-position: center bottom !important; background-repeat: no-repeat !important;
@@ -1015,3 +1027,10 @@ html[data-scene] .chat-date-separator > span, html[data-scene] .msg-call-card { 
 .tp-split .tp-card + .tp-card { clip-path: inset(0 0 0 50%); }
 .row-chev { width: 18px; height: 18px; color: var(--text-3); flex: none; }
 @media (prefers-reduced-motion: reduce) { .themes-page { animation: none; } }
+
+/* Themed: the search box stays a solid, readable field (its icon sits on top). */
+html[data-scene] .inbox-search .input { background-color: color-mix(in srgb, var(--surface) 88%, transparent) !important; border-color: var(--border-strong) !important; }
+/* Themed: the Gold card keeps a gold tint and readable text over the art. */
+html[data-scene] .acct-gold { background-color: color-mix(in srgb, #FFD27A 16%, color-mix(in srgb, var(--surface) 80%, transparent)) !important; border-color: rgba(255,210,122,.6) !important; }
+html[data-scene] .acct-gold :is(.acct-gold-title, .row-title, strong, b, span) { color: var(--text) !important; }
+html[data-scene] .acct-gold > .i:first-child { color: #FFD27A !important; }

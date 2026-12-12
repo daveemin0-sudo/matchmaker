@@ -126,14 +126,15 @@ test('App themes: free colours, 24 readable Gold themes, Gold-only, saved for ne
   // Every Gold theme: secondary and tertiary text readable on its background and raised surface,
   // and the text on its accent readable on both ends of the accent gradient.
   const themes = JSON.parse(src.match(/const APP_THEMES = (\[.*?\]);/)[1]);
-  assert.equal(themes.length, 24);
+  assert.ok(themes.length >= 30, 'at least 30 Gold themes');
   for (const t of themes) {
     for (const k of ['text2', 'text3']) assert.ok(ratio(t[k], t.bg) >= 4.5 && ratio(t[k], t.raised) >= 4.5, `${t.id} ${k}`);
     assert.ok(ratio(t.on, t.a) >= 4.5 && ratio(t.on, t.b) >= 4.5, `${t.id} accent text`);
     assert.ok(['light', 'dark'].includes(t.mode), t.id);
     if (!t.img.startsWith('grad:')) assert.ok(fs.existsSync(path.join(__dirname, '..', 'img', t.img)), t.img);
   }
-  assert.deepEqual([...new Set(themes.map(t => t.group))].sort(), ['colour', 'pattern', 'scene']);
+  assert.deepEqual([...new Set(themes.map(t => t.group))].sort(), ['art', 'colour', 'pattern', 'scene']);
+  for (const t of themes.filter(t => t.img.endsWith('.webp'))) assert.ok(fs.existsSync(path.join(__dirname, '..', 'img', t.img.replace('.webp', '-thumb.webp'))), t.id + ' thumbnail');
   assert.match(html, /document\.documentElement\.setAttribute\('data-palette', \/\^\(midnight\|onyx\|graphite\|ink\)\$\/\.test\(pal \|\| ''\) \? pal : 'midnight'\);/, 'Midnight Rose is the default');
   assert.match(src, /function canUseScenes\(\) \{ return typeof hasVipLevel === 'function' && hasVipLevel\('gold'\); \}/);
   assert.match(src, /const sc = canUseScenes\(\) \? getScene\(\) : '';/, 'a Gold theme never shows without Gold');
