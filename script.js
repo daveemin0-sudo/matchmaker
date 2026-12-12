@@ -1959,6 +1959,14 @@ function openThemesPage() {
         ${goldHtml}
       </section>
       <section>
+        <h2 class="themes-sec">Text</h2>
+        <p class="themes-note">Phone font uses the font you picked in your phone's settings.</p>
+        <div class="themes-grid" role="radiogroup" aria-label="Text font">
+          ${_themeOpt('data-font-opt="phone"', '<span class="tp-card tp-font" style="font-family:-apple-system,BlinkMacSystemFont,sans-serif"><b>Aa</b><small>Hey, how far?</small></span>', 'Phone font', false)}
+          ${_themeOpt('data-font-opt="app"', '<span class="tp-card tp-font" style="font-family:\'Plus Jakarta Sans\',sans-serif"><b style="font-family:\'Bricolage Grotesque\',sans-serif">Aa</b><small>Hey, how far?</small></span>', 'Hook Me font', false)}
+        </div>
+      </section>
+      <section>
         <h2 class="themes-sec">Light or dark</h2>
         <div class="themes-grid" role="radiogroup" aria-label="Light or dark">
           ${_themeOpt('data-mode-opt="system"', `<span class="tp-split">${_freePreview(getPalette(), 'light')}${_freePreview(getPalette(), 'dark')}</span>`, 'Match phone', false)}
@@ -1976,6 +1984,8 @@ function openThemesPage() {
     if (free) { clearScene(); setPalette(free.dataset.freeTheme); return; }
     const gold = e.target.closest('[data-gold-theme]');
     if (gold) { setScene(gold.dataset.goldTheme); return; }
+    const f = e.target.closest('[data-font-opt]');
+    if (f) { setAppFont(f.dataset.fontOpt); return; }
     const m = e.target.closest('[data-mode-opt]');
     if (m) { clearScene(); setThemePreference(m.dataset.modeOpt); }
   });
@@ -1992,7 +2002,18 @@ function syncThemesPage() {
   page.querySelectorAll('[data-gold-theme]').forEach(b => b.setAttribute('aria-checked', String(b.dataset.goldTheme === sc)));
   page.querySelectorAll('[data-free-theme]').forEach(b => b.setAttribute('aria-checked', String(!sc && b.dataset.freeTheme === pal)));
   page.querySelectorAll('[data-mode-opt]').forEach(b => b.setAttribute('aria-checked', String(!sc && b.dataset.modeOpt === pref)));
+  page.querySelectorAll('[data-font-opt]').forEach(b => b.setAttribute('aria-checked', String(b.dataset.fontOpt === getAppFont())));
 }
+/* Text font: 'phone' (default, follows the phone's font setting) or 'app' (Hook Me's own fonts). */
+function getAppFont() { try { return localStorage.getItem('hmbs_font') === 'app' ? 'app' : 'phone'; } catch (_) { return 'phone'; } }
+function setAppFont(v) {
+  const font = v === 'app' ? 'app' : 'phone';
+  try { localStorage.setItem('hmbs_font', font); } catch (_) {}
+  document.documentElement.setAttribute('data-font', font);
+  syncThemesPage();
+}
+window.getAppFont = getAppFont;
+window.setAppFont = setAppFont;
 window.openThemesPage = openThemesPage;
 window.getPalette = getPalette;
 
@@ -5464,6 +5485,7 @@ function matchLastMessagePreview(u) {
   if (/^(📷\s*)?photo$/.test(low)) icon = 'image';
   else if (/^(🎥\s*|📹\s*)?video$/.test(low)) icon = 'video';
   else if (/^(🎤\s*)?voice (note|message)$/.test(low)) icon = 'mic';
+  else if (low === 'sticker') icon = 'sticker';
   else if (/(voice|video) call/.test(low)) icon = /video/.test(low) ? 'video' : 'phone';
   return { text: text.replace(/^(📷|🎥|📹|🎤|📞)\s*/u, ''), icon, mine, at };
 }
@@ -5496,6 +5518,8 @@ function _buildConvoItemHtml(u, filterQuery) {
       // Like WhatsApp: the mic and how long it is.
       const vd = String(last.duration || '').trim();
       previewIcon = 'mic'; lastMsgRaw = /^\d{1,2}:\d{2}$/.test(vd) && vd !== '0:00' ? `Voice note (${vd})` : 'Voice note';
+    } else if (last.sticker) {
+      previewIcon = 'sticker'; lastMsgRaw = 'Sticker';
     } else if (last.videoUrl || last.isVideo) {
       previewIcon = 'video'; lastMsgRaw = 'Video';
     } else if (last.imageUrl) {
@@ -7048,6 +7072,7 @@ function mapRemoteChatMessage(m, uid, profileId) {
               replyTo: m.replyTo || null,
               audioUrl: m.audioUrl || '',
               imageUrl: m.imageUrl || '',
+              sticker: m.sticker === true,
               videoUrl: m.videoUrl || '',
               isVideo: Boolean(m.isVideo || m.videoUrl),
               duration: m.duration || '0:05',
@@ -7358,6 +7383,8 @@ function viewCurrentMatchProfile() {
   const menu = document.getElementById('chatDropdownMenu');
   if (menu) menu.style.display = 'none';
   if (!appState.currentChatId) return;
+  // Inside a chat: the contact page (round photo, calls, shared media), like WhatsApp's contact info.
+  if (typeof openContactInfo === 'function') return openContactInfo(appState.currentChatId);
   openProfileDetailSheet(appState.currentChatId, null, { hideActions: true });
 }
 
@@ -7498,7 +7525,8 @@ function getWhatsAppDateHeader(timestamp, fallbackTime) {
 }
 
 function applyChatCustomBackground(chatId) {
-  const container = document.getElementById('chatMessages');
+  // The photo covers the whole chat (behind the typing bar too), not only the message list.
+  const container = document.getElementById('chatScreen');
   if (!container) return;
   const id = chatId || appState.currentChatId;
   const bg = (id && localStorage.getItem('hmbs_chat_bg_' + id)) || localStorage.getItem('hmbs_chat_bg_global') || '';
@@ -8481,6 +8509,14 @@ function renderChatThread() {
           </span>
           <span class="call-card-meta">${escHtml(timeStr)}</span>
         </button>`;
+    } else if (msg.sticker && msg.imageUrl) {
+      // Sticker: no bubble, just the picture (like WhatsApp). Tap it to save it or send it back.
+      bubbleHtml = `
+        <div class="msg-sticker ${isSent ? 'sent' : 'received'}" role="button" tabindex="0" aria-label="Sticker. Tap for options" onclick="openStickerSheet('${escHtml(msg.imageUrl)}', '${msgId}')" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();this.click();}" ${pressEvents}>
+          <img src="${escHtml(typeof stickerSrc === 'function' ? stickerSrc(msg.imageUrl) : msg.imageUrl)}" alt="Sticker" loading="lazy" draggable="false">
+          ${msg._uploading ? '<span class="msg-sticker-wait" aria-label="Sending"></span>' : ''}
+          <span class="msg-sticker-time">${timeBadgeHtml}</span>
+        </div>`;
     } else if (msg.viewOnce) {
       // View once: never shows the media in the chat. Theirs: tap to open, once.
       const kindWord = msg.viewOnceKind === 'video' ? 'Video' : 'Photo';
@@ -9056,7 +9092,7 @@ function startReplyToMessage(msgId) {
                   {};
   const partnerName = partner.name || document.getElementById('chatPartnerName')?.textContent?.trim() || 'Match';
   const senderName = isSent ? 'You' : partnerName;
-  const previewText = msg.viewOnce ? (msg.viewOnceKind === 'video' ? 'Video (view once)' : 'Photo (view once)') : msg.imageUrl ? 'Photo' : (msg.isVoice ? 'Voice note' : (msg.isCall ? (msg.callType === 'video' ? 'Video call' : 'Voice call') : (msg.text || '')));
+  const previewText = msg.viewOnce ? (msg.viewOnceKind === 'video' ? 'Video (view once)' : 'Photo (view once)') : msg.sticker ? 'Sticker' : msg.imageUrl ? 'Photo' : (msg.isVoice ? 'Voice note' : (msg.isCall ? (msg.callType === 'video' ? 'Video call' : 'Voice call') : (msg.text || '')));
 
   _replyingToState = {
     id: msgId,

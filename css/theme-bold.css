@@ -970,7 +970,7 @@ html[data-scene] :is(.acct-card, .acct-me, .match-card) {
   -webkit-backdrop-filter: blur(14px) saturate(1.2); backdrop-filter: blur(14px) saturate(1.2);
 }
 html[data-scene] .convo-name, html[data-scene] .screen-header-title, html[data-scene] .sec-title { text-shadow: 0 1px 8px var(--scene-dim); }
-html[data-scene] .chat-messages-area {
+html[data-scene] #chatScreen {
   background-image: linear-gradient(var(--scene-chat-dim), var(--scene-chat-dim)), var(--scene-img) !important;
   background-size: cover !important; background-position: center bottom !important; background-repeat: no-repeat !important;
 }
@@ -1034,3 +1034,8 @@ html[data-scene] .inbox-search .input { background-color: color-mix(in srgb, var
 html[data-scene] .acct-gold { background-color: color-mix(in srgb, #FFD27A 16%, color-mix(in srgb, var(--surface) 80%, transparent)) !important; border-color: rgba(255,210,122,.6) !important; }
 html[data-scene] .acct-gold :is(.acct-gold-title, .row-title, strong, b, span) { color: var(--text) !important; }
 html[data-scene] .acct-gold > .i:first-child { color: #FFD27A !important; }
+
+/* Themes page: text font previews */
+.tp-font { display: flex !important; flex-direction: column; align-items: center; justify-content: center; gap: 6px; background: var(--surface) !important; color: var(--text); }
+.tp-font b { font-size: 34px; font-weight: 700; line-height: 1; }
+.tp-font small { font-size: 11px; color: var(--text-2); }
