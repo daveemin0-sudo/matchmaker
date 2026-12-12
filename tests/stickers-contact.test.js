@@ -171,9 +171,38 @@ test('a sticker someone sends can be saved from its long-press menu too', () => 
 
 test('sign in uses the poster design with the silk letters', () => {
   assert.match(html, /class="screen auth-screen login-poster" id="loginScreen"/);
-  assert.match(html, /<span class="lp-chip"><i aria-hidden="true"><\/i>Made in Lagos<\/span>/);
+  assert.match(html, /<span class="lp-chip">Made in Lagos<\/span>/);
   assert.doesNotMatch(html, /LAGOS · ABUJA|EST\. 2026/);
   for (const n of ['ember', 'sunset', 'aurora']) assert.ok(fs.existsSync(path.join(__dirname, '..', `img/auth/silk-${n}.webp`)), n);
   // Everything the old page did is still there.
   for (const id of ['loginEmail', 'loginPassword', 'loginBtn', 'loginTabPhone', 'loginPhoneBtn', 'googleLoginBtn', 'loginRememberMe', 'inviteWelcome', 'loginRateLimitBanner']) assert.ok(html.includes(`id="${id}"`), id);
+});
+
+test('no pinch or double-tap zoom in the app', () => {
+  assert.match(html, /<meta name="viewport" content="[^"]*maximum-scale=1\.0, user-scalable=no/);
+  assert.match(read('css/base.css'), /html \{ touch-action: manipulation;/);
+  assert.match(read('android/app/src/main/java/com/hookmebysam/app/MainActivity.java'), /ws\.setSupportZoom\(false\);/);
+});
+
+test('Back closes the top-most open dialog, and every built dialog registers for it', () => {
+  assert.match(src, /function closeAnyOpenModal\(\) \{\n  \/\/ Back closes the top-most open dialog first/);
+  assert.match(src, /if \(!shown \|\| typeof top\.close !== 'function'\) \{ _dialogStack\.pop\(\); continue; \}/, 'a dialog hidden without telling us is skipped');
+  for (const fn of ['openInviteSheet', 'openEmojiSheet', 'likeWithNote', 'openPhotoVerification']) {
+    const body = src.slice(src.search(new RegExp(`\\n(?:async )?function ${fn}\\(`)));
+    const end = body.indexOf('\n}\n');
+    assert.match(body.slice(0, end), /dialogOpened\(ov, /, fn);
+  }
+});
+
+test('opening a dialog focuses the dialog (no ring round its Close button)', () => {
+  assert.match(src, /panel\.setAttribute\('data-dialog-focus', ''\);/);
+  assert.match(read('css/base.css'), /\[data-dialog-focus\]:focus, \[data-dialog-focus\]:focus-visible \{ outline: none !important;/);
+});
+
+test('review fixes: matches cards line up, no repeated links, honest counts', () => {
+  assert.match(src, /match-card-common is-empty" aria-hidden="true">&nbsp;<\/span>/);
+  assert.match(html, /id="matchesHeading">Your matches </);
+  const foot = html.slice(html.indexOf('<nav class="acct-foot-links"'), html.indexOf('</nav>', html.indexOf('<nav class="acct-foot-links"')));
+  assert.doesNotMatch(foot, /showLegalModal\('terms'\)|showLegalModal\('privacy'\)/, 'Terms and Privacy are rows above, not repeated');
+  assert.doesNotMatch(read('css/account.css'), /profile-strip-thumb\.main \{ outline/);
 });

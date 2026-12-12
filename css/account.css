@@ -50,9 +50,9 @@
 .acct-photos .profile-strip-thumb {
   flex: none; width: 56px; height: 72px; border-radius: var(--r-sm);
   background: var(--surface-raised) center / cover no-repeat;
-  border: 1px solid var(--border-strong); cursor: pointer;
+  border: 0; cursor: pointer;
 }
-.acct-photos .profile-strip-thumb.main { outline: 2px solid var(--primary-text); outline-offset: 1px; }
+/* The main photo is first; no ring round it (just the pictures). */
 
 /* ---------- Profile: blocks ---------- */
 .acct-block { padding: 0 var(--s-4) var(--s-3); border-bottom: 1px solid var(--border); }

@@ -2251,6 +2251,19 @@ function updateBottomNav(screenId) {
 }
 
 function closeAnyOpenModal() {
+  // Back closes the top-most open dialog first (profile sheet, contact page, photo viewer,
+  // sticker sheet, text size...): anything opened with dialogOpened() knows how to close itself.
+  try {
+    _pruneDialogStack();
+    while (_dialogStack.length) {
+      const top = _dialogStack[_dialogStack.length - 1];
+      const el = top.overlay;
+      const shown = el.getClientRects().length > 0 && getComputedStyle(el).visibility !== 'hidden' && getComputedStyle(el).display !== 'none';
+      if (!shown || typeof top.close !== 'function') { _dialogStack.pop(); continue; } // hidden without telling us
+      top.close();
+      return true;
+    }
+  } catch (_) {}
   // Photo editor over the send preview: back leaves the editor, keeping the photo as it was.
   if (window.PhotoEditor && window.PhotoEditor._state()) { window.PhotoEditor.close(); return true; }
   if (typeof _selectMode !== 'undefined' && _selectMode) { exitSelectMode(); return true; }
@@ -4537,7 +4550,17 @@ function dialogOpened(overlay, opts = {}) {
   _dialogStack.push({ overlay, opener: document.activeElement, close: opts.close });
   setTimeout(() => {
     const target = (opts.focus && overlay.querySelector(opts.focus)) || _visibleFocusables(overlay)[0];
-    if (target) target.focus({ preventScroll: true });
+    // A text box gets focus so you can type. Otherwise the dialog itself takes it: screen readers
+    // land inside it and Tab goes on from there, but no focus ring is drawn round its Close button
+    // or a photo just because the dialog opened.
+    if (target && target.matches('input:not([type="checkbox"]):not([type="radio"]):not([type="range"]), textarea, select, [contenteditable="true"]')) {
+      target.focus({ preventScroll: true });
+      return;
+    }
+    const panel = overlay.querySelector('[role="dialog"]') || overlay;
+    if (!panel.hasAttribute('tabindex')) panel.setAttribute('tabindex', '-1');
+    panel.setAttribute('data-dialog-focus', '');
+    panel.focus({ preventScroll: true });
   }, 60);
 }
 function dialogClosed(overlay) {
@@ -5208,7 +5231,7 @@ function renderMatchesConnectionsGrid() {
           <span class="match-card-body">
             <span class="match-card-name">${escHtml(u.name)}${u.age ? `, ${escHtml(u.age)}` : ''}${u.verified ? '<svg class="i verified-icon" role="img" aria-label="Verified"><use href="#i-badge-check"/></svg>' : ''}</span>
             ${subtitle ? `<span class="match-card-sub">${escHtml(subtitle)}</span>` : ''}
-            ${inCommon ? `<span class="match-card-sub match-card-common">${inCommon} interest${inCommon === 1 ? '' : 's'} in common</span>` : ''}
+            ${inCommon ? `<span class="match-card-sub match-card-common">${inCommon} interest${inCommon === 1 ? '' : 's'} in common</span>` : '<span class="match-card-sub match-card-common is-empty" aria-hidden="true">&nbsp;</span>'}
           </span>
         </button>
       </article>`;
@@ -6050,7 +6073,7 @@ function openArchivedChatsModal() {
   modal.innerHTML = `
     <header class="fullpage-bar">
       <button type="button" class="header-btn" onclick="closeArchivedChatsModal()" aria-label="Back to messages"><svg class="i" aria-hidden="true"><use href="#i-arrow-left"/></svg></button>
-      <h2 class="screen-header-title" id="archivedTitle">Archived chats (${archivedUsers.length})</h2>
+      <h2 class="screen-header-title" id="archivedTitle">Archived chats${archivedUsers.length ? ` <span class="count-badge count-badge-quiet">${archivedUsers.length}</span>` : ''}</h2>
     </header>
     <div class="fullpage-body convo-list">
       ${archivedUsers.length === 0
@@ -7776,6 +7799,7 @@ async function openInviteSheet() {
       </div>
     </div>`;
   (document.querySelector('.app-shell') || document.body).appendChild(ov);
+  dialogOpened(ov, { close: () => ov.remove() }); // Back closes it
   const linkBox = ov.querySelector('#inviteLinkBox');
   const stats = ov.querySelector('#inviteStats');
   const enable = () => ov.querySelectorAll('[data-act="copy"],[data-act="share"]').forEach(b => { b.disabled = false; });
@@ -7966,6 +7990,7 @@ function openPhotoVerification() {
     stream = null;
   };
   const close = () => { closed = true; stopCamera(); clearTimeout(pollTimer); ov.remove(); };
+  dialogOpened(ov, { close }); // Back closes it (and turns the camera off)
   const setText = (instruction, hint) => {
     if (instruction !== undefined) $('#verifyInstruction').textContent = instruction;
     if (hint !== undefined) { $('#verifyHint').textContent = hint || ''; ov.classList.toggle('has-hint', Boolean(hint)); }
@@ -10193,6 +10218,7 @@ function openEmojiSheet(onPick) {
     }
   });
   (document.querySelector('.app-shell') || document.body).appendChild(ov);
+  dialogOpened(ov, { close: closeEmojiSheet }); // Back closes it
   requestAnimationFrame(() => ov.classList.add('open'));
 }
 function closeEmojiSheet() {
@@ -11784,7 +11810,8 @@ function showIncomingCallPrompt(callId, data) {
     else if (act === 'decline') declineIncomingCall();
   });
   (document.querySelector('.app-shell') || document.body).appendChild(ov);
-  setTimeout(() => ov.querySelector('[data-call="accept"]')?.focus(), 50);
+  // Focus the call screen (no ring drawn round Answer); Tab still reaches the buttons.
+  setTimeout(() => { const panel = ov.querySelector('[role="dialog"]') || ov; if (!panel.hasAttribute('tabindex')) panel.setAttribute('tabindex', '-1'); panel.setAttribute('data-dialog-focus', ''); panel.focus({ preventScroll: true }); }, 50);
 }
 
 async function acceptIncomingCall(incomingOverride) {
@@ -14058,10 +14085,9 @@ function renderProfileScreen() {
     vipCtaBtn.classList.toggle('btn-secondary', Boolean(appState.isVip));
   }
 
-  // Matches count: real matches only
-  const realMatches = Array.isArray(matchedUsers) ? matchedUsers.filter(u => u && !DUMMY_USER_IDS.includes(u.id)).length : 0;
+  // Matches count: the same number the Matches tab shows.
   const matchesCount = document.getElementById('statMatches');
-  if (matchesCount) matchesCount.textContent = realMatches;
+  if (matchesCount) matchesCount.textContent = Array.isArray(matchedUsers) ? matchedUsers.filter(Boolean).length : 0;
 }
 
 // One profile score for the whole app: what is filled in, worth what, and the next most useful step.
@@ -15906,6 +15932,7 @@ async function likeWithNote(profileId) {
     if (typeof triggerManualSwipe === 'function') triggerManualSwipe('right');
   });
   (document.querySelector('.app-shell') || document.body).appendChild(ov);
+  dialogOpened(ov, { close }); // Back closes it
   setTimeout(() => input.focus(), 120);
 }
 window.likeWithNote = likeWithNote;
@@ -19392,7 +19419,7 @@ function updateDevicePermissionsSubtext(el) {
     if (cam?.state === 'granted' && mic?.state === 'granted') {
       el.textContent = 'Camera and microphone are allowed';
     } else if (cam?.state === 'denied' || mic?.state === 'denied') {
-      el.textContent = 'Blocked. Allow them in your browser settings.';
+      el.textContent = isNativeApp() ? 'Blocked. Allow them in your phone settings.' : 'Blocked. Allow them in your browser settings.';
     } else {
       el.textContent = 'Tap to check and allow';
     }
@@ -19423,7 +19450,7 @@ async function openDevicePermissionsModal() {
   const { overlay } = openSheetDialog({
     id: 'devicePermissionsModalOverlay',
     title: 'Camera, microphone and more',
-    sub: 'Only used for the features listed. You can turn any of them off in your browser settings.',
+    sub: 'Only used for the features listed. You can turn any of them off in your ' + (isNativeApp() ? 'phone' : 'browser') + ' settings.',
     body: `<div class="list">${rows}</div>`,
     foot: '<button type="button" class="btn btn-secondary" data-sheet-close>Done</button><button type="button" class="btn btn-primary" data-perm-all>Allow all</button>',
     onClose: () => { renderSettingsScreen(); }

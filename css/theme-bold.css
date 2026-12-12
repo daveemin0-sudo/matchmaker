@@ -1097,7 +1097,6 @@ html[data-scene] .acct-gold > .i:first-child { color: #FFD27A !important; }
 #loginScreen .lp-tile { width: 42px; height: 42px; border-radius: 13px; display: grid; place-items: center; background: linear-gradient(140deg, #F0386B, #C21E50); box-shadow: 0 8px 22px rgba(240,56,107,.35); }
 #loginScreen .lp-tile .i-logo { width: 24px; height: 24px; color: #fff; }
 #loginScreen .lp-chip { display: inline-flex; align-items: center; gap: 7px; padding: 7px 12px; border-radius: 999px; background: rgba(255,255,255,.07); border: 1px solid rgba(255,255,255,.12); font-size: 12.5px; font-weight: 700; letter-spacing: .01em; color: rgba(255,255,255,.85); }
-#loginScreen .lp-chip i { width: 7px; height: 7px; border-radius: 50%; background: #3DDC84; box-shadow: 0 0 0 3px rgba(61,220,132,.22); }
 #loginScreen .lp-mark { position: relative; margin-top: 18px; }
 #loginScreen .lp-word {
   margin: 0; display: flex; flex-direction: column;
@@ -1155,3 +1154,8 @@ html[data-scene] .acct-gold > .i:first-child { color: #FFD27A !important; }
 #loginScreen.login-poster .auth-contact a { color: rgba(255,255,255,.7); }
 @media (min-width: 600px) { #loginScreen .lp-word { font-size: 140px; } }
 @media (prefers-reduced-motion: reduce) { #loginScreen .lp-word { animation: none; } }
+/* Sheets and dialogs: no outline line round the edge (it showed as a thin coloured line on top). */
+.sheet, .modal, .modal-content { border: 0 !important; }
+
+/* Sheets and dialogs that take focus when they open: no ring round the whole panel. */
+.sheet[tabindex="-1"]:focus, .sheet[tabindex="-1"]:focus-visible, [role="dialog"][tabindex="-1"]:focus-visible { outline: none !important; }
