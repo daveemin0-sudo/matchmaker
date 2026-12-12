@@ -871,6 +871,11 @@ async function sendRealtimeMessage(matchId, text, isVoice = false, audioUrl = ""
   try {
     const matchRef = fbDb.collection('matches').doc(matchId);
     let matchSnap = await matchRef.get().catch(() => null);
+    // Only a real match (made by the backend after two likes) can be messaged.
+    if (matchSnap && !matchSnap.exists) {
+      if (typeof showToast === 'function') showToast('You can only message people you’ve matched with.', 'info');
+      return false;
+    }
     let users = (matchSnap && matchSnap.exists) ? matchSnap.data()?.users : null;
 
     // Auto-resolve users from matchId if match document is not yet initialized
@@ -917,10 +922,9 @@ async function sendRealtimeMessage(matchId, text, isVoice = false, audioUrl = ""
     if (localId) msgData.localId = localId;
     if (extra && extra.sticker === true) msgData.sticker = true;
 
-    // Ensure parent match doc exists with proper participants & latest message
+    // The chat's latest message (the match itself already exists: only the backend creates one).
     const previewText = (extra && extra.sticker) ? 'Sticker' : text || (isVoice ? '🎤 Voice note' : (isVideoMsg ? '📹 Video' : (imageUrl ? '📷 Photo' : 'New message')));
     await matchRef.set({
-      users,
       lastMessage: previewText,
       lastSender: currentUserId,
       lastUpdated: firebase.firestore.FieldValue.serverTimestamp()

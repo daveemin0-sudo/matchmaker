@@ -2428,6 +2428,28 @@ function handleAppExitAttempt() {
   }
 }
 
+/* Android Back (button or edge-swipe gesture). The app asks this what Back means before doing
+   anything itself; only when it answers false (Discover, or the sign-in page) does the app go to
+   the background, the way WhatsApp does. Order: close what's open on top, then go back one screen. */
+function hmbsHandleBack() {
+  try {
+    if (closeAnyOpenModal()) return true;
+    const scr = appState.currentScreen;
+    const signedIn = isRealUserLoggedIn() || appState.isLoggedIn;
+    if (scr === 'signup') { prevSignupStep(); return true; }
+    if (scr === 'chat') {
+      if (document.getElementById('chatSearchBar')?.classList.contains('active') && typeof closeChatSearch === 'function') { closeChatSearch(); return true; }
+      appState.currentChatId = null;
+      showScreen('chatsList', { fromHistory: true });
+      return true;
+    }
+    if (scr === 'settings') { showScreen('profile', { fromHistory: true }); return true; }
+    if (signedIn && scr && scr !== 'discovery' && scr !== 'login') { showScreen('discovery', { fromHistory: true }); return true; }
+  } catch (e) { console.warn('back:', e && e.message); }
+  return false;
+}
+window.hmbsHandleBack = hmbsHandleBack;
+
 function initNavigationHistory() {
   if (window._navHistoryInitialized) return;
   window._navHistoryInitialized = true;
@@ -11593,21 +11615,13 @@ async function startPeerCall(type) {
     const mediaPromise = startCallMedia(type);
     mediaPromise.catch(() => {}); // handled where it's awaited
     await refreshTurnCredentials();
-    let matchDoc = await fbDb.collection('matches').doc(matchId).get();
+    const matchDoc = await fbDb.collection('matches').doc(matchId).get();
     if (!matchDoc.exists) {
-      // Auto-create mutual match document in Firestore if absent so calls and messages can proceed cleanly
-      try {
-        await fbDb.collection('matches').doc(matchId).set({
-          users: [uid, partner.id].sort(),
-          createdAt: firebase.firestore.FieldValue.serverTimestamp(),
-          updatedAt: firebase.firestore.FieldValue.serverTimestamp()
-        }, { merge: true });
-        matchDoc = await fbDb.collection('matches').doc(matchId).get();
-      } catch (e) {
-        console.warn('Auto match creation warning:', e.message);
-      }
+      // Only a real match (made by the backend after two likes) can be called.
+      endCall(false);
+      showToast('You can only call people you’ve matched with.', 'info');
+      return;
     }
-
     const callRef = fbDb.collection('matches').doc(matchId).collection('calls').doc(uid + '_' + Date.now());
     const pc = new RTCPeerConnection(peerConnectionConfig);
     activePeerConnection = pc;
@@ -13782,13 +13796,6 @@ async function sendVoiceNote() {
         if (currentUid) {
           const matchId = [currentUid, partnerId].sort().join('_');
           try {
-            // Pre-provision match doc in Firestore so Storage rules validation (firestore.exists) passes
-            if (typeof fbDb !== 'undefined' && fbDb) {
-              await fbDb.collection('matches').doc(matchId).set({
-                users: [currentUid, partnerId].sort()
-              }, { merge: true }).catch(() => {});
-            }
-
             if (typeof uploadFileToBackend === 'function') {
               const uploadPromise = uploadFileToBackend(audioBlob, `chat_media/${matchId}`, false, cleanMime);
               const timeoutPromise = new Promise(res => setTimeout(() => res(null), 20000));
@@ -15379,6 +15386,7 @@ function openProfileDetailSheet(profileId, event, opts = {}) {
   }
 
   appState.activeDetailProfileId = profile.id;
+  appState.activeDetailProfile = profile;
   const compat = calculateCompatibility(currentUser, profile);
 
   const modal = document.getElementById('profileDetailModal');
@@ -15565,6 +15573,14 @@ function actionFromDetailSheet(action) {
   if (likerId) { answerLiker(likerId, action === 'like' || action === 'superlike'); return; }
   if (action === 'note') { setTimeout(() => likeWithNote(detailId), 260); return; }
 
+  // Opened from search (or anywhere else) for someone who isn't the top Discover card:
+  // like or pass THAT person, not whoever is on top of the pile.
+  const top = Array.isArray(profileStack) ? profileStack[0] : null;
+  if (!top || top.id !== detailId) {
+    likeOrPassDirectly(appState.activeDetailProfile, action === 'like' || action === 'superlike');
+    return;
+  }
+
   setTimeout(() => {
     if (action === 'nope' || action === 'pass') {
       if (typeof triggerManualSwipe === 'function') triggerManualSwipe('left');
@@ -15576,6 +15592,30 @@ function actionFromDetailSheet(action) {
   }, 260);
 }
 window.actionFromDetailSheet = actionFromDetailSheet;
+
+async function likeOrPassDirectly(profile, like) {
+  if (!profile || !profile.id) return;
+  if (Array.isArray(profileStack)) {
+    const i = profileStack.findIndex(p => p && p.id === profile.id);
+    if (i >= 0) { profileStack.splice(i, 1); if (typeof renderCardStack === 'function') renderCardStack(); }
+  }
+  if (typeof recordSwipeInBackend !== 'function' || !(typeof fbAuth !== 'undefined' && fbAuth?.currentUser)) {
+    showToast(like ? 'Sign in to like people.' : 'Passed.', 'info');
+    return;
+  }
+  const result = await recordSwipeInBackend(profile.id, like ? 'like' : 'pass');
+  if (!like || !result || !result.success) return;
+  if (result.matched) {
+    triggerMatchPopup(profile);
+    fbAuth.currentUser.getIdToken().then(token => fetch(BACKEND_URL + '/fcm/new-match', {
+      method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + token },
+      body: JSON.stringify({ matchedUserId: profile.id, matchedUserName: profile.name || 'your new match' })
+    })).catch(() => {});
+  } else {
+    showToast(`You liked ${profile.name || 'them'}. If they like you back, you can start chatting.`, 'success');
+  }
+}
+window.likeOrPassDirectly = likeOrPassDirectly;
 
 function openReportFromDetailSheet(profileId) {
   closeProfileDetailSheet();
@@ -17752,6 +17792,10 @@ let searchDebounceTimer = null;
 // One search hit: avatar, name, short bio (never an email address), Message button.
 function userSearchRowHtml(u, closeFirst) {
   const img = u.image || u.avatar || '';
+  const matched = Array.isArray(matchedUsers) && matchedUsers.some(m => m && m.id === u.id);
+  // Kept so "View" can open their profile even if they're not in Discover right now.
+  window.__searchHits = window.__searchHits || {};
+  window.__searchHits[u.id] = u;
   const a = (v) => escHtml(JSON.stringify(String(v == null ? '' : v)));
   const sub = u.bio || u.location || '';
   return `
@@ -17761,9 +17805,9 @@ function userSearchRowHtml(u, closeFirst) {
         <span class="row-title">${escHtml(u.name)}${u.age ? `, ${escHtml(u.age)}` : ''}</span>
         ${sub ? `<span class="row-sub">${escHtml(sub)}</span>` : ''}
       </span>
-      <button type="button" class="btn btn-secondary btn-sm" onclick="${closeFirst ? 'closeSearchModal();' : ''}connectAndChatWithUser(${a(u.id)}, ${a(u.name)}, ${a(img)})">
-        <svg class="i" aria-hidden="true"><use href="#i-message-circle"/></svg>Message
-      </button>
+      ${matched
+        ? `<button type="button" class="btn btn-secondary btn-sm" onclick="${closeFirst ? 'closeSearchModal();' : ''}openSearchResult(${a(u.id)})"><svg class="i" aria-hidden="true"><use href="#i-message-circle"/></svg>Message</button>`
+        : `<button type="button" class="btn btn-secondary btn-sm" onclick="${closeFirst ? 'closeSearchModal();' : ''}openSearchResult(${a(u.id)}, window.__searchHits && window.__searchHits[${a(u.id)}])"><svg class="i" aria-hidden="true"><use href="#i-eye"/></svg>View</button>`}
     </div>`;
 }
 
@@ -17841,43 +17885,14 @@ function clearUserSearch() {
   handleUserSearchInput({ target: { value: '' } });
 }
 
-async function connectAndChatWithUser(userId, userName, userImage) {
-  let partner = matchedUsers.find(u => u.id === userId);
-  if (!partner) {
-    partner = {
-      id: userId,
-      name: userName,
-      image: userImage || '',
-      isRealUser: true
-    };
-    matchedUsers.push(partner);
-  }
-
-  if (!conversations[userId]) {
-    conversations[userId] = { messages: [] };
-  }
-  // Ensure match document exists in Firestore immediately so real-time chat works
-  if (typeof fbAuth !== 'undefined' && fbAuth?.currentUser && typeof fbDb !== 'undefined' && fbDb) {
-    const matchId = [fbAuth.currentUser.uid, userId].sort().join('_');
-    try {
-      const matchRef = fbDb.collection('matches').doc(matchId);
-      matchRef.set({
-        users: [fbAuth.currentUser.uid, userId].sort(),
-        createdAt: firebase.firestore.FieldValue.serverTimestamp(),
-        lastUpdated: firebase.firestore.FieldValue.serverTimestamp()
-      }, { merge: true }).catch(() => {});
-    } catch (_) {}
-  }
-
-  // Create match in backend if connected (fire and forget)
-  if (typeof recordSwipeInBackend === 'function' && typeof fbAuth !== 'undefined' && fbAuth?.currentUser) {
-    recordSwipeInBackend(userId, 'like').catch(() => {});
-  }
-
-  saveToStorage();
-  renderMatchesView();
-  openChat(userId);
+// Search can open a chat only with someone you have matched with (the backend makes a match when
+// two people like each other). Anyone else opens as a profile you can like or pass.
+function openSearchResult(userId, profile) {
+  const matched = Array.isArray(matchedUsers) && matchedUsers.some(u => u && u.id === userId);
+  if (matched) { openChat(userId); return; }
+  openProfileDetailSheet(userId, null, { profile });
 }
+window.openSearchResult = openSearchResult;
 
 function openSearchModal() {
   const overlay = document.getElementById('searchModalOverlay');

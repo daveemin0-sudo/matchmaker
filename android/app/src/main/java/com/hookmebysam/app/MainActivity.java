@@ -121,6 +121,19 @@ public class MainActivity extends BridgeActivity {
             ws.setBuiltInZoomControls(false);
             ws.setDisplayZoomControls(false);
         } catch (Exception ignored) {}
+        // Back (the button or the edge-swipe gesture) belongs to the app: close what's open, go
+        // back a screen, and only from Discover leave, by going to the background (like WhatsApp)
+        // rather than closing. Before, Android just closed the app from any screen.
+        getOnBackPressedDispatcher().addCallback(this, new androidx.activity.OnBackPressedCallback(true) {
+            @Override
+            public void handleOnBackPressed() {
+                android.webkit.WebView wv = getBridge() != null ? getBridge().getWebView() : null;
+                if (wv == null) { moveTaskToBack(true); return; }
+                wv.evaluateJavascript("(function(){try{return window.hmbsHandleBack?window.hmbsHandleBack():false}catch(e){return false}})()", value -> {
+                    if (!"true".equals(value)) moveTaskToBack(true);
+                });
+            }
+        });
         NotificationHelper.ensureChannels(this);
         if (pendingConnecting != null) {
             showConnecting(pendingConnecting);

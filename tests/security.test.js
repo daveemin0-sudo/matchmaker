@@ -120,10 +120,20 @@ test('firestore rules: blocks are enforced on match creation, messages and call 
   assert.match(rules, /match \/calls\/\{callId\}[\s\S]*?allow write: if notBlocked\(matchId\)/);
 });
 
-test('firestore rules: a match document id must agree with its users and participants cannot be rewritten', () => {
+test('firestore rules: only the backend creates a match, and participants cannot be rewritten', () => {
   const rules = read('firestore.rules');
-  assert.match(rules, /request\.resource\.data\.users\.hasAll\(matchId\.split\('_'\)\)/);
+  const block = rules.slice(rules.indexOf('match /matches/{matchId}'));
+  assert.match(block, /allow create: if false;/);
   assert.match(rules, /request\.resource\.data\.users\.hasAll\(resource\.data\.users\)/);
+  // Sending needs a real match: no "uid is in the chat id" shortcut for writes.
+  const msgs = block.slice(block.indexOf('match /messages/{messageId}'), block.indexOf('match /meta/{docId}'));
+  assert.match(msgs, /allow create: if signedIn\(\)\s*&& request\.resource\.data\.sender == request\.auth\.uid\s*&& inMatch\(matchId\)/);
+  assert.match(block, /allow write: if notBlocked\(matchId\) && inMatch\(matchId\);/);
+  // And the app never tries to create a match itself.
+  const app = read('script.js');
+  assert.doesNotMatch(app, /connectAndChatWithUser/);
+  assert.doesNotMatch(app, /Auto-create mutual match document/);
+  assert.match(app, /function openSearchResult\(userId, profile\)/);
 });
 
 test('in-app feedback is create-only and bounded, and the client writes exactly the allowed fields', () => {

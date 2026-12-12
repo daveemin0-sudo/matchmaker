@@ -18,6 +18,15 @@ service cloud.firestore {
     // Block docs are written only by the backend, with deterministic ids
     // `${blocker}_${blocked}`, so rules can check both directions. A match id
     // is the two uids sorted and joined by '_'.
+    // A real match you are part of. Matches are created only by the backend when two people
+    // have liked each other (POST /swipes), so sending in a chat needs this, not just a chat id
+    // that contains your uid.
+    function inMatch(matchId) {
+      return signedIn()
+        && exists(/databases/$(database)/documents/matches/$(matchId))
+        && participant(get(/databases/$(database)/documents/matches/$(matchId)).data);
+    }
+
     function notBlocked(matchId) {
       return matchId.split('_').size() == 2
         && !exists(/databases/$(database)/documents/blocks/$(matchId.split('_')[0] + '_' + matchId.split('_')[1]))
@@ -116,27 +125,18 @@ service cloud.firestore {
     }
 
     // ── matches ─────────────────────────────────────────────────────────────
-    // Formed when two users mutually swipe or start a chat.
+    // Formed (by the backend) when two users have liked each other.
     match /matches/{matchId} {
       allow read: if signedIn() && (
         participant(resource.data) || (request.auth.uid in matchId.split('_'))
       );
-      // The doc id must be exactly the two uids in `users`, so the id-based
-      // checks used by messages/storage can never disagree with the users
-      // array, and neither side can be blocked.
-      allow create: if signedIn()
-        && ('users' in request.resource.data)
-        && request.auth.uid in request.resource.data.users
-        && request.resource.data.users.size() == 2
-        && matchId.split('_').size() == 2
-        && request.resource.data.users.hasAll(matchId.split('_'))
-        && notBlocked(matchId);
+      // Only the backend creates a match (after two likes). The app can't make one itself, so
+      // nobody can message or call someone who hasn't liked them back.
+      allow create: if false;
       // Participants may update chat metadata but never change WHO the
       // participants are. Compared as a set, not by array order: the backend
       // writes users unsorted while the client writes them sorted.
-      allow update: if signedIn() && (
-        participant(resource.data) || (request.auth.uid in matchId.split('_'))
-      ) && (
+      allow update: if participant(resource.data) && (
         !('users' in request.resource.data.diff(resource.data).affectedKeys())
         || (
           request.resource.data.users.size() == resource.data.users.size()
@@ -152,18 +152,12 @@ service cloud.firestore {
         );
         allow create: if signedIn()
           && request.resource.data.sender == request.auth.uid
-          && (
-            (request.auth.uid in matchId.split('_'))
-            || (exists(/databases/$(database)/documents/matches/$(matchId)) && participant(get(/databases/$(database)/documents/matches/$(matchId)).data))
-          )
+          && inMatch(matchId)
           && notBlocked(matchId)
           && (!('text' in request.resource.data) || request.resource.data.text.size() <= 5000);
         // The sender may edit or soft-delete their own message; either participant may mark it
         // read or react. Nobody can rewrite the other person's words or change who sent it.
-        allow update: if signedIn() && (
-          (request.auth.uid in matchId.split('_'))
-          || (exists(/databases/$(database)/documents/matches/$(matchId)) && participant(get(/databases/$(database)/documents/matches/$(matchId)).data))
-        ) && (
+        allow update: if inMatch(matchId) && (
           (resource.data.sender == request.auth.uid
             && request.resource.data.diff(resource.data).affectedKeys()
               .hasOnly(['text','edited','editedAt','deleted','reactions','read','readAt'])
@@ -184,10 +178,11 @@ service cloud.firestore {
       }
 
       match /meta/{docId} {
-        allow read, write: if signedIn() && (
+        allow read: if signedIn() && (
           (request.auth.uid in matchId.split('_'))
           || (exists(/databases/$(database)/documents/matches/$(matchId)) && participant(get(/databases/$(database)/documents/matches/$(matchId)).data))
         );
+        allow write: if inMatch(matchId);
       }
 
       match /calls/{callId} {
@@ -195,15 +190,13 @@ service cloud.firestore {
           (request.auth.uid in matchId.split('_'))
           || (exists(/databases/$(database)/documents/matches/$(matchId)) && participant(get(/databases/$(database)/documents/matches/$(matchId)).data))
         );
-        allow write: if notBlocked(matchId) && signedIn() && (
-          (request.auth.uid in matchId.split('_'))
-          || (exists(/databases/$(database)/documents/matches/$(matchId)) && participant(get(/databases/$(database)/documents/matches/$(matchId)).data))
-        );
+        allow write: if notBlocked(matchId) && inMatch(matchId);
         match /candidates/{candidateId} {
-          allow read, write: if signedIn() && (
+          allow read: if signedIn() && (
             (request.auth.uid in matchId.split('_'))
             || (exists(/databases/$(database)/documents/matches/$(matchId)) && participant(get(/databases/$(database)/documents/matches/$(matchId)).data))
           );
+          allow write: if inMatch(matchId);
         }
       }
     }
