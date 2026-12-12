@@ -37,23 +37,23 @@
     <link rel="icon" type="image/png" href="favicon.png">
   <link rel="apple-touch-icon" href="apple-touch-icon.png">
   <link rel="manifest" href="manifest.json">
-  <link rel="stylesheet" href="style.css?v=130.0">
-  <link rel="stylesheet" href="premium.css?v=130.0">
+  <link rel="stylesheet" href="style.css?v=131.0">
+  <link rel="stylesheet" href="premium.css?v=131.0">
   <link rel="preload" href="fonts/plus-jakarta-sans-latin-wght-normal.woff2" as="font" type="font/woff2" crossorigin>
-  <link rel="stylesheet" href="css/tokens.css?v=130.0">
-  <link rel="stylesheet" href="css/base.css?v=130.0">
-  <link rel="stylesheet" href="css/components.css?v=130.0">
-  <link rel="stylesheet" href="css/shell.css?v=130.0">
-  <link rel="stylesheet" href="css/auth.css?v=130.0">
-  <link rel="stylesheet" href="css/discovery.css?v=130.0">
-  <link rel="stylesheet" href="css/matches.css?v=130.0">
-  <link rel="stylesheet" href="css/paywall.css?v=130.0">
-  <link rel="stylesheet" href="css/inbox.css?v=130.0">
-  <link rel="stylesheet" href="css/chat.css?v=130.0">
-  <link rel="stylesheet" href="css/call.css?v=130.0">
-  <link rel="stylesheet" href="css/account.css?v=130.0">
-  <link rel="stylesheet" href="css/social.css?v=130.0">
-  <link rel="stylesheet" href="css/theme-bold.css?v=130.0">
+  <link rel="stylesheet" href="css/tokens.css?v=131.0">
+  <link rel="stylesheet" href="css/base.css?v=131.0">
+  <link rel="stylesheet" href="css/components.css?v=131.0">
+  <link rel="stylesheet" href="css/shell.css?v=131.0">
+  <link rel="stylesheet" href="css/auth.css?v=131.0">
+  <link rel="stylesheet" href="css/discovery.css?v=131.0">
+  <link rel="stylesheet" href="css/matches.css?v=131.0">
+  <link rel="stylesheet" href="css/paywall.css?v=131.0">
+  <link rel="stylesheet" href="css/inbox.css?v=131.0">
+  <link rel="stylesheet" href="css/chat.css?v=131.0">
+  <link rel="stylesheet" href="css/call.css?v=131.0">
+  <link rel="stylesheet" href="css/account.css?v=131.0">
+  <link rel="stylesheet" href="css/social.css?v=131.0">
+  <link rel="stylesheet" href="css/theme-bold.css?v=131.0">
   <meta name="theme-color" content="#0A0710" id="metaThemeColor">
   <!-- No automatic reload when an app update arrives: the service worker fetches the page,
        scripts and styles from the network first, so the app already opened on the newest code.
@@ -251,20 +251,21 @@
       <!-- =====================================================
            SCREEN: LOGIN
            ===================================================== -->
-      <div class="screen auth-screen" id="loginScreen">
+      <div class="screen auth-screen login-poster" id="loginScreen">
         <div class="auth-wrap">
-          <div class="auth-hero">
-            <div class="auth-brand brand" aria-label="Hook Me by Sam">
-              <span class="auth-brand-tile"><svg class="i i-logo" aria-hidden="true"><use href="#i-logo"/></svg></span>
-              <span class="brand-word">Hook Me <b>by Sam</b></span>
+          <!-- Sign in, "poster" design: the name in huge letters filled with silk art. -->
+          <div class="auth-hero lp-hero">
+            <div class="lp-top">
+              <span class="lp-tile" aria-hidden="true"><svg class="i i-logo"><use href="#i-logo"/></svg></span>
+              <span class="lp-chip"><i aria-hidden="true"></i>Made in Lagos</span>
             </div>
-
-            <div class="auth-intro">
-              <h1 class="auth-title">Swipe. Match. <em>Vibe.</em></h1>
-              <p class="auth-lede">Sign in to pick up your conversations and see who is new.</p>
+            <div class="lp-mark">
+              <h1 class="lp-word" aria-label="Hook Me by Sam"><span aria-hidden="true">HOOK</span><span aria-hidden="true">ME<i>.</i></span></h1>
+              <span class="lp-by" aria-hidden="true">by Sam</span>
+              <img class="lp-sticker" src="img/stickers/omo.webp" alt="" width="104" height="104" decoding="async">
             </div>
+            <p class="lp-lede">Don’t just swipe. <b>Get hooked.</b></p>
           </div>
-
           <div class="invite-welcome" id="inviteWelcome" hidden>
             <svg class="i" aria-hidden="true"><use href="#i-gift"/></svg>
             <span>A friend invited you. <b>Create an account</b> and finish your profile to get <b>3 days of Gold</b> free.</span>
@@ -2120,13 +2121,13 @@
   <script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-storage-compat.js"></script>
 
   <!-- Firebase & Paystack Adapter Module -->
-  <script src="firebase-config.js?v=130.0"></script>
+  <script src="firebase-config.js?v=131.0"></script>
 
   <!-- Main Application Logic -->
-  <script src="script.js?v=130.0"></script>
-  <script src="photo-editor.js?v=130.0"></script>
-  <script src="stickers.js?v=130.0"></script>
-  <script src="profile-view.js?v=130.0"></script>
+  <script src="script.js?v=131.0"></script>
+  <script src="photo-editor.js?v=131.0"></script>
+  <script src="stickers.js?v=131.0"></script>
+  <script src="profile-view.js?v=131.0"></script>
 
     <!-- =====================================================
          MODAL: PREVIEW AS MATCH (Interactive Discovery Card Preview)

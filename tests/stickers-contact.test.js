@@ -168,3 +168,12 @@ test('a sticker someone sends can be saved from its long-press menu too', () => 
   HMStickers.toggleFromMessage('https://hookmebysam.com/img/stickers/omo.webp');
   assert.deepEqual([...HMStickers.list()], []);
 });
+
+test('sign in uses the poster design with the silk letters', () => {
+  assert.match(html, /class="screen auth-screen login-poster" id="loginScreen"/);
+  assert.match(html, /<span class="lp-chip"><i aria-hidden="true"><\/i>Made in Lagos<\/span>/);
+  assert.doesNotMatch(html, /LAGOS · ABUJA|EST\. 2026/);
+  for (const n of ['ember', 'sunset', 'aurora']) assert.ok(fs.existsSync(path.join(__dirname, '..', `img/auth/silk-${n}.webp`)), n);
+  // Everything the old page did is still there.
+  for (const id of ['loginEmail', 'loginPassword', 'loginBtn', 'loginTabPhone', 'loginPhoneBtn', 'googleLoginBtn', 'loginRememberMe', 'inviteWelcome', 'loginRateLimitBanner']) assert.ok(html.includes(`id="${id}"`), id);
+});

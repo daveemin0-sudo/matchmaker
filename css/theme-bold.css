@@ -1075,3 +1075,83 @@ html[data-scene] .acct-gold > .i:first-child { color: #FFD27A !important; }
 .acct-gold.is-active, .acct-gold.is-active :is(.acct-gold-title, .row-title, .row-sub, .row-trail, span, strong, b) { color: var(--text) !important; }
 .acct-gold.is-active .row-sub { color: var(--text-2) !important; }
 .acct-gold.is-active .acct-gold-icon, .acct-gold.is-active .i { color: var(--gold, #E8A417) !important; }
+
+/* ==========================================================================
+   Sign in: the "poster" design. Always dark, whatever the app theme.
+   The name fills the top in huge letters cut out of silk art (img/auth/silk-*.webp).
+   ========================================================================== */
+#loginScreen.login-poster {
+  --lp-silk: url("/img/auth/silk-ember.webp");
+  --lp-hot: #FF4F7B; --lp-gold: #FFC94D;
+  --bg: #08060B; --surface: #141018; --surface-raised: #1D1823; --text: #FFFFFF; --text-2: rgba(255,255,255,.72); --text-3: rgba(255,255,255,.5);
+  --border: rgba(255,255,255,.14); --border-strong: rgba(255,255,255,.26);
+  background: #08060B !important; color: #fff; color-scheme: dark;
+}
+#loginScreen.login-poster .auth-wrap { gap: 18px; padding-bottom: calc(28px + var(--safe-bottom, 0px)); }
+#loginScreen.login-poster .auth-wrap > :not(.auth-hero) { margin-left: 24px; margin-right: 24px; }
+#loginScreen .lp-hero {
+  display: block; margin: 0 !important; padding: calc(18px + var(--safe-top, 0px)) 18px 0 !important;
+  background: none !important; border-radius: 0 !important; box-shadow: none !important; color: #fff;
+}
+#loginScreen .lp-top { display: flex; align-items: center; justify-content: space-between; padding: 0 6px; }
+#loginScreen .lp-tile { width: 42px; height: 42px; border-radius: 13px; display: grid; place-items: center; background: linear-gradient(140deg, #F0386B, #C21E50); box-shadow: 0 8px 22px rgba(240,56,107,.35); }
+#loginScreen .lp-tile .i-logo { width: 24px; height: 24px; color: #fff; }
+#loginScreen .lp-chip { display: inline-flex; align-items: center; gap: 7px; padding: 7px 12px; border-radius: 999px; background: rgba(255,255,255,.07); border: 1px solid rgba(255,255,255,.12); font-size: 12.5px; font-weight: 700; letter-spacing: .01em; color: rgba(255,255,255,.85); }
+#loginScreen .lp-chip i { width: 7px; height: 7px; border-radius: 50%; background: #3DDC84; box-shadow: 0 0 0 3px rgba(61,220,132,.22); }
+#loginScreen .lp-mark { position: relative; margin-top: 18px; }
+#loginScreen .lp-word {
+  margin: 0; display: flex; flex-direction: column;
+  font-family: "Bricolage Grotesque", var(--font-heading); font-weight: 800; font-size: min(32.5vw, 140px); line-height: .82; letter-spacing: -.06em; padding-right: 4px;
+  background: var(--lp-silk) center / cover; -webkit-background-clip: text; background-clip: text; color: transparent;
+  filter: drop-shadow(0 18px 40px rgba(240,56,107,.25));
+  animation: lpSilk 18s ease-in-out infinite alternate;
+}
+#loginScreen .lp-word i { font-style: normal; }
+@keyframes lpSilk { from { background-position: 0% 30%; } to { background-position: 100% 70%; } }
+#loginScreen .lp-by {
+  position: absolute; right: 10px; bottom: 2px; transform: rotate(-8deg);
+  font-family: "Fraunces", Georgia, serif; font-style: italic; font-weight: 600; font-size: 26px; color: var(--lp-gold);
+}
+#loginScreen .lp-sticker { position: absolute; right: 6px; top: 46%; width: 86px; height: 86px; transform: rotate(12deg); filter: drop-shadow(0 6px 14px rgba(0,0,0,.45)); pointer-events: none; }
+#loginScreen .lp-lede {
+  margin: 22px 6px 0; padding-top: 16px; border-top: 1px solid rgba(255,255,255,.14);
+  font-family: var(--font-heading); font-size: 1.6rem; font-weight: 800; line-height: 1.12; letter-spacing: -.025em; color: #fff;
+}
+#loginScreen .lp-lede b { display: block; background: linear-gradient(90deg, var(--lp-hot), #FF8A3D 60%, var(--lp-gold)); -webkit-background-clip: text; background-clip: text; color: transparent; }
+
+/* Email / Phone switch */
+#loginScreen.login-poster .seg.auth-methods { background: rgba(255,255,255,.06); border: 1px solid rgba(255,255,255,.1); }
+#loginScreen.login-poster .seg.auth-methods button.active { background: #fff; color: #08060B; }
+
+/* Underline fields */
+#loginScreen.login-poster .auth-form .field-label { color: rgba(255,255,255,.6); font-size: 12.5px; font-weight: 700; letter-spacing: .02em; }
+#loginScreen.login-poster .input-wrap, #loginScreen.login-poster .phone-field { background: transparent !important; border: 0 !important; border-bottom: 1.5px solid rgba(255,255,255,.22) !important; border-radius: 0 !important; box-shadow: none !important; }
+#loginScreen.login-poster .input-wrap:focus-within, #loginScreen.login-poster .phone-field:focus-within { border-bottom-color: #fff !important; }
+#loginScreen.login-poster .input-wrap .input, #loginScreen.login-poster .phone-field .input, #loginScreen.login-poster .input-code { background: transparent !important; border: 0 !important; box-shadow: none !important; color: #fff; font-size: 1.0625rem; }
+#loginScreen.login-poster .input::placeholder { color: rgba(255,255,255,.4); }
+#loginScreen.login-poster .input-wrap > .i { color: rgba(255,255,255,.55); }
+#loginScreen.login-poster .check .box { border-color: rgba(255,255,255,.4); }
+#loginScreen.login-poster .check input:checked + .box { background: var(--lp-hot); border-color: var(--lp-hot); }
+#loginScreen.login-poster .auth-row .btn-ghost { color: #fff; text-decoration: underline; text-underline-offset: 3px; }
+
+/* Sign in: a white pill with an arrow */
+#loginScreen.login-poster #loginBtn, #loginScreen.login-poster #loginPhoneBtn {
+  position: relative; justify-content: flex-start; padding-left: 26px; min-height: 58px;
+  background: #fff !important; color: #08060B !important; box-shadow: 0 14px 34px rgba(255,79,123,.18) !important; font-weight: 800; font-size: 1.0625rem;
+}
+#loginScreen.login-poster #loginBtn::after, #loginScreen.login-poster #loginPhoneBtn::after {
+  content: "→"; position: absolute; right: 7px; top: 50%; transform: translateY(-50%);
+  width: 44px; height: 44px; border-radius: 50%; display: grid; place-items: center;
+  background: linear-gradient(140deg, #F0386B, #FF8A3D); color: #fff; font-size: 20px; font-weight: 700;
+}
+#loginScreen.login-poster #loginBtn:disabled::after, #loginScreen.login-poster #loginPhoneBtn:disabled::after { opacity: .5; }
+#loginScreen.login-poster .auth-divider { color: rgba(255,255,255,.4); }
+#loginScreen.login-poster .auth-divider::before, #loginScreen.login-poster .auth-divider::after { background: rgba(255,255,255,.14); }
+#loginScreen.login-poster #googleLoginBtn { background: transparent !important; color: #fff !important; border: 1.5px solid rgba(255,255,255,.22) !important; border-radius: 999px; }
+#loginScreen.login-poster .auth-native-note { color: rgba(255,255,255,.55); font-size: 13px; text-align: center; }
+#loginScreen.login-poster .auth-switch { color: rgba(255,255,255,.7); text-align: center; }
+#loginScreen.login-poster .auth-switch .btn-ghost { color: #fff; font-weight: 800; }
+#loginScreen.login-poster .auth-contact { color: rgba(255,255,255,.4); text-align: center; font-size: 12px; }
+#loginScreen.login-poster .auth-contact a { color: rgba(255,255,255,.7); }
+@media (min-width: 600px) { #loginScreen .lp-word { font-size: 140px; } }
+@media (prefers-reduced-motion: reduce) { #loginScreen .lp-word { animation: none; } }
