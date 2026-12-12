@@ -266,3 +266,14 @@
 .ts-acts { display: flex; justify-content: flex-end; gap: 6px; margin-top: 6px; }
 .ts-btn { min-height: 44px; padding: 0 16px; border: 0; border-radius: var(--r-pill); background: none; color: var(--primary-text, var(--primary)); font: inherit; font-size: 15px; font-weight: 700; cursor: pointer; }
 .ts-btn.is-primary { background: var(--primary); color: var(--on-primary, #fff); }
+
+/* ---------- First-time phone setup (Allow, next, Allow...) ---------- */
+.ps-wrap { position: fixed; inset: 0; z-index: calc(var(--z-modal) + 12); display: grid; place-items: center; padding: 24px; background: rgba(8,4,10,.72); -webkit-backdrop-filter: blur(6px); backdrop-filter: blur(6px); }
+.ps { width: min(380px, 100%); display: flex; flex-direction: column; align-items: center; text-align: center; padding: 28px 22px 18px; border-radius: 28px; background: var(--surface); color: var(--text); box-shadow: 0 30px 70px rgba(0,0,0,.45); }
+.ps-count { margin: 0 0 18px; font-size: 13px; font-weight: 700; color: var(--text-3); }
+.ps-icon { width: 76px; height: 76px; display: grid; place-items: center; border-radius: 50%; background: var(--glow, var(--primary)); color: #fff; box-shadow: 0 12px 30px color-mix(in srgb, var(--primary) 35%, transparent); }
+.ps-icon .i { width: 34px; height: 34px; }
+.ps-icon.is-done { background: var(--success, #22A559); box-shadow: none; }
+.ps-title { margin: 20px 0 8px; font-family: var(--font-heading); font-size: 1.5rem; font-weight: 800; letter-spacing: -.02em; }
+.ps-text { margin: 0 0 22px; font-size: 1rem; line-height: 1.5; color: var(--text-2); }
+.ps-acts { width: 100%; display: flex; flex-direction: column; gap: 6px; }

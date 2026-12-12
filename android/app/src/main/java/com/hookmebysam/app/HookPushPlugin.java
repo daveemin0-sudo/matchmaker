@@ -256,6 +256,18 @@ public class HookPushPlugin extends Plugin {
         JSObject o = status();
         android.os.PowerManager pm = (android.os.PowerManager) getContext().getSystemService(android.content.Context.POWER_SERVICE);
         o.put("batteryUnrestricted", pm != null && pm.isIgnoringBatteryOptimizations(getContext().getPackageName()));
+        // "Restricted" battery (the only setting that stops calls): high-priority call pushes reach
+        // an app on "Optimized" too, the way WhatsApp's do, so Unrestricted isn't needed.
+        boolean restricted = false;
+        if (Build.VERSION.SDK_INT >= 28) {
+            android.app.ActivityManager am = (android.app.ActivityManager) getContext().getSystemService(android.content.Context.ACTIVITY_SERVICE);
+            restricted = am != null && am.isBackgroundRestricted();
+            try {
+                android.app.usage.UsageStatsManager us = (android.app.usage.UsageStatsManager) getContext().getSystemService(android.content.Context.USAGE_STATS_SERVICE);
+                if (us != null) o.put("standbyBucket", us.getAppStandbyBucket());
+            } catch (Exception ignored) {}
+        }
+        o.put("backgroundRestricted", restricted);
         o.put("callsChannel", NotificationHelper.channelState(getContext(), NotificationHelper.CH_CALLS));
         o.put("messagesChannel", NotificationHelper.channelState(getContext(), NotificationHelper.CH_MESSAGES));
         o.put("microphone", micGranted());
