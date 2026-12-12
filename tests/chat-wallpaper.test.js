@@ -16,8 +16,8 @@ test('a doodle pattern for dark and for light, encoded so the colour survives (#
     assert.match(u, /stroke-opacity='0\.\d+'/, 'kept faint');
     assert.ok(u.length < 5000, 'a few KB, no download');
   }
-  assert.match(css, /\.chat-messages-area \{\n  background-color: var\(--chat-wp-bg\);\n  background-image: var\(--chat-doodles\);/);
-  assert.match(css, /html\[data-wallpaper="plain"\] \.chat-messages-area \{ background-image: none; \}/);
+  assert.match(css, /#chatScreen \{\n  background-color: var\(--chat-wp-bg\);\n  background-image: var\(--chat-doodles\);/);
+  assert.match(css, /html\[data-wallpaper="plain"\] #chatScreen \{ background-image: none; \}/);
 });
 
 test('Settings offers Doodles, Plain and four colours', () => {

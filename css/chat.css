@@ -439,14 +439,17 @@ html[data-wallpaper="blush"]    { --chat-wp-bg: var(--wp-blush); }
 html[data-wallpaper="ocean"]    { --chat-wp-bg: var(--wp-ocean); }
 html[data-wallpaper="sage"]     { --chat-wp-bg: var(--wp-sage); }
 html[data-wallpaper="lavender"] { --chat-wp-bg: var(--wp-lavender); }
-.chat-messages-area {
+/* The wallpaper fills the whole chat below the header and runs behind the typing bar,
+   like WhatsApp: the thread and the composer are see-through, so there is no band at the bottom. */
+#chatScreen {
   background-color: var(--chat-wp-bg);
   background-image: var(--chat-doodles);
   background-size: 300px 300px;
   background-repeat: repeat;
   background-position: 0 0;
 }
-html[data-wallpaper="plain"] .chat-messages-area { background-image: none; }
+html[data-wallpaper="plain"] #chatScreen { background-image: none; }
+#chatScreen .chat-messages-area, #chatScreen .chat-input-bar { background: transparent; }
 
 /* Settings: wallpaper swatches */
 .wp-swatches { display: flex; gap: 6px; margin-top: var(--s-2); overflow-x: auto; padding: 5px 4px; scrollbar-width: none; }

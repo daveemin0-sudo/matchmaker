@@ -860,7 +860,7 @@ function listenToRealtimeMessages(matchId, callback) {
   }
 }
 
-async function sendRealtimeMessage(matchId, text, isVoice = false, audioUrl = "", imageUrl = "", replyTo = null, videoUrl = "", isVideo = false, localId = "", duration = "") {
+async function sendRealtimeMessage(matchId, text, isVoice = false, audioUrl = "", imageUrl = "", replyTo = null, videoUrl = "", isVideo = false, localId = "", duration = "", extra = null) {
   if (!fbDb || !fbAuth?.currentUser || !matchId) return false;
   if (window.currentUser?.suspended === true || (typeof currentUser !== 'undefined' && currentUser?.suspended)) {
     if (typeof showToast === 'function') showToast('Your account is suspended. Messaging is disabled.', 'error');
@@ -915,9 +915,10 @@ async function sendRealtimeMessage(matchId, text, isVoice = false, audioUrl = ""
     };
     if (replyTo) msgData.replyTo = replyTo;
     if (localId) msgData.localId = localId;
+    if (extra && extra.sticker === true) msgData.sticker = true;
 
     // Ensure parent match doc exists with proper participants & latest message
-    const previewText = text || (isVoice ? '🎤 Voice note' : (isVideoMsg ? '📹 Video' : (imageUrl ? '📷 Photo' : 'New message')));
+    const previewText = (extra && extra.sticker) ? 'Sticker' : text || (isVoice ? '🎤 Voice note' : (isVideoMsg ? '📹 Video' : (imageUrl ? '📷 Photo' : 'New message')));
     await matchRef.set({
       users,
       lastMessage: previewText,

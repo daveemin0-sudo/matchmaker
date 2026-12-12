@@ -228,6 +228,17 @@ body[data-theme="light"],
   --t-slow: var(--dur-3);
 }
 
+/* Phone font (the default): the app uses whatever font is set on the phone, like WhatsApp does,
+   e.g. a Samsung font chosen in Settings > Display > Font size and style. Asking for the plain
+   system "sans-serif" (no web font) is what lets the phone put its own font in. */
+html[data-font="phone"] {
+  --font-ui: -apple-system, BlinkMacSystemFont, sans-serif;
+  --font-heading: var(--font-ui);
+  --font-display: var(--font-ui);
+  --font-body: var(--font-ui);
+  --font: var(--font-ui);
+}
+
 @media (prefers-reduced-motion: reduce) {
   :root { --dur-1: 0ms; --dur-2: 0ms; --dur-3: 0ms; }
 }
