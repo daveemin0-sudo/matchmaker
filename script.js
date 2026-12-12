@@ -499,6 +499,23 @@ if (document.readyState === 'loading') {
   bootApplication();
 }
 
+// Android app: the launch logo stays until this says the first screen is drawn, so the app goes
+// straight from the logo to Discover. Waits for fonts (briefly) so text appears in the right font.
+(function signalAppReady() {
+  let sent = false;
+  const send = () => {
+    if (sent) return;
+    sent = true;
+    try { const p = typeof nativePushPlugin === 'function' ? nativePushPlugin() : null; if (p && typeof p.appReady === 'function') p.appReady().catch(() => {}); } catch (_) {}
+  };
+  const afterPaint = () => requestAnimationFrame(() => requestAnimationFrame(send));
+  const fontsIn = document.fonts && document.fonts.ready ? Promise.race([document.fonts.ready, new Promise(r => setTimeout(r, 700))]) : Promise.resolve();
+  const start = () => fontsIn.then(afterPaint, afterPaint);
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', () => setTimeout(start, 0));
+  else setTimeout(start, 0);
+  setTimeout(send, 4000);
+})();
+
 // Runs at start-up from saved data, and again once Firebase has restored the session.
 // The second run must not blank anything the first one already showed (that was the
 // "loads, goes blank, loads again" effect), and one-time setup only happens once.
@@ -2012,11 +2029,14 @@ window.setAppFont = setAppFont;
 var _phoneFontLoaded = false;
 const PHONE_FONT_CACHE = 'hmbs_phone_font_v2';
 function _b64ToBuffer(b64) { const bin = atob(b64); const u = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) u[i] = bin.charCodeAt(i); return u.buffer; }
-var _phoneFontKey = '';
+var _phoneFontKey = window.__phoneFontKeyEarly || '';
+function _phoneFontKeyOf(r) { return r.regular.length + ':' + r.regular.slice(-48) + ':' + (r.bold ? r.bold.length : 0); }
 async function _applyPhoneFont(r) {
   if (!r || !r.found || !r.regular || typeof FontFace === 'undefined') return false;
-  const key = r.regular.length + ':' + r.regular.slice(-48) + ':' + (r.bold ? r.bold.length : 0);
+  const key = _phoneFontKeyOf(r);
   if (key === _phoneFontKey && document.documentElement.classList.contains('has-phone-font')) return true;
+  // A different font than the one put in at start (the phone's font was changed): replace it.
+  document.getElementById('phoneFontFace')?.remove();
   const loadFace = async (b64, weight) => { const f = new FontFace('HMPhoneFont', _b64ToBuffer(b64), { weight }); await f.load(); return f; };
   let regular, bold = null;
   try { regular = await loadFace(r.regular, r.bold ? '100 549' : '100 900'); } catch (_) { return false; }
@@ -2036,11 +2056,16 @@ async function loadNativePhoneFont() {
   _phoneFontLoaded = true;
   let cached = null;
   try { cached = JSON.parse(localStorage.getItem(PHONE_FONT_CACHE) || 'null'); } catch (_) {}
-  if (cached) _applyPhoneFont(cached);
+  // Usually already in from the start (index.html puts the saved font in before anything is drawn).
+  if (cached && !window.__phoneFontKeyEarly) _applyPhoneFont(cached);
   const p = typeof nativePushPlugin === 'function' ? nativePushPlugin() : null;
   if (!p || typeof p.getPhoneFont !== 'function') return;
   try {
     let r = await p.getPhoneFont();
+    // A big font file can't be kept on the phone for the next start: use the small traced copy.
+    if (r && r.found && r.source === 'file' && (r.regular.length + (r.bold || '').length) > 1500000) {
+      try { const t = await p.getPhoneFont({ traced: true }); if (t && t.found) r = t; } catch (_) {}
+    }
     let ok = await _applyPhoneFont(r);
     if (!ok && r && r.source === 'file') { r = await p.getPhoneFont({ traced: true }); ok = await _applyPhoneFont(r); }
     window.__phoneFontStatus = ok ? ('Using ' + (r.name || 'your phone font') + (r.source ? ' (' + r.source + ')' : '')) : ((r && r.why) || 'not available');
@@ -2051,7 +2076,7 @@ async function loadNativePhoneFont() {
     } else {
       // The phone is back on its standard font: stop using the old one.
       try { localStorage.removeItem(PHONE_FONT_CACHE); } catch (_) {}
-      if (cached && r && r.found === false) { document.documentElement.classList.remove('has-phone-font'); _phoneFontKey = ''; }
+      if (cached && r && r.found === false) { document.documentElement.classList.remove('has-phone-font'); document.getElementById('phoneFontFace')?.remove(); _phoneFontKey = ''; }
     }
   } catch (e) {
     window.__phoneFontStatus = 'error: ' + (e && e.message);
@@ -18117,9 +18142,16 @@ function showReactionPicker(event, matchId, msgId) {
       <button type="button" class="menu-item" role="menuitem" onclick="event.stopPropagation();closeReactionPicker();showMessageInfo('${msgId}');">${ic('info')}Info</button>`;
   }
 
+  // A sticker: keep it in your stickers (or take it out again), like WhatsApp.
+  if (msg && msg.sticker && msg.imageUrl && window.HMStickers) {
+    const saved = HMStickers.isSavedUrl(msg.imageUrl);
+    actionsHtml += `
+      <button type="button" class="menu-item" role="menuitem" onclick="event.stopPropagation();closeReactionPicker();HMStickers.toggleFromMessage('${escHtml(msg.imageUrl)}');">${ic(saved ? 'star-off' : 'star')}${saved ? 'Remove from your stickers' : 'Save sticker'}</button>`;
+  }
+
   actionsHtml += `
     <button type="button" class="menu-item" role="menuitem" onclick="event.stopPropagation();forwardMessagePrompt('${msgId}');closeReactionPicker();">${ic('forward')}Forward</button>
-    <button type="button" class="menu-item" role="menuitem" onclick="event.stopPropagation();shareMessageOutside('${msgId}');closeReactionPicker();">${ic('share-2')}Share</button>${(msg && msg.text && !msg.isCall) ? `
+    <button type="button" class="menu-item" role="menuitem" onclick="event.stopPropagation();shareMessageOutside('${msgId}');closeReactionPicker();">${ic('share-2')}Share</button>${(msg && msg.text && !msg.isCall && !msg.sticker) ? `
     <button type="button" class="menu-item" role="menuitem" onclick="event.stopPropagation();copyMessageText('${msgId}');closeReactionPicker();">${ic('copy')}Copy text</button>` : ''}
     <button type="button" class="menu-item" role="menuitem" onclick="event.stopPropagation();closeReactionPicker();enterSelectMode('${msgId}');">${ic('circle-check')}Select</button>
     <button type="button" class="menu-item is-danger" role="menuitem" onclick="event.stopPropagation();deleteMessagePrompt('${matchId}','${msgId}');closeReactionPicker();">${ic('trash-2')}Delete</button>

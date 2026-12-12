@@ -1039,3 +1039,39 @@ html[data-scene] .acct-gold > .i:first-child { color: #FFD27A !important; }
 .tp-font { display: flex !important; flex-direction: column; align-items: center; justify-content: center; gap: 6px; background: var(--surface) !important; color: var(--text); }
 .tp-font b { font-size: 34px; font-weight: 700; line-height: 1; }
 .tp-font small { font-size: 11px; color: var(--text-2); }
+
+/* ==========================================================================
+   Photos without rings or frames (just the picture, like WhatsApp).
+   Round photos are round already; no coloured ring around them. Chat photos show
+   edge to edge, with no bubble colour peeking round them.
+   ========================================================================== */
+.acct-avatar, .acct-avatar-wrap > img, .acct-avatar-wrap > .acct-avatar-initial { border: 0 !important; }
+.acct-avatar-wrap { padding: 0 !important; background: none !important; box-shadow: none !important; }
+.chat-partner-avatar, .chat-match-milestone .avatar-xl, .convo-official-avatar { box-shadow: none !important; }
+.match-avatars .avatar { border: 0 !important; }
+.tile-avatar:not(.is-empty) { border: 0 !important; padding: 0 !important; background: none !important; box-shadow: none !important; }
+.tile-avatar.is-unseen img, .tile-avatar img { box-shadow: none !important; }
+/* A new match you haven't opened yet: a small dot instead of a ring. */
+.tile-avatar.is-unseen { position: relative; overflow: visible; }
+.tile-avatar.is-unseen::after {
+  content: ""; position: absolute; right: 2px; bottom: 2px; width: 14px; height: 14px; border-radius: 50%;
+  background: var(--primary); border: 2.5px solid var(--bg); box-sizing: border-box;
+}
+.ci-avatar { padding: 0 !important; background: none !important; box-shadow: 0 10px 30px rgba(0,0,0,.25) !important; }
+.ci-avatar img, .ci-avatar-empty { border: 0 !important; }
+.ci-avatar-count { border-color: transparent !important; }
+
+/* Chat photos and videos: no bubble frame. With words under the photo, the words keep their bubble. */
+.msg-bubble.msg-image-bubble { padding: 0 !important; border: 0 !important; overflow: hidden; }
+.msg-bubble.msg-image-bubble .msg-image-wrap { border-radius: 0 !important; }
+.msg-bubble.msg-image-bubble:not(:has(.msg-caption-wrap)):not(:has(.msg-quote-preview)) {
+  background: transparent !important; box-shadow: none !important;
+}
+.msg-bubble.msg-image-bubble:not(:has(.msg-caption-wrap)):not(:has(.msg-quote-preview)) .msg-image-wrap { border-radius: var(--r-md) !important; }
+.msg-bubble.msg-image-bubble .msg-quote-preview { margin: 6px 6px 4px !important; }
+/* Gold already active: the card is just a status, not faded out like a disabled button. */
+.acct-gold.is-active:disabled, #settingsGoldCard.is-active { opacity: 1 !important; filter: none !important; cursor: default; }
+/* The active card sits on a plain surface, so its words use the normal text colours (they were dark-on-dark). */
+.acct-gold.is-active, .acct-gold.is-active :is(.acct-gold-title, .row-title, .row-sub, .row-trail, span, strong, b) { color: var(--text) !important; }
+.acct-gold.is-active .row-sub { color: var(--text-2) !important; }
+.acct-gold.is-active .acct-gold-icon, .acct-gold.is-active .i { color: var(--gold, #E8A417) !important; }

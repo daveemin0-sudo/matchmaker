@@ -128,3 +128,43 @@ test('the Android app hands the phone\'s font file to the web app', () => {
   assert.match(java, /static JSObject find\(boolean traced\)/);
   assert.match(read('css/tokens.css'), /html\[data-font="phone"\]\.has-phone-font \{ --font-ui: "HMPhoneFont"/);
 });
+
+test('photos have no rings or frames: just the picture', () => {
+  const css = read('css/theme-bold.css');
+  const tail = css.slice(css.indexOf('Photos without rings or frames'));
+  assert.ok(tail.length > 100, 'the no-rings block is at the end of theme-bold.css');
+  assert.match(tail, /\.acct-avatar-wrap \{ padding: 0 !important; background: none !important; box-shadow: none !important; \}/);
+  assert.match(tail, /\.chat-partner-avatar, \.chat-match-milestone \.avatar-xl, \.convo-official-avatar \{ box-shadow: none !important; \}/);
+  assert.match(tail, /\.msg-bubble\.msg-image-bubble \{ padding: 0 !important; border: 0 !important;/);
+  assert.match(tail, /\.tile-avatar\.is-unseen::after/, 'an unopened new match shows a dot instead of a ring');
+});
+
+test('the saved phone font is put in before anything is drawn', () => {
+  const head = html.slice(0, html.indexOf('</head>'));
+  assert.match(head, /localStorage\.getItem\('hmbs_phone_font_v2'\)/);
+  assert.match(head, /font-display:block/);
+  assert.match(head, /classList\.add\('has-phone-font'\)/);
+  assert.match(src, /var _phoneFontKey = window\.__phoneFontKeyEarly \|\| '';/);
+  assert.match(src, /> 1500000\)/, 'big font files are swapped for the small traced copy so they can be kept');
+});
+
+test('Android keeps the logo up until the first screen is drawn (max 5 s, never for calls)', () => {
+  const main = read('android/app/src/main/java/com/hookmebysam/app/MainActivity.java');
+  const plugin = read('android/app/src/main/java/com/hookmebysam/app/HookPushPlugin.java');
+  assert.match(main, /SplashScreen\.installSplashScreen\(this\)\.setKeepOnScreenCondition/);
+  assert.match(main, /!webReady && !callActive && pendingConnecting == null/);
+  assert.match(main, /SPLASH_MAX_MS = 5_000L/);
+  assert.match(plugin, /public void appReady\(PluginCall call\)/);
+  assert.match(src, /p\.appReady\(\)/);
+});
+
+test('a sticker someone sends can be saved from its long-press menu too', () => {
+  assert.match(src, /HMStickers\.toggleFromMessage\('\$\{escHtml\(msg\.imageUrl\)\}'\)/);
+  assert.match(src, /'Remove from your stickers' : 'Save sticker'/);
+  const { HMStickers } = loadStickers();
+  HMStickers.toggleFromMessage('https://hookmebysam.com/img/stickers/omo.webp');
+  assert.deepEqual([...HMStickers.list()], ['/img/stickers/omo.webp'], 'our own stickers are kept under their short name');
+  assert.equal(HMStickers.isSavedUrl('https://hookmebysam.com/img/stickers/omo.webp'), true);
+  HMStickers.toggleFromMessage('https://hookmebysam.com/img/stickers/omo.webp');
+  assert.deepEqual([...HMStickers.list()], []);
+});
