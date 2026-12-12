@@ -517,3 +517,12 @@ test('in the background the app drops its live connection (pushes still arrive),
   const plugin = read('android/app/src/main/java/com/hookmebysam/app/HookPushPlugin.java');
   assert.match(plugin, /o\.put\("backgroundRestricted", restricted\);/);
 });
+
+test('a ring that Android drops is posted again while the call is still ringing', () => {
+  const helper = read('android/app/src/main/java/com/hookmebysam/app/NotificationHelper.java');
+  assert.match(helper, /RINGING\.put\(callId, ringing\);\s*post\(ctx, "call:" \+ callId, CALL_NOTIFICATION_ID, n\);\s*wakeScreen\(ctx\);\s*keepRinging\(ctx\.getApplicationContext\(\), callId, ringing, n, RING_REPOSTS\);/);
+  // Only the same, still-ringing call is posted again; answered, declined or ended calls are left alone.
+  assert.match(helper, /if \(RINGING\.get\(callId\) != ringing\) return;/);
+  assert.match(helper, /if \(isShowing\(ctx, "call:" \+ callId, CALL_NOTIFICATION_ID\)\) return;/);
+  assert.match(helper, /RING_REPOSTS = 2;/, 'a bounded number of retries');
+});
