@@ -205,10 +205,20 @@
   }
 
   /* ---------- Tapping a sticker in the chat ---------- */
+  // A sticker from our pack arrives as a full link; keep it under its short name.
+  function localUrl(url) {
+    try { var u = new URL(url, location.href); if (u.origin === location.origin && u.pathname.indexOf('/img/stickers/') === 0) return u.pathname; } catch (_) {}
+    return url;
+  }
+  function toggleFromMessage(url) {
+    var local = localUrl(url);
+    if (!safeUrl(local)) return;
+    if (isSaved(local)) { removeSticker(local); toast('Removed from your stickers'); }
+    else saveSticker(local);
+  }
+
   function openStickerSheet(url, msgId) {
-    var local = url;
-    // A sticker from our pack arrives as a full link; keep it under its short name.
-    try { var u = new URL(url, location.href); if (u.origin === location.origin && u.pathname.indexOf('/img/stickers/') === 0) local = u.pathname; } catch (_) {}
+    var local = localUrl(url);
     if (!safeUrl(local)) return;
     closeStickerSheet();
     var saved = isSaved(local);
@@ -220,12 +230,12 @@
       '<div class="stk-sheet" role="dialog" aria-modal="true" aria-label="Sticker">' +
       '<span class="stk-sheet-grab" aria-hidden="true"></span>' +
       '<img class="stk-sheet-img" src="' + esc(stickerSrc(local)) + '" alt="Sticker">' +
-      '<p class="stk-sheet-note">' + (fromPack ? 'From the Naija vibes set' : (saved ? 'In your stickers' : 'Keep it to send it any time')) + '</p>' +
+      '<p class="stk-sheet-note">' + (saved ? 'In your stickers' : (fromPack ? 'From the Naija vibes set. Save it to find it fast.' : 'Save it to send it any time')) + '</p>' +
       '<div class="stk-sheet-acts">' +
-      (fromPack ? '' : (saved
-        ? '<button type="button" class="btn btn-secondary btn-lg" data-sheet="remove"><svg class="i" aria-hidden="true"><use href="#i-trash-2"/></svg>Remove from your stickers</button>'
-        : '<button type="button" class="btn btn-primary btn-lg" data-sheet="save"><svg class="i" aria-hidden="true"><use href="#i-star"/></svg>Add to your stickers</button>')) +
-      '<button type="button" class="btn ' + (fromPack || saved ? 'btn-primary' : 'btn-secondary') + ' btn-lg" data-sheet="send"><svg class="i" aria-hidden="true"><use href="#i-send"/></svg>Send it</button>' +
+      (saved
+        ? '<button type="button" class="btn btn-secondary btn-lg" data-sheet="remove"><svg class="i" aria-hidden="true"><use href="#i-star-off"/></svg>Remove from your stickers</button>'
+        : '<button type="button" class="btn btn-primary btn-lg" data-sheet="save"><svg class="i" aria-hidden="true"><use href="#i-star"/></svg>Save sticker</button>') +
+      '<button type="button" class="btn ' + (saved ? 'btn-primary' : 'btn-secondary') + ' btn-lg" data-sheet="send"><svg class="i" aria-hidden="true"><use href="#i-send"/></svg>Send it</button>' +
       '</div></div>';
     wrap.addEventListener('click', function (e) {
       var b = e.target.closest('[data-sheet]');
@@ -441,5 +451,5 @@
   }
   window.closeStickerMaker = closeMaker;
 
-  window.HMStickers = { PACK: PACK, save: saveSticker, remove: removeSticker, list: savedStickers, isSaved: isSaved, safeUrl: safeUrl, makeFrom: buildMaker };
+  window.HMStickers = { PACK: PACK, save: saveSticker, remove: removeSticker, list: savedStickers, isSaved: isSaved, isSavedUrl: function (u) { return isSaved(localUrl(u)); }, toggleFromMessage: toggleFromMessage, safeUrl: safeUrl, makeFrom: buildMaker };
 })();

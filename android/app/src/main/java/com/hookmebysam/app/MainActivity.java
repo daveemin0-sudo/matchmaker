@@ -17,6 +17,10 @@ import java.util.Map;
 
 public class MainActivity extends BridgeActivity {
 
+    /** The web app has drawn its first real screen (Discover or sign in): the logo can go. */
+    static volatile boolean webReady = false;
+    private static final long SPLASH_MAX_MS = 5_000L;
+
     /** True while the app is on screen and in use; the web app then handles calls and messages itself. */
     static volatile boolean visible = false;
 
@@ -98,6 +102,13 @@ public class MainActivity extends BridgeActivity {
 
     @Override
     public void onCreate(Bundle savedInstanceState) {
+        // Keep the logo up until the web app has drawn Discover (or sign in), so opening the app
+        // goes straight from the logo to the app: no blank page, no empty background in between.
+        // Never longer than SPLASH_MAX_MS, and never when answering a call.
+        webReady = false;
+        final long splashUntil = android.os.SystemClock.uptimeMillis() + SPLASH_MAX_MS;
+        androidx.core.splashscreen.SplashScreen.installSplashScreen(this).setKeepOnScreenCondition(() ->
+                !webReady && !callActive && pendingConnecting == null && android.os.SystemClock.uptimeMillis() < splashUntil);
         current = new WeakReference<>(this);
         registerPlugin(HookPushPlugin.class);
         // Before super: the plugin hands the intent to the web app and then clears it.

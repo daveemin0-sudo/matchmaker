@@ -189,6 +189,13 @@ public class HookPushPlugin extends Plugin {
         });
     }
 
+    /** The web app has drawn its first screen: hide the launch logo. */
+    @PluginMethod
+    public void appReady(PluginCall call) {
+        MainActivity.webReady = true;
+        call.resolve();
+    }
+
     /** The font chosen in the phone's settings (a Samsung font), so the web app can use it too. */
     @PluginMethod
     public void getPhoneFont(PluginCall call) {
