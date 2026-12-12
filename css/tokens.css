@@ -238,6 +238,8 @@ html[data-font="phone"] {
   --font-body: var(--font-ui);
   --font: var(--font-ui);
 }
+/* Android app: the phone's font file, handed over by the app (see loadNativePhoneFont). */
+html[data-font="phone"].has-phone-font { --font-ui: "HMPhoneFont", -apple-system, BlinkMacSystemFont, sans-serif; }
 
 @media (prefers-reduced-motion: reduce) {
   :root { --dur-1: 0ms; --dur-2: 0ms; --dur-3: 0ms; }
