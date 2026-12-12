@@ -120,7 +120,7 @@ test('App colours (free) and Gold themes: readable, saved, and Gold-only scenes'
   // White text on every colour stop of every white-text gradient (Onyx uses dark text, checked separately).
   const block = (sel) => { const i = bold.indexOf(sel); return bold.slice(i, bold.indexOf('}', i)); };
   for (const sel of ['html[data-palette="midnight"], html', 'html[data-palette="graphite"], html', 'html[data-palette="ink"], html',
-                     'html[data-scene="ocean"]', 'html[data-scene="savanna"]', 'html[data-scene="aurora"]', 'html[data-scene="forest"]', 'html[data-scene="reef"]', 'html[data-scene="desert"]']) {
+                     'html[data-scene="ocean"]', 'html[data-scene="savanna"]', 'html[data-scene="aurora"]', 'html[data-scene="forest"]', 'html[data-scene="reef"]', 'html[data-scene="desert"]', 'html[data-scene="lagos"]', 'html[data-scene="lights"]']) {
     const glow = (block(sel).match(/--glow: ([^;]+);/) || [])[1];
     assert.ok(glow, sel);
     for (const hex of glow.match(/#[0-9A-Fa-f]{6}/g)) assert.ok(ratio('#FFFFFF', hex) >= 4.5, `${sel}: white on ${hex}`);

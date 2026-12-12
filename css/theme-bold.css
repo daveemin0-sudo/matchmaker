@@ -964,36 +964,41 @@ html[data-palette="ink"][data-theme="light"], html[data-palette="ink"] [data-the
    chats, with colours taken from it. <html data-scene="…">; works over either
    light or dark. Scenes live in img/scenes/*.svg.
    ========================================================================== */
-html[data-scene] { --scene-dim: rgba(0,0,0,.72); --scene-chat-dim: rgba(0,0,0,.28); }
-html[data-scene][data-theme="light"] { --scene-dim: rgba(255,255,255,.86); --scene-chat-dim: rgba(255,255,255,.30); }
+/* Main screens get the scene's colours and a soft glow of its accent at the top (no picture
+   behind lists, which breaks into strips); the full picture is the chat background. */
+html[data-scene] { --scene-chat-dim: rgba(0,0,0,.22); }
+html[data-scene][data-theme="light"] { --scene-chat-dim: rgba(255,255,255,.28); }
 html[data-scene] .app-shell {
-  background-image: linear-gradient(var(--scene-dim), var(--scene-dim)), var(--scene-img) !important;
-  background-size: cover !important; background-position: center bottom !important; background-attachment: fixed;
+  background-image: radial-gradient(130% 42% at 50% -8%, var(--scene-tint), transparent 72%) !important;
+  background-repeat: no-repeat !important; background-size: 100% 520px !important;
 }
-html[data-scene] .screen, html[data-scene] .main-header, html[data-scene] .screen-header { background: transparent !important; }
 html[data-scene] .chat-messages-area {
   background-image: linear-gradient(var(--scene-chat-dim), var(--scene-chat-dim)), var(--scene-img) !important;
   background-size: cover !important; background-position: center bottom !important; background-repeat: no-repeat !important;
 }
 html[data-scene] .chat-date-separator > span, html[data-scene] .msg-call-card { -webkit-backdrop-filter: blur(10px); backdrop-filter: blur(10px); }
 
-html[data-scene="ocean"]   { --scene-img: url("../img/scenes/ocean.svg");   --glow: linear-gradient(135deg, #0B6FB5, #0A6E8A); --primary: #0B6FB5; --glow-shadow: 0 8px 22px rgba(11,111,181,.38); }
-html[data-scene="savanna"] { --scene-img: url("../img/scenes/savanna.svg"); --glow: linear-gradient(135deg, #C8402F, #B2307A); --primary: #C8402F; --glow-shadow: 0 8px 22px rgba(200,64,47,.38); }
-html[data-scene="aurora"]  { --scene-img: url("../img/scenes/aurora.svg");  --glow: linear-gradient(135deg, #187A5C, #6B3FD1); --primary: #6B3FD1; --glow-shadow: 0 8px 22px rgba(107,63,209,.38); }
-html[data-scene="forest"]  { --scene-img: url("../img/scenes/forest.svg");  --glow: linear-gradient(135deg, #2E7556, #1F6B4C); --primary: #2E7556; --glow-shadow: 0 8px 22px rgba(46,117,86,.38); }
-html[data-scene="reef"]    { --scene-img: url("../img/scenes/reef.svg");    --glow: linear-gradient(135deg, #C83F60, #B8461F); --primary: #C83F60; --glow-shadow: 0 8px 22px rgba(200,63,96,.38); }
-html[data-scene="desert"]  { --scene-img: url("../img/scenes/desert.svg");  --glow: linear-gradient(135deg, #B04A27, #8E3F8C); --primary: #B04A27; --glow-shadow: 0 8px 22px rgba(176,74,39,.38); }
+html[data-scene="ocean"]   { --scene-img: url("../img/scenes/ocean.svg");   --scene-tint: rgba(64,120,200,.30); --glow: linear-gradient(135deg, #0B6FB5, #0A6E8A); --primary: #0B6FB5; --glow-shadow: 0 8px 22px rgba(11,111,181,.38); }
+html[data-scene="savanna"] { --scene-img: url("../img/scenes/savanna.svg"); --scene-tint: rgba(232,110,60,.30); --glow: linear-gradient(135deg, #C8402F, #B2307A); --primary: #C8402F; --glow-shadow: 0 8px 22px rgba(200,64,47,.38); }
+html[data-scene="aurora"]  { --scene-img: url("../img/scenes/aurora.svg");  --scene-tint: rgba(62,230,168,.20); --glow: linear-gradient(135deg, #187A5C, #6B3FD1); --primary: #6B3FD1; --glow-shadow: 0 8px 22px rgba(107,63,209,.38); }
+html[data-scene="forest"]  { --scene-img: url("../img/scenes/forest.svg");  --scene-tint: rgba(120,190,150,.22); --glow: linear-gradient(135deg, #2E7556, #1F6B4C); --primary: #2E7556; --glow-shadow: 0 8px 22px rgba(46,117,86,.38); }
+html[data-scene="reef"]    { --scene-img: url("../img/scenes/reef.svg");    --scene-tint: rgba(60,200,220,.24); --glow: linear-gradient(135deg, #C83F60, #B8461F); --primary: #C83F60; --glow-shadow: 0 8px 22px rgba(200,63,96,.38); }
+html[data-scene="desert"]  { --scene-img: url("../img/scenes/desert.svg");  --scene-tint: rgba(220,140,100,.26); --glow: linear-gradient(135deg, #B04A27, #8E3F8C); --primary: #B04A27; --glow-shadow: 0 8px 22px rgba(176,74,39,.38); }
+html[data-scene="lagos"]   { --scene-img: url("../img/scenes/lagos.svg");   --scene-tint: rgba(255,150,80,.22); --glow: linear-gradient(135deg, #B8461F, #6B3FD1); --primary: #B8461F; --glow-shadow: 0 8px 22px rgba(184,70,31,.38); }
+html[data-scene="lights"]  { --scene-img: url("../img/scenes/lights.svg");  --scene-tint: rgba(185,140,255,.24); --glow: linear-gradient(135deg, #C83F60, #8E3F8C); --primary: #C83F60; --glow-shadow: 0 8px 22px rgba(200,63,96,.38); }
 /* Dark backgrounds pulled from each scene */
-html[data-scene="ocean"]:not([data-theme="light"])   { --bg: #06122B; --surface: #0D1E3D; --surface-raised: #142A50; }
+html[data-scene="ocean"]:not([data-theme="light"])   { --bg: #071330; --surface: #0D1E3D; --surface-raised: #142A50; }
 html[data-scene="savanna"]:not([data-theme="light"]) { --bg: #1A0816; --surface: #2A0F24; --surface-raised: #3A1632; }
 html[data-scene="aurora"]:not([data-theme="light"])  { --bg: #030712; --surface: #0C1626; --surface-raised: #152238; }
 html[data-scene="forest"]:not([data-theme="light"])  { --bg: #0B1F1A; --surface: #132C25; --surface-raised: #1C3A31; }
 html[data-scene="reef"]:not([data-theme="light"])    { --bg: #04263A; --surface: #0A3550; --surface-raised: #104566; }
-html[data-scene="desert"]:not([data-theme="light"])  { --bg: #1C1240; --surface: #261A52; --surface-raised: #312366; }
+html[data-scene="desert"]:not([data-theme="light"])  { --bg: #150E30; --surface: #201744; --surface-raised: #2B2058; }
+html[data-scene="lagos"]:not([data-theme="light"])   { --bg: #070A1E; --surface: #10153A; --surface-raised: #19204F; }
+html[data-scene="lights"]:not([data-theme="light"])  { --bg: #0A0716; --surface: #160F28; --surface-raised: #22183C; }
 html[data-scene]:not([data-theme="light"]) { --surface-sunken: var(--bg); --border: rgba(255,255,255,.10); --border-strong: rgba(255,255,255,.18); --text: #FFFFFF; --text-2: #D2D6E0; --text-3: #A3A9B8; }
 
 /* Settings: the Gold themes grid */
-.scene-picker { display: grid; grid-template-columns: repeat(3, 1fr); gap: var(--s-2); margin-top: var(--s-3); }
+.scene-picker { display: grid; grid-template-columns: repeat(4, 1fr); gap: var(--s-2); margin-top: var(--s-3); }
 .scene-opt {
   position: relative; display: flex; flex-direction: column; gap: 6px; padding: 0; border: 0; background: transparent;
   color: var(--text-2); font: inherit; font-size: 12px; font-weight: 700; cursor: pointer; text-align: center;

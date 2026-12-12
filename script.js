@@ -1826,7 +1826,7 @@ function setPalette(p) {
 window.setPalette = setPalette;
 
 // ---------- Gold themes: scenes for Gold and Platinum members ----------
-const SCENES = { ocean: 'Ocean', savanna: 'Savanna', aurora: 'Aurora', forest: 'Forest', reef: 'Coral reef', desert: 'Desert' };
+const SCENES = { lagos: 'Lagos', lights: 'City lights', ocean: 'Ocean', savanna: 'Savanna', aurora: 'Aurora', forest: 'Forest', reef: 'Coral reef', desert: 'Desert' };
 function canUseScenes() { return typeof hasVipLevel === 'function' && hasVipLevel('gold'); }
 function getScene() {
   let v = null;
@@ -15372,7 +15372,7 @@ const VIP_LEVEL_RANK = { plus: 1, gold: 2, platinum: 3 };
 const VIP_LEVEL_TITLE = { plus: 'Hook Me Plus', gold: 'Hook Me Gold', platinum: 'Hook Me Platinum' };
 const VIP_LEVEL_PERKS = {
   plus: ['Unlimited likes', 'Unlimited rewinds'],
-  gold: ['Unlimited likes and rewinds', 'See who liked you', '1 free Boost every week: 30 minutes at the front of Discover', 'Gold themes: ocean, savanna, aurora and more'],
+  gold: ['Unlimited likes and rewinds', 'See who liked you', '1 free Boost every week: 30 minutes at the front of Discover', 'Gold themes: Lagos night, ocean, savanna, aurora and more'],
   platinum: ['Everything in Gold', 'Add a note to your like, before you match', 'Your likes are shown first in their Discover']
 };
 function vipLevel() { return appState.isVip ? (VIP_LEVEL_RANK[appState.vipLevel] ? appState.vipLevel : 'gold') : null; }
