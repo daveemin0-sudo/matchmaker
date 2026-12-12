@@ -89,6 +89,23 @@ test('a block (including an unmatch) stops new messages and new matches', async 
   await assertFails(setDoc(doc(as('bob'), `matches/${MATCH}`), { users: ['alice', 'bob'] }));
 });
 
+test('nobody can message, call or make a match with someone who has not matched them', async () => {
+  const STRANGER = ['alice', 'dave'].sort().join('_');
+  // The app can't create a match (only the backend does, after two likes)...
+  await assertFails(setDoc(doc(as('alice'), `matches/${STRANGER}`), { users: ['alice', 'dave'] }));
+  // ...and without one, a chat id that merely contains your uid gets you nowhere.
+  await assertFails(setDoc(doc(as('alice'), `matches/${STRANGER}/messages/x`), { sender: 'alice', text: 'hi', timestamp: Timestamp.now() }));
+  await assertFails(setDoc(doc(as('alice'), `matches/${STRANGER}/calls/c1`), { callerId: 'alice', calleeId: 'dave' }));
+  await assertFails(setDoc(doc(as('alice'), `matches/${STRANGER}/meta/typing`), { alice: true }));
+  // A real match still works as before.
+  await assertSucceeds(setDoc(doc(as('alice'), `matches/${MATCH}/messages/hi2`), { sender: 'alice', text: 'hey', timestamp: Timestamp.now() }));
+  await assertSucceeds(setDoc(doc(as('bob'), `matches/${MATCH}/calls/c2`), { callerId: 'bob', calleeId: 'alice' }));
+  await assertSucceeds(updateDoc(doc(as('alice'), `matches/${MATCH}`), { lastMessage: 'hey' }));
+  // Outsiders can't touch a real match either.
+  await assertFails(setDoc(doc(as('carol'), `matches/${MATCH}/messages/c3`), { sender: 'carol', text: 'hi' }));
+  await assertFails(updateDoc(doc(as('carol'), `matches/${MATCH}`), { lastMessage: 'x' }));
+});
+
 test('voice intro audio, reports and blocks are server-only', async () => {
   await assertFails(getDoc(doc(as('alice'), 'voice_intros/bob')));
   await assertFails(setDoc(doc(as('alice'), 'voice_intros/alice'), { dataBase64: 'x' }));

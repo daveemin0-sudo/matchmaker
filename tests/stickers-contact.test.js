@@ -206,3 +206,19 @@ test('review fixes: matches cards line up, no repeated links, honest counts', ()
   assert.doesNotMatch(foot, /showLegalModal\('terms'\)|showLegalModal\('privacy'\)/, 'Terms and Privacy are rows above, not repeated');
   assert.doesNotMatch(read('css/account.css'), /profile-strip-thumb\.main \{ outline/);
 });
+
+test('Android Back is handled by the app: close, go back a screen, and only leave from Discover', () => {
+  const main = read('android/app/src/main/java/com/hookmebysam/app/MainActivity.java');
+  assert.match(main, /getOnBackPressedDispatcher\(\)\.addCallback\(this, new androidx\.activity\.OnBackPressedCallback\(true\)/);
+  assert.match(main, /window\.hmbsHandleBack\?window\.hmbsHandleBack\(\):false/);
+  assert.match(main, /if \(!"true"\.equals\(value\)\) moveTaskToBack\(true\);/, 'leaves by going to the background, not closing');
+  assert.match(src, /function hmbsHandleBack\(\) \{\n  try \{\n    if \(closeAnyOpenModal\(\)\) return true;/);
+  assert.match(src, /if \(scr === 'chat'\) \{[\s\S]{0,300}showScreen\('chatsList'/);
+  assert.match(src, /if \(scr === 'settings'\) \{ showScreen\('profile'/);
+});
+
+test('search: Message only for matches, everyone else opens as a profile to like or pass', () => {
+  assert.match(src, /\$\{matched\s*\? `<button[^`]*openSearchResult\(\$\{a\(u\.id\)\}\)"><svg class="i" aria-hidden="true"><use href="#i-message-circle"\/><\/svg>Message<\/button>`/);
+  assert.match(src, /if \(!top \|\| top\.id !== detailId\) \{\s*likeOrPassDirectly\(appState\.activeDetailProfile/, 'Like in the sheet likes the person shown, not the top Discover card');
+  assert.match(read('firebase-config.js'), /if \(matchSnap && !matchSnap\.exists\) \{[\s\S]{0,160}only message people you’ve matched with/);
+});
