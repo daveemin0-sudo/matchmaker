@@ -340,6 +340,19 @@ public final class NotificationHelper {
                 .setContentIntent(open)
                 .setDefaults(NotificationCompat.DEFAULT_ALL);
 
+        // App icon number: this chat's unread messages. Another message in a chat that already
+        // has a notification adds one to its count (set by syncUnread or the previous message).
+        if ("new_message".equals(type)) {
+            int unread = 1;
+            try {
+                NotificationManager nm0 = (NotificationManager) ctx.getSystemService(Context.NOTIFICATION_SERVICE);
+                if (nm0 != null) for (StatusBarNotification sbn : nm0.getActiveNotifications()) {
+                    if (sbn.getId() == MESSAGE_NOTIFICATION_ID && tag.equals(sbn.getTag())) { unread = Math.max(1, sbn.getNotification().number) + 1; break; }
+                }
+            } catch (Exception ignored) {}
+            nb.setNumber(unread);
+        }
+
         // Reply and Mark as read, like WhatsApp: only for a message that came with a token
         // from the server (newer servers), so an old push never shows buttons that can't work.
         String token = data.get("actionToken");
@@ -411,6 +424,85 @@ public final class NotificationHelper {
                 .setContentIntent(open)
                 .build();
         post(ctx, tag, MESSAGE_NOTIFICATION_ID, n);
+    }
+
+    /**
+     * The app icon's number (Samsung and other launchers add up the numbers on the app's
+     * notifications). Called by the web app when it goes to the background, with every chat that
+     * has unread messages: each gets one notification carrying its unread count. A chat that
+     * already has one keeps it (only the number changes, quietly); a chat whose messages came in
+     * while the app was open gets a quiet one (no sound, no pop-up); a chat read in the meantime
+     * (here or on another device) loses its notification. So the icon shows the unread messages,
+     * and goes down as chats are opened, like WhatsApp.
+     */
+    static void syncUnread(Context ctx, org.json.JSONArray chats) {
+        if (!canNotify(ctx) || chats == null) return;
+        ensureChannels(ctx);
+        NotificationManager nm = (NotificationManager) ctx.getSystemService(Context.NOTIFICATION_SERVICE);
+        if (nm == null) return;
+        Map<String, StatusBarNotification> active = new HashMap<>();
+        try {
+            for (StatusBarNotification sbn : nm.getActiveNotifications()) {
+                if (sbn.getId() == MESSAGE_NOTIFICATION_ID && sbn.getTag() != null && sbn.getTag().startsWith("chat:")) active.put(sbn.getTag(), sbn);
+            }
+        } catch (Exception ignored) {}
+        java.util.Set<String> unreadTags = new java.util.HashSet<>();
+        java.util.Set<String> readTags = new java.util.HashSet<>(); // chats the app says are read
+        for (int i = 0; i < chats.length(); i++) {
+            org.json.JSONObject c = chats.optJSONObject(i);
+            if (c == null) continue;
+            String key = c.optString("key", "");
+            int count = c.optInt("count", 0);
+            if (key.isEmpty()) continue;
+            String tag = "chat:" + key;
+            if (count <= 0) { readTags.add(tag); continue; }
+            unreadTags.add(tag);
+            StatusBarNotification existing = active.get(tag);
+            if (existing != null) {
+                if (existing.getNotification().number == count) continue;
+                try {
+                    Notification n = Notification.Builder.recoverBuilder(ctx, existing.getNotification())
+                            .setNumber(count).setOnlyAlertOnce(true).build();
+                    post(ctx, tag, MESSAGE_NOTIFICATION_ID, n);
+                } catch (Exception ignored) {}
+                continue;
+            }
+            Map<String, String> data = new HashMap<>();
+            data.put("type", "new_message");
+            data.put("matchId", key);
+            String partnerId = c.optString("partnerId", "");
+            if (!partnerId.isEmpty()) data.put("fromUserId", partnerId);
+            PendingIntent open = PendingIntent.getActivity(ctx, tag.hashCode(), appIntent(ctx, data, "open"), piFlags());
+            String title = nonEmpty(c.optString("title", ""), "Hook Me by Sam");
+            String text = count == 1 ? nonEmpty(c.optString("text", ""), "1 new message") : count + " new messages";
+            Notification publicVersion = new NotificationCompat.Builder(ctx, CH_MESSAGES)
+                    .setSmallIcon(R.drawable.ic_stat_notify)
+                    .setColor(ContextCompat.getColor(ctx, R.color.brand_crimson))
+                    .setContentTitle("Hook Me by Sam")
+                    .setContentText("New activity in your chats")
+                    .build();
+            Notification n = new NotificationCompat.Builder(ctx, CH_MESSAGES)
+                    .setSmallIcon(R.drawable.ic_stat_notify)
+                    .setColor(ContextCompat.getColor(ctx, R.color.brand_crimson))
+                    .setContentTitle(title)
+                    .setContentText(text)
+                    .setNumber(count)
+                    .setCategory(NotificationCompat.CATEGORY_MESSAGE)
+                    .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
+                    .setPublicVersion(publicVersion)
+                    .setSilent(true)
+                    .setOnlyAlertOnce(true)
+                    .setAutoCancel(true)
+                    .setContentIntent(open)
+                    .build();
+            post(ctx, tag, MESSAGE_NOTIFICATION_ID, n);
+        }
+        // Read since (here or on another device): drop it. Only chats the app has loaded and
+        // reports as read; anything it doesn't know about yet is left alone.
+        for (String tag : active.keySet()) {
+            if (readTags.contains(tag)) nm.cancel(tag, MESSAGE_NOTIFICATION_ID);
+        }
+        PushLog.add(ctx, "badge: " + unreadTags.size() + " unread chat(s)");
     }
 
     static void cancelChat(Context ctx, String chatKey) {

@@ -4938,6 +4938,35 @@ function getUnreadMessagesCount(partnerId) {
   return msgs.filter(m => m.sender === 'them' && m.read === false).length;
 }
 
+/* App icon number (Android app): leaving the app hands the phone every chat with unread
+   messages, so the icon shows them (and drops as chats are opened), like WhatsApp. Muted
+   chats don't count. */
+function syncAppIconBadge() {
+  try {
+    const p = typeof nativePushPlugin === 'function' ? nativePushPlugin() : null;
+    if (!p || typeof p.syncUnread !== 'function') return;
+    const uid = (typeof fbAuth !== 'undefined' && fbAuth?.currentUser?.uid) || '';
+    if (!uid) return;
+    const chats = [];
+    for (const partnerId in conversations) {
+      if (typeof mutedChatIds !== 'undefined' && mutedChatIds.has && mutedChatIds.has(partnerId)) continue;
+      const msgs = conversations[partnerId]?.messages || [];
+      const unread = msgs.filter(m => m.sender === 'them' && m.read === false && !m.deleted && !m.hiddenForMe);
+      const prof = conversations[partnerId]?.partner || (Array.isArray(matchedUsers) && matchedUsers.find(u => u && u.id === partnerId)) || {};
+      const last = unread[unread.length - 1];
+      chats.push({
+        key: [uid, partnerId].sort().join('_'), partnerId, count: unread.length,
+        title: prof.name || 'Hook Me by Sam',
+        text: last ? (last.sticker ? 'Sticker' : last.isVoice ? 'Voice message' : last.imageUrl ? 'Photo' : last.videoUrl ? 'Video' : String(last.text || '').slice(0, 120)) : ''
+      });
+    }
+    p.syncUnread({ chats }).catch(() => {});
+  } catch (_) {}
+}
+window.syncAppIconBadge = syncAppIconBadge;
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') syncAppIconBadge(); });
+window.addEventListener('pagehide', syncAppIconBadge);
+
 function getTotalUnreadCount() {
   let total = 0;
   for (const partnerId in conversations) {

@@ -526,3 +526,15 @@ test('a ring that Android drops is posted again while the call is still ringing'
   assert.match(helper, /if \(isShowing\(ctx, "call:" \+ callId, CALL_NOTIFICATION_ID\)\) return;/);
   assert.match(helper, /RING_REPOSTS = 2;/, 'a bounded number of retries');
 });
+
+test('app icon number: leaving the app hands the phone every unread chat', () => {
+  const helper = read('android/app/src/main/java/com/hookmebysam/app/NotificationHelper.java');
+  const app = read('script.js');
+  assert.match(helper, /static void syncUnread\(Context ctx, org\.json\.JSONArray chats\)/);
+  assert.match(helper, /Notification\.Builder\.recoverBuilder\(ctx, existing\.getNotification\(\)\)\s*\.setNumber\(count\)\.setOnlyAlertOnce\(true\)/, 'an existing notification only changes its number, quietly');
+  assert.match(helper, /\.setNumber\(count\)[\s\S]{0,300}\.setSilent\(true\)/, 'a new one is quiet');
+  assert.match(helper, /if \(readTags\.contains\(tag\)\) nm\.cancel\(tag, MESSAGE_NOTIFICATION_ID\);/, 'only chats reported as read lose their notification');
+  assert.match(read('android/app/src/main/java/com/hookmebysam/app/HookPushPlugin.java'), /public void syncUnread\(PluginCall call\)/);
+  assert.match(app, /document\.addEventListener\('visibilitychange', \(\) => \{ if \(document\.visibilityState === 'hidden'\) syncAppIconBadge\(\); \}\);/);
+  assert.match(app, /mutedChatIds\.has\(partnerId\)\) continue;/, 'muted chats do not count');
+});

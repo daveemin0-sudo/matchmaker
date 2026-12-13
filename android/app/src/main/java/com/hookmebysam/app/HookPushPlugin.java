@@ -189,6 +189,18 @@ public class HookPushPlugin extends Plugin {
         });
     }
 
+    /** Unread chats when the app goes to the background, for the app icon's number. */
+    @PluginMethod
+    public void syncUnread(PluginCall call) {
+        try {
+            org.json.JSONArray chats = call.getArray("chats");
+            NotificationHelper.syncUnread(getContext(), chats);
+        } catch (Exception e) {
+            PushLog.add(getContext(), "badge: " + e.getMessage());
+        }
+        call.resolve();
+    }
+
     /** The web app has drawn its first screen: hide the launch logo. */
     @PluginMethod
     public void appReady(PluginCall call) {
