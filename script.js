@@ -13059,7 +13059,7 @@ function sendMessage() {
     // Trigger push notification to partner (fire-and-forget)
     const myName = currentUser.name || 'Your match';
     fbAuth.currentUser.getIdToken().then(token => {
-      fetch(`${typeof BACKEND_URL !== 'undefined' ? BACKEND_URL : 'https://matchmaker-viwb.onrender.com'}/fcm/new-message`, {
+      fetch(`${typeof BACKEND_URL !== 'undefined' ? BACKEND_URL : 'https://matchmaker-ohio.onrender.com'}/fcm/new-message`, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
@@ -13969,7 +13969,7 @@ async function sendVoiceNote() {
                 const myName = (typeof currentUser !== 'undefined' && currentUser?.name) ? currentUser.name : 'Your match';
                 if (fbAuth?.currentUser) {
                   fbAuth.currentUser.getIdToken().then(token => {
-                    fetch(`${typeof BACKEND_URL !== 'undefined' ? BACKEND_URL : 'https://matchmaker-viwb.onrender.com'}/fcm/new-message`, {
+                    fetch(`${typeof BACKEND_URL !== 'undefined' ? BACKEND_URL : 'https://matchmaker-ohio.onrender.com'}/fcm/new-message`, {
                       method: 'POST',
                       headers: {
                         'Content-Type': 'application/json',

@@ -30,7 +30,7 @@ public class MessageActionReceiver extends BroadcastReceiver {
     static final String EXTRA_TOKEN = "actionToken";
     static final String EXTRA_TAG = "notifTag";
     static final String EXTRA_TITLE = "notifTitle";
-    static final String BACKEND_URL = "https://matchmaker-viwb.onrender.com";
+    static final String BACKEND_URL = "https://matchmaker-ohio.onrender.com";
 
     @Override
     public void onReceive(Context ctx, Intent intent) {

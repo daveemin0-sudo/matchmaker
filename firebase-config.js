@@ -31,7 +31,7 @@ const BACKEND_URL = (
    window.__USE_LOCAL_BACKEND__ === true)
 )
   ? `http://${window.location.hostname || '127.0.0.1'}:3001`
-  : 'https://matchmaker-viwb.onrender.com';
+  : 'https://matchmaker-ohio.onrender.com';
 
 // On a cold start the app shows saved data straight away while Firebase restores the
 // session (usually 1–2 s). Anything that needs the server waits for that instead of failing.

@@ -21,7 +21,7 @@ test('new chat media is scoped to a match participant', () => {
 });
 
 // IMPORTANT: webhook-server/index.js is the real, deployed backend — it's
-// what BACKEND_URL in firebase-config.js points to (matchmaker-viwb.onrender.com),
+// what BACKEND_URL in firebase-config.js points to (matchmaker-ohio.onrender.com),
 // what webhook-server/package.json's "main"/"start" run, and what
 // .github/workflows/production-ops.yml health-checks. The root-level
 // The old root-level Server.js was never referenced by any script, deploy config, or workflow in
