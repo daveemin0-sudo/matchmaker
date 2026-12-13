@@ -938,19 +938,6 @@ async function sendRealtimeMessage(matchId, text, isVoice = false, audioUrl = ""
   }
 }
 
-async function deleteRealtimeMessage(matchId, messageId) {
-  if (!fbDb || !matchId || !messageId) return false;
-  try {
-    const docRef = fbDb.collection('matches').doc(matchId).collection('messages').doc(messageId);
-    await docRef.delete().catch(async () => {
-      await docRef.set({ deleted: true, text: 'This message was deleted' }, { merge: true }).catch(() => {});
-    });
-    return true;
-  } catch (err) {
-    console.warn('deleteRealtimeMessage failed:', err);
-    return false;
-  }
-}
 window.deleteRealtimeMessage = deleteRealtimeMessage;
 
 // Clear / delete / unmatch run on the backend: the rules don't let a client delete the match

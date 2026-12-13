@@ -259,3 +259,17 @@ test('Discover: one profile tip at a time, a first-time how-to, what they do on 
   assert.match(src, /function renderDiscoverEmptyNext\(\) \{/);
   assert.match(src, /settings\.maxDistance = Math\.min\(parseInt\(settings\.maxDistance \|\| 50, 10\) \+ 50, 200\);/);
 });
+
+test('no function is defined twice (the later one silently replaces the earlier: Boost was fake because of this)', () => {
+  const seen = new Map(), dups = [];
+  for (const f of ['firebase-config.js', 'script.js', 'photo-editor.js', 'stickers.js', 'profile-view.js']) {
+    read(f).split('\n').forEach((l, i) => {
+      const m = l.match(/^(?:async\s+)?function\s+([A-Za-z_$][\w$]*)\s*\(/);
+      if (!m) return;
+      if (seen.has(m[1])) dups.push(`${m[1]}: ${seen.get(m[1])} and ${f}:${i + 1}`);
+      else seen.set(m[1], `${f}:${i + 1}`);
+    });
+  }
+  assert.deepEqual(dups, []);
+  assert.match(src, /const res = await fetch\(`\$\{BACKEND_URL\}\/boost`/, 'Boost asks the server');
+});

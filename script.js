@@ -288,8 +288,6 @@ let appState = {
   isVip: false,
   freeRewinds: 1,
   freeAiGens: 1,
-  isBoosting: false,
-  boostInterval: null,
   boostSecondsLeft: 0,
   isTypingVisible: false,
   activeSafetyPartner: null,
@@ -1929,11 +1927,11 @@ function themeCss(t) {
     '--read-tick': hexLight(t.on) ? '#A8E6FF' : '#062A5E',
     // Busy art is dimmed more behind chats and lists so messages and names stay easy to read.
     '--scene-chat-dim': (t.group === 'pattern' || t.group === 'art') ? (light ? 'rgba(255,255,255,.42)' : 'rgba(0,0,0,.42)') : (light ? 'rgba(255,255,255,.2)' : 'rgba(0,0,0,.22)'),
-    '--scene-dim': _hexA(t.bg, t.group === 'colour' ? 0 : ((t.group === 'pattern' || t.group === 'art') ? .62 : .5))
+    '--scene-dim': _hexA(t.bg, t.group === 'colour' ? (light ? .5 : .3) : ((t.group === 'pattern' || t.group === 'art') ? .62 : (light ? .66 : .66)))
   };
   const body = Object.entries(vars).map(([k, v]) => `${k}:${v} !important`).join(';');
   let css = `html[data-scene],html[data-scene] body,html[data-scene] .app-shell,html[data-scene] [data-theme]{${body}}`;
-  if (t.on !== '#FFFFFF') css += `html[data-scene] :is(.msg-bubble.sent,.msg-bubble.sent .msg-text,.msg-bubble.sent .msg-link,.btn-primary,.nav-tab.active .nav-icon-wrap,.chat-mic-btn,.chat-send-btn,.circ-btn.btn-like,.count-badge,.pe-save,.detail-message-btn){color:${t.on} !important}html[data-scene] .msg-bubble.sent .msg-time-badge,html[data-scene] .msg-bubble.sent .msg-time-badge *{color:${_hexA(t.on, .72)} !important}`;
+  if (t.on !== '#FFFFFF') css += `html[data-scene] :is(.msg-bubble.sent,.msg-bubble.sent .msg-text,.msg-bubble.sent .msg-link,.btn-primary,.nav-tab.active .nav-icon-wrap,.chat-mic-btn,.chat-send-btn,.circ-btn.btn-like,.count-badge:not(.count-badge-quiet),.pe-save,.detail-message-btn){color:${t.on} !important}html[data-scene] .msg-bubble.sent .msg-time-badge,html[data-scene] .msg-bubble.sent .msg-time-badge *{color:${_hexA(t.on, .92)} !important}`;
   return css;
 }
 function applyScene() {
@@ -3129,119 +3127,12 @@ if (typeof document !== 'undefined') {
 window.__pendingGoogleCredential = null;
 window.__pendingGoogleEmail = '';
 
-function handleAccountExistsWithDifferentCredential(err) {
-  const email = err.email || (err.customData && err.customData.email) || '';
-  window.__pendingGoogleCredential = err.credential || null;
-  window.__pendingGoogleEmail = email;
-
-  const modal = document.getElementById('accountLinkModalOverlay');
-  const prompt = document.getElementById('accountLinkPrompt');
-  const passInput = document.getElementById('accountLinkPassword');
-  const errEl = document.getElementById('accountLinkError');
-  const btn = document.getElementById('accountLinkSubmitBtn');
-
-  if (prompt) {
-    prompt.textContent = `An existing account with password was found for ${email || 'your email'}. Enter your password to verify ownership and link your Google account.`;
-  }
-  if (passInput) passInput.value = '';
-  if (errEl) errEl.textContent = '';
-  if (btn) { btn.disabled = false; btn.textContent = 'Verify & Link'; }
-
-  if (modal) {
-    modal.style.display = 'flex';
-    if (typeof dialogOpened === 'function') dialogOpened(modal, { focus: '#accountLinkPassword' });
-    else passInput?.focus();
-  } else {
-    showToast(`An account already exists for ${email}. Please sign in with your password to link Google.`, 'info');
-  }
-}
 window.handleAccountExistsWithDifferentCredential = handleAccountExistsWithDifferentCredential;
 
-function closeAccountLinkModal() {
-  const modal = document.getElementById('accountLinkModalOverlay');
-  if (modal) {
-    modal.style.display = 'none';
-    if (typeof dialogClosed === 'function') dialogClosed(modal);
-  }
-  window.__pendingGoogleCredential = null;
-  window.__pendingGoogleEmail = '';
-}
 window.closeAccountLinkModal = closeAccountLinkModal;
 
-async function confirmAccountLink() {
-  const email = window.__pendingGoogleEmail;
-  const passInput = document.getElementById('accountLinkPassword');
-  const errEl = document.getElementById('accountLinkError');
-  const btn = document.getElementById('accountLinkSubmitBtn');
-  const password = passInput?.value || '';
-
-  if (!password) {
-    if (errEl) errEl.textContent = 'Please enter your password.';
-    passInput?.focus();
-    return;
-  }
-  if (errEl) errEl.textContent = '';
-  if (btn) { btn.disabled = true; btn.textContent = 'Verifying…'; }
-
-  try {
-    if (typeof fbAuth === 'undefined' || !fbAuth) {
-      throw new Error('Authentication is currently unavailable.');
-    }
-    // Verify control of existing account
-    const userCredential = await fbAuth.signInWithEmailAndPassword(email, password);
-    const existingUser = userCredential.user;
-
-    // Check account suspension before linking
-    if (typeof fbDb !== 'undefined' && fbDb) {
-      const snap = await fbDb.collection('users').doc(existingUser.uid).get();
-      if (snap && snap.exists) {
-        const d = snap.data();
-        if (d.suspended === true || d.accountStatus === 'suspended') {
-          await fbAuth.signOut();
-          throw new Error('Your account has been suspended by an administrator.');
-        }
-      }
-    }
-
-    // Securely link Google credential to original account
-    if (window.__pendingGoogleCredential) {
-      await existingUser.linkWithCredential(window.__pendingGoogleCredential);
-      if (typeof fbDb !== 'undefined' && fbDb) {
-        await fbDb.collection('users').doc(existingUser.uid).set({
-          googleLinked: true,
-          updatedAt: (typeof firebase !== 'undefined' && firebase.firestore?.FieldValue?.serverTimestamp)
-            ? firebase.firestore.FieldValue.serverTimestamp()
-            : Date.now()
-        }, { merge: true });
-      }
-    }
-
-    closeAccountLinkModal();
-    showToast('Google account linked successfully! Loading your profile…', 'success');
-
-    // Resume as original user without creating new profile or losing data
-    await handleGoogleLoginSuccess(existingUser);
-  } catch (e) {
-    console.warn('Account linking error:', e);
-    if (btn) { btn.disabled = false; btn.textContent = 'Verify & Link'; }
-    let msg = e.message || 'Could not link account.';
-    if (e.code === 'auth/wrong-password') msg = 'Incorrect password. Please try again.';
-    else if (e.code === 'auth/user-not-found') msg = 'No account found for this email.';
-    if (errEl) errEl.textContent = msg;
-  }
-}
 window.confirmAccountLink = confirmAccountLink;
 
-async function sendAccountLinkResetEmail() {
-  const email = window.__pendingGoogleEmail;
-  if (!email || !fbAuth) return;
-  try {
-    await fbAuth.sendPasswordResetEmail(email);
-    showToast(`Password reset link sent to ${email}.`, 'info');
-  } catch (err) {
-    showToast(err.message || 'Could not send reset email.', 'error');
-  }
-}
 window.sendAccountLinkResetEmail = sendAccountLinkResetEmail;
 
 async function handleGoogleLoginSuccess(user, credential) {
@@ -3480,14 +3371,17 @@ function handleAccountExistsWithDifferentCredential(err) {
   if (errEl) errEl.textContent = '';
 
   const overlay = document.getElementById('accountLinkModalOverlay');
-  if (overlay) overlay.style.display = 'flex';
+  if (overlay) {
+    overlay.style.display = 'flex';
+    if (typeof dialogOpened === 'function') dialogOpened(overlay, { close: closeAccountLinkModal, focus: '#accountLinkPassword' });
+  }
   setTimeout(() => passInput?.focus(), 100);
 }
 window.handleAccountExistsWithDifferentCredential = handleAccountExistsWithDifferentCredential;
 
 function closeAccountLinkModal() {
   const overlay = document.getElementById('accountLinkModalOverlay');
-  if (overlay) overlay.style.display = 'none';
+  if (overlay) { overlay.style.display = 'none'; if (typeof dialogClosed === 'function') dialogClosed(overlay); }
   window._pendingAccountLinkCredential = null;
   window._pendingAccountLinkEmail = null;
   const errEl = document.getElementById('accountLinkError');
@@ -10267,14 +10161,6 @@ window.rotateLightboxImage = rotateLightboxImage;
 
 // Share a photo/video (or text) outside the app: the Android share sheet in the app,
 // the system share sheet in a browser. Never just copies a link.
-async function _blobToBase64(blob) {
-  return new Promise((resolve, reject) => {
-    const r = new FileReader();
-    r.onload = () => resolve(String(r.result).split(',')[1] || '');
-    r.onerror = reject;
-    r.readAsDataURL(blob);
-  });
-}
 async function shareMediaOutside(src, { isVideo = false, text = '' } = {}) {
   let blob = null;
   if (src) { try { const res = await fetch(src); if (res.ok) blob = await res.blob(); } catch (_) {} }
@@ -10282,7 +10168,7 @@ async function shareMediaOutside(src, { isVideo = false, text = '' } = {}) {
   const plugin = (typeof nativePushPlugin === 'function') ? nativePushPlugin() : null;
   if (plugin && typeof plugin.share === 'function') {
     try {
-      if (blob) await plugin.share({ base64: await _blobToBase64(blob), mimeType: mime, text });
+      if (blob) await plugin.share({ base64: String(await _blobToBase64(blob)).split(',').pop(), mimeType: mime, text });
       else await plugin.share({ text: [text, src && !src.startsWith('data:') ? src : ''].filter(Boolean).join('\n') });
       return true;
     } catch (_) { /* older app build without share: fall through */ }
@@ -10492,161 +10378,6 @@ function compressImageForChat(file, maxWidth = 960, quality = 0.72) {
   });
 }
 
-async function sendImageMessage(event) {
-  const file = event.target.files?.[0];
-  if (!file || !appState.currentChatId) return;
-  event.target.value = '';
-
-  const partnerId = appState.currentChatId;
-  const isVideo = Boolean(
-    (file.type && file.type.startsWith('video/')) ||
-    (file.name && file.name.match(/\.(mp4|mov|webm|m4v|3gp|mkv)$/i))
-  );
-
-  if (isVideo && file.size > 30 * 1024 * 1024) {
-    showToast('Video exceeds 30MB limit. Please choose a smaller video.', 'error');
-    return;
-  }
-
-  if (!conversations[partnerId]) {
-    conversations[partnerId] = { messages: [] };
-  }
-
-  const localMsgId = (isVideo ? 'local_vid_' : 'local_img_') + Date.now();
-  const localPreviewUrl = URL.createObjectURL(file);
-
-  const newMsg = {
-    id: localMsgId,
-    sender: 'me',
-    imageUrl: isVideo ? '' : localPreviewUrl,
-    videoUrl: isVideo ? localPreviewUrl : '',
-    isVideo: isVideo,
-    read: true,
-    timestamp: Date.now(),
-    _uploading: true
-  };
-
-  conversations[partnerId].messages.push(newMsg);
-  movePartnerToTop(partnerId);
-  renderChatThread();
-  renderConversationList();
-  renderChatsInbox();
-  updateMatchesNotificationBadge();
-  saveToStorage();
-
-  (async () => {
-    let cloudUrl = null;
-    let fileToUpload = file;
-    let localDataUrl = '';
-
-    // For photos: compress image for instant local rendering and fallback
-    if (!isVideo) {
-      try {
-        localDataUrl = await compressImageForChat(file, 960, 0.72);
-        if (localDataUrl && localDataUrl.startsWith('data:')) {
-          const resp = await fetch(localDataUrl);
-          const compressedBlob = await resp.blob();
-          fileToUpload = new File([compressedBlob], file.name ? file.name.replace(/\.[^.]+$/, '.jpg') : 'photo.jpg', { type: 'image/jpeg' });
-        }
-      } catch (cErr) {
-        console.warn('Image compression fallback:', cErr);
-        fileToUpload = file;
-      }
-    }
-
-    // Try Cloud Storage upload if connected, authenticated & enabled
-    // The app may have opened before the server finished updating: ask again before giving up on a video.
-    if (isVideo && !window._backendMediaUpload && typeof refreshMediaHost === 'function') await refreshMediaHost();
-    if (typeof uploadFileToBackend === 'function' && typeof canUploadMedia === 'function' && canUploadMedia()) {
-      try {
-        const matchId = [fbAuth.currentUser.uid, partnerId].sort().join('_');
-        try { fileToUpload._hmMsgId = localMsgId; } catch (_) {}
-        const uploadPromise = uploadFileToBackend(
-          fileToUpload,
-          `chat_media/${matchId}`,
-          false,
-          isVideo ? (file.type || 'video/mp4') : 'image/jpeg'
-        );
-        // Give videos enough time to finish uploading on mobile/slow connections
-        const timeoutPromise = new Promise(res => setTimeout(() => res(null), isVideo ? 300000 : 40000));
-        const resUrl = await Promise.race([uploadPromise, timeoutPromise]);
-        if (resUrl && typeof resUrl === 'string' && (resUrl.startsWith('http') || resUrl.startsWith('https'))) {
-          cloudUrl = resUrl;
-        } else if (isVideo) {
-          const uploadError = window._lastMediaUploadError || 'Firebase Storage is required for video messages.';
-          console.warn('sendImageMessage: video upload skipped:', uploadError);
-          showToast(videoUploadProblem(), 'error', 7000);
-        }
-      } catch (err) {
-        if (isVideo) {
-          console.warn('sendImageMessage: uploadFileToBackend threw:', err);
-          showToast(videoUploadProblem(), 'error', 7000);
-        }
-      }
-    } else if (isVideo && (!cloudUrl)) {
-      showToast(videoUploadProblem(), 'error', 7000);
-    }
-
-    // Private chat media must be stored in Cloud Storage before it is sent.
-    // Never put a local blob/data URL into a Firestore message: the recipient cannot fetch it.
-    if (!cloudUrl) {
-      const uploadError = window._lastMediaUploadError || 'Cloud Storage upload failed.';
-      console.warn('sendImageMessage: refusing to dispatch undeliverable media:', uploadError);
-      const targetMsg = conversations[partnerId]?.messages?.find(m => m.id === localMsgId);
-      if (targetMsg) {
-        targetMsg._uploading = false;
-        targetMsg._uploadFailed = true;
-        renderChatThread();
-        saveToStorage();
-      }
-      showToast(isVideo ? 'Video could not be uploaded. Please try again.' : 'Photo could not be uploaded. Please try again.', 'error', 7000);
-      return;
-    }
-
-    const finalMediaUrl = cloudUrl;
-
-    // Update local message in conversation
-    const targetMsg = conversations[partnerId]?.messages?.find(m => m.id === localMsgId);
-    if (targetMsg) {
-      if (isVideo) targetMsg.videoUrl = finalMediaUrl;
-      else targetMsg.imageUrl = finalMediaUrl;
-      delete targetMsg._uploading;
-      renderChatThread();
-      renderConversationList();
-      renderChatsInbox();
-      saveToStorage();
-    }
-
-    // Only send the stable Cloud Storage URL to the recipient.
-    const partnerPayloadUrl = cloudUrl;
-
-    // Dispatch to partner via Firestore so recipient receives image/video in real-time
-    if (partnerPayloadUrl && typeof sendRealtimeMessage === 'function' && typeof fbAuth !== 'undefined' && fbAuth?.currentUser) {
-      const matchId = [fbAuth.currentUser.uid, partnerId].sort().join('_');
-      const delivered = await sendRealtimeMessage(
-        matchId,
-        isVideo ? 'Video' : 'Photo',
-        false,
-        '',
-        isVideo ? '' : partnerPayloadUrl,
-        null,
-        isVideo ? partnerPayloadUrl : '',
-        isVideo,
-        localMsgId
-      );
-      if (!delivered) {
-        console.warn('sendImageMessage: media message was uploaded but could not be saved to the chat.');
-        const failedMsg = conversations[partnerId]?.messages?.find(m => m.id === localMsgId);
-        if (failedMsg) {
-          failedMsg._uploadFailed = true;
-          renderChatThread();
-          saveToStorage();
-        }
-        showToast(isVideo ? 'Video uploaded, but could not be delivered. Please try again.' : 'Photo uploaded, but could not be delivered. Please try again.', 'error');
-      }
-    }
-  })();
-}
 window.sendImageMessage = sendImageMessage;
 
 // ==========================================================
@@ -14602,41 +14333,6 @@ function _renderEditPhotoSlot(slotIndex, dataUrl) {
   }
 }
 
-async function handleProfilePhotoUpload(event) {
-  const file = event.target.files && event.target.files[0];
-  if (!file) return;
-
-  if (!file.type.startsWith('image/')) {
-    showToast('Please select a valid image file.', 'error');
-    return;
-  }
-
-  try {
-    const dataUrl = await compressImage(file, 600, 0.82);
-    currentUser.image = dataUrl;
-    currentUser.avatar = dataUrl;
-    saveToStorage();
-    renderProfileScreen();
-    const modalAvatar = document.getElementById('editModalAvatarPreview');
-    if (modalAvatar) modalAvatar.style.backgroundImage = `url("${dataUrl}")`;
-    currentUser.avatar = dataUrl;
-    saveToStorage();
-    renderProfileScreen();
-
-    // Sync to Firestore if authenticated
-    if (typeof fbDb !== 'undefined' && fbDb && typeof fbAuth !== 'undefined' && fbAuth?.currentUser) {
-      fbDb.collection('users').doc(fbAuth.currentUser.uid).set({
-        image: dataUrl,
-        avatar: dataUrl,
-        updatedAt: firebase.firestore.FieldValue.serverTimestamp()
-      }, { merge: true }).catch(err => console.warn('Could not sync photo to Firestore:', err));
-       syncPublicProfileToFirestore({ image: dataUrl, avatar: dataUrl }).catch(err => console.warn('Could not sync public photo:', err));
-    }
-  } catch (err) {
-    console.error('Profile photo upload error:', err);
-    showToast('Could not process this image. Try another photo.', 'error');
-  }
-}
 
 // Client-side image compression to store real photos compactly & fast in Firestore
 function compressImage(file, maxDimension = 600, quality = 0.82) {
@@ -14700,6 +14396,9 @@ async function handleProfilePhotoUpload(event) {
     }
 
     saveToStorage();
+    if (typeof renderProfileScreen === 'function') renderProfileScreen();
+    const modalAvatar = document.getElementById('editModalAvatarPreview');
+    if (modalAvatar) modalAvatar.style.backgroundImage = `url("${dataUrl}")`;
 
     // Immediately sync real photo to Firestore so other members see it
     if (typeof fbDb !== 'undefined' && fbDb && typeof fbAuth !== 'undefined' && fbAuth?.currentUser) {
@@ -17169,50 +16868,9 @@ function removeTypingIndicator() {
 // BOOST PROFILE
 // ==========================================================
 
-const BOOST_DURATION_SECONDS = 30 * 60; // 30 minutes
 
-function startBoost() {
-  if (appState.isBoosting) { stopBoost(); return; }
 
-  if (!appState.isVip) {
-    // Non-VIP gets 1 free boost, else paywall
-    openPaywall('boost');
-    return;
-  }
 
-  appState.isBoosting = true;
-  appState.boostSecondsLeft = BOOST_DURATION_SECONDS;
-
-  const btn = document.getElementById('boostBtn');
-  const timer = document.getElementById('boostTimer');
-  if (btn) btn.classList.add('boosting');
-  if (timer) timer.style.display = 'block';
-
-  showToast('Boost is on for 30 minutes.', 'success');
-
-  appState.boostInterval = setInterval(() => {
-    appState.boostSecondsLeft--;
-    if (timer) timer.textContent = formatBoostTime(appState.boostSecondsLeft);
-    if (appState.boostSecondsLeft <= 0) stopBoost();
-  }, 1000);
-}
-
-function stopBoost() {
-  appState.isBoosting = false;
-  clearInterval(appState.boostInterval);
-  appState.boostInterval = null;
-
-  const btn = document.getElementById('boostBtn');
-  const timer = document.getElementById('boostTimer');
-  if (btn) btn.classList.remove('boosting');
-  if (timer) { timer.style.display = 'none'; timer.textContent = ''; }
-}
-
-function formatBoostTime(seconds) {
-  const m = Math.floor(seconds / 60);
-  const s = seconds % 60;
-  return `${m}:${String(s).padStart(2, '0')}`;
-}
 
 // ==========================================================
 // REPORT & BLOCK USER

@@ -104,9 +104,10 @@ test('chat media never falls back to public story storage or local-only delivery
   const app = read('script.js');
   assert.doesNotMatch(client, /fallbackRef = fbStorage/);
   assert.match(client, /active match not found or access denied/);
-  assert.match(app, /Private chat media must be stored in Cloud Storage before it is sent/);
-  assert.match(app, /Only send the stable Cloud Storage URL to the recipient/);
-  assert.ok(app.includes('chat_media/${matchId}'));
+  // The live photo/video sender (media preview): uploads into the match's private folder, never to stories.
+  const mpx = app.slice(app.indexOf('const up = uploadFileToBackend(fileToUpload'), app.indexOf('const up = uploadFileToBackend(fileToUpload') + 200);
+  assert.ok(mpx.includes('chat_media/${matchId}'), 'chat photos go to the private chat folder');
+  assert.doesNotMatch(app, /uploadFileToBackend\([^)]*stories\/[^)]*matchId/, 'never to public story storage');
 });
 
 // Static checks only — these catch the protections being deleted again (the
