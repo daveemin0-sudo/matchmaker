@@ -49,12 +49,14 @@ public class CallNotificationTest {
             InstrumentationRegistry.getInstrumentation().getUiAutomation()
                     .grantRuntimePermission(ctx.getPackageName(), Manifest.permission.POST_NOTIFICATIONS);
         }
+        NotificationHelper.cancelCall(ctx, null, false); // no call left ringing from another test
         nm.cancelAll();
         MainActivity.visible = false;
     }
 
     @After
     public void tearDown() {
+        NotificationHelper.cancelCall(ctx, null, false);
         nm.cancelAll();
     }
 
@@ -110,7 +112,7 @@ public class CallNotificationTest {
     @Test
     public void aHangUpStopsTheRingingAndLeavesAMissedCall() throws Exception {
         deliver(call("c2"));
-        assertNotNull(find("call:c2"));
+        assertNotNull("the call rings first; log=" + PushLog.entries(ctx), find("call:c2"));
         Map<String, String> ended = new HashMap<>();
         ended.put("type", "call_ended");
         ended.put("callId", "c2");
@@ -120,7 +122,7 @@ public class CallNotificationTest {
             assertTrue("ringing stopped", !"call:c2".equals(sbn.getTag()));
         }
         StatusBarNotification missed = find("chat:ada");
-        assertNotNull("missed call left behind", missed);
+        assertNotNull("missed call left behind; log=" + PushLog.entries(ctx), missed);
         assertEquals("Missed video call", missed.getNotification().extras.getCharSequence(Notification.EXTRA_TITLE).toString());
     }
 

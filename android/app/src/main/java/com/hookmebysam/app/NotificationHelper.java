@@ -12,6 +12,9 @@ import android.media.AudioAttributes;
 import android.media.AudioManager;
 import android.media.RingtoneManager;
 import android.os.Build;
+import android.os.Handler;
+import android.os.Looper;
+import android.service.notification.StatusBarNotification;
 
 import androidx.core.app.NotificationCompat;
 import androidx.core.content.ContextCompat;
@@ -46,6 +49,16 @@ public final class NotificationHelper {
 
     /** Calls that are ringing right now, so a cancelled one can become "Missed call". */
     private static final Map<String, Map<String, String>> RINGING = new ConcurrentHashMap<>();
+
+    /**
+     * Android sometimes drops a call notification without telling the app: its notification
+     * service fails while preparing the call's Answer / Decline buttons ("Cannot fix notification"
+     * in the phone's log). So shortly after posting a ring we check it is really showing, and post
+     * it again if not, while the call is still ringing.
+     */
+    private static final long RING_RECHECK_MS = 1_000L;
+    private static final int RING_REPOSTS = 2;
+    private static final Handler MAIN = new Handler(Looper.getMainLooper());
 
     private NotificationHelper() {}
 
@@ -179,12 +192,43 @@ public final class NotificationHelper {
         Notification n = b.build();
         n.flags |= Notification.FLAG_INSISTENT; // keep ringing until answered, declined or cancelled
 
-        RINGING.put(callId, new HashMap<>(data));
+        Map<String, String> ringing = new HashMap<>(data);
+        RINGING.put(callId, ringing);
         post(ctx, "call:" + callId, CALL_NOTIFICATION_ID, n);
         wakeScreen(ctx);
+        keepRinging(ctx.getApplicationContext(), callId, ringing, n, RING_REPOSTS);
         PushLog.add(ctx, "  call ringing: fullScreenAllowed=" + canUseFullScreen(ctx)
                 + " callsChannel=" + channelState(ctx, CH_CALLS) + " screenOn=" + screenOn(ctx)
                 + " locked=" + locked(ctx));
+    }
+
+    /** Posts the ring again if Android dropped it, while this call is still ringing (see RING_RECHECK_MS). */
+    private static void keepRinging(Context ctx, String callId, Map<String, String> ringing, Notification n, int repostsLeft) {
+        MAIN.postDelayed(() -> {
+            // Answered, declined or ended meanwhile (or a newer push for the same call): leave it.
+            if (RINGING.get(callId) != ringing) return;
+            if (isShowing(ctx, "call:" + callId, CALL_NOTIFICATION_ID)) return;
+            if (repostsLeft <= 0) {
+                PushLog.add(ctx, "  call notification dropped by Android again: not shown");
+                return;
+            }
+            PushLog.add(ctx, "  call notification dropped by Android: posting it again");
+            post(ctx, "call:" + callId, CALL_NOTIFICATION_ID, n);
+            keepRinging(ctx, callId, ringing, n, repostsLeft - 1);
+        }, RING_RECHECK_MS);
+    }
+
+    private static boolean isShowing(Context ctx, String tag, int id) {
+        NotificationManager nm = (NotificationManager) ctx.getSystemService(Context.NOTIFICATION_SERVICE);
+        if (nm == null) return true;
+        try {
+            for (StatusBarNotification sbn : nm.getActiveNotifications()) {
+                if (sbn.getId() == id && tag.equals(sbn.getTag())) return true;
+            }
+            return false;
+        } catch (Exception e) {
+            return true; // can't tell: don't ring twice
+        }
     }
 
     /**
