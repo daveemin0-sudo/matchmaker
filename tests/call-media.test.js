@@ -17,17 +17,23 @@ function extract(startMarker, endMarker) {
 const failSrc = extract('function failCallMedia(', '// Call (TURN) servers.');
 const wireSrc = extract('async function wireCallPeerConnection(', '\nasync function ');
 const controlSrc = extract('function wireCallControlChannel(', 'async function wireCallPeerConnection(');
+const reconnectSrc = extract('// Reconnect a call after the network dropped', '// Offer/answer again on the same call');
 
 function sandbox({ relay = false } = {}) {
   const timers = [];
+  let clock = 0;
+  const listeners = {};
   const ctx = {
     console: { log() {}, warn() {}, error() {} },
     toasts: [], uiStates: [], endCalls: [],
-    setTimeout: (fn, ms) => { const t = { fn, ms, cleared: false }; timers.push(t); return t; },
+    setTimeout: (fn, ms) => { const t = { fn, at: clock + (ms || 0), cleared: false }; timers.push(t); return t; },
     clearTimeout: (t) => { if (t) t.cleared = true; },
+    setInterval: () => ({}), clearInterval: () => {},
+    Date: { now: () => clock },
+    window: { addEventListener: (type, fn) => { (listeners[type] = listeners[type] || []).push(fn); } },
     localStorage: { getItem: () => null },
     document: { getElementById: () => null },
-    navigator: { mediaDevices: { getUserMedia: async () => ({ getTracks: () => [] }) } },
+    navigator: { onLine: true, mediaDevices: { getUserMedia: async () => ({ getTracks: () => [] }) } },
     fbAuth: { currentUser: { uid: 'me' } },
     currentFacingMode: 'user',
     activePeerConnection: null,
@@ -47,17 +53,18 @@ function sandbox({ relay = false } = {}) {
   ctx.showToast = (msg, kind) => ctx.toasts.push({ msg, kind });
   ctx.endCall = (toast, status) => { ctx.endCalls.push(status || null); ctx.activePeerConnection = null; };
   vm.createContext(ctx);
-  vm.runInContext(`${failSrc}\n${controlSrc}\n${wireSrc}`, ctx);
-  // Fire every pending, uncleared timer whose delay is at most ms.
+  vm.runInContext(`${failSrc}\n${controlSrc}\n${reconnectSrc}\n${wireSrc}`, ctx);
+  // Move the clock forward by ms, firing timers in time order (timers they set fire too, if due).
   ctx.advance = (ms) => {
-    let ran = true;
-    while (ran) {
-      ran = false;
-      for (const t of timers) {
-        if (!t.cleared && !t.done && t.ms <= ms) { t.done = true; ran = true; t.fn(); }
-      }
+    const target = clock + ms;
+    for (;;) {
+      const due = timers.filter(t => !t.cleared && !t.done && t.at <= target).sort((a, b) => a.at - b.at)[0];
+      if (!due) break;
+      clock = due.at; due.done = true; due.fn();
     }
+    clock = target;
   };
+  ctx.fire = (type) => (listeners[type] || []).forEach(fn => fn());
   return ctx;
 }
 
@@ -121,15 +128,39 @@ test('a connected call that drops reconnects (ICE restart) instead of going sile
   assert.deepEqual(ctx.endCalls, []);
 });
 
-test('a connected call that never comes back ends after a few tries, keeping its duration', async () => {
+test('a connected call that never comes back keeps trying for 45 seconds, then ends keeping its duration', async () => {
   const ctx = sandbox();
   const pc = await wiredCall(ctx);
   pc.set('checking');
   pc.set('connected');
-  for (let i = 0; i < 6; i++) { pc.set('failed'); ctx.advance(5000); }
-  assert.equal(ctx.restarts, 4);
+  pc.set('failed');
+  ctx.advance(30000);
+  assert.ok(ctx.restarts >= 5, `still retrying every 6 s (${ctx.restarts})`);
+  assert.deepEqual(ctx.endCalls, [], 'not given up at 30 s');
+  ctx.advance(20000);
   assert.equal(ctx.uiStates.at(-1), 'Connection lost');
   assert.deepEqual(ctx.endCalls, [null]);
+});
+
+test('no network: the call says so and waits, then reconnects the moment the network is back', async () => {
+  const ctx = sandbox();
+  const pc = await wiredCall(ctx);
+  pc.set('checking');
+  pc.set('connected');
+  ctx.navigator.onLine = false;
+  ctx.fire('offline');
+  assert.equal(ctx.notes.at(-1), 'No network. Waiting to reconnect…');
+  pc.set('disconnected');
+  ctx.advance(2500);
+  assert.equal(ctx.restarts, 0, 'no point restarting with no network');
+  assert.equal(ctx.notes.at(-1), 'No network. Waiting to reconnect…');
+  ctx.navigator.onLine = true;
+  ctx.fire('online');
+  assert.equal(ctx.restarts, 1, 'restarts as soon as the network is back');
+  assert.equal(ctx.notes.at(-1), 'Reconnecting…');
+  pc.set('connected');
+  assert.equal(ctx.notes.at(-1), '');
+  assert.deepEqual(ctx.endCalls, []);
 });
 
 test('a call already ended by the user is not reported as a failure', async () => {

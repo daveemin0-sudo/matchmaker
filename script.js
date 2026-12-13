@@ -11684,21 +11684,18 @@ async function wireCallPeerConnection(type, pc, callRef, streamPromise) {
         }
       }, 20000);
     } else if (st === 'connected' || st === 'completed') {
+      if (!mediaEverConnected) startCallQualityWatch(pc);
       mediaEverConnected = true;
+      pc.__mediaConnected = true;
       clearTimeout(mediaTimer);
-      if (pc.__reconnecting) { pc.__reconnecting = false; pc.__restarts = 0; setCallStatusNote(''); }
-    } else if ((st === 'disconnected' || st === 'failed') && activePeerConnection === pc && mediaEverConnected) {
-      // A network blip (switching Wi-Fi/data, weak signal): reconnect instead of going silent
-      // or hanging up. The caller restarts first; the other side only if that doesn't come.
       clearTimeout(pc.__iceTimer);
-      pc.__iceTimer = setTimeout(() => {
-        if (activePeerConnection !== pc || ['connected', 'completed'].includes(pc.iceConnectionState)) return;
-        pc.__restarts = (pc.__restarts || 0) + 1;
-        if (pc.__restarts > 4) { failCallMedia(activeCallType || type, pc, true); return; }
-        pc.__reconnecting = true;
-        setCallStatusNote('Reconnecting…');
-        renegotiateCall('ice').catch(() => {});
-      }, st === 'failed' ? 300 : (activeCallDirection === 'outgoing' ? 2000 : 4500));
+      if (pc.__reconnecting) { pc.__reconnecting = false; pc.__reconnectSince = 0; setCallStatusNote(''); }
+    } else if ((st === 'disconnected' || st === 'failed') && activePeerConnection === pc && mediaEverConnected) {
+      // A network blip (switching Wi-Fi/data, weak signal, a lift): keep trying to reconnect for up
+      // to 45 seconds instead of going silent or hanging up. The caller restarts first; the other
+      // side only if that doesn't come.
+      clearTimeout(pc.__iceTimer);
+      pc.__iceTimer = setTimeout(() => tryCallReconnect(pc, activeCallType || type), st === 'failed' ? 300 : (activeCallDirection === 'outgoing' ? 2000 : 4500));
     } else if (st === 'failed' && activePeerConnection === pc) {
       clearTimeout(mediaTimer);
       console.warn('Call ICE failed. relay servers:', _turnRelayLoaded, 'had connected:', mediaEverConnected);
@@ -12843,6 +12840,68 @@ function watchMicTrack() {
   };
 }
 
+// Reconnect a call after the network dropped: an ICE restart now, then again every 6 s while
+// it's still down, for up to 45 s. Then the call ends as a dropped call.
+const CALL_RECONNECT_WINDOW_MS = 45000;
+function tryCallReconnect(pc, type) {
+  if (activePeerConnection !== pc || ['connected', 'completed'].includes(pc.iceConnectionState)) return;
+  if (!pc.__reconnectSince) pc.__reconnectSince = Date.now();
+  if (Date.now() - pc.__reconnectSince > CALL_RECONNECT_WINDOW_MS) { failCallMedia(type, pc, true); return; }
+  pc.__reconnecting = true;
+  setCallStatusNote(navigator.onLine === false ? 'No network. Waiting to reconnect…' : 'Reconnecting…');
+  if (navigator.onLine !== false) renegotiateCall('ice').catch(() => {});
+  clearTimeout(pc.__iceTimer);
+  pc.__iceTimer = setTimeout(() => tryCallReconnect(pc, type), 6000);
+}
+// The phone tells us when the network is gone and when it's back: say so, and retry at once.
+window.addEventListener('offline', () => {
+  const pc = activePeerConnection;
+  if (pc && pc.__mediaConnected) setCallStatusNote('No network. Waiting to reconnect…');
+});
+window.addEventListener('online', () => {
+  const pc = activePeerConnection;
+  if (!pc || !pc.__mediaConnected) return;
+  if (['connected', 'completed'].includes(pc.iceConnectionState) && !pc.__reconnecting) { setCallStatusNote(''); return; }
+  tryCallReconnect(pc, activeCallType);
+});
+
+// Call quality: every 2 s, read how the call is doing (round trip, lost audio, jitter). After two bad
+// readings show "Poor connection" and send video at half size so the sound keeps going; after three
+// good ones, back to normal.
+function startCallQualityWatch(pc) {
+  clearInterval(pc.__qualityTimer);
+  let bad = 0, good = 0, lost0 = 0, recv0 = 0, poorShown = false;
+  pc.__qualityTimer = setInterval(async () => {
+    if (activePeerConnection !== pc || pc.connectionState === 'closed') { clearInterval(pc.__qualityTimer); return; }
+    if (pc.__reconnecting) return;
+    let rtt = null, lost = 0, recv = 0, jitter = 0;
+    try {
+      const stats = await pc.getStats();
+      stats.forEach(r => {
+        if (r.type === 'candidate-pair' && r.nominated && r.state === 'succeeded' && typeof r.currentRoundTripTime === 'number') rtt = r.currentRoundTripTime;
+        if (r.type === 'inbound-rtp' && r.kind === 'audio') { lost = r.packetsLost || 0; recv = r.packetsReceived || 0; jitter = r.jitter || 0; }
+      });
+    } catch (_) { return; }
+    const dLost = Math.max(0, lost - lost0), dRecv = Math.max(0, recv - recv0);
+    lost0 = lost; recv0 = recv;
+    const lossRate = dLost + dRecv > 0 ? dLost / (dLost + dRecv) : 0;
+    const poor = (rtt !== null && rtt > 0.7) || lossRate > 0.08 || jitter > 0.08;
+    if (poor) { bad++; good = 0; } else { good++; bad = 0; }
+    if (bad >= 2 && !poorShown) { poorShown = true; setCallStatusNote('Poor connection'); setCallVideoScale(pc, 2); }
+    else if (good >= 3 && poorShown) { poorShown = false; setCallStatusNote(''); setCallVideoScale(pc, 1); }
+  }, 2000);
+}
+function setCallVideoScale(pc, scale) {
+  const sender = pc.getSenders().find(s => s.track && s.track.kind === 'video');
+  if (!sender) return;
+  try {
+    const params = sender.getParameters();
+    if (!params.encodings || !params.encodings.length) return;
+    params.encodings[0].scaleResolutionDownBy = scale;
+    sender.setParameters(params).catch(() => {});
+  } catch (_) {}
+}
+
 // Offer/answer again on the same call: to reconnect after a network change (ICE restart) or to
 // add video to a voice call. Goes through the call document, like the first offer.
 async function renegotiateCall(reason) {
@@ -12921,7 +12980,7 @@ function setCallStatusNote(text) {
     if (st) st.textContent = text;
   } else {
     const st = document.getElementById('callStatusText');
-    if (st && /Reconnecting/.test(st.textContent)) st.textContent = 'Connected';
+    if (st && /Reconnecting|Poor connection|No network/.test(st.textContent)) st.textContent = 'Connected';
   }
 }
 
