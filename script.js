@@ -1528,6 +1528,8 @@ function showScreen(screenId, { fromHistory = false } = {}) {
   }
   if (screenId === 'discovery' && typeof checkProfileCompletenessAndAlert === 'function') {
     checkProfileCompletenessAndAlert();
+    renderProfileNudge();
+    setTimeout(maybeShowDiscoverCoach, 600);
   }
   // Coming back to the inbox: refresh it so drafts and the latest messages show.
   if (screenId === 'chatsList' && appState.currentScreen !== 'chatsList' && typeof renderChatsInbox === 'function') {
@@ -4302,6 +4304,7 @@ function renderCardStack() {
 
   if (profileStack.length === 0) {
     if (emptyState) emptyState.style.display = 'flex';
+    renderDiscoverEmptyNext();
     if (controls) { controls.style.opacity = '0.25'; controls.style.pointerEvents = 'none'; }
     if (topPickEl) topPickEl.style.display = 'none';
     return;
@@ -4331,6 +4334,92 @@ function renderCardStack() {
   if (typeof renderTodayTopPick === 'function') {
     renderTodayTopPick();
   }
+}
+
+// "Product Designer @ Paystack · Lekki Phase 1": what they do and where, one short line.
+function cardMetaLine(p) {
+  const work = String(p.occupation || p.job || '').trim();
+  const area = String(p.location || '').split(',')[0].trim();
+  const parts = [work, area].filter(Boolean);
+  return parts.length ? `<p class="card-meta">${parts.map(escHtml).join(' · ')}</p>` : '';
+}
+
+// When there's no one left: the next useful things to do, not just "come back later".
+function renderDiscoverEmptyNext() {
+  const box = document.getElementById('emptyNext');
+  if (!box) return;
+  const rows = [];
+  const liked = (typeof _likesYou !== 'undefined' && _likesYou.count) || 0;
+  if (liked > 0) rows.push(['heart', `${liked} ${liked === 1 ? 'person likes' : 'people like'} you`, 'See who', "switchTab('matches')"]);
+  const dist = parseInt(settings.maxDistance || 50, 10);
+  if (dist < 200) rows.push(['map-pin', `Look further than ${dist} km`, `Up to ${Math.min(dist + 50, 200)} km`, 'widenDiscoveryDistance()']);
+  rows.push(['user-plus', 'Bring your friends to Hook Me', 'Invite', 'openInviteSheet()']);
+  box.innerHTML = rows.map(([icon, text, cta, act]) => `<button type="button" class="empty-next-row" onclick="${act}">
+      <span class="empty-next-icon" aria-hidden="true"><svg class="i"><use href="#i-${icon}"/></svg></span>
+      <span class="empty-next-text">${escHtml(text)}</span><span class="empty-next-cta">${escHtml(cta)}</span></button>`).join('');
+}
+function widenDiscoveryDistance() {
+  settings.maxDistance = Math.min(parseInt(settings.maxDistance || 50, 10) + 50, 200);
+  try { if (typeof saveToStorage === 'function') saveToStorage(); } catch (_) {}
+  ['distanceSlider', 'filterDistanceSlider'].forEach(id => { const el = document.getElementById(id); if (el) { el.value = settings.maxDistance; if (typeof updateSliderGradient === 'function') updateSliderGradient(el); } });
+  ['distanceLabel', 'filterDistanceVal'].forEach(id => { const el = document.getElementById(id); if (el) el.textContent = `${settings.maxDistance} km`; });
+  showToast(`Showing people up to ${settings.maxDistance} km away`, 'info');
+  if (typeof updateFilterActiveDot === 'function') updateFilterActiveDot();
+  refreshStack();
+}
+window.widenDiscoveryDistance = widenDiscoveryDistance;
+
+// One tip at a time that makes a profile stronger. Hidden for 3 days when closed.
+function profileNudge(u) {
+  if (!u) return null;
+  const photos = (Array.isArray(u.photos) ? u.photos.filter(Boolean).length : 0) || (u.image || u.avatar ? 1 : 0);
+  const tags = Array.isArray(u.tags) ? u.tags.length : 0;
+  if (photos < 3) return { text: photos ? `Add ${3 - photos} more photo${3 - photos === 1 ? '' : 's'} to get noticed.` : 'Add a photo so people can see you.', cta: 'Add photos', act: () => openEditProfileModal() };
+  if (!String(u.bio || '').trim()) return { text: 'A short bio gives people something to reply to.', cta: 'Write bio', act: () => openEditProfileModal() };
+  if (tags < 3) return { text: 'Add a few interests to find people who like what you like.', cta: 'Add interests', act: () => openEditProfileModal() };
+  if (!(u.isVerified || u.verified) && typeof openPhotoVerification === 'function') return { text: 'Verified profiles get more trust. It takes a minute.', cta: 'Verify', act: () => openPhotoVerification() };
+  return null;
+}
+function renderProfileNudge() {
+  const el = document.getElementById('profileNudge');
+  if (!el) return;
+  let until = 0;
+  try { until = Number(localStorage.getItem('hmbs_nudge_until') || 0); } catch (_) {}
+  const real = typeof isRealUserLoggedIn === 'function' && isRealUserLoggedIn();
+  const n = real && Date.now() > until ? profileNudge(typeof currentUser !== 'undefined' ? currentUser : window.currentUser) : null;
+  el.hidden = !n;
+  if (!n) return;
+  document.getElementById('profileNudgeText').textContent = n.text;
+  const btn = document.getElementById('profileNudgeBtn');
+  btn.textContent = n.cta;
+  btn.onclick = n.act;
+}
+function dismissProfileNudge() {
+  try { localStorage.setItem('hmbs_nudge_until', String(Date.now() + 3 * 24 * 60 * 60 * 1000)); } catch (_) {}
+  const el = document.getElementById('profileNudge');
+  if (el) el.hidden = true;
+}
+window.dismissProfileNudge = dismissProfileNudge;
+
+// First time on Discover: a one-screen how-to over the first card. Closes with "Got it" or Back.
+function maybeShowDiscoverCoach() {
+  try { if (localStorage.getItem('hmbs_coach_discover_v1')) return; } catch (_) { return; }
+  if (appState.currentScreen !== 'discovery' || !profileStack.length || document.getElementById('discoverCoach')) return;
+  const host = document.getElementById('cardStack');
+  if (!host) return;
+  const el = document.createElement('div');
+  el.id = 'discoverCoach'; el.className = 'discover-coach';
+  el.setAttribute('role', 'dialog'); el.setAttribute('aria-modal', 'true'); el.setAttribute('aria-label', 'How Discover works');
+  el.innerHTML = `
+    <div class="coach-row coach-left"><svg class="i" aria-hidden="true"><use href="#i-x"/></svg><span>Swipe left to pass</span></div>
+    <div class="coach-row coach-right"><span>Swipe right to like</span><svg class="i i-fill" aria-hidden="true"><use href="#i-heart"/></svg></div>
+    <div class="coach-row coach-tap"><svg class="i" aria-hidden="true"><use href="#i-images"/></svg><span>Tap the sides of a photo to see more photos</span></div>
+    <div class="coach-row coach-info"><svg class="i" aria-hidden="true"><use href="#i-info"/></svg><span>Tap the i for their full profile</span></div>
+    <button type="button" class="btn btn-primary coach-ok" data-act="close">Got it</button>`;
+  const close = () => { try { localStorage.setItem('hmbs_coach_discover_v1', '1'); } catch (_) {} if (typeof dialogClosed === 'function') dialogClosed(el); el.remove(); };
+  el.addEventListener('click', (e) => { if (e.target.closest('[data-act="close"]')) close(); });
+  host.parentElement.appendChild(el);
+  if (typeof dialogOpened === 'function') dialogOpened(el, { close, focus: '.coach-ok' });
 }
 
 function buildProfileCard(p, idx) {
@@ -4389,6 +4478,7 @@ function buildProfileCard(p, idx) {
           <svg class="i" aria-hidden="true"><use href="#i-info"/></svg>
         </button>
       </div>
+      ${cardMetaLine(p)}
       ${p.priorityLike ? `<p class="card-priority-like"><svg class="i i-sm" aria-hidden="true"><use href="#i-gem"/></svg><span>${p.likeNote ? `“${escHtml(p.likeNote)}”` : 'Liked you with Platinum'}</span></p>` : ''}
       ${commonLine ? `<p class="card-common"><svg class="i i-sm" aria-hidden="true"><use href="#i-sparkles"/></svg>${escHtml(commonLine)}</p>` : ''}
       ${p.bio ? `<p class="card-bio">${escHtml(p.bio)}</p>` : ''}
@@ -15449,7 +15539,7 @@ function updateEmptyStateFeedback() {
     if (subEl) subEl.textContent = 'Try a wider distance or age range in Filters to see more people.';
   } else {
     if (titleEl) titleEl.textContent = "You've seen everyone nearby";
-    if (subEl) subEl.textContent = 'Expand your search radius or check back later for new profiles.';
+    if (subEl) subEl.textContent = "New people join every day. They'll show up here.";
   }
 }
 

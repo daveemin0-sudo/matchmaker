@@ -40,23 +40,23 @@
   <link rel="preconnect" href="https://www.gstatic.com" crossorigin>
   <link rel="preconnect" href="https://firestore.googleapis.com" crossorigin>
   <link rel="preconnect" href="https://matchmaker-ohio.onrender.com" crossorigin>
-  <link rel="stylesheet" href="style.css?v=142.0">
-  <link rel="stylesheet" href="premium.css?v=142.0">
+  <link rel="stylesheet" href="style.css?v=143.0">
+  <link rel="stylesheet" href="premium.css?v=143.0">
   <link rel="preload" href="fonts/plus-jakarta-sans-latin-wght-normal.woff2" as="font" type="font/woff2" crossorigin>
-  <link rel="stylesheet" href="css/tokens.css?v=142.0">
-  <link rel="stylesheet" href="css/base.css?v=142.0">
-  <link rel="stylesheet" href="css/components.css?v=142.0">
-  <link rel="stylesheet" href="css/shell.css?v=142.0">
-  <link rel="stylesheet" href="css/auth.css?v=142.0">
-  <link rel="stylesheet" href="css/discovery.css?v=142.0">
-  <link rel="stylesheet" href="css/matches.css?v=142.0">
-  <link rel="stylesheet" href="css/paywall.css?v=142.0">
-  <link rel="stylesheet" href="css/inbox.css?v=142.0">
-  <link rel="stylesheet" href="css/chat.css?v=142.0">
-  <link rel="stylesheet" href="css/call.css?v=142.0">
-  <link rel="stylesheet" href="css/account.css?v=142.0">
-  <link rel="stylesheet" href="css/social.css?v=142.0">
-  <link rel="stylesheet" href="css/theme-bold.css?v=142.0">
+  <link rel="stylesheet" href="css/tokens.css?v=143.0">
+  <link rel="stylesheet" href="css/base.css?v=143.0">
+  <link rel="stylesheet" href="css/components.css?v=143.0">
+  <link rel="stylesheet" href="css/shell.css?v=143.0">
+  <link rel="stylesheet" href="css/auth.css?v=143.0">
+  <link rel="stylesheet" href="css/discovery.css?v=143.0">
+  <link rel="stylesheet" href="css/matches.css?v=143.0">
+  <link rel="stylesheet" href="css/paywall.css?v=143.0">
+  <link rel="stylesheet" href="css/inbox.css?v=143.0">
+  <link rel="stylesheet" href="css/chat.css?v=143.0">
+  <link rel="stylesheet" href="css/call.css?v=143.0">
+  <link rel="stylesheet" href="css/account.css?v=143.0">
+  <link rel="stylesheet" href="css/social.css?v=143.0">
+  <link rel="stylesheet" href="css/theme-bold.css?v=143.0">
   <meta name="theme-color" content="#0A0710" id="metaThemeColor">
   <!-- No automatic reload when an app update arrives: the service worker fetches the page,
        scripts and styles from the network first, so the app already opened on the newest code.
@@ -624,6 +624,14 @@
             <button type="button" class="btn btn-sm btn-primary incomplete-banner-btn" onclick="openProfileRecovery()">Complete Profile</button>
           </div>
 
+          <!-- One tip at a time to make your profile stronger (signed in, dismissible for 3 days) -->
+          <div class="profile-nudge" id="profileNudge" hidden>
+            <span class="profile-nudge-icon" aria-hidden="true"><svg class="i"><use href="#i-sparkles"/></svg></span>
+            <span class="profile-nudge-text" id="profileNudgeText"></span>
+            <button type="button" class="btn btn-sm btn-primary profile-nudge-btn" id="profileNudgeBtn"></button>
+            <button type="button" class="profile-nudge-close" onclick="dismissProfileNudge()" aria-label="Hide this tip"><svg class="i i-sm" aria-hidden="true"><use href="#i-x"/></svg></button>
+          </div>
+
           <!-- Daily likes remaining (free plan) -->
           <div class="swipe-counter-badge" id="swipeCounterBadge" style="display:none" role="status">
             <svg class="i i-sm" aria-hidden="true"><use href="#i-heart"/></svg>
@@ -656,7 +664,8 @@
           <div class="stack-empty empty" id="stackEmpty" style="display:none">
             <svg class="i" aria-hidden="true"><use href="#i-compass"/></svg>
             <h3 class="empty-title" id="emptyTitle">You've seen everyone nearby</h3>
-            <p class="empty-text" id="emptySub">Widen your filters or check back later for new people.</p>
+            <p class="empty-text" id="emptySub">New people join every day. They'll show up here.</p>
+            <div class="empty-next" id="emptyNext"></div>
             <div class="empty-actions">
               <button type="button" class="btn btn-primary" onclick="openDiscoveryFilterModal()">Adjust filters</button>
               <button type="button" class="btn btn-secondary" onclick="refreshStack()">Refresh</button>
@@ -2123,13 +2132,13 @@
   <script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-storage-compat.js"></script>
 
   <!-- Firebase & Paystack Adapter Module -->
-  <script src="firebase-config.js?v=142.0"></script>
+  <script src="firebase-config.js?v=143.0"></script>
 
   <!-- Main Application Logic -->
-  <script src="script.js?v=142.0"></script>
-  <script src="photo-editor.js?v=142.0"></script>
-  <script src="stickers.js?v=142.0"></script>
-  <script src="profile-view.js?v=142.0"></script>
+  <script src="script.js?v=143.0"></script>
+  <script src="photo-editor.js?v=143.0"></script>
+  <script src="stickers.js?v=143.0"></script>
+  <script src="profile-view.js?v=143.0"></script>
 
     <!-- =====================================================
          MODAL: PREVIEW AS MATCH (Interactive Discovery Card Preview)
