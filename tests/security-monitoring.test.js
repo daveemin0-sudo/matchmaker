@@ -179,7 +179,7 @@ test('the scheduled cleanup deletes security records older than 30 days and keep
 
 test('the scheduled workflow calls the real cleanup URL and waits for a sleeping server', () => {
   const wf = fs.readFileSync(path.join(__dirname, '..', '.github', 'workflows', 'production-ops.yml'), 'utf8');
-  assert.match(wf, /CLEANUP_URL: https:\/\/matchmaker-viwb\.onrender\.com\/stories\/cleanup/);
+  assert.match(wf, /CLEANUP_URL: https:\/\/matchmaker-ohio\.onrender\.com\/stories\/cleanup/);
   assert.doesNotMatch(wf, /secrets\.CLEANUP_URL/);
   assert.match(wf, /--max-time 90 --retry 3/);
 });

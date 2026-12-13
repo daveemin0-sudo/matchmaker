@@ -2,7 +2,7 @@
 
 > **Correction (2026-10-10):** the `Server.js` file links and line numbers cited in this document referred to a root-level
 > file that was never deployed (it has since been removed). The production backend is `webhook-server/index.js`
-> (what `BACKEND_URL` / matchmaker-viwb.onrender.com runs). Treat any "VERIFIED" row below that cites `Server.js` as
+> (what `BACKEND_URL` / matchmaker-ohio.onrender.com runs). Treat any "VERIFIED" row below that cites `Server.js` as
 > unverified until re-checked against `webhook-server/index.js`.
 
 # hookmebysam — Master Production Audit & Readiness Report
@@ -224,7 +224,7 @@ graph TD
    - In `webhook-server/.env` and `Server.js`, replace `pk_test_...` and `sk_test_...` with your verified Nigerian business live keys.
 3. **Register Paystack Webhook:**
    - In Paystack Dashboard -> Settings -> API Keys & Webhooks -> Set Webhook URL to:  
-     `https://matchmaker-viwb.onrender.com/webhook/paystack`.
+     `https://matchmaker-ohio.onrender.com/webhook/paystack`.
 4. **Deploy Web Client:**
    ```bash
    firebase deploy --only hosting

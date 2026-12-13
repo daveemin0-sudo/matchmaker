@@ -412,7 +412,7 @@ test('native: message notifications get Reply (typed) and Mark as read, sent by 
   assert.match(helper, /"Mark as read"/);
   assert.match(recv, /goAsync\(\)/);
   assert.match(recv, /"\/push\/reply" : \(ACTION_MUTE\.equals\(action\) \? "\/push\/mute" : "\/push\/read"\)/);
-  assert.match(recv, /https:\/\/matchmaker-viwb\.onrender\.com/);
+  assert.match(recv, /https:\/\/matchmaker-ohio\.onrender\.com/);
   assert.match(manifest, /android:name="\.MessageActionReceiver"\s+android:exported="false"/);
 });
 
