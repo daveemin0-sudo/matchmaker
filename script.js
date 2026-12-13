@@ -1526,6 +1526,10 @@ function showScreen(screenId, { fromHistory = false } = {}) {
   if (screenId === 'profile' && typeof renderProfileScreen === 'function') {
     renderProfileScreen();
   }
+  // Settings always shows the current filters (they can change in the Discover filters too).
+  if (screenId === 'settings' && typeof renderSettingsScreen === 'function') {
+    try { renderSettingsScreen(); } catch (_) {}
+  }
   if (screenId === 'discovery' && typeof checkProfileCompletenessAndAlert === 'function') {
     checkProfileCompletenessAndAlert();
     renderProfileNudge();
@@ -6255,7 +6259,7 @@ function openArchivedChatsModal() {
     </header>
     <div class="fullpage-body convo-list">
       ${archivedUsers.length === 0
-        ? '<div class="empty"><svg class="i" aria-hidden="true"><use href="#i-archive"/></svg><div class="empty-title">No archived chats</div></div>'
+        ? '<div class="empty"><svg class="i" aria-hidden="true"><use href="#i-archive"/></svg><div class="empty-title">No archived chats</div><p class="empty-text">Press and hold a chat in Messages, then tap Archive chat. It moves here and stays quiet.</p></div>'
         : archivedUsers.map(u => _buildConvoItemHtml(u, '')).join('')}
     </div>`;
   document.body.appendChild(modal);

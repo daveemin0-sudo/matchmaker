@@ -986,8 +986,8 @@ html[data-scene] .chat-date-separator > span, html[data-scene] .msg-call-card { 
 }
 @keyframes tpIn { from { transform: translateY(16px); opacity: 0; } to { transform: none; opacity: 1; } }
 .themes-head { display: flex; align-items: center; gap: var(--s-2); padding: calc(var(--s-2) + var(--safe-top)) var(--s-3) var(--s-2); border-bottom: 1px solid var(--border); }
-.themes-head h2 { flex: 1; margin: 0; text-align: center; font-family: var(--font-heading); font-size: 1.375rem; font-weight: 800; letter-spacing: -0.02em; }
-.themes-head-gap { width: 44px; }
+.themes-head h2 { flex: 1; margin: 0; text-align: left; font-family: var(--font-heading); font-size: 1.875rem; font-weight: 800; letter-spacing: -0.035em; }
+.themes-head-gap { display: none; }
 .themes-body { flex: 1; overflow-y: auto; padding: var(--s-2) var(--s-4) calc(var(--s-8) + var(--safe-bottom)); max-width: 720px; width: 100%; margin: 0 auto; }
 .themes-sec { display: flex; align-items: center; gap: 8px; margin: var(--s-6) 0 4px; font-family: var(--font-heading); font-size: 1.25rem; font-weight: 800; letter-spacing: -0.02em; }
 .themes-sec .i { width: 20px; height: 20px; color: var(--gold, #FFD27A); }
@@ -1216,3 +1216,6 @@ html[data-palette="onyx"] { --read-tick: #062A5E; }
 .coach-right { justify-content: flex-end; }
 .coach-right .i { background: var(--primary); color: var(--on-primary, #fff); }
 .coach-ok { align-self: center; margin-top: 10px; min-width: 140px; }
+
+/* The what-and-where line on a Discover card sits on the photo: always white, in light mode too. */
+.profile-card .card-info .card-meta { color: rgba(255, 255, 255, .9) !important; }
