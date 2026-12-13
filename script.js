@@ -2391,6 +2391,24 @@ function closeAnyOpenModal() {
     }
   }
 
+  // 13. Safety net: any other full-screen page or sheet still showing (one added later and not
+  // registered above). Back presses its own Back/Close button, so Back never closes the app
+  // while something is open on top. A ringing call is left alone.
+  if (closeTopVisibleOverlay()) return true;
+
+  return false;
+}
+
+function closeTopVisibleOverlay() {
+  const shown = (el) => el.getClientRects().length > 0 && getComputedStyle(el).visibility !== 'hidden' && getComputedStyle(el).display !== 'none';
+  const all = [...document.querySelectorAll('[aria-modal="true"], .official-screen, .fullpage, .verify-screen, .ci-page, .themes-page')]
+    .filter(el => !el.closest('#incomingCallPrompt') && shown(el));
+  for (let i = all.length - 1; i >= 0; i--) {
+    // The outermost piece that is a direct overlay (a sheet's panel sits inside its backdrop).
+    const el = all[i].closest('.sheet-overlay, .emoji-sheet-overlay') || all[i];
+    const btn = el.querySelector('[data-act="close"], [aria-label="Back"], [aria-label="Close"], .modal-close, .sheet-close');
+    if (btn) { btn.click(); return true; }
+  }
   return false;
 }
 
@@ -6408,17 +6426,20 @@ function openOfficialChannel() {
   updateMatchesNotificationBadge();
   if (typeof renderChatsInbox === 'function') renderChatsInbox();
   try { history.pushState({ screen: 'official' }, '', '#official'); } catch (_) {}
+  // Registered like every other page on top, so Android Back closes it instead of the app.
+  dialogOpened(ov, { close: closeOfficialChannel });
   refreshOfficial(true);
 }
 function closeOfficialChannel() {
   const ov = document.getElementById('officialScreen');
   if (!ov) return;
+  dialogClosed(ov);
   ov.remove();
   if (location.hash === '#official') { try { history.back(); } catch (_) {} }
 }
 window.openOfficialChannel = openOfficialChannel;
 window.closeOfficialChannel = closeOfficialChannel;
-window.addEventListener('popstate', () => { if (location.hash !== '#official') document.getElementById('officialScreen')?.remove(); });
+window.addEventListener('popstate', () => { if (location.hash !== '#official') { const ov = document.getElementById('officialScreen'); if (ov) { dialogClosed(ov); ov.remove(); } } });
 setInterval(() => { if (!document.hidden) refreshOfficial(); }, 10 * 60 * 1000);
 document.addEventListener('visibilitychange', () => { if (!document.hidden) refreshOfficial(); });
 
