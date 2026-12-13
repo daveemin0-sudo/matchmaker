@@ -14247,6 +14247,7 @@ async function handleEditProfilePhotoUpload(event) {
     showToast('Please select a valid image file.', 'error');
     return;
   }
+  if (await rejectIfAiPhoto(file, event.target)) return;
 
   try {
     const dataUrl = await compressImage(file, 720, 0.85);
@@ -14343,6 +14344,36 @@ function _renderEditPhotoSlot(slotIndex, dataUrl) {
 
 
 // Client-side image compression to store real photos compactly & fast in Firestore
+// ---------- Real photos only ----------
+// Many AI image tools leave a label inside the file: the IPTC "digital source type" that Google,
+// Adobe, OpenAI and Meta write (trainedAlgorithmicMedia = made by AI, composite… = edited with AI),
+// or the generator's own name and settings. The app re-saves photos before upload, which wipes
+// these labels, so the original file is checked first. A photo with no label is not proof it is
+// real (photo verification covers that), but a labelled one is refused.
+const AI_PHOTO_MARKERS = [
+  'trainedAlgorithmicMedia', 'compositeWithTrainedAlgorithmicMedia', 'algorithmicMedia',
+  'Midjourney', 'DALL-E', 'DALL\u00b7E', 'Stable Diffusion', 'stable-diffusion', 'NovelAI', 'Leonardo.Ai',
+  'Adobe Firefly', 'Ideogram', 'Imagen', 'Gemini Image', 'GPT-4o', 'gpt-image', 'FLUX.1', 'ComfyUI',
+  'Negative prompt:', 'Sampler:', 'CFG scale:'
+];
+function aiPhotoLabel(bytes) {
+  const b = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
+  const n = Math.min(b.length, 1024 * 1024);
+  let text = '';
+  for (let i = 0; i < n; i += 8192) text += String.fromCharCode.apply(null, b.subarray(i, Math.min(n, i + 8192)));
+  return AI_PHOTO_MARKERS.find(m => text.includes(m)) || '';
+}
+async function rejectIfAiPhoto(file, inputEl) {
+  try {
+    const label = aiPhotoLabel(await file.slice(0, 1024 * 1024).arrayBuffer());
+    if (!label) return false;
+    if (inputEl) inputEl.value = '';
+    showToast('This photo looks made or edited with AI. Please use a real, unedited photo of you.', 'error', 6000);
+    return true;
+  } catch (_) { return false; }
+}
+window.aiPhotoLabel = aiPhotoLabel;
+
 function compressImage(file, maxDimension = 600, quality = 0.82) {
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
@@ -14385,6 +14416,7 @@ async function handleProfilePhotoUpload(event) {
     showToast('Please select a valid image file.', 'error');
     return;
   }
+  if (await rejectIfAiPhoto(file, event.target)) return;
 
   try {
     const dataUrl = await compressImage(file, 600, 0.82);
@@ -14443,6 +14475,7 @@ async function handleSignupPhotoUpload(event) {
     showToast('Please select a valid image file.', 'error');
     return;
   }
+  if (await rejectIfAiPhoto(file, event.target)) return;
 
   try {
     const dataUrl = await compressImage(file, 720, 0.85);

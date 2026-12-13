@@ -293,3 +293,16 @@ test('a long chat draws only its latest 60 messages; older ones load on scroll, 
   assert.match(src, /function openChatSearch\(\) \{\n  showWholeChat\(\);/);
   assert.match(src, /if \(!document\.querySelector\(`\.msg-row\[data-msg-id="\$\{msgId\}"\]`\)\) showWholeChat\(\);/);
 });
+
+test('profile photos labelled as AI-made or AI-edited are refused before upload; ordinary photos pass', () => {
+  const vm = require('node:vm');
+  const code = src.slice(src.indexOf('const AI_PHOTO_MARKERS = ['), src.indexOf('async function rejectIfAiPhoto('));
+  const ctx = { Uint8Array, String }; vm.createContext(ctx); vm.runInContext(code + ';this.aiPhotoLabel = aiPhotoLabel;', ctx);
+  const bytes = (s) => Uint8Array.from(Buffer.from('\xFF\xD8\xFF\xE1' + s + '\x00'.repeat(500), 'latin1'));
+  assert.equal(ctx.aiPhotoLabel(bytes('<Iptc4xmpExt:DigitalSourceType>http://cv.iptc.org/newscodes/digitalsourcetype/trainedAlgorithmicMedia</Iptc4xmpExt:DigitalSourceType>')), 'trainedAlgorithmicMedia');
+  assert.equal(ctx.aiPhotoLabel(bytes('parameters a woman in Lagos, Negative prompt: blurry, Steps: 30, Sampler: DPM++')), 'Negative prompt:');
+  assert.equal(ctx.aiPhotoLabel(bytes('Exif MM Make Samsung Model SM-A155F Software A155FXXU1AXA1')), '', 'a phone photo passes');
+  for (const f of ['handleSignupPhotoUpload', 'handleProfilePhotoUpload', 'handleEditProfilePhotoUpload']) {
+    assert.match(src, new RegExp(`async function ${f}\\(event\\) \\{[\\s\\S]{0,300}if \\(await rejectIfAiPhoto\\(file, event\\.target\\)\\) return;`), f);
+  }
+});
