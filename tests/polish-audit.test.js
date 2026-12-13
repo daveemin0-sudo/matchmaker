@@ -137,7 +137,10 @@ test('App themes: free colours, 24 readable Gold themes, Gold-only, saved for ne
   for (const t of themes.filter(t => t.img.endsWith('.webp'))) assert.ok(fs.existsSync(path.join(__dirname, '..', 'img', t.img.replace('.webp', '-thumb.webp'))), t.id + ' thumbnail');
   assert.match(html, /document\.documentElement\.setAttribute\('data-palette', \/\^\(midnight\|onyx\|graphite\|ink\)\$\/\.test\(pal \|\| ''\) \? pal : 'midnight'\);/, 'Midnight Rose is the default');
   assert.match(src, /function canUseScenes\(\) \{ return typeof hasVipLevel === 'function' && hasVipLevel\('gold'\); \}/);
-  assert.match(src, /const sc = canUseScenes\(\) \? getScene\(\) : '';/, 'a Gold theme never shows without Gold');
+  assert.match(src, /function canUseTheme\(t\) \{ return Boolean\(t && \(t\.free \|\| canUseScenes\(\)\)\); \}/, 'a Gold theme never shows without Gold; free ones do');
+  assert.match(src, /const sc = canUseTheme\(themeById\(sc0\)\) \? sc0 : '';/);
+  const freeThemes = themes.filter(t => t.free).map(t => t.id).sort();
+  assert.deepEqual(freeThemes, ['bluelagoon', 'hills', 'mango', 'rosegold'], 'four backgrounds are free for everyone');
   assert.match(src, /applyScene\(\); applyThemePreference\(\); \} \/\/ a Gold theme switches off if the membership ended/);
   assert.match(html, /localStorage\.getItem\('hmbs_theme_css'\)/, 'next launch starts in the theme');
   assert.match(html, /id="settingsAppThemeRow" onclick="openThemesPage\(\)"/);
