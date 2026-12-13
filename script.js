@@ -1582,18 +1582,64 @@ function showScreen(screenId, { fromHistory = false } = {}) {
   updateHeader(screenId);
   updateBottomNav(screenId);
 
-  // Manage browser history for phone hardware back button & forward button
-  if (!fromHistory && oldScreen !== screenId) {
-    try {
-      const stateObj = {
-        screen: screenId,
-        chatId: screenId === 'chat' ? appState.currentChatId : null
-      };
-      const hashStr = '#' + screenId + (screenId === 'chat' && appState.currentChatId ? '/' + appState.currentChatId : '');
-      history.pushState(stateObj, '', hashStr);
-    } catch (e) {}
-  }
+  // One navigation stack (see navBack): remember where this screen was opened from.
+  if (!fromHistory) navRecord(screenId, appState.currentChatId);
+  if (target && oldScreen && oldScreen !== screenId && !isAuth) navAnimate(target, screenId);
+  _navDir = '';
+  // Keep the address bar in step without adding browser history entries: Back is handled by navBack.
+  try {
+    const hashStr = '#' + screenId + (screenId === 'chat' && appState.currentChatId ? '/' + appState.currentChatId : '');
+    if (location.hash !== hashStr) history.replaceState(history.state, '', hashStr);
+  } catch (e) {}
 }
+
+/* ---------- Navigation: one stack for every screen ----------
+   Tabs (Discover, Matches, Messages, Profile) are roots, and a tab always sits on Discover.
+   Other screens (a chat, Settings) go on top of the screen they were opened from.
+   Pages and sheets drawn over a screen are in _dialogStack.
+   Every Back (Android button or swipe, the browser's Back, the arrow on screen) runs navBack():
+   close what's on top, else go back one screen, else (on Discover) leave the app. */
+const NAV_TABS = ['discovery', 'matches', 'chatsList', 'profile'];
+let _navStack = [];
+let _navDir = '';
+function navRecord(screenId, chatId) {
+  const entry = { screen: screenId, chatId: screenId === 'chat' ? (chatId || null) : null };
+  if (AUTH_SCREENS.includes(screenId)) { _navStack = [entry]; return; }
+  if (NAV_TABS.includes(screenId)) { _navStack = screenId === 'discovery' ? [entry] : [{ screen: 'discovery', chatId: null }, entry]; return; }
+  const i = _navStack.findIndex(e => e.screen === screenId);
+  if (i >= 0) _navStack = _navStack.slice(0, i);
+  if (!_navStack.length) _navStack = [{ screen: 'discovery', chatId: null }];
+  _navStack.push(entry);
+}
+function navAnimate(el, screenId) {
+  const dir = _navDir || (NAV_TABS.includes(screenId) ? 'tab' : 'fwd');
+  el.classList.remove('nav-in-fwd', 'nav-in-back', 'nav-in-tab');
+  void el.offsetWidth;
+  el.classList.add('nav-in-' + dir);
+  const done = () => el.classList.remove('nav-in-fwd', 'nav-in-back', 'nav-in-tab');
+  el.addEventListener('animationend', done, { once: true });
+  setTimeout(done, 450);
+}
+function navBack() {
+  if (closeAnyOpenModal()) return true;
+  const scr = appState.currentScreen;
+  if (scr === 'signup') { prevSignupStep(); return true; }
+  if (scr === 'chat' && document.getElementById('chatSearchBar')?.classList.contains('active') && typeof closeChatSearch === 'function') { closeChatSearch(); return true; }
+  const signedIn = isRealUserLoggedIn() || appState.isLoggedIn;
+  if (!signedIn || AUTH_SCREENS.includes(scr)) return false;
+  if (_navStack.length > 1 && _navStack[_navStack.length - 1].screen === scr) {
+    _navStack.pop();
+    const prev = _navStack[_navStack.length - 1];
+    if (scr === 'chat') appState.currentChatId = null;
+    _navDir = 'back';
+    if (prev.screen === 'chat' && prev.chatId) openChat(prev.chatId, { fromHistory: true });
+    else showScreen(prev.screen, { fromHistory: true });
+    return true;
+  }
+  if (scr && scr !== 'discovery') { if (scr === 'chat') appState.currentChatId = null; _navDir = 'back'; showScreen('discovery'); return true; }
+  return false;
+}
+window.navBack = navBack;
 
 function setHeaderBtnVisible(btn, visible) {
   if (!btn) return;
@@ -2424,56 +2470,29 @@ function closeTopVisibleOverlay() {
 let _lastBackPressTime = 0;
 
 function handleBackBtn() {
-  if (closeAnyOpenModal()) {
-    return;
-  }
-
-  if (window.history.length > 1) {
-    window.history.back();
-  } else {
-    if (appState.currentScreen === 'chat') {
-      const prev = appState.previousScreen;
-      showScreen(prev === 'chatsList' || prev === 'matches' ? prev : 'discovery', { fromHistory: true });
-    } else if (appState.currentScreen === 'settings') {
-      showScreen('profile', { fromHistory: true });
-    } else if (appState.currentScreen !== 'discovery') {
-      showScreen('discovery', { fromHistory: true });
-    } else {
-      handleAppExitAttempt();
-    }
-  }
+  navBack();
 }
 
+// Website only: Back on Discover asks once, then leaves the site.
 function handleAppExitAttempt() {
   const now = Date.now();
   if (now - _lastBackPressTime < 2200) {
+    _navLeaving = true;
     window.history.back();
   } else {
     _lastBackPressTime = now;
-    try {
-      history.pushState({ screen: 'discovery' }, '', '#discovery');
-    } catch (e) {}
+    try { history.pushState({ hmbs: 'top' }, '', location.hash); } catch (e) {}
     showToast('Press back again to exit', 'info');
   }
 }
+let _navLeaving = false;
 
 /* Android Back (button or edge-swipe gesture). The app asks this what Back means before doing
    anything itself; only when it answers false (Discover, or the sign-in page) does the app go to
    the background, the way WhatsApp does. Order: close what's open on top, then go back one screen. */
 function hmbsHandleBack() {
   try {
-    if (closeAnyOpenModal()) return true;
-    const scr = appState.currentScreen;
-    const signedIn = isRealUserLoggedIn() || appState.isLoggedIn;
-    if (scr === 'signup') { prevSignupStep(); return true; }
-    if (scr === 'chat') {
-      if (document.getElementById('chatSearchBar')?.classList.contains('active') && typeof closeChatSearch === 'function') { closeChatSearch(); return true; }
-      appState.currentChatId = null;
-      showScreen('chatsList', { fromHistory: true });
-      return true;
-    }
-    if (scr === 'settings') { showScreen('profile', { fromHistory: true }); return true; }
-    if (signedIn && scr && scr !== 'discovery' && scr !== 'login') { showScreen('discovery', { fromHistory: true }); return true; }
+    return navBack();
   } catch (e) { console.warn('back:', e && e.message); }
   return false;
 }
@@ -2494,42 +2513,20 @@ function initNavigationHistory() {
   if (window._navHistoryInitialized) return;
   window._navHistoryInitialized = true;
 
+  // One spare history entry sits on top. The browser's Back lands on the entry below it,
+  // runs navBack, and puts the spare back, so the website behaves exactly like the app.
   try {
     const cur = appState.currentScreen || 'discovery';
-    history.replaceState({ screen: cur, chatId: appState.currentChatId }, '', '#' + cur);
+    history.replaceState({ hmbs: 'base' }, '', '#' + cur);
+    history.pushState({ hmbs: 'top' }, '', '#' + cur);
   } catch (e) {}
 
-  window.addEventListener('popstate', (event) => {
-    // 1. If any modal/overlay is open, close it first and prevent screen jump
-    if (closeAnyOpenModal()) {
-      try {
-        history.pushState({ screen: appState.currentScreen, chatId: appState.currentChatId }, '', '#' + appState.currentScreen);
-      } catch (e) {}
-      return;
-    }
-
-    // 2. If a state object exists with a valid screen:
-    if (event.state && event.state.screen) {
-      const targetScreen = event.state.screen;
-      if (targetScreen === 'chat' && event.state.chatId) {
-        openChat(event.state.chatId, { fromHistory: true });
-      } else {
-        if (appState.currentScreen === 'chat') {
-          appState.currentChatId = null;
-        }
-        showScreen(targetScreen, { fromHistory: true });
-      }
-      return;
-    }
-
-    // 3. Reached bottom of history stack
-    if (appState.currentScreen === 'chat') {
-      showScreen('chatsList', { fromHistory: true });
-    } else if (appState.currentScreen && appState.currentScreen !== 'discovery' && (isRealUserLoggedIn() || appState.isLoggedIn)) {
-      showScreen('discovery', { fromHistory: true });
-    } else {
-      handleAppExitAttempt();
-    }
+  window.addEventListener('popstate', () => {
+    if (_navLeaving) return;
+    let handled = false;
+    try { handled = navBack(); } catch (e) { console.warn('back:', e && e.message); }
+    if (handled) { try { history.pushState({ hmbs: 'top' }, '', location.hash); } catch (e) {} return; }
+    handleAppExitAttempt();
   });
 
   // Handle deep-link hash on page load if applicable
@@ -2541,9 +2538,9 @@ function initNavigationHistory() {
       const param = parts[1];
       if (MAIN_SCREENS.includes(screen)) {
         if (screen === 'chat' && param) {
-          setTimeout(() => openChat(param, { fromHistory: true }), 300);
+          setTimeout(() => openChat(param), 300);
         } else {
-          setTimeout(() => showScreen(screen, { fromHistory: true }), 100);
+          setTimeout(() => showScreen(screen), 100);
         }
       }
     }
@@ -6434,7 +6431,6 @@ function openOfficialChannel() {
   try { localStorage.setItem(_officialKey('official_read'), String(newest)); } catch (_) {}
   updateMatchesNotificationBadge();
   if (typeof renderChatsInbox === 'function') renderChatsInbox();
-  try { history.pushState({ screen: 'official' }, '', '#official'); } catch (_) {}
   // Registered like every other page on top, so Android Back closes it instead of the app.
   dialogOpened(ov, { close: closeOfficialChannel });
   refreshOfficial(true);
@@ -6444,11 +6440,9 @@ function closeOfficialChannel() {
   if (!ov) return;
   dialogClosed(ov);
   ov.remove();
-  if (location.hash === '#official') { try { history.back(); } catch (_) {} }
 }
 window.openOfficialChannel = openOfficialChannel;
 window.closeOfficialChannel = closeOfficialChannel;
-window.addEventListener('popstate', () => { if (location.hash !== '#official') { const ov = document.getElementById('officialScreen'); if (ov) { dialogClosed(ov); ov.remove(); } } });
 setInterval(() => { if (!document.hidden) refreshOfficial(); }, 10 * 60 * 1000);
 document.addEventListener('visibilitychange', () => { if (!document.hidden) refreshOfficial(); });
 

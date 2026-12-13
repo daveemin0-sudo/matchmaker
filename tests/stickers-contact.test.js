@@ -213,9 +213,9 @@ test('Android Back is handled by the app: close, go back a screen, and only leav
   assert.match(main, /var r=window\.hmbsHandleBack\(\);return r===true\?'true'/);
   assert.match(main, /PushLog\.add\(MainActivity\.this, "back: " \+ v\);/, 'each Back press is logged for support');
   assert.match(main, /if \(!"true"\.equals\(v\)\) moveTaskToBack\(true\);/, 'leaves by going to the background, not closing');
-  assert.match(src, /function hmbsHandleBack\(\) \{\n  try \{\n    if \(closeAnyOpenModal\(\)\) return true;/);
-  assert.match(src, /if \(scr === 'chat'\) \{[\s\S]{0,300}showScreen\('chatsList'/);
-  assert.match(src, /if \(scr === 'settings'\) \{ showScreen\('profile'/);
+  assert.match(src, /function hmbsHandleBack\(\) \{\n  try \{\n    return navBack\(\);/);
+  assert.match(src, /function navBack\(\) \{\n  if \(closeAnyOpenModal\(\)\) return true;/, 'Back closes what is on top first');
+  assert.match(src, /_navStack\.pop\(\);\n    const prev = _navStack\[_navStack\.length - 1\];/, 'a chat goes back to the list or tab it was opened from');
 });
 
 test('search: Message only for matches, everyone else opens as a profile to like or pass', () => {
@@ -237,4 +237,14 @@ test('Back closes the Hook Me by Sam official chat (and any other page on top) i
   assert.match(src, /function closeOfficialChannel\(\) \{\n  const ov = document\.getElementById\('officialScreen'\);\n  if \(!ov\) return;\n  dialogClosed\(ov\);/);
   assert.match(src, /if \(closeTopVisibleOverlay\(\)\) return true;\n\n  return false;\n\}/, 'safety net before Back can leave the app');
   assert.match(src, /function closeTopVisibleOverlay\(\) \{[\s\S]{0,400}\.official-screen[\s\S]{0,200}#incomingCallPrompt/);
+});
+
+test('one navigation stack: every Back goes through navBack, screens return to where they were opened from', () => {
+  assert.match(src, /function handleBackBtn\(\) \{\n  navBack\(\);\n\}/, 'on-screen back arrow');
+  assert.match(src, /let handled = false;\n    try \{ handled = navBack\(\); \}/, "browser's Back");
+  assert.match(src, /if \(!fromHistory\) navRecord\(screenId, appState\.currentChatId\);/);
+  assert.match(src, /const NAV_TABS = \['discovery', 'matches', 'chatsList', 'profile'\];/);
+  assert.doesNotMatch(src, /history\.pushState\(stateObj/, 'screens no longer pile up browser history');
+  assert.doesNotMatch(src, /#official'/, 'the official chat has no history of its own');
+  assert.match(read('css/theme-bold.css'), /@media \(prefers-reduced-motion: reduce\) \{ \.screen\.active\.nav-in-fwd/);
 });

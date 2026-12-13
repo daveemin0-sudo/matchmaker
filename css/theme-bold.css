@@ -1187,3 +1187,13 @@ html body .msg-bubble:is(.sent, .received).msg-jumbo .msg-receipt-ticks.read * {
 html body .msg-bubble.sent:not(.msg-jumbo) .msg-time-badge .msg-receipt-ticks.read,
 html body .msg-bubble.sent:not(.msg-jumbo) .msg-time-badge .msg-receipt-ticks.read * { color: var(--read-tick, #A8E6FF) !important; }
 html[data-palette="onyx"] { --read-tick: #062A5E; }
+
+/* Screen changes slide like a native app: a new screen comes in from the right, Back slides the
+   previous one in from the left, and switching tabs is a quick fade. Off for reduced motion. */
+@keyframes navInFwd { from { transform: translate3d(22%, 0, 0); opacity: .35; } to { transform: none; opacity: 1; } }
+@keyframes navInBack { from { transform: translate3d(-14%, 0, 0); opacity: .45; } to { transform: none; opacity: 1; } }
+@keyframes navInTab { from { opacity: .25; } to { opacity: 1; } }
+.screen.active.nav-in-fwd { animation: navInFwd .26s cubic-bezier(.2, .8, .2, 1) both; }
+.screen.active.nav-in-back { animation: navInBack .24s cubic-bezier(.2, .8, .2, 1) both; }
+.screen.active.nav-in-tab { animation: navInTab .16s ease-out both; }
+@media (prefers-reduced-motion: reduce) { .screen.active.nav-in-fwd, .screen.active.nav-in-back, .screen.active.nav-in-tab { animation: none; } }
