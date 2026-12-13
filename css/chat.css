@@ -109,7 +109,8 @@
 .msg-receipt-ticks .i { width: 15px; height: 15px; }
 /* One tick sent, two grey delivered, two gold read (gold reads clearly on the red bubble). */
 .msg-bubble.sent .msg-receipt-ticks { opacity: 0.75; }
-.msg-bubble.sent .msg-receipt-ticks.read { opacity: 1; color: #FFD45C; }
+/* Read: blue ticks (light blue on dark bubbles; themes with light bubbles set --read-tick to a dark blue). */
+.msg-bubble.sent .msg-receipt-ticks.read { opacity: 1; color: var(--read-tick, #A8E6FF) !important; }
 .msg-bubble.sent .msg-receipt-ticks.read .i { stroke-width: 2.6; }
 
 .msg-more {
@@ -499,7 +500,7 @@ html[data-wallpaper="plain"] #chatScreen { background-image: none; }
 /* Message info */
 .msg-info-ic .msg-receipt-ticks { opacity: 0.8; color: var(--text-2); display: inline-flex; }
 .msg-info-ic .msg-receipt-ticks .i { width: 20px; height: 20px; }
-.msg-info-ic.is-read .msg-receipt-ticks { opacity: 1; color: #E0A92E; }
+.msg-info-ic.is-read .msg-receipt-ticks { opacity: 1; color: #2F8BE6; }
 
 /* ---------- Photo editor (crop, rotate, draw, text, stickers) ---------- */
 .mpx-topbar { gap: var(--s-2); }

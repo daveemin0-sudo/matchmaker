@@ -1159,3 +1159,31 @@ html[data-scene] .acct-gold > .i:first-child { color: #FFD27A !important; }
 
 /* Sheets and dialogs that take focus when they open: no ring round the whole panel. */
 .sheet[tabindex="-1"]:focus, .sheet[tabindex="-1"]:focus-visible, [role="dialog"][tabindex="-1"]:focus-visible { outline: none !important; }
+
+/* ==========================================================================
+   Time and ticks that float over a photo, video, sticker or big emoji: always white on a dark
+   see-through pill, whatever the theme. Themes with light bubbles turn the text inside your
+   sent bubbles dark; that must not reach these, which sit on a dark pill (they were unreadable).
+   Selectors are more specific than the theme rules (html[data-scene] / html[data-palette]).
+   ========================================================================== */
+html body .msg-bubble:is(.sent, .received) .msg-img-overlay-meta { background: rgba(12, 8, 14, .58) !important; -webkit-backdrop-filter: blur(6px); backdrop-filter: blur(6px); }
+html body .msg-bubble:is(.sent, .received).msg-jumbo .msg-time-badge,
+html body .msg-sticker:is(.sent, .received) .msg-sticker-time .msg-time-badge {
+  padding: 3px 8px; border-radius: 999px; background: rgba(12, 8, 14, .58) !important;
+  -webkit-backdrop-filter: blur(6px); backdrop-filter: blur(6px); opacity: 1 !important;
+}
+html body .msg-bubble:is(.sent, .received) .msg-img-overlay-meta .msg-time-badge,
+html body .msg-bubble:is(.sent, .received) .msg-img-overlay-meta .msg-time-badge *,
+html body .msg-bubble:is(.sent, .received).msg-jumbo .msg-time-badge,
+html body .msg-bubble:is(.sent, .received).msg-jumbo .msg-time-badge *,
+html body .msg-sticker:is(.sent, .received) .msg-time-badge,
+html body .msg-sticker:is(.sent, .received) .msg-time-badge * { color: #FFFFFF !important; opacity: 1 !important; }
+/* Read ticks are blue so "read" still shows at a glance. */
+html body :is(.msg-bubble, .msg-sticker):is(.sent, .received) :is(.msg-img-overlay-meta, .msg-sticker-time) .msg-receipt-ticks.read,
+html body :is(.msg-bubble, .msg-sticker):is(.sent, .received) :is(.msg-img-overlay-meta, .msg-sticker-time) .msg-receipt-ticks.read *,
+html body .msg-bubble:is(.sent, .received).msg-jumbo .msg-receipt-ticks.read,
+html body .msg-bubble:is(.sent, .received).msg-jumbo .msg-receipt-ticks.read * { color: #A8E6FF !important; }
+/* Read ticks in a normal sent bubble: beat the theme rule that makes everything in the bubble dark/white. */
+html body .msg-bubble.sent:not(.msg-jumbo) .msg-time-badge .msg-receipt-ticks.read,
+html body .msg-bubble.sent:not(.msg-jumbo) .msg-time-badge .msg-receipt-ticks.read * { color: var(--read-tick, #A8E6FF) !important; }
+html[data-palette="onyx"] { --read-tick: #062A5E; }
