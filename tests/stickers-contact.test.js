@@ -248,3 +248,14 @@ test('one navigation stack: every Back goes through navBack, screens return to w
   assert.doesNotMatch(src, /#official'/, 'the official chat has no history of its own');
   assert.match(read('css/theme-bold.css'), /@media \(prefers-reduced-motion: reduce\) \{ \.screen\.active\.nav-in-fwd/);
 });
+
+test('Discover: one profile tip at a time, a first-time how-to, what they do on the card, and next steps when no one is left', () => {
+  assert.match(html, /<div class="profile-nudge" id="profileNudge" hidden>/);
+  assert.match(src, /if \(photos < 3\) return \{ text:/, 'photos first, then bio, interests, verification');
+  assert.match(src, /localStorage\.setItem\('hmbs_nudge_until', String\(Date\.now\(\) \+ 3 \* 24 \* 60 \* 60 \* 1000\)\)/, 'a closed tip stays hidden 3 days');
+  assert.match(src, /localStorage\.getItem\('hmbs_coach_discover_v1'\)/, 'the how-to shows once');
+  assert.match(src, /dialogOpened\(el, \{ close, focus: '\.coach-ok' \}\)/, 'Back closes the how-to');
+  assert.match(src, /\$\{cardMetaLine\(p\)\}/);
+  assert.match(src, /function renderDiscoverEmptyNext\(\) \{/);
+  assert.match(src, /settings\.maxDistance = Math\.min\(parseInt\(settings\.maxDistance \|\| 50, 10\) \+ 50, 200\);/);
+});
