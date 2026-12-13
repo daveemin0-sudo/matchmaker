@@ -15899,6 +15899,7 @@ window.hasVipLevel = hasVipLevel;
 function _planId() { return (VIP_LEVEL_BASE[appState.selectedVipLevel] || 0) + (appState.selectedPricingTier || 2); }
 
 function openPaywall(context) {
+  if (typeof loadPaystack === 'function') loadPaystack();
   // Which level answers what they tapped; a member is offered the next level up.
   const neededFor = { likes_you: 'gold', boost: 'gold', note: 'platinum', priority: 'platinum' };
   const needed = neededFor[context] || 'gold';
@@ -21033,3 +21034,18 @@ if (document.readyState === 'loading') {
   initNetworkMonitor();
 }
 
+
+// Keep the app saved on the phone (sw.js) so it opens at once, even on a weak network.
+// A new release downloads quietly in the background and shows the next time the app starts.
+// The page is never reloaded under the person (no double load).
+(function keepAppOnPhone() {
+  if (!('serviceWorker' in navigator) || !/^https?:$/.test(location.protocol)) return;
+  let reg = null, lastCheck = Date.now();
+  const start = () => navigator.serviceWorker.register('/sw.js', { updateViaCache: 'none' }).then(r => { reg = r; }).catch(() => {});
+  if (document.readyState === 'complete') setTimeout(start, 1500);
+  else window.addEventListener('load', () => setTimeout(start, 1500), { once: true });
+  // The app can stay open for days: look for a new release when it comes back to the front.
+  document.addEventListener('visibilitychange', () => {
+    if (!document.hidden && reg && Date.now() - lastCheck > 30 * 60 * 1000) { lastCheck = Date.now(); reg.update().catch(() => {}); }
+  });
+})();

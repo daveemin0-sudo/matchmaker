@@ -7,12 +7,22 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const read = (f) => fs.readFileSync(f, 'utf8');
 
-test('an app update never reloads the page (no double load): the service worker is network-first', () => {
+test('an app update never reloads the page (no double load); the app opens from the phone and updates in the background', () => {
   const html = read('index.html');
   assert.doesNotMatch(html + read('script.js'), /addEventListener\('controllerchange'/);
+  assert.doesNotMatch(read('script.js'), /location\.reload\(\); return; \}/);
   const sw = read('sw.js');
-  assert.match(sw, /NETWORK-FIRST/);
-  assert.match(sw, /fetch\(req\)\s*\.then/);
+  assert.match(sw, /e\.respondWith\(staleWhileRevalidate\(new Request\("\/"\), e\)\)/, 'the page: saved copy at once, refreshed in the background');
+  assert.match(sw, /if \(req\.mode === "navigate" && IN_APP\) return;/, 'in the Android app the page comes from the network, so Capacitor can add its bridge');
+  assert.match(sw, /const IN_APP = \/; wv\\\)\/\.test/);
+  assert.match(sw, /url\.pathname === "\/" \|\| url\.pathname === "\/index\.html"/, 'other pages (admin, delete account, legal) are not replaced by the app');
+  assert.match(sw, /\.map\(p => \(p === "\/" \? p : `\$\{p\}\?v=\$\{V\}`\)\)/, 'the shell is saved under the exact addresses the page asks for');
+  assert.match(read('script.js'), /navigator\.serviceWorker\.register\('\/sw\.js', \{ updateViaCache: 'none' \}\)/, 'registered for everyone, in the app too');
+  assert.doesNotMatch(html, /js\.paystack\.co/, 'Paystack loads only when someone is about to pay');
+  const v = JSON.parse(read('vercel.json'));
+  const rule = (src) => v.headers.find(h => h.source === src)?.headers.find(x => x.key === 'Cache-Control')?.value;
+  assert.equal(rule('/(sw|firebase-messaging-sw)\\.js'), 'no-cache');
+  assert.match(rule('/css/(.*)'), /immutable/);
 });
 
 test('auth screens scroll inside the screen so the form is never clipped on short phones', () => {
