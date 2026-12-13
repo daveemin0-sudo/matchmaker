@@ -285,3 +285,11 @@ test('weak network: a message is saved on the phone at once and sent when there 
   assert.doesNotMatch(src, /fcm\/new-message/, 'no screen sends its own notification any more');
   assert.match(src, /window\.addEventListener\('hmbs-send-failed'/, 'a refused message shows as failed (tap to retry)');
 });
+
+test('a long chat draws only its latest 60 messages; older ones load on scroll, search and quote-jump see everything', () => {
+  assert.match(src, /const CHAT_PAGE = 60;/);
+  assert.match(src, /const _start = Math\.max\(0, hist\.length - \(_chatWindow\[partnerId\] \|\| CHAT_PAGE\)\);/);
+  assert.match(src, /if \(idx < _start\) return;/);
+  assert.match(src, /function openChatSearch\(\) \{\n  showWholeChat\(\);/);
+  assert.match(src, /if \(!document\.querySelector\(`\.msg-row\[data-msg-id="\$\{msgId\}"\]`\)\) showWholeChat\(\);/);
+});

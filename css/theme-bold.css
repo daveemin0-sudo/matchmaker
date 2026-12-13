@@ -1232,3 +1232,4 @@ html[data-scene] :is(.btn-ghost, .btn-secondary) { background: var(--surface-rai
 html[data-scene] .filter-age-val { color: var(--text) !important; }
 html[data-scene]:not([data-theme="light"]) .call-card-title.missed { color: #FFB8B8 !important; }
 html[data-scene] .stack-empty { background: color-mix(in srgb, var(--bg) 72%, transparent); border-radius: 28px; padding: 24px 16px; }
+.chat-load-earlier { display: block; margin: 8px auto 12px; padding: 6px 14px; border: 1px solid var(--border); border-radius: 999px; background: var(--surface-raised); color: var(--text-2); font: inherit; font-size: .8rem; font-weight: 700; }

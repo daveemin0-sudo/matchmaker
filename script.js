@@ -8565,9 +8565,37 @@ function isJumboEmoji(text) {
 }
 window.isJumboEmoji = isJumboEmoji;
 
+// A long chat draws only its latest messages (like WhatsApp); older ones are added as you scroll up.
+// Drawing every message on each send made sending and opening a chat slow (2 s at 1,500 messages).
+const CHAT_PAGE = 60;
+const _chatWindow = {};
+function loadEarlierMessages() {
+  const pid = appState.currentChatId;
+  if (!pid) return;
+  _chatWindow[pid] = (_chatWindow[pid] || CHAT_PAGE) + CHAT_PAGE;
+  renderChatThread();
+}
+function showWholeChat() {
+  const pid = appState.currentChatId;
+  if (!pid || _chatWindow[pid] === Infinity) return false;
+  _chatWindow[pid] = Infinity;
+  renderChatThread();
+  return true;
+}
+window.loadEarlierMessages = loadEarlierMessages;
+
 function renderChatThread() {
   const container = document.getElementById('chatMessages');
   if (!container) return;
+  if (!container._earlierWatch) {
+    container._earlierWatch = true;
+    let busy = false;
+    container.addEventListener('scroll', () => {
+      if (busy || container.scrollTop > 150 || !container.querySelector('.chat-load-earlier')) return;
+      busy = true;
+      requestAnimationFrame(() => { loadEarlierMessages(); busy = false; });
+    }, { passive: true });
+  }
 
   const partnerId = appState.currentChatId;
   // Reading older messages? Stay where you are when something new comes in (like WhatsApp),
@@ -8575,6 +8603,7 @@ function renderChatThread() {
   const _sameChat = container.dataset.chatFor === String(partnerId);
   const _fromBottom = _sameChat ? container.scrollHeight - container.scrollTop - container.clientHeight : 0;
   const _theirsBefore = _sameChat ? Number(container.dataset.theirs || 0) : -1;
+  if (!_sameChat) _chatWindow[partnerId] = CHAT_PAGE;
   container.dataset.chatFor = String(partnerId);
   applyChatCustomBackground(partnerId);
 
@@ -8611,8 +8640,11 @@ function renderChatThread() {
   const ic = (name, cls = '') => `<svg class="i ${cls}" aria-hidden="true"><use href="#i-${name}"/></svg>`;
   let lastDateHeader = null;
   let html = '';
+  const _start = Math.max(0, hist.length - (_chatWindow[partnerId] || CHAT_PAGE));
+  if (_start > 0) html += `<button type="button" class="chat-load-earlier" onclick="loadEarlierMessages()">Earlier messages</button>`;
 
   hist.forEach((msg, idx) => {
+    if (idx < _start) return;
     let isSent = msg.sender === 'me';
     if (msg.isCall) {
       if (typeof fbAuth !== 'undefined' && fbAuth?.currentUser) {
@@ -9366,6 +9398,8 @@ function cancelReplyMessage() {
 
 function scrollToQuotedMessage(msgId) {
   if (!msgId) return;
+  // An older message that isn't drawn yet: draw the whole chat first.
+  if (!document.querySelector(`.msg-row[data-msg-id="${msgId}"]`)) showWholeChat();
   const targetRow = document.querySelector(`.msg-row[data-msg-id="${msgId}"]`);
   if (targetRow) {
     targetRow.scrollIntoView({ behavior: 'smooth', block: 'center' });
@@ -9381,6 +9415,7 @@ let _chatSearchResults = [];
 let _chatSearchIndex = -1;
 
 function openChatSearch() {
+  showWholeChat(); // search covers the whole chat, not only the messages drawn
   const bar = document.getElementById('chatSearchBar');
   const input = document.getElementById('chatSearchInput');
   const menu = document.getElementById('chatDropdownMenu');
