@@ -37,7 +37,8 @@ test('four tabs: Settings opens from a gear on Profile and counts as the Profile
   const app = read('script.js');
   assert.match(app, /setHeaderBtnVisible\(settingsBtn, screenId === 'profile'\)/);
   assert.match(app, /screenId === 'settings' \? 'profile' : screenId/);
-  assert.match(app, /appState\.currentScreen === 'settings'\) \{\s*showScreen\('profile'/);
+  // Back from Settings returns to the screen it was opened from (Profile), through the navigation stack.
+  assert.match(app, /if \(i >= 0\) _navStack = _navStack\.slice\(0, i\);[\s\S]{0,120}_navStack\.push\(entry\);/);
 });
 
 test('interest labels drop emoji but keep the words', () => {
