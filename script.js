@@ -7134,6 +7134,14 @@ window.prefetchRecentChats = prefetchRecentChats;
 // ---------- Ticks, like WhatsApp ----------
 // clock: still on this phone · one tick: saved on our server · two grey: reached their phone ·
 // two coloured: they opened the chat. Read is only shown when both people have read receipts on.
+window.addEventListener('hmbs-send-failed', (e) => {
+  const { localId, partnerId } = (e && e.detail) || {};
+  const m = localId && partnerId && conversations[partnerId]?.messages?.find(x => x.id === localId);
+  if (!m) return;
+  m._uploadFailed = true;
+  if (appState.currentChatId === partnerId) renderChatThread();
+  saveToStorage();
+});
 function messageReceiptState(msg, hist) {
   if (!msg || msg._uploadFailed || msg._failed) return '';
   const syncs = typeof isRealUserLoggedIn !== 'function' || isRealUserLoggedIn();
@@ -12964,23 +12972,6 @@ function sendMessage() {
         }
       });
 
-    // Trigger push notification to partner (fire-and-forget)
-    const myName = currentUser.name || 'Your match';
-    fbAuth.currentUser.getIdToken().then(token => {
-      fetch(`${typeof BACKEND_URL !== 'undefined' ? BACKEND_URL : 'https://matchmaker-ohio.onrender.com'}/fcm/new-message`, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: 'Bearer ' + token
-        },
-        body: JSON.stringify({
-          toUserId: appState.currentChatId,
-          fromUserName: myName,
-          messageText: text,
-          matchId
-        })
-      }).catch(() => {});
-    }).catch(() => {});
   } else {
     triggerAutoReply();
   }
@@ -13873,25 +13864,7 @@ async function sendVoiceNote() {
                 showToast('Voice note uploaded, but could not be delivered. Please try again.', 'error', 7000);
               } else {
 
-                // Trigger push notification to partner (fire-and-forget)
-                const myName = (typeof currentUser !== 'undefined' && currentUser?.name) ? currentUser.name : 'Your match';
-                if (fbAuth?.currentUser) {
-                  fbAuth.currentUser.getIdToken().then(token => {
-                    fetch(`${typeof BACKEND_URL !== 'undefined' ? BACKEND_URL : 'https://matchmaker-ohio.onrender.com'}/fcm/new-message`, {
-                      method: 'POST',
-                      headers: {
-                        'Content-Type': 'application/json',
-                        Authorization: 'Bearer ' + token
-                      },
-                      body: JSON.stringify({
-                        toUserId: partnerId,
-                        fromUserName: myName,
-                        messageText: `🎤 Voice note (${durationStr})`,
-                        matchId
-                      })
-                    }).catch(() => {});
-                  }).catch(() => {});
-                }
+                // The other person is notified by sendRealtimeMessage once the server has it.
               }
             }
           } else {

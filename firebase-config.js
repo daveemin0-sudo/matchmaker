@@ -860,6 +860,50 @@ function listenToRealtimeMessages(matchId, callback) {
   }
 }
 
+// ---------- Message notifications that always get through ----------
+// After a message reaches the server, the other person is notified through the backend. If that
+// call fails (weak network, app closed), it is kept on the phone and retried: at once when the
+// network returns, then after 3, 10, 30, 60 s and every 2 minutes, and again on the next start.
+// The server ignores a repeat of the same message, so retries never notify twice.
+const PUSH_OUTBOX_KEY = 'hmbs_push_outbox';
+let _pushOutbox = [];
+try { _pushOutbox = JSON.parse(localStorage.getItem(PUSH_OUTBOX_KEY) || '[]').filter(p => p && Date.now() - (p.at || 0) < 24 * 3600 * 1000); } catch (_) { _pushOutbox = []; }
+let _pushFlushing = false, _pushTimer = null, _pushTries = 0;
+function _savePushOutbox() { try { localStorage.setItem(PUSH_OUTBOX_KEY, JSON.stringify(_pushOutbox.slice(-50))); } catch (_) {} }
+function queueMessagePush(p) {
+  if (!p || !p.toUserId || !p.matchId) return;
+  if (p.msgId && _pushOutbox.some(x => x.msgId === p.msgId)) return;
+  _pushOutbox.push({ ...p, at: Date.now() });
+  _savePushOutbox();
+  flushMessagePushes();
+}
+async function flushMessagePushes() {
+  if (_pushFlushing || !_pushOutbox.length || !fbAuth?.currentUser) return;
+  _pushFlushing = true;
+  clearTimeout(_pushTimer);
+  try {
+    const headers = await getBackendAuthHeaders();
+    while (_pushOutbox.length) {
+      const p = _pushOutbox[0];
+      const ctrl = typeof AbortController === 'function' ? new AbortController() : null;
+      const kill = setTimeout(() => ctrl && ctrl.abort(), 12000);
+      let res;
+      try { res = await fetch(BACKEND_URL + '/fcm/new-message', { method: 'POST', headers, body: JSON.stringify({ toUserId: p.toUserId, matchId: p.matchId, msgId: p.msgId, messageText: p.messageText, fromUserName: (window.currentUser && window.currentUser.name) || '' }), signal: ctrl ? ctrl.signal : undefined }); }
+      finally { clearTimeout(kill); }
+      // Sent, or refused for good (not a match any more, bad request): either way, done with it.
+      if (res.ok || (res.status >= 400 && res.status < 500 && res.status !== 429 && res.status !== 408)) { _pushOutbox.shift(); _savePushOutbox(); _pushTries = 0; continue; }
+      throw new Error('push ' + res.status);
+    }
+  } catch (_) {
+    _pushTries++;
+    const wait = [3, 10, 30, 60][_pushTries - 1] || 120;
+    _pushTimer = setTimeout(flushMessagePushes, wait * 1000);
+  } finally { _pushFlushing = false; }
+}
+window.addEventListener('online', () => { _pushTries = 0; flushMessagePushes(); });
+window.queueMessagePush = queueMessagePush;
+window.flushMessagePushes = flushMessagePushes;
+
 async function sendRealtimeMessage(matchId, text, isVoice = false, audioUrl = "", imageUrl = "", replyTo = null, videoUrl = "", isVideo = false, localId = "", duration = "", extra = null) {
   if (!fbDb || !fbAuth?.currentUser || !matchId) return false;
   if (window.currentUser?.suspended === true || (typeof currentUser !== 'undefined' && currentUser?.suspended)) {
@@ -870,8 +914,12 @@ async function sendRealtimeMessage(matchId, text, isVoice = false, audioUrl = ""
 
   try {
     const matchRef = fbDb.collection('matches').doc(matchId);
-    let matchSnap = await matchRef.get().catch(() => null);
-    // Only a real match (made by the backend after two likes) can be messaged.
+    // The phone's copy first (instant, works offline); the server only if the phone has none,
+    // and never for more than 4 s. The rules check the match on the server anyway.
+    let matchSnap = await matchRef.get({ source: 'cache' }).catch(() => null);
+    if (!matchSnap || !matchSnap.exists) {
+      matchSnap = await Promise.race([matchRef.get().catch(() => null), new Promise(r => setTimeout(() => r(null), 4000))]);
+    }
     if (matchSnap && !matchSnap.exists) {
       if (typeof showToast === 'function') showToast('You can only message people you’ve matched with.', 'info');
       return false;
@@ -924,13 +972,20 @@ async function sendRealtimeMessage(matchId, text, isVoice = false, audioUrl = ""
 
     // The chat's latest message (the match itself already exists: only the backend creates one).
     const previewText = (extra && extra.sticker) ? 'Sticker' : text || (isVoice ? '🎤 Voice note' : (isVideoMsg ? '📹 Video' : (imageUrl ? '📷 Photo' : 'New message')));
-    await matchRef.set({
-      lastMessage: previewText,
-      lastSender: currentUserId,
-      lastUpdated: firebase.firestore.FieldValue.serverTimestamp()
-    }, { merge: true }).catch(e => console.warn("matchRef merge warning:", e));
-
-    await fbDb.collection('matches').doc(matchId).collection('messages').add(msgData);
+    // The message and the chat's latest line are saved together, on the phone first (shown with a
+    // clock), and sent by Firestore as soon as there is any network, even after the app restarts.
+    // Nothing here waits for the server, so a weak connection never holds a message back.
+    const msgRef = matchRef.collection('messages').doc();
+    const batch = fbDb.batch();
+    batch.set(msgRef, msgData);
+    batch.set(matchRef, { lastMessage: previewText, lastSender: currentUserId, lastUpdated: firebase.firestore.FieldValue.serverTimestamp() }, { merge: true });
+    batch.commit().then(() => {
+      // On the server now: tell the other person (retried until it gets through).
+      if (partnerId) queueMessagePush({ toUserId: partnerId, matchId, msgId: msgRef.id, messageText: previewText });
+    }).catch((err) => {
+      console.warn('message not accepted by the server:', err && err.message);
+      try { window.dispatchEvent(new CustomEvent('hmbs-send-failed', { detail: { matchId, localId, partnerId } })); } catch (_) {}
+    });
     return true;
   } catch (err) {
     console.error("sendRealtimeMessage failed:", err);

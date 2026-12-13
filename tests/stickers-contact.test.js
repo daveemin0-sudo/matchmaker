@@ -273,3 +273,15 @@ test('no function is defined twice (the later one silently replaces the earlier:
   assert.deepEqual(dups, []);
   assert.match(src, /const res = await fetch\(`\$\{BACKEND_URL\}\/boost`/, 'Boost asks the server');
 });
+
+test('weak network: a message is saved on the phone at once and sent when there is network; the other person is always notified', () => {
+  const fbc = read('firebase-config.js');
+  assert.match(fbc, /let matchSnap = await matchRef\.get\(\{ source: 'cache' \}\)/, 'match check from the phone first');
+  assert.match(fbc, /const batch = fbDb\.batch\(\);\n    batch\.set\(msgRef, msgData\);/, 'message and chat line saved together');
+  assert.doesNotMatch(fbc, /await fbDb\.collection\('matches'\)\.doc\(matchId\)\.collection\('messages'\)\.add\(msgData\)/, 'never waits for the server before saving');
+  assert.match(fbc, /batch\.commit\(\)\.then\(\(\) => \{\n      \/\/ On the server now[\s\S]{0,120}queueMessagePush\(/, 'notified after the server has it, for every kind of message');
+  assert.match(fbc, /localStorage\.setItem\(PUSH_OUTBOX_KEY/, 'pending notifications survive a restart');
+  assert.match(fbc, /window\.addEventListener\('online', \(\) => \{ _pushTries = 0; flushMessagePushes\(\); \}\);/);
+  assert.doesNotMatch(src, /fcm\/new-message/, 'no screen sends its own notification any more');
+  assert.match(src, /window\.addEventListener\('hmbs-send-failed'/, 'a refused message shows as failed (tap to retry)');
+});

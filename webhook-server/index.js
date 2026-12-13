@@ -2537,9 +2537,22 @@ app.post('/fcm/new-match', requireAuth, async (req, res) => {
   }
 });
 
+// The app retries a message notification until it gets through (weak networks). The same message
+// (sender, chat, message id) is only ever notified once.
+const _notifiedMessages = new Map();
+function alreadyNotified(key) {
+  const now = Date.now();
+  if (_notifiedMessages.size > 5000) for (const [k, t] of _notifiedMessages) if (now - t > 30 * 60 * 1000) _notifiedMessages.delete(k);
+  if (_notifiedMessages.has(key)) return true;
+  _notifiedMessages.set(key, now);
+  return false;
+}
+
 app.post('/fcm/new-message', requireAuth, async (req, res) => {
-  const { toUserId, fromUserName, messageText, matchId } = req.body || {};
+  const { toUserId, fromUserName, messageText, matchId, msgId } = req.body || {};
   if (!toUserId || !matchId) return res.status(400).json({ error: 'toUserId and matchId are required.' });
+  const dedupeKey = msgId ? `${req.user.uid}:${matchId}:${String(msgId).slice(0, 64)}` : '';
+  if (dedupeKey && _notifiedMessages.has(dedupeKey)) return res.json({ success: true, duplicate: true });
   if (!rateLimit(`fcm-message:${req.user.uid}`, 60, 60 * 1000)) {
     return res.status(429).json({ error: 'Too many notification requests.' });
   }
@@ -2549,6 +2562,7 @@ app.post('/fcm/new-message', requireAuth, async (req, res) => {
     const senderDoc = await db.collection('users').doc(req.user.uid).get();
     const senderName = senderDoc.data()?.displayName || senderDoc.data()?.name || 'Your match';
     const preview = req.body?.messageText ? String(messageText).slice(0, 60) : '📷 Photo';
+    if (dedupeKey && alreadyNotified(dedupeKey)) return res.json({ success: true, duplicate: true });
     await sendPushToUser(partnerId, {
       title: `💬 ${String(senderName).slice(0, 80)}`,
       body: preview,
@@ -2561,6 +2575,7 @@ app.post('/fcm/new-message', requireAuth, async (req, res) => {
     });
     return res.json({ success: true });
   } catch (err) {
+    if (dedupeKey) _notifiedMessages.delete(dedupeKey); // let the app's retry try again
     console.error('Message push error:', err.message);
     return res.status(500).json({ error: 'Could not send message notification.' });
   }

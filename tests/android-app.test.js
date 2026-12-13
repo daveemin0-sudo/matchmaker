@@ -84,6 +84,18 @@ test('messages also reach the app at high priority, grouped per chat; a hang-up 
   assert.equal(ended.data.title, undefined, 'nothing to show for a hang-up');
 });
 
+test('the app retries a message notification until it gets through; the same message is only notified once', async () => {
+  matched();
+  await register('bob', PHONE, 'android');
+  const before = state.pushes.length;
+  const r1 = await h.request('POST', '/fcm/new-message', { toUserId: 'bob', matchId: 'ada_bob', msgId: 'm1', messageText: 'hey' }, asUser('ada'));
+  const r2 = await h.request('POST', '/fcm/new-message', { toUserId: 'bob', matchId: 'ada_bob', msgId: 'm1', messageText: 'hey' }, asUser('ada'));
+  assert.equal(r1.status, 200); assert.equal(r2.status, 200);
+  assert.equal(state.pushes.length, before + 1, 'one notification for one message');
+  await h.request('POST', '/fcm/new-message', { toUserId: 'bob', matchId: 'ada_bob', msgId: 'm2', messageText: 'again' }, asUser('ada'));
+  assert.equal(state.pushes.length, before + 2, 'the next message is notified');
+});
+
 test('a user with only the app gets no web push, and dead tokens of both kinds are removed', async () => {
   matched();
   await register('bob', PHONE, 'android');
