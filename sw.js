@@ -1,88 +1,87 @@
-/* hookmebysam Service Worker v60
+/* hookmebysam Service Worker
    ------------------------------------------------------------------
-   Strategy:
-   - App shell (HTML/CSS/JS): NETWORK-FIRST. Always tries the network
-     first so a normal reload picks up new code immediately. Falls
-     back to the last cached copy only when the network is unreachable
-     (offline support), instead of trusting a cache that could be stale.
-   - Static assets (images/fonts/icons): CACHE-FIRST. These are rarely
-     edited, so serving from cache first saves bandwidth and is safe.
+   Strategy (fast start on slow networks):
+   - App shell (the page, its CSS and JS): served from the phone at once, and refreshed
+     in the background. Each file is asked for with the release number (?v=…), so the page
+     and its code always match. A new release is saved in the background when it comes
+     out, and shows the next time the app opens (or when it comes back after a while).
+   - Images, fonts, icons: from the phone first, the network only when missing.
+   - Everything else (Firebase, the backend, other sites): never touched here.
    ------------------------------------------------------------------ */
-const SW_VERSION = "v141.0";
+const SW_VERSION = "v142.0";
 const CACHE_NAME = `hmbs-${SW_VERSION}`;
+const V = SW_VERSION.slice(1);
 
+// What a fresh start needs, under the exact addresses this release's page asks for.
 const APP_SHELL = [
   "/",
-  "/index.html",
-  "/style.css",
-  "/premium.css",
-  "/css/tokens.css",
-  "/css/base.css",
-  "/css/components.css",
-  "/css/shell.css",
-  "/css/auth.css",
-  "/css/discovery.css",
-  "/css/matches.css",
-  "/css/paywall.css",
-  "/css/inbox.css",
-  "/css/chat.css",
-  "/css/call.css",
-  "/css/account.css",
-  "/css/social.css",
-  "/css/theme-bold.css",
+  "/css/tokens.css", "/css/base.css", "/css/components.css", "/css/shell.css", "/css/auth.css",
+  "/css/discovery.css", "/css/matches.css", "/css/paywall.css", "/css/inbox.css", "/css/chat.css",
+  "/css/call.css", "/css/account.css", "/css/social.css", "/css/theme-bold.css",
+  "/style.css", "/premium.css",
+  "/firebase-config.js", "/script.js", "/photo-editor.js", "/stickers.js", "/profile-view.js",
+].map(p => (p === "/" ? p : `${p}?v=${V}`)).concat([
   "/fonts/bricolage-grotesque-latin-wght-normal.woff2",
   "/fonts/plus-jakarta-sans-latin-wght-normal.woff2",
-  "/script.js",
-  "/photo-editor.js",
-  "/stickers.js",
-  "/profile-view.js",
-  "/legal-content.js",
-  "/manifest.json"
-];
+  "/manifest.json",
+]);
 
-const CACHE_FIRST_EXT = /\.(png|jpe?g|webp|gif|svg|woff2?|ttf|ico)$/i;
+// Inside the Android app (a WebView, "wv"), the page itself always comes from the network: Capacitor
+// adds its link to the phone (plugins, push, Back) to the page as it downloads, and a saved copy
+// would miss it. The large code and style files still come from the phone.
+const IN_APP = /; wv\)/.test(self.navigator.userAgent || "");
+const SHELL = IN_APP ? APP_SHELL.filter((u) => u !== "/") : APP_SHELL;
+
+const CACHE_FIRST_EXT = /\.(png|jpe?g|webp|gif|svg|woff2?|ttf|ico|mp3)$/i;
 
 self.addEventListener("install", (e) => {
   self.skipWaiting();
-  e.waitUntil(
-    caches.open(CACHE_NAME).then((cache) => cache.addAll(APP_SHELL))
-  );
+  // Code files carry the release number, so the copy the phone just downloaded is the right one.
+  e.waitUntil(caches.open(CACHE_NAME).then((cache) =>
+    Promise.all(SHELL.map((u) => fetch(new Request(u, { cache: u === "/" ? "no-cache" : "default" })).then((r) => (r.ok ? cache.put(u, r) : null)).catch(() => null)))));
 });
 
 self.addEventListener("activate", (e) => {
   e.waitUntil(
-    caches.keys().then((keys) =>
-      Promise.all(keys.map((k) => caches.delete(k)))
-    )
+    caches.keys().then((keys) => Promise.all(keys.filter((k) => k !== CACHE_NAME).map((k) => caches.delete(k))))
+      .then(() => self.clients.claim())
   );
-  self.clients.claim();
 });
 
 self.addEventListener("fetch", (e) => {
   const req = e.request;
   if (req.method !== "GET") return;
-  if (!req.url.startsWith(self.location.origin)) return;
+  const url = new URL(req.url);
+  if (url.origin !== self.location.origin) return;
+  if (url.pathname === "/sw.js" || url.pathname === "/firebase-messaging-sw.js") return;
 
-  const isStaticAsset = CACHE_FIRST_EXT.test(new URL(req.url).pathname);
-
-  if (isStaticAsset) {
-    e.respondWith(
-      caches.match(req).then((cached) => cached || fetchAndCache(req))
-    );
-  } else {
-    e.respondWith(
-      fetch(req)
-        .then((response) => {
-          if (response.ok) {
-            const clone = response.clone();
-            caches.open(CACHE_NAME).then((cache) => cache.put(req, clone));
-          }
-          return response;
-        })
-        .catch(() => caches.match(req, { ignoreSearch: true }))
-    );
+  // Opening the app: the saved page at once, refreshed in the background.
+  if (req.mode === "navigate" && IN_APP) return;
+  if (req.mode === "navigate" && (url.pathname === "/" || url.pathname === "/index.html")) {
+    e.respondWith(staleWhileRevalidate(new Request("/"), e));
+    return;
   }
+  if (CACHE_FIRST_EXT.test(url.pathname)) {
+    e.respondWith(caches.match(req).then((cached) => cached || fetchAndCache(req)));
+    return;
+  }
+  // Versioned code and styles never change under the same address: the saved copy is right.
+  if (url.searchParams.has("v")) {
+    e.respondWith(caches.match(req).then((cached) => cached || fetchAndCache(req)));
+    return;
+  }
+  // Anything else from our site: the network, with the saved copy when offline.
+  e.respondWith(fetch(req).then((res) => { if (res.ok) { const c = res.clone(); caches.open(CACHE_NAME).then((cache) => cache.put(req, c)); } return res; })
+    .catch(() => caches.match(req)));
 });
+
+function staleWhileRevalidate(req, e) {
+  return caches.open(CACHE_NAME).then((cache) => cache.match(req).then((cached) => {
+    const fresh = fetch(req, { cache: "no-cache" }).then((res) => { if (res.ok) cache.put(req, res.clone()); return res; });
+    if (cached) { e.waitUntil(fresh.catch(() => null)); return cached; }
+    return fresh.catch(() => caches.match("/"));
+  }));
+}
 
 function fetchAndCache(req) {
   return fetch(req).then((response) => {

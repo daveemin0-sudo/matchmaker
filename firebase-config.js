@@ -1350,7 +1350,24 @@ async function uploadFileToBackend(file, path, returnMetadata = false, customCon
 // PAYSTACK PAYMENT INTEGRATION
 // ----------------------------------------------------------
 
-function triggerPaystackPayment(planName, amountInNaira, onSuccessCallback) {
+// Paystack's script loads only when someone is about to pay (the paywall opens), not with the app.
+let _paystackLoading = null;
+function loadPaystack() {
+  if (typeof PaystackPop !== 'undefined') return Promise.resolve(true);
+  if (_paystackLoading) return _paystackLoading;
+  _paystackLoading = new Promise((resolve) => {
+    const s = document.createElement('script');
+    s.src = 'https://js.paystack.co/v1/inline.js';
+    s.async = true;
+    s.onload = () => resolve(typeof PaystackPop !== 'undefined');
+    s.onerror = () => { _paystackLoading = null; resolve(false); };
+    document.head.appendChild(s);
+  });
+  return _paystackLoading;
+}
+window.loadPaystack = loadPaystack;
+
+async function triggerPaystackPayment(planName, amountInNaira, onSuccessCallback) {
   if (!fbAuth?.currentUser) {
     showToast("Please sign in before purchasing VIP.", "error");
     return;
@@ -1364,8 +1381,8 @@ function triggerPaystackPayment(planName, amountInNaira, onSuccessCallback) {
     showToast("Add an email address to your account before purchasing VIP.", "error");
     return;
   }
-  if (typeof PaystackPop === "undefined") {
-    showToast("Payment is still loading. Try again in a moment.", "info");
+  if (!(await loadPaystack())) {
+    showToast("Couldn't reach Paystack. Check your connection and try again.", "error");
     return;
   }
 
