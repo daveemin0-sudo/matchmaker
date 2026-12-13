@@ -229,7 +229,7 @@ test('time and ticks over photos, videos, stickers and big emoji are white on a 
   assert.match(css, /html body \.msg-bubble:is\(\.sent, \.received\) \.msg-img-overlay-meta \.msg-time-badge \*,/);
   assert.match(css, /html body \.msg-sticker:is\(\.sent, \.received\) \.msg-time-badge \* \{ color: #FFFFFF !important; opacity: 1 !important; \}/);
   assert.match(read('css/chat.css'), /\.msg-bubble\.sent \.msg-receipt-ticks\.read \{ opacity: 1; color: var\(--read-tick, #A8E6FF\) !important; \}/);
-  assert.match(src, /'--read-tick': t\.on !== '#FFFFFF' \? '#062A5E' : '#A8E6FF',/, 'dark blue read ticks on light bubbles');
+  assert.match(src, /'--read-tick': hexLight\(t\.on\) \? '#A8E6FF' : '#062A5E',/, 'dark blue read ticks on light bubbles, light ticks on dark ones');
 });
 
 test('Back closes the Hook Me by Sam official chat (and any other page on top) instead of the app', () => {
