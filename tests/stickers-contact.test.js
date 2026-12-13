@@ -231,3 +231,10 @@ test('time and ticks over photos, videos, stickers and big emoji are white on a 
   assert.match(read('css/chat.css'), /\.msg-bubble\.sent \.msg-receipt-ticks\.read \{ opacity: 1; color: var\(--read-tick, #A8E6FF\) !important; \}/);
   assert.match(src, /'--read-tick': t\.on !== '#FFFFFF' \? '#062A5E' : '#A8E6FF',/, 'dark blue read ticks on light bubbles');
 });
+
+test('Back closes the Hook Me by Sam official chat (and any other page on top) instead of the app', () => {
+  assert.match(src, /dialogOpened\(ov, \{ close: closeOfficialChannel \}\);/, 'official chat is registered for Back');
+  assert.match(src, /function closeOfficialChannel\(\) \{\n  const ov = document\.getElementById\('officialScreen'\);\n  if \(!ov\) return;\n  dialogClosed\(ov\);/);
+  assert.match(src, /if \(closeTopVisibleOverlay\(\)\) return true;\n\n  return false;\n\}/, 'safety net before Back can leave the app');
+  assert.match(src, /function closeTopVisibleOverlay\(\) \{[\s\S]{0,400}\.official-screen[\s\S]{0,200}#incomingCallPrompt/);
+});
