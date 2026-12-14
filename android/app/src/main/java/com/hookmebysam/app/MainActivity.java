@@ -111,6 +111,7 @@ public class MainActivity extends BridgeActivity {
                 !webReady && !callActive && pendingConnecting == null && android.os.SystemClock.uptimeMillis() < splashUntil);
         current = new WeakReference<>(this);
         registerPlugin(HookPushPlugin.class);
+        registerPlugin(HookBillingPlugin.class);
         // Before super: the plugin hands the intent to the web app and then clears it.
         handleCallIntent(getIntent());
         super.onCreate(savedInstanceState);
