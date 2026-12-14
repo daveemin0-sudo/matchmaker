@@ -1128,11 +1128,14 @@ html[data-scene] .acct-gold > .i:first-child { color: #FFD27A !important; }
 #loginScreen.login-poster .seg.auth-methods button.active { background: #fff; color: #08060B; }
 
 /* Underline fields */
-#loginScreen.login-poster .auth-form .field-label { color: rgba(255,255,255,.6); font-size: 12.5px; font-weight: 700; letter-spacing: .02em; }
+#loginScreen.login-poster .auth-form .field-label { color: rgba(255,255,255,.75); font-size: 12.5px; font-weight: 700; letter-spacing: .02em; }
 #loginScreen.login-poster .input-wrap, #loginScreen.login-poster .phone-field { background: transparent !important; border: 0 !important; border-bottom: 1.5px solid rgba(255,255,255,.22) !important; border-radius: 0 !important; box-shadow: none !important; }
 #loginScreen.login-poster .input-wrap:focus-within, #loginScreen.login-poster .phone-field:focus-within { border-bottom-color: #fff !important; }
 #loginScreen.login-poster .input-wrap .input, #loginScreen.login-poster .phone-field .input, #loginScreen.login-poster .input-code { background: transparent !important; border: 0 !important; box-shadow: none !important; color: #fff; font-size: 1.0625rem; }
-#loginScreen.login-poster .input::placeholder { color: rgba(255,255,255,.4); }
+#loginScreen.login-poster .input::placeholder { color: rgba(255,255,255,.55); }
+/* The sign-in poster stays dark in the light theme too, so its labels must stay light.
+   (The light theme paints every <label> dark with !important, which made them unreadable here.) */
+[data-theme] #loginScreen.login-poster label { color: rgba(255,255,255,.75) !important; }
 #loginScreen.login-poster .input-wrap > .i { color: rgba(255,255,255,.55); }
 #loginScreen.login-poster .check .box { border-color: rgba(255,255,255,.4); }
 #loginScreen.login-poster .check input:checked + .box { background: var(--lp-hot); border-color: var(--lp-hot); }
@@ -1149,13 +1152,13 @@ html[data-scene] .acct-gold > .i:first-child { color: #FFD27A !important; }
   background: linear-gradient(140deg, #F0386B, #FF8A3D); color: #fff; font-size: 20px; font-weight: 700;
 }
 #loginScreen.login-poster #loginBtn:disabled::after, #loginScreen.login-poster #loginPhoneBtn:disabled::after { opacity: .5; }
-#loginScreen.login-poster .auth-divider { color: rgba(255,255,255,.4); }
+#loginScreen.login-poster .auth-divider { color: rgba(255,255,255,.55); }
 #loginScreen.login-poster .auth-divider::before, #loginScreen.login-poster .auth-divider::after { background: rgba(255,255,255,.14); }
 #loginScreen.login-poster #googleLoginBtn { background: transparent !important; color: #fff !important; border: 1.5px solid rgba(255,255,255,.22) !important; border-radius: 999px; }
 #loginScreen.login-poster .auth-native-note { color: rgba(255,255,255,.55); font-size: 13px; text-align: center; }
 #loginScreen.login-poster .auth-switch { color: rgba(255,255,255,.7); text-align: center; }
 #loginScreen.login-poster .auth-switch .btn-ghost { color: #fff; font-weight: 800; }
-#loginScreen.login-poster .auth-contact { color: rgba(255,255,255,.4); text-align: center; font-size: 12px; }
+#loginScreen.login-poster .auth-contact { color: rgba(255,255,255,.6); text-align: center; font-size: 12px; }
 #loginScreen.login-poster .auth-contact a { color: rgba(255,255,255,.7); }
 @media (min-width: 600px) { #loginScreen .lp-word { font-size: 140px; } }
 @media (prefers-reduced-motion: reduce) { #loginScreen .lp-word { animation: none; } }

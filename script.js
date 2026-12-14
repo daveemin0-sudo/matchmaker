@@ -3570,6 +3570,16 @@ function selectGender(gender, el) {
   el.setAttribute('aria-checked', 'true');
 }
 
+
+window.normalizeInterestedIn = normalizeInterestedIn;
+function selectSignupInterestedIn(value, el) {
+  appState.signupInterestedIn = normalizeInterestedIn(value);
+  document.querySelectorAll('.meet-option').forEach(o => { o.classList.remove('selected'); o.setAttribute('aria-checked', 'false'); });
+  el.classList.add('selected');
+  el.setAttribute('aria-checked', 'true');
+}
+window.selectSignupInterestedIn = selectSignupInterestedIn;
+
 function toggleInterest(tag, el) {
   if (el.classList.contains('selected')) {
     el.classList.remove('selected');
@@ -3649,14 +3659,19 @@ function nextSignupStep() {
       if (errorEl) errorEl.textContent = 'Please enter your first name.';
       return;
     }
-    if (isNaN(age) || age < 18 || age > 80) {
-      if (errorEl) errorEl.textContent = 'Please enter a valid age (18–80).';
+    if (isNaN(age) || age < 18 || age > 99) {
+      if (errorEl) errorEl.textContent = 'Enter an age from 18 to 99.';
       return;
     }
     if (!appState.signupGender) {
       if (errorEl) errorEl.textContent = 'Please choose how you identify.';
       return;
     }
+    if (!appState.signupInterestedIn) {
+      if (errorEl) errorEl.textContent = 'Choose who you want to meet.';
+      return;
+    }
+    currentUser.interestedIn = appState.signupInterestedIn;
     currentUser.name = name;
     currentUser.age = age;
     currentUser.gender = appState.signupGender;
@@ -3815,6 +3830,10 @@ async function completeSignup() {
           gender: signupGender,
           interests: signupInterests,
           location: signupLocation,
+          // Who they want to meet and what they are looking for are saved to the account, so
+          // Discover and matching use them on every phone, not only this one.
+          interestedIn: normalizeInterestedIn(currentUser.interestedIn || appState.signupInterestedIn) || 'everyone',
+          intent: normalizeIntent(currentUser.intent || appState.signupIntent) || '',
           image: userPhoto,
           avatar: userPhoto,
           photos: signupPhotos,
@@ -3909,6 +3928,15 @@ const INTENT_ALIASES = {
 function normalizeIntent(value) {
   const v = String(value || '').trim().toLowerCase();
   return INTENT_ALIASES[v] || (INTENT_LABELS[v] ? v : '');
+}
+// "I want to meet" decides who Discover shows. It is saved to the account in the same three
+// words the server understands: men, women or everyone.
+function normalizeInterestedIn(value) {
+  const v = String(value || '').trim().toLowerCase();
+  if (v === 'men' || v === 'man' || v === 'male') return 'men';
+  if (v === 'women' || v === 'woman' || v === 'female') return 'women';
+  if (v === 'everyone' || v === 'anyone' || v === 'both' || v === 'all') return 'everyone';
+  return '';
 }
 const EMOJI_RE = /[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}\u{FE0F}]/gu;
 const stripEmoji = (str) => String(str || '').replace(EMOJI_RE, '').trim();
@@ -14096,7 +14124,10 @@ function renderProfileScreen() {
   if (nameEl) nameEl.textContent = displayAge ? `${displayName}, ${displayAge}` : displayName;
 
   const vipBadge = document.getElementById('profileVipBadge');
-  if (vipBadge) vipBadge.style.display = appState.isVip ? 'inline-flex' : 'none';
+  if (vipBadge) {
+    vipBadge.style.display = appState.isVip ? 'inline-flex' : 'none';
+    setVipBadgeLabel(vipBadge);
+  }
 
   if (locEl) {
     locEl.hidden = !displayLoc;
@@ -14142,13 +14173,18 @@ function renderProfileScreen() {
   const vipSub = document.getElementById('hkVipSub');
   const vipCtaBtn = document.getElementById('hkVipCtaBtn');
   const goldRow = document.getElementById('hkGoldRow');
-  if (goldRow) goldRow.disabled = Boolean(appState.isVip);
-  if (vipHeading) vipHeading.textContent = appState.isVip ? 'Hook Me Gold is active' : 'Hook Me Gold';
-  if (vipSub) vipSub.textContent = 'Unlimited likes and rewinds';
+  // The member's own level is named (Plus, Gold or Platinum). Plus and Gold members can still
+  // open the plans to move up; only Platinum, the top level, has nothing more to offer.
+  const myLevel = typeof vipLevel === 'function' ? vipLevel() : null;
+  const topLevel = myLevel === 'platinum';
+  if (goldRow) goldRow.disabled = topLevel;
+  if (vipHeading) vipHeading.textContent = myLevel ? `${VIP_LEVEL_TITLE[myLevel]} is active` : 'Hook Me Gold';
+  if (vipSub) vipSub.textContent = !myLevel ? 'Unlimited likes and rewinds'
+    : (topLevel ? 'You have every feature' : 'See what the next level adds');
   if (vipCtaBtn) {
-    vipCtaBtn.textContent = appState.isVip ? 'Active' : 'See plans';
-    vipCtaBtn.classList.toggle('btn-gold', !appState.isVip);
-    vipCtaBtn.classList.toggle('btn-secondary', Boolean(appState.isVip));
+    vipCtaBtn.textContent = !myLevel ? 'See plans' : (topLevel ? 'Active' : 'Upgrade');
+    vipCtaBtn.classList.toggle('btn-gold', !topLevel);
+    vipCtaBtn.classList.toggle('btn-secondary', topLevel);
   }
 
   // Matches count: the same number the Matches tab shows.
@@ -14196,6 +14232,7 @@ function fillEditProfileForm(u = currentUser || {}) {
   set('editBio', String(u.bio || '').trim());
   set('editInterests', (Array.isArray(u.interests) ? u.interests.filter(Boolean) : []).join(', '));
   set('editIntent', normalizeIntent(u.intent));
+  set('editInterestedIn', normalizeInterestedIn(u.interestedIn) || 'everyone');
   set('editOccupation', u.occupation || life.occupation || '');
   set('editEducation', u.education || life.education || '');
   set('editWorkout', u.workout || life.workout || '');
@@ -14578,6 +14615,10 @@ function saveProfile() {
 
   // Optional answers stay empty when the person leaves them blank; nothing is filled in for them.
   currentUser.intent = val('editIntent');
+  const meetBefore = normalizeInterestedIn(currentUser.interestedIn) || 'everyone';
+  currentUser.interestedIn = normalizeInterestedIn(val('editInterestedIn')) || 'everyone';
+  const meetChanged = currentUser.interestedIn !== meetBefore;
+  if (meetChanged && typeof applyDiscoveryFilters === 'function') applyDiscoveryFilters();
   currentUser.occupation = val('editOccupation');
   currentUser.education = val('editEducation');
   currentUser.workout = val('editWorkout');
@@ -14608,6 +14649,7 @@ function saveProfile() {
       // phone, so after a reinstall or a cleared cache they came back blank and the profile
       // asked for them again.
       intent: currentUser.intent || '',
+      interestedIn: currentUser.interestedIn || 'everyone',
       occupation: currentUser.occupation || '',
       education: currentUser.education || '',
       workout: currentUser.workout || '',
@@ -14620,8 +14662,12 @@ function saveProfile() {
       updatedAt: firebase.firestore.FieldValue.serverTimestamp()
     }, { merge: true })
       // The server publishes from the account, so it is asked only once the answers are there.
-      .then(() => syncPublicProfileToFirestore({ age: currentUser.age, gender: currentUser.gender })
-        .catch(err => console.warn('Could not sync public profile:', err)))
+      .then(() => {
+        // A new "I want to meet" answer changes who Discover asks the server for.
+        if (meetChanged && typeof loadProfilesForDiscovery === 'function') loadProfilesForDiscovery();
+        return syncPublicProfileToFirestore({ age: currentUser.age, gender: currentUser.gender })
+          .catch(err => console.warn('Could not sync public profile:', err));
+      })
       .catch(err => {
         console.warn('Could not sync profile to Firestore:', err);
         showToast("Saved on this phone, but it couldn't reach your account. Check your connection and save again.", 'error', 6000);
@@ -14854,10 +14900,14 @@ function renderSettingsScreen() {
   // Gold status
   const vipStatus = document.getElementById('vipStatusRow');
   const goldCard = document.getElementById('settingsGoldCard');
-  if (vipStatus) vipStatus.textContent = appState.isVip ? 'Hook Me Gold is active' : 'Upgrade to Gold';
+  const myVipLevel = typeof vipLevel === 'function' ? vipLevel() : null;
+  if (vipStatus) vipStatus.textContent = myVipLevel ? `${VIP_LEVEL_TITLE[myVipLevel]} is active` : 'Upgrade to Gold';
+  const vipStatusSub = document.getElementById('vipStatusSub');
+  if (vipStatusSub) vipStatusSub.textContent = !myVipLevel ? 'Unlimited likes and rewinds'
+    : (myVipLevel === 'platinum' ? 'You have every feature' : 'Tap to see what the next level adds');
   if (goldCard) {
-    goldCard.disabled = Boolean(appState.isVip);
-    goldCard.classList.toggle('is-active', Boolean(appState.isVip));
+    goldCard.disabled = myVipLevel === 'platinum';
+    goldCard.classList.toggle('is-active', Boolean(myVipLevel));
   }
 
   // User email & verification status
@@ -15831,6 +15881,16 @@ const VIP_LEVEL_PERKS = {
   gold: ['Unlimited likes and rewinds', 'See who liked you', '1 free Boost every week: 30 minutes at the front of Discover', '30+ Gold themes: Shattered, Eclipse, Kintsugi, Adire and more'],
   platinum: ['Everything in Gold', 'Add a note to your like, before you match', 'Your likes are shown first in their Discover']
 };
+// The crown badge names the member's own level, not always Gold.
+function setVipBadgeLabel(badge) {
+  if (!badge) return;
+  const lvl = vipLevel() || 'gold';
+  const label = VIP_LEVEL_TITLE[lvl].replace('Hook Me ', '');
+  const last = badge.lastChild;
+  if (last && last.nodeType === 3) last.textContent = label;
+  else badge.appendChild(document.createTextNode(label));
+}
+window.setVipBadgeLabel = setVipBadgeLabel;
 function vipLevel() { return appState.isVip ? (VIP_LEVEL_RANK[appState.vipLevel] ? appState.vipLevel : 'gold') : null; }
 function hasVipLevel(needed) { const l = vipLevel(); return Boolean(l && VIP_LEVEL_RANK[l] >= VIP_LEVEL_RANK[needed]); }
 window.vipLevel = vipLevel;
@@ -16268,7 +16328,10 @@ function applyVipUI() {
 
   // 3. Profile Screen VIP badge
   const profileVipBadge = document.getElementById('profileVipBadge');
-  if (profileVipBadge) profileVipBadge.style.display = isVip ? 'inline-flex' : 'none';
+  if (profileVipBadge) {
+    profileVipBadge.style.display = isVip ? 'inline-flex' : 'none';
+    setVipBadgeLabel(profileVipBadge);
+  }
 
   // 4. Badges (Rewind & AI count show infinity for VIP)
   updateLimitBadges();
@@ -20108,7 +20171,7 @@ async function obFinish() {
   if (_obState.gender) currentUser.gender = _obState.gender;
   if (_obState.bio) currentUser.bio = _obState.bio;
   if (_obState.interests.length) currentUser.interests = _obState.interests;
-  if (_obState.interestedIn) currentUser.interestedIn = _obState.interestedIn;
+  if (_obState.interestedIn) currentUser.interestedIn = normalizeInterestedIn(_obState.interestedIn) || 'everyone';
   if (_obState.intent) currentUser.intent = _obState.intent;
 
   if (typeof calculateProfileCompleteness === 'function') {
@@ -20169,13 +20232,20 @@ async function saveUserProfileToFirestore(user) {
     image: userPhoto,
     avatar: userPhoto,
     photos: userPhotos,
-    location: target.location || 'Lagos, Nigeria',
+    location: target.location || '',
     onboardingComplete: target.onboardingComplete === true,
     accountStatus: (cleanAge && target.gender && cleanUsername && target.onboardingComplete === true) ? 'active' : 'pending_onboarding',
     updatedAt: (typeof firebase !== 'undefined' && firebase.firestore?.FieldValue?.serverTimestamp)
       ? firebase.firestore.FieldValue.serverTimestamp()
       : Date.now()
   };
+
+  // Who they want to meet and what they are looking for go to the account too. They used to
+  // stay only on this phone, so Discover fell back to showing everyone after a reinstall.
+  const meet = normalizeInterestedIn(target.interestedIn);
+  if (meet) payload.interestedIn = meet;
+  const goal = normalizeIntent(target.intent);
+  if (goal) payload.intent = goal;
 
   if (typeof fbDb !== 'undefined' && fbDb) {
     try {

@@ -405,7 +405,7 @@
 
             <div class="field">
               <label class="field-label" for="signupAge">Age</label>
-              <input class="input" id="signupAge" type="number" placeholder="18 or older" min="18" max="80" inputmode="numeric">
+              <input class="input" id="signupAge" type="number" placeholder="18 or older" min="18" max="99" inputmode="numeric">
               <span class="field-hint">You must be 18 or older.</span>
             </div>
 
@@ -416,6 +416,15 @@
                 <button type="button" class="choice gender-option" role="radio" aria-checked="false" onclick="selectGender('Female', this)">Woman</button>
                 <button type="button" class="choice gender-option" role="radio" aria-checked="false" onclick="selectGender('Non-binary', this)">Non-binary</button>
                 <button type="button" class="choice gender-option" role="radio" aria-checked="false" onclick="selectGender('Other', this)">Other</button>
+              </div>
+            </div>
+
+            <div class="field" role="radiogroup" aria-labelledby="signupMeetLabel">
+              <span class="field-label" id="signupMeetLabel">I want to meet</span>
+              <div class="choice-grid">
+                <button type="button" class="choice meet-option" role="radio" aria-checked="false" data-val="men" onclick="selectSignupInterestedIn('men', this)">Men</button>
+                <button type="button" class="choice meet-option" role="radio" aria-checked="false" data-val="women" onclick="selectSignupInterestedIn('women', this)">Women</button>
+                <button type="button" class="choice meet-option" role="radio" aria-checked="false" data-val="everyone" onclick="selectSignupInterestedIn('everyone', this)">Everyone</button>
               </div>
             </div>
 
@@ -1287,6 +1296,15 @@
                   <option value="friendship">Friendship first</option>
                   <option value="figuring it out">Still figuring it out</option>
                 </select>
+              </div>
+              <div class="field">
+                <label class="field-label" for="editInterestedIn">I want to meet</label>
+                <select class="select" id="editInterestedIn">
+                  <option value="everyone">Everyone</option>
+                  <option value="men">Men</option>
+                  <option value="women">Women</option>
+                </select>
+                <p class="field-hint">This decides who Discover shows you.</p>
               </div>
             </section>
 
