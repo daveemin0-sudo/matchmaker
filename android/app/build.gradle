@@ -7,7 +7,7 @@ android {
         applicationId "com.hookmebysam.app"
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
-        versionCode 8
+        versionCode 9
         versionName "1.1.0"
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
         aaptOptions {
@@ -27,12 +27,24 @@ android {
             keyAlias 'androiddebugkey'
             keyPassword 'android'
         }
+        // The Play upload key. It is never committed: the online build writes it from the
+        // ANDROID_UPLOAD_* repository secrets. Without them, release builds are left unsigned.
+        if (System.getenv('ANDROID_UPLOAD_KEYSTORE')) {
+            release {
+                storeFile file(System.getenv('ANDROID_UPLOAD_KEYSTORE'))
+                storeType 'pkcs12'
+                storePassword System.getenv('ANDROID_UPLOAD_KEYSTORE_PASSWORD')
+                keyAlias System.getenv('ANDROID_UPLOAD_KEY_ALIAS')
+                keyPassword System.getenv('ANDROID_UPLOAD_KEY_PASSWORD')
+            }
+        }
     }
     buildTypes {
         debug {
             signingConfig signingConfigs.debug
         }
         release {
+            if (System.getenv('ANDROID_UPLOAD_KEYSTORE')) signingConfig signingConfigs.release
             minifyEnabled false
             proguardFiles getDefaultProguardFile('proguard-android.txt'), 'proguard-rules.pro'
         }

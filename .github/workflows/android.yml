@@ -73,6 +73,34 @@ jobs:
           path: android/app/build/outputs/apk/debug/app-debug.apk
           retention-days: 14
 
+      # The file uploaded to Google Play: a release bundle signed with the upload key.
+      # Only built when the ANDROID_UPLOAD_* repository secrets are set (never on forks' PRs).
+      - name: Build signed release bundle (.aab) for Google Play
+        env:
+          KEYSTORE_B64: ${{ secrets.ANDROID_UPLOAD_KEYSTORE_BASE64 }}
+          ANDROID_UPLOAD_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_UPLOAD_KEYSTORE_PASSWORD }}
+          ANDROID_UPLOAD_KEY_ALIAS: ${{ secrets.ANDROID_UPLOAD_KEY_ALIAS }}
+          ANDROID_UPLOAD_KEY_PASSWORD: ${{ secrets.ANDROID_UPLOAD_KEY_PASSWORD }}
+        working-directory: android
+        run: |
+          if [ -z "$KEYSTORE_B64" ]; then
+            echo "::notice::ANDROID_UPLOAD_KEYSTORE_BASE64 is not set: no Play release bundle in this run."
+            exit 0
+          fi
+          printf '%s' "$KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/upload-key.p12"
+          export ANDROID_UPLOAD_KEYSTORE="$RUNNER_TEMP/upload-key.p12"
+          ./gradlew bundleRelease --no-daemon --stacktrace
+          rm -f "$RUNNER_TEMP/upload-key.p12"
+          jarsigner -verify app/build/outputs/bundle/release/app-release.aab | tail -1
+
+      - name: Upload release bundle
+        uses: actions/upload-artifact@v4
+        with:
+          name: hookmebysam-release-aab
+          path: android/app/build/outputs/bundle/release/app-release.aab
+          if-no-files-found: ignore
+          retention-days: 30
+
       - name: Upload lint report
         if: always()
         uses: actions/upload-artifact@v4
