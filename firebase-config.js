@@ -693,7 +693,13 @@ async function resolvePartnerProfile(partnerId) {
         age: data.age || null,
         bio: data.bio || '',
         image: data.image || data.avatar || 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?auto=format&fit=crop&w=500&q=80',
-        interests: data.interests || []
+        interests: data.interests || [],
+        // Their own answers from Edit profile, published by the server (only what they filled in).
+        ...['intent', 'occupation', 'education', 'workout', 'drinking', 'smoking'].reduce((o, k) => {
+          if (typeof data[k] === 'string' && data[k]) o[k] = data[k];
+          return o;
+        }, {}),
+        ...(Array.isArray(data.prompts) && data.prompts.length ? { prompts: data.prompts } : {})
       };
       _publicProfilesCache.set(partnerId, profile);
       return profile;

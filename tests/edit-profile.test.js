@@ -30,6 +30,7 @@ function makePage(user) {
   }
   const writes = [];
   const toasts = [];
+  const syncs = [];
   const ctx = {
     console,
     currentUser: user,
@@ -46,7 +47,7 @@ function makePage(user) {
     saveToStorage() {},
     showToast: (msg, type) => toasts.push({ msg, type }),
     closeEditProfileModal() {},
-    syncPublicProfileToFirestore: () => Promise.resolve(true),
+    syncPublicProfileToFirestore: (fields) => { syncs.push({ fields, afterWrite: writes.length }); return Promise.resolve(true); },
     escHtml: (s) => String(s), safeCssUrl: (s) => String(s), mediaUrl: (s) => s, tagLabel: (s) => s,
     fbAuth: { currentUser: { uid: 'ada' } },
     fbDb: { collection: () => ({ doc: () => ({ set: (data, opts) => { writes.push({ data, opts }); return Promise.resolve(); } }) }) },
@@ -56,10 +57,11 @@ function makePage(user) {
   vm.createContext(ctx);
   vm.runInContext([
     "const DEFAULT_PROFILE_PROMPT = 'My ideal Sunday looks like...';",
+    js.slice(js.indexOf('const INTENT_LABELS = {'), js.indexOf('const EMOJI_RE')),
     fnSource('profileStrength'), fnSource('fillEditProfileForm'), fnSource('renderProfileScreen'), fnSource('saveProfile'),
   ].join('\n'), ctx);
   ctx.renderProfileScreen = vm.runInContext('renderProfileScreen', ctx);
-  return { ctx, els, writes, toasts, run: (code) => vm.runInContext(code, ctx) };
+  return { ctx, els, writes, toasts, syncs, run: (code) => vm.runInContext(code, ctx) };
 }
 
 const baseUser = () => ({
@@ -121,11 +123,11 @@ test('saving sends every answer to the account, and a fresh install fills the fo
 test('a blank answer is saved as blank, not left as the old value', () => {
   const page = makePage({ ...baseUser(), intent: 'dating', smoking: 'Social smoker' });
   page.run('fillEditProfileForm()');
-  assert.equal(page.els.editIntent.value, 'dating');
+  assert.equal(page.els.editIntent.value, 'casual dating');
   page.els.editSmoking.value = '';
   page.run('saveProfile()');
   assert.equal(page.writes[0].data.smoking, '');
-  assert.equal(page.writes[0].data.intent, 'dating');
+  assert.equal(page.writes[0].data.intent, 'casual dating');
 });
 
 test('older profiles that kept answers under lifestyle still fill the form', () => {
@@ -145,5 +147,43 @@ test('the account write may include the new answers (none is server-only)', () =
   const serverOnly = rules.match(/function serverOnlyUserFields\(\) \{([\s\S]*?)\}/)[1];
   for (const f of ['intent', 'occupation', 'education', 'workout', 'drinking', 'smoking', 'prompts']) {
     assert.doesNotMatch(serverOnly, new RegExp(`'${f}'`));
+  }
+});
+
+test('the public profile is republished only after the account has the new answers', async () => {
+  const page = makePage(baseUser());
+  page.run('fillEditProfileForm()');
+  page.els.editOccupation.value = 'IT support';
+  page.run('saveProfile()');
+  assert.equal(page.syncs.length, 0, 'not asked before the account write finishes');
+  await new Promise(r => setImmediate(r));
+  assert.equal(page.syncs.length, 1);
+  assert.equal(page.syncs[0].afterWrite, 1);
+});
+
+test('a "looking for" answer from sign-up or an older app version shows in the form and survives saving', () => {
+  const editSelect = html.slice(html.indexOf('id="editIntent"'), html.indexOf('</select>', html.indexOf('id="editIntent"')));
+  const options = [...editSelect.matchAll(/<option value="([^"]*)"/g)].map(m => m[1]);
+  for (const [stored, shown] of [['long-term dating', 'long-term dating'], ['longterm', 'long-term dating'], ['friends', 'friendship'],
+    ['casual dating', 'casual dating'], ['figuring_out', 'figuring it out'], ['relationship', 'relationship']]) {
+    const page = makePage({ ...baseUser(), intent: stored });
+    page.run('fillEditProfileForm()');
+    assert.equal(page.els.editIntent.value, shown, `${stored} shows as ${shown}`);
+    assert.ok(options.includes(shown), `the edit form has an option for ${shown}`);
+    page.run('saveProfile()');
+    assert.equal(page.writes[0].data.intent, shown, `${stored} is not wiped by saving`);
+  }
+});
+
+test('every "looking for" value in the app reads the same way', () => {
+  const page = makePage(baseUser());
+  const n = (v) => page.run(`normalizeIntent(${JSON.stringify(v)})`);
+  assert.equal(n('friends'), n('friendship'));
+  assert.equal(n('dating'), n('casual dating'));
+  assert.equal(n('longterm'), n('long-term dating'));
+  assert.equal(n('Figuring_Out'), 'figuring it out');
+  assert.equal(n('something odd'), '');
+  for (const v of [...html.matchAll(/data-intent="([^"]+)"/g)].map(m => m[1]).filter(v => v !== 'all')) {
+    assert.ok(n(v), `${v} (sign-up, onboarding or filter) is understood`);
   }
 });

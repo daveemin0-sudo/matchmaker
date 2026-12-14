@@ -3897,6 +3897,19 @@ const INTENT_LABELS = {
   'figuring it out': 'seeing where things go',
   'marriage': 'marriage'
 };
+// Sign-up, onboarding, Edit profile and the Discover filter each used their own words for the
+// same answer ("friends" and "friendship", "longterm" and "long-term dating"). This turns any of
+// them into one of the keys above, so the answer shows, matches and filters the same everywhere.
+const INTENT_ALIASES = {
+  'longterm': 'long-term dating', 'long-term': 'long-term dating', 'long term': 'long-term dating',
+  'dating': 'casual dating', 'casual': 'casual dating',
+  'friends': 'friendship',
+  'figuring_out': 'figuring it out', 'figuring out': 'figuring it out'
+};
+function normalizeIntent(value) {
+  const v = String(value || '').trim().toLowerCase();
+  return INTENT_ALIASES[v] || (INTENT_LABELS[v] ? v : '');
+}
 const EMOJI_RE = /[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}\u{FE0F}]/gu;
 const stripEmoji = (str) => String(str || '').replace(EMOJI_RE, '').trim();
 function joinList(items) {
@@ -3924,8 +3937,8 @@ function calculateCompatibility(me, partner) {
     return ni && myNorm.some(m => m === ni || m.includes(ni) || ni.includes(m));
   });
 
-  const myIntent = String(me?.intent || '').toLowerCase();
-  const theirIntent = String(partner?.intent || '').toLowerCase();
+  const myIntent = normalizeIntent(me?.intent);
+  const theirIntent = normalizeIntent(partner?.intent);
   const sameIntent = Boolean(myIntent && theirIntent && myIntent === theirIntent && INTENT_LABELS[theirIntent]);
   const verified = Boolean(partner?.isVerified || partner?.verified);
 
@@ -14182,7 +14195,7 @@ function fillEditProfileForm(u = currentUser || {}) {
   set('editLocation', String(u.location || '').replace(/^[📍\s]+/, '').trim());
   set('editBio', String(u.bio || '').trim());
   set('editInterests', (Array.isArray(u.interests) ? u.interests.filter(Boolean) : []).join(', '));
-  set('editIntent', u.intent || '');
+  set('editIntent', normalizeIntent(u.intent));
   set('editOccupation', u.occupation || life.occupation || '');
   set('editEducation', u.education || life.education || '');
   set('editWorkout', u.workout || life.workout || '');
@@ -14605,11 +14618,14 @@ function saveProfile() {
       avatar: currentUser.image || currentUser.avatar || '',
       photos: currentUser.photos || [],
       updatedAt: firebase.firestore.FieldValue.serverTimestamp()
-    }, { merge: true }).catch(err => {
-      console.warn('Could not sync profile to Firestore:', err);
-      showToast("Saved on this phone, but it couldn't reach your account. Check your connection and save again.", 'error', 6000);
-    });
-    syncPublicProfileToFirestore({ age: currentUser.age, gender: currentUser.gender }).catch(err => console.warn('Could not sync public profile:', err));
+    }, { merge: true })
+      // The server publishes from the account, so it is asked only once the answers are there.
+      .then(() => syncPublicProfileToFirestore({ age: currentUser.age, gender: currentUser.gender })
+        .catch(err => console.warn('Could not sync public profile:', err)))
+      .catch(err => {
+        console.warn('Could not sync profile to Firestore:', err);
+        showToast("Saved on this phone, but it couldn't reach your account. Check your connection and save again.", 'error', 6000);
+      });
     if (typeof checkProfileCompletenessAndAlert === 'function') checkProfileCompletenessAndAlert();
   }
 
@@ -15211,8 +15227,8 @@ function getMatchingProfilesCount(criteria) {
 
 
     if (criteria.intent && criteria.intent !== 'all') {
-      const pIntent = (p.intent || '').toLowerCase();
-      if (pIntent && pIntent !== criteria.intent) return false;
+      const pIntent = normalizeIntent(p.intent);
+      if (pIntent && pIntent !== normalizeIntent(criteria.intent)) return false;
     }
     if (criteria.verifiedOnly && !(p.isVerified || p.verified)) return false;
 
@@ -15418,8 +15434,8 @@ function applyDiscoveryFilters(options = {}) {
     }
 
     if (intent && intent !== 'all') {
-      const pIntent = (p.intent || '').toLowerCase();
-      if (pIntent && pIntent !== intent) return false;
+      const pIntent = normalizeIntent(p.intent);
+      if (pIntent && pIntent !== normalizeIntent(intent)) return false;
     }
     if (curSettings.verifiedOnly && !(p.isVerified || p.verified)) return false;
 
@@ -15487,7 +15503,7 @@ function openProfileDetailSheet(profileId, event, opts = {}) {
   if (photos.length === 0 && profile.image) photos.push(profile.image);
   if (photos.length === 0 && profile.avatar) photos.push(profile.avatar);
 
-  const intentKey = ({ dating: 'casual dating', friends: 'friendship' })[profile.intent] || profile.intent;
+  const intentKey = normalizeIntent(profile.intent);
   const intentLabel = INTENT_LABELS[intentKey] ? `Looking for ${INTENT_LABELS[intentKey]}` : '';
   const distanceStr = typeof getDynamicProfileDistance === 'function' ? getDynamicProfileDistance(profile) : (profile.distance || '');
   const location = profile.location || profile.city || '';
