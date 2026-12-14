@@ -338,9 +338,11 @@ let deletedConvoIds = (() => {
     return new Set();
   }
 })();
+// One set of Discover defaults, used for a new account, the filter sheet, Settings and Reset.
+const DISCOVERY_DEFAULTS = { maxDistance: 50, minAge: 18, maxAge: 50 };
 let settings = {
-  maxDistance: 50,
-  minAge: 18, maxAge: 35,
+  maxDistance: DISCOVERY_DEFAULTS.maxDistance,
+  minAge: DISCOVERY_DEFAULTS.minAge, maxAge: DISCOVERY_DEFAULTS.maxAge,
   intent: 'all',
   verifiedOnly: false,
   notifMatches: true,
@@ -3693,7 +3695,8 @@ function nextSignupStep() {
       return;
     }
     currentUser.bio = bio;
-    currentUser.location = location || 'Lagos, Nigeria';
+    // Location is optional: a blank answer stays blank rather than becoming Lagos.
+    currentUser.location = location;
     currentUser.intent = appState.signupIntent || 'relationship';
     if (typeof calculateProfileCompleteness === 'function') {
       calculateProfileCompleteness();
@@ -3725,6 +3728,16 @@ async function syncPublicProfileToFirestore(fields = {}) {
   return syncPublicProfileToBackend(fields);
 }
 
+// Email sign-up does not ask for a username, so one is made from the first name plus four
+// digits (ade_4821). Many people share a first name, and a 2-letter name alone is too short.
+// They can change it any time in Settings.
+function makeStarterUsername(name) {
+  const base = String(name || '').toLowerCase().replace(/[^a-z0-9_]/g, '').slice(0, 20) || 'user';
+  const digits = String(Math.floor(1000 + Math.random() * 9000));
+  return `${base}_${digits}`;
+}
+window.makeStarterUsername = makeStarterUsername;
+
 async function completeSignup() {
   const email = (document.getElementById('signupEmail')?.value || '').trim();
   let phone = (document.getElementById('signupPhone')?.value || '').replace(/\D/g, '');
@@ -3751,8 +3764,10 @@ async function completeSignup() {
     return;
   }
 
-  if (!phone || phone.length < 10) {
-    if (errorEl) errorEl.textContent = 'Please enter a valid 10-digit Nigerian phone number.';
+  // The phone number is optional until text-message codes are switched on; if one is given
+  // it must still look like a Nigerian number.
+  if (phone && phone.length !== 10) {
+    if (errorEl) errorEl.textContent = 'Enter a 10-digit Nigerian number after +234, or leave it blank.';
     return;
   }
 
@@ -3782,7 +3797,7 @@ async function completeSignup() {
   const signupGender = currentUser.gender || appState.signupGender || '';
   const signupInterests = [...(currentUser.interests || appState.signupInterests || [])];
   const signupBio = (currentUser.bio || document.getElementById('signupBio')?.value || '').trim();
-  const signupLocation = (currentUser.location || document.getElementById('signupLocation')?.value || '').trim() || 'Lagos, Nigeria';
+  const signupLocation = (currentUser.location || document.getElementById('signupLocation')?.value || '').trim();
   const signupPhotos = (window._signupPhotos || []).filter(Boolean).length
     ? (window._signupPhotos || []).filter(Boolean)
     : (userPhoto ? [userPhoto] : []);
@@ -3820,11 +3835,11 @@ async function completeSignup() {
         const profileData = {
           id: user.uid,
           email: email,
-          phone: '+234' + phone,
+          phone: phone ? '+234' + phone : '',
           phoneVerified: false,
           name: userName,
           displayName: userName,
-          username: (currentUser.username || userName).toLowerCase().replace(/[^a-z0-9_]/g, '') || 'user',
+          username: currentUser.username || makeStarterUsername(userName),
           age: finalSignupAge,
           bio: signupBio,
           gender: signupGender,
@@ -3938,6 +3953,11 @@ function normalizeInterestedIn(value) {
   if (v === 'everyone' || v === 'anyone' || v === 'both' || v === 'all') return 'everyone';
   return '';
 }
+// The Discover filter offers the same five answers as sign-up and Edit profile, in short words.
+const FILTER_INTENT_LABELS = {
+  all: 'Open to all', 'relationship': 'Serious', 'long-term dating': 'Long-term',
+  'casual dating': 'Casual', 'friendship': 'Friends', 'figuring it out': 'Not sure yet'
+};
 const EMOJI_RE = /[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}\u{FE0F}]/gu;
 const stripEmoji = (str) => String(str || '').replace(EMOJI_RE, '').trim();
 function joinList(items) {
@@ -4292,7 +4312,7 @@ function renderDiscoverEmptyNext() {
   if (settings.verifiedOnly) rows.push(['badge-check', 'Showing verified people only', 'Show everyone', 'showEveryoneInDiscover()']);
   const liked = (typeof _likesYou !== 'undefined' && _likesYou.count) || 0;
   if (liked > 0) rows.push(['heart', `${liked} ${liked === 1 ? 'person likes' : 'people like'} you`, 'See who', "switchTab('matches')"]);
-  const dist = parseInt(settings.maxDistance || 50, 10);
+  const dist = parseInt(settings.maxDistance || DISCOVERY_DEFAULTS.maxDistance, 10);
   if (dist < 200) rows.push(['map-pin', `Look further than ${dist} km`, `Up to ${Math.min(dist + 50, 200)} km`, 'widenDiscoveryDistance()']);
   rows.push(['user-plus', 'Bring your friends to Hook Me', 'Invite', 'openInviteSheet()']);
   box.innerHTML = rows.map(([icon, text, cta, act]) => `<button type="button" class="empty-next-row" onclick="${act}">
@@ -4308,7 +4328,7 @@ function showEveryoneInDiscover() {
 }
 window.showEveryoneInDiscover = showEveryoneInDiscover;
 function widenDiscoveryDistance() {
-  settings.maxDistance = Math.min(parseInt(settings.maxDistance || 50, 10) + 50, 200);
+  settings.maxDistance = Math.min(parseInt(settings.maxDistance || DISCOVERY_DEFAULTS.maxDistance, 10) + 50, 200);
   try { if (typeof saveToStorage === 'function') saveToStorage(); } catch (_) {}
   ['distanceSlider', 'filterDistanceSlider'].forEach(id => { const el = document.getElementById(id); if (el) { el.value = settings.maxDistance; if (typeof updateSliderGradient === 'function') updateSliderGradient(el); } });
   ['distanceLabel', 'filterDistanceVal'].forEach(id => { const el = document.getElementById(id); if (el) el.textContent = `${settings.maxDistance} km`; });
@@ -11349,7 +11369,7 @@ function startCallTimer(type) {
 }
 
 function getVideoCallConstraints(facingMode = 'user') {
-  const quality = localStorage.getItem('videoCallQuality') || '1080p';
+  const quality = localStorage.getItem('videoCallQuality') || '720p';
   if (quality === '1080p') {
     return {
       facingMode: facingMode,
@@ -12628,7 +12648,7 @@ function resetCallExtras(type) {
 // and take a while to climb, which looks blurry at the start of every video call.
 function tuneCallSdp(sdp) {
   if (!sdp || typeof sdp !== 'string') return sdp;
-  const quality = localStorage.getItem('videoCallQuality') || '1080p';
+  const quality = localStorage.getItem('videoCallQuality') || '720p';
   const max = quality === '1080p' ? 2500 : (quality === '720p' ? 1500 : 600);
   const start = Math.min(1200, max);
   const lines = sdp.split('\r\n');
@@ -12648,7 +12668,7 @@ function tuneCallSdp(sdp) {
 
 function tuneVideoSender(sender) {
   if (!sender || !sender.track || sender.track.kind !== 'video') return;
-  const quality = localStorage.getItem('videoCallQuality') || '1080p';
+  const quality = localStorage.getItem('videoCallQuality') || '720p';
   const maxBitrate = quality === '1080p' ? 2500000 : (quality === '720p' ? 1500000 : 600000);
   try {
     const params = sender.getParameters();
@@ -14961,7 +14981,7 @@ function renderSettingsScreen() {
   }
 
   // Video call streaming quality subtext
-  const currentQuality = localStorage.getItem('videoCallQuality') || '1080p';
+  const currentQuality = localStorage.getItem('videoCallQuality') || '720p';
   const qualitySub = document.getElementById('videoQualitySubtext');
   if (qualitySub) {
     if (currentQuality === '1080p') qualitySub.textContent = '1080p (uses more data)';
@@ -15079,8 +15099,8 @@ async function saveCustomUsername() {
     if (errorEl) errorEl.textContent = 'Please enter a username.';
     return;
   }
-  if (!/^[a-z0-9_]{3,20}$/.test(rawVal)) {
-    if (errorEl) errorEl.textContent = 'Username must be 3–20 characters and contain only letters, numbers, and underscores.';
+  if (!/^[a-z0-9_]{3,30}$/.test(rawVal)) {
+    if (errorEl) errorEl.textContent = 'Use 3 to 30 letters, numbers or underscores.';
     return;
   }
 
@@ -15155,10 +15175,11 @@ function openDiscoveryFilterModal() {
   const modal = document.getElementById('discoveryFilterModal');
   if (!modal) return;
 
-  const maxDist = parseInt(settings.maxDistance || 50, 10);
-  const minAge = parseInt(settings.minAge || 20, 10);
-  const maxAge = parseInt(settings.maxAge || 35, 10);
-  _pendingFilterIntent = settings.intent || 'all';
+  const maxDist = parseInt(settings.maxDistance || DISCOVERY_DEFAULTS.maxDistance, 10);
+  const minAge = parseInt(settings.minAge || DISCOVERY_DEFAULTS.minAge, 10);
+  const maxAge = parseInt(settings.maxAge || DISCOVERY_DEFAULTS.maxAge, 10);
+  // Older saved filters used other words ("dating", "friends"); they become today's answers.
+  _pendingFilterIntent = normalizeIntent(settings.intent) || 'all';
   const vo = document.getElementById('filterVerifiedOnly');
   if (vo) vo.checked = Boolean(settings.verifiedOnly);
 
@@ -15195,8 +15216,7 @@ function openDiscoveryFilterModal() {
     chip.setAttribute('aria-pressed', String(on));
   });
   if (intentVal) {
-    const labels = { all: 'Open to all', relationship: 'Long-term', dating: 'Dating', friends: 'Friends' };
-    intentVal.textContent = labels[_pendingFilterIntent] || 'Open to all';
+    intentVal.textContent = FILTER_INTENT_LABELS[_pendingFilterIntent] || FILTER_INTENT_LABELS.all;
   }
 
   updateFilterCountPreview();
@@ -15255,8 +15275,7 @@ function selectFilterIntent(intent, btn) {
   if (btn) { btn.classList.add('active'); btn.setAttribute('aria-pressed', 'true'); }
   const intentVal = document.getElementById('filterIntentVal');
   if (intentVal) {
-    const labels = { all: 'Open to all', relationship: 'Long-term', dating: 'Dating', friends: 'Friends' };
-    intentVal.textContent = labels[intent] || 'Open to all';
+    intentVal.textContent = FILTER_INTENT_LABELS[intent] || FILTER_INTENT_LABELS.all;
   }
   updateFilterCountPreview();
   if (typeof haptic === 'function') haptic('selection');
@@ -15287,9 +15306,9 @@ function getMatchingProfilesCount(criteria) {
 }
 
 function updateFilterCountPreview() {
-  const dist = parseInt(document.getElementById('filterDistanceSlider')?.value || settings.maxDistance || 50, 10);
-  const minAge = parseInt(document.getElementById('filterMinAgeSlider')?.value || settings.minAge || 20, 10);
-  const maxAge = parseInt(document.getElementById('filterMaxAgeSlider')?.value || settings.maxAge || 35, 10);
+  const dist = parseInt(document.getElementById('filterDistanceSlider')?.value || settings.maxDistance || DISCOVERY_DEFAULTS.maxDistance, 10);
+  const minAge = parseInt(document.getElementById('filterMinAgeSlider')?.value || settings.minAge || DISCOVERY_DEFAULTS.minAge, 10);
+  const maxAge = parseInt(document.getElementById('filterMaxAgeSlider')?.value || settings.maxAge || DISCOVERY_DEFAULTS.maxAge, 10);
   const intent = _pendingFilterIntent || 'all';
 
   const verifiedOnly = Boolean(document.getElementById('filterVerifiedOnly')?.checked);
@@ -15347,9 +15366,11 @@ function applyDiscoveryFiltersAndClose() {
 window.applyDiscoveryFiltersAndClose = applyDiscoveryFiltersAndClose;
 
 function resetDiscoveryFilters() {
-  settings.maxDistance = 100;
-  settings.minAge = 18;
-  settings.maxAge = 60;
+  // Reset goes back to the same defaults a new account starts with.
+  const D = DISCOVERY_DEFAULTS;
+  settings.maxDistance = D.maxDistance;
+  settings.minAge = D.minAge;
+  settings.maxAge = D.maxAge;
   settings.intent = 'all';
   settings.verifiedOnly = false;
   { const vo = document.getElementById('filterVerifiedOnly'); if (vo) vo.checked = false; }
@@ -15358,19 +15379,21 @@ function resetDiscoveryFilters() {
   // Sync modal inputs
   const distSlider = document.getElementById('filterDistanceSlider');
   const distVal = document.getElementById('filterDistanceVal');
-  if (distSlider) { distSlider.value = 100; updateSliderGradient(distSlider); }
-  if (distVal) distVal.textContent = '100 km';
+  if (distSlider) { distSlider.value = D.maxDistance; updateSliderGradient(distSlider); }
+  if (distVal) distVal.textContent = `${D.maxDistance} km`;
 
   const minSlider = document.getElementById('filterMinAgeSlider');
   const maxSlider = document.getElementById('filterMaxAgeSlider');
   const minAgeVal = document.getElementById('filterMinAgeVal');
   const maxAgeVal = document.getElementById('filterMaxAgeVal');
   const ageVal = document.getElementById('filterAgeVal');
-  if (minSlider) { minSlider.value = 18; updateSliderGradient(minSlider); }
-  if (maxSlider) { maxSlider.value = 60; updateSliderGradient(maxSlider); }
-  if (minAgeVal) minAgeVal.textContent = '18';
-  if (maxAgeVal) maxAgeVal.textContent = '60';
-  if (ageVal) ageVal.textContent = '18 – 60';
+  if (minSlider) { minSlider.value = D.minAge; updateSliderGradient(minSlider); }
+  if (maxSlider) { maxSlider.value = D.maxAge; updateSliderGradient(maxSlider); }
+  if (minAgeVal) minAgeVal.textContent = String(D.minAge);
+  if (maxAgeVal) maxAgeVal.textContent = String(D.maxAge);
+  if (ageVal) ageVal.textContent = `${D.minAge} – ${D.maxAge}`;
+  const intentVal = document.getElementById('filterIntentVal');
+  if (intentVal) intentVal.textContent = FILTER_INTENT_LABELS.all;
 
   document.querySelectorAll('#filterIntentChips .filter-chip').forEach(c => {
     const on = c.dataset.intent === 'all';
@@ -15381,13 +15404,13 @@ function resetDiscoveryFilters() {
   // Sync settings screen
   const distSlider2 = document.getElementById('distanceSlider');
   const distLabel2 = document.getElementById('distanceLabel');
-  if (distSlider2) { distSlider2.value = 100; if (distLabel2) distLabel2.textContent = '100 km'; }
+  if (distSlider2) { distSlider2.value = D.maxDistance; if (distLabel2) distLabel2.textContent = `${D.maxDistance} km`; }
   const minSlider2 = document.getElementById('minAgeSlider');
   const maxSlider2 = document.getElementById('maxAgeSlider');
   const ageLabel2 = document.getElementById('ageRangeLabel');
-  if (minSlider2) minSlider2.value = 18;
-  if (maxSlider2) maxSlider2.value = 60;
-  if (ageLabel2) ageLabel2.textContent = '18–60';
+  if (minSlider2) minSlider2.value = D.minAge;
+  if (maxSlider2) maxSlider2.value = D.maxAge;
+  if (ageLabel2) ageLabel2.textContent = `${D.minAge}–${D.maxAge}`;
 
   // Clear swiped in session so all profiles can be seen again
   if (window._swipedProfileIds) window._swipedProfileIds.clear();
@@ -15443,9 +15466,9 @@ function updateEmptyStateFeedback() {
 
 function applyDiscoveryFilters(options = {}) {
   const curSettings = window.settings || settings;
-  const minAge = parseInt(curSettings.minAge || 18, 10);
-  const maxAge = parseInt(curSettings.maxAge || 60, 10);
-  const maxDistance = parseInt(curSettings.maxDistance || 100, 10);
+  const minAge = parseInt(curSettings.minAge || DISCOVERY_DEFAULTS.minAge, 10);
+  const maxAge = parseInt(curSettings.maxAge || DISCOVERY_DEFAULTS.maxAge, 10);
+  const maxDistance = parseInt(curSettings.maxDistance || DISCOVERY_DEFAULTS.maxDistance, 10);
   const intent = curSettings.intent || 'all';
 
   if (!window._masterDiscoveryPool || window._masterDiscoveryPool.length === 0) {
@@ -15951,7 +15974,7 @@ function selectVipLevel(level) {
   const week = PAYWALL_PLANS[base + 1], month = PAYWALL_PLANS[base + 2], quarter = PAYWALL_PLANS[base + 3];
   const set = (id, t) => { const el = document.getElementById(id); if (el) el.textContent = t; };
   set('planPrice1', week.label); set('planPrice2', month.label); set('planPrice3', quarter.label);
-  set('planNote1', 'Try it for 7 days');
+  set('planNote1', '7 days of access');
   set('planNote2', `${fmt(month.price / 4)} a week`);
   set('planNote3', `${fmt(quarter.price / 3)} a month`);
   // In the Play Store app, Google Play's own prices (in the person's currency) replace ours.
@@ -19771,7 +19794,7 @@ window.requestAllDevicePermissions = requestAllDevicePermissions;
 
 // Video Call Quality Selection Modal
 function openVideoQualityModal() {
-  const current = localStorage.getItem('videoCallQuality') || '1080p';
+  const current = localStorage.getItem('videoCallQuality') || '720p';
   const options = [
     ['1080p', '1080p', 'Sharpest picture (1920×1080). Uses the most data.'],
     ['720p', '720p', 'Balanced picture (1280×720). Moderate data use.'],
@@ -20733,13 +20756,13 @@ window.triggerSuperLike = function() {
 // ==========================================================
 // IN-APP RATING & FEEDBACK MODAL SYSTEM
 // ==========================================================
-let _currentRatingScore = 5;
+let _currentRatingScore = 0;
 
 function showRatingModal() {
   const overlay = document.getElementById('ratingModalOverlay');
   if (!overlay) return;
-  _currentRatingScore = 5;
-  setRatingScore(5);
+  // Start with no stars picked, so the rating is the person's own choice.
+  setRatingScore(0);
   overlay.style.display = 'flex';
   haptic('light');
 }
@@ -20754,8 +20777,10 @@ function setRatingScore(score) {
 
   const feedbackArea = document.getElementById('ratingFeedbackArea');
   if (feedbackArea) {
-    feedbackArea.style.display = score <= 4 ? '' : 'none';
+    feedbackArea.style.display = score >= 1 && score <= 4 ? '' : 'none';
   }
+  const sendBtn = document.getElementById('ratingSubmitBtn');
+  if (sendBtn) sendBtn.disabled = !(score >= 1);
 }
 window.setRatingScore = setRatingScore;
 
@@ -20766,6 +20791,10 @@ async function submitRating() {
   const errEl = document.getElementById('ratingError');
   const btn = document.getElementById('ratingSubmitBtn');
   if (errEl) errEl.textContent = '';
+  if (!(_currentRatingScore >= 1)) {
+    if (errEl) errEl.textContent = 'Pick a star rating first.';
+    return;
+  }
 
   if (typeof fbDb === 'undefined' || !fbDb || typeof fbAuth === 'undefined' || !fbAuth?.currentUser) {
     if (errEl) errEl.textContent = 'Sign in to send feedback.';

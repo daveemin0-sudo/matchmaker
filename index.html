@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
   <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover, interactive-widget=resizes-content">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover, interactive-widget=resizes-content">
   <meta name="description" content="hookmebysam — Nigeria's #1 premium dating &amp; matchmaking app. Meet real people nearby, swipe, match, and connect.">
   <meta name="keywords" content="dating app, matchmaking, nigeria, lagos, relationships, meet people nearby">
     <meta name="mobile-web-app-capable" content="yes">
@@ -453,6 +453,11 @@
               <button type="button" class="chip chip-choice" aria-pressed="false" onclick="toggleInterest('Dancing 💃', this)">Dancing</button>
               <button type="button" class="chip chip-choice" aria-pressed="false" onclick="toggleInterest('Tech 💻', this)">Tech</button>
               <button type="button" class="chip chip-choice" aria-pressed="false" onclick="toggleInterest('Yoga 🧘', this)">Yoga</button>
+              <button type="button" class="chip chip-choice" aria-pressed="false" onclick="toggleInterest('Beach 🏖️', this)">Beach</button>
+              <button type="button" class="chip chip-choice" aria-pressed="false" onclick="toggleInterest('Wine 🍷', this)">Wine</button>
+              <button type="button" class="chip chip-choice" aria-pressed="false" onclick="toggleInterest('Afrobeats 🎶', this)">Afrobeats</button>
+              <button type="button" class="chip chip-choice" aria-pressed="false" onclick="toggleInterest('Sports ⚽', this)">Sports</button>
+              <button type="button" class="chip chip-choice" aria-pressed="false" onclick="toggleInterest('Photography 📷', this)">Photography</button>
             </div>
 
             <div class="field-error auth-error" id="signupError2" role="alert"></div>
@@ -531,7 +536,7 @@
           <!-- Step 4: Account -->
           <div class="signup-step" id="signupStep4">
             <h1 class="signup-step-title">Create your login</h1>
-            <p class="signup-step-sub">Use an email and phone number you can access. We verify real contact details.</p>
+            <p class="signup-step-sub">Use an email you can open. We send you a link to confirm it.</p>
 
             <div class="field">
               <label class="field-label" for="signupEmail">Email</label>
@@ -542,7 +547,7 @@
             </div>
 
             <div class="field">
-              <label class="field-label" for="signupPhone">Phone number</label>
+              <label class="field-label" for="signupPhone">Phone number <span class="u-muted">(optional)</span></label>
               <div class="phone-field">
                 <span class="phone-prefix" aria-hidden="true">+234</span>
                 <input class="input" id="signupPhone" type="tel" placeholder="801 234 5678" inputmode="tel" autocomplete="tel-national" aria-label="Phone number, without the country code">
@@ -1449,20 +1454,20 @@
                     <label class="row-title" for="distanceSlider">Maximum distance</label>
                     <output class="acct-value" id="distanceLabel" for="distanceSlider">50 km</output>
                   </div>
-                  <input class="range" id="distanceSlider" type="range" min="5" max="200" value="50" oninput="updateDistanceSetting()">
+                  <input class="range" id="distanceSlider" type="range" min="2" max="200" value="50" oninput="updateDistanceSetting()">
                 </div>
               </div>
               <div class="row acct-slider-row">
                 <div class="acct-slider">
                   <div class="acct-slider-head">
                     <span class="row-title" id="ageRangeTitle">Age range</span>
-                    <output class="acct-value" id="ageRangeLabel">20–35</output>
+                    <output class="acct-value" id="ageRangeLabel">18–50</output>
                   </div>
                   <div class="acct-slider-pair" role="group" aria-labelledby="ageRangeTitle">
                     <label class="acct-mini" for="minAgeSlider">Youngest</label>
-                    <input class="range" id="minAgeSlider" type="range" min="18" max="60" value="20" oninput="updateAgeSetting()">
+                    <input class="range" id="minAgeSlider" type="range" min="18" max="79" value="18" oninput="updateAgeSetting()">
                     <label class="acct-mini" for="maxAgeSlider">Oldest</label>
-                    <input class="range" id="maxAgeSlider" type="range" min="19" max="80" value="35" oninput="updateAgeSetting()">
+                    <input class="range" id="maxAgeSlider" type="range" min="19" max="80" value="50" oninput="updateAgeSetting()">
                   </div>
                 </div>
               </div>
@@ -1532,7 +1537,7 @@
               </button>
               <button type="button" class="row" id="videoQualitySettingsRow" onclick="openVideoQualityModal()">
                 <span class="row-icon"><svg class="i" aria-hidden="true"><use href="#i-video"/></svg></span>
-                <span class="row-body"><span class="row-title">Video call quality</span><span class="row-sub" id="videoQualitySubtext">1080p (uses more data)</span></span>
+                <span class="row-body"><span class="row-title">Video call quality</span><span class="row-sub" id="videoQualitySubtext">720p (balanced)</span></span>
                 <svg class="i row-trail" aria-hidden="true"><use href="#i-chevron-right"/></svg>
               </button>
             </div>
@@ -1679,7 +1684,7 @@
             <button type="button" class="plan" id="pricingCard1" role="radio" aria-checked="false" onclick="selectPricingTier(1)">
               <span class="plan-name">1 week</span>
               <span class="plan-price" id="planPrice1">₦1,500</span>
-              <span class="plan-note" id="planNote1">Try it for 7 days</span>
+              <span class="plan-note" id="planNote1">7 days of access</span>
             </button>
             <button type="button" class="plan is-selected" id="pricingCard2" role="radio" aria-checked="true" onclick="selectPricingTier(2)">
               <span class="plan-name">1 month</span>
@@ -1744,20 +1749,20 @@
               <label class="ctl-label" for="filterDistanceSlider">Maximum distance</label>
               <output class="acct-value" id="filterDistanceVal" for="filterDistanceSlider">50 km</output>
             </div>
-            <input type="range" class="range" id="filterDistanceSlider" min="2" max="150" value="50" oninput="onFilterDistanceChange(this.value)">
-            <div class="ctl-marks" aria-hidden="true"><span>2 km</span><span>150 km</span></div>
+            <input type="range" class="range" id="filterDistanceSlider" min="2" max="200" value="50" oninput="onFilterDistanceChange(this.value)">
+            <div class="ctl-marks" aria-hidden="true"><span>2 km</span><span>200 km</span></div>
           </div>
 
           <div class="ctl" role="group" aria-labelledby="filterAgeLabel">
             <div class="ctl-head">
               <span class="ctl-label" id="filterAgeLabel">Age range</span>
-              <output class="acct-value" id="filterAgeVal">20 – 35</output>
+              <output class="acct-value" id="filterAgeVal">18 – 50</output>
             </div>
             <div class="acct-slider-pair">
-              <label class="acct-mini" for="filterMinAgeSlider">Youngest <strong id="filterMinAgeVal" class="filter-age-val">20</strong></label>
-              <input type="range" class="range" id="filterMinAgeSlider" min="18" max="60" value="20" oninput="onFilterAgeChange()">
-              <label class="acct-mini" for="filterMaxAgeSlider">Oldest <strong id="filterMaxAgeVal" class="filter-age-val">35</strong></label>
-              <input type="range" class="range" id="filterMaxAgeSlider" min="19" max="75" value="35" oninput="onFilterAgeChange()">
+              <label class="acct-mini" for="filterMinAgeSlider">Youngest <strong id="filterMinAgeVal" class="filter-age-val">18</strong></label>
+              <input type="range" class="range" id="filterMinAgeSlider" min="18" max="79" value="18" oninput="onFilterAgeChange()">
+              <label class="acct-mini" for="filterMaxAgeSlider">Oldest <strong id="filterMaxAgeVal" class="filter-age-val">50</strong></label>
+              <input type="range" class="range" id="filterMaxAgeSlider" min="19" max="80" value="50" oninput="onFilterAgeChange()">
             </div>
           </div>
 
@@ -1768,9 +1773,11 @@
             </div>
             <div class="chip-row" id="filterIntentChips">
               <button type="button" class="chip chip-choice filter-chip active" aria-pressed="true" data-intent="all" onclick="selectFilterIntent('all', this)">Anyone</button>
-              <button type="button" class="chip chip-choice filter-chip" aria-pressed="false" data-intent="relationship" onclick="selectFilterIntent('relationship', this)">Long-term</button>
-              <button type="button" class="chip chip-choice filter-chip" aria-pressed="false" data-intent="dating" onclick="selectFilterIntent('dating', this)">Dating</button>
-              <button type="button" class="chip chip-choice filter-chip" aria-pressed="false" data-intent="friends" onclick="selectFilterIntent('friends', this)">Friends</button>
+              <button type="button" class="chip chip-choice filter-chip" aria-pressed="false" data-intent="relationship" onclick="selectFilterIntent('relationship', this)">Serious</button>
+              <button type="button" class="chip chip-choice filter-chip" aria-pressed="false" data-intent="long-term dating" onclick="selectFilterIntent('long-term dating', this)">Long-term</button>
+              <button type="button" class="chip chip-choice filter-chip" aria-pressed="false" data-intent="casual dating" onclick="selectFilterIntent('casual dating', this)">Casual</button>
+              <button type="button" class="chip chip-choice filter-chip" aria-pressed="false" data-intent="friendship" onclick="selectFilterIntent('friendship', this)">Friends</button>
+              <button type="button" class="chip chip-choice filter-chip" aria-pressed="false" data-intent="figuring it out" onclick="selectFilterIntent('figuring it out', this)">Not sure yet</button>
             </div>
           </div>
           <label class="ctl filter-verified-row" for="filterVerifiedOnly">
@@ -1889,7 +1896,7 @@
           <div class="list">
             <button type="button" class="row" onclick="openShareMyDate(appState.activeSafetyPartner?.id)">
               <span class="row-icon"><svg class="i" aria-hidden="true"><use href="#i-map-pin"/></svg></span>
-              <span class="row-body"><span class="row-title">Share my date</span><span class="row-sub">Send a friend who, where and when, and we’ll check you got home</span></span>
+              <span class="row-body"><span class="row-title">Share my date</span><span class="row-sub">Send a friend who, where and when. We remind you to check in while the app is open</span></span>
               <svg class="i row-trail" aria-hidden="true"><use href="#i-chevron-right"/></svg>
             </button>
           </div>
@@ -2121,9 +2128,9 @@
           <label class="field-label" for="customUsernameInput">Username</label>
           <div class="input-wrap">
             <span class="input-prefix" aria-hidden="true">@</span>
-            <input class="input has-prefix-sm" id="customUsernameInput" type="text" placeholder="your_username" maxlength="20" autocomplete="off" autocorrect="off" autocapitalize="none" spellcheck="false" aria-describedby="usernameModalError">
+            <input class="input has-prefix-sm" id="customUsernameInput" type="text" placeholder="your_username" maxlength="30" autocomplete="off" autocorrect="off" autocapitalize="none" spellcheck="false" aria-describedby="usernameModalError">
           </div>
-          <p class="field-hint">Letters, numbers and underscores. It must be unique.</p>
+          <p class="field-hint">3 to 30 letters, numbers or underscores.</p>
         </div>
         <p class="field-error" id="usernameModalError" role="alert"></p>
         <button type="button" class="btn btn-primary btn-block" onclick="saveCustomUsername()">Save username</button>
@@ -2396,11 +2403,11 @@
       <div class="sheet-body">
         <p class="dlg-text">Rate the app. Your feedback goes straight to the team.</p>
         <div class="rating-stars" id="ratingStarsRow" role="radiogroup" aria-label="Rating">
-          <button type="button" class="rating-star-btn" role="radio" aria-checked="true" data-star="1" onclick="setRatingScore(1)" aria-label="1 star"><svg class="i i-lg" aria-hidden="true"><use href="#i-star"/></svg></button>
-          <button type="button" class="rating-star-btn" role="radio" aria-checked="true" data-star="2" onclick="setRatingScore(2)" aria-label="2 stars"><svg class="i i-lg" aria-hidden="true"><use href="#i-star"/></svg></button>
-          <button type="button" class="rating-star-btn" role="radio" aria-checked="true" data-star="3" onclick="setRatingScore(3)" aria-label="3 stars"><svg class="i i-lg" aria-hidden="true"><use href="#i-star"/></svg></button>
-          <button type="button" class="rating-star-btn" role="radio" aria-checked="true" data-star="4" onclick="setRatingScore(4)" aria-label="4 stars"><svg class="i i-lg" aria-hidden="true"><use href="#i-star"/></svg></button>
-          <button type="button" class="rating-star-btn" role="radio" aria-checked="true" data-star="5" onclick="setRatingScore(5)" aria-label="5 stars"><svg class="i i-lg" aria-hidden="true"><use href="#i-star"/></svg></button>
+          <button type="button" class="rating-star-btn" role="radio" aria-checked="false" data-star="1" onclick="setRatingScore(1)" aria-label="1 star"><svg class="i i-lg" aria-hidden="true"><use href="#i-star"/></svg></button>
+          <button type="button" class="rating-star-btn" role="radio" aria-checked="false" data-star="2" onclick="setRatingScore(2)" aria-label="2 stars"><svg class="i i-lg" aria-hidden="true"><use href="#i-star"/></svg></button>
+          <button type="button" class="rating-star-btn" role="radio" aria-checked="false" data-star="3" onclick="setRatingScore(3)" aria-label="3 stars"><svg class="i i-lg" aria-hidden="true"><use href="#i-star"/></svg></button>
+          <button type="button" class="rating-star-btn" role="radio" aria-checked="false" data-star="4" onclick="setRatingScore(4)" aria-label="4 stars"><svg class="i i-lg" aria-hidden="true"><use href="#i-star"/></svg></button>
+          <button type="button" class="rating-star-btn" role="radio" aria-checked="false" data-star="5" onclick="setRatingScore(5)" aria-label="5 stars"><svg class="i i-lg" aria-hidden="true"><use href="#i-star"/></svg></button>
         </div>
         <div class="field" id="ratingFeedbackArea" style="display:none">
           <label class="field-label" for="ratingFeedbackText">What could we improve?</label>
@@ -2410,7 +2417,7 @@
       </div>
       <div class="sheet-foot">
         <button type="button" class="btn btn-secondary" onclick="closeRatingModal(true)">Not now</button>
-        <button type="button" class="btn btn-primary" id="ratingSubmitBtn" onclick="submitRating()">Send</button>
+        <button type="button" class="btn btn-primary" id="ratingSubmitBtn" onclick="submitRating()" disabled>Send</button>
       </div>
     </div>
   </div>
