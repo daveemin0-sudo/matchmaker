@@ -154,3 +154,20 @@ test('online status / last seen: only you and your matches can read it', async (
   await assertSucceeds(setDoc(doc(as('alice'), 'presence/alice'), { hidden: true }, { merge: true }));
   await assertFails(setDoc(doc(as('bob'), 'presence/alice'), { isOnline: false }));
 });
+
+test('"only verified people can message me": an unverified sender is refused, a verified one gets through', async () => {
+  const { setDoc: sd } = require('firebase/firestore');
+  await env.withSecurityRulesDisabled(async (ctx) => {
+    await sd(doc(ctx.firestore(), 'users/bob'), { name: 'Bob', privacy: { onlyVerified: true } }, { merge: true });
+  });
+  const msg = { sender: 'alice', text: 'hi Bob', read: false, timestamp: Timestamp.now() };
+  await assertFails(setDoc(doc(as('alice'), `matches/${MATCH}/messages/n1`), msg));
+  await env.withSecurityRulesDisabled(async (ctx) => { await sd(doc(ctx.firestore(), 'users/alice'), { isVerified: true }, { merge: true }); });
+  await assertSucceeds(setDoc(doc(as('alice'), `matches/${MATCH}/messages/n2`), msg));
+  // Bob's own messages are unaffected by his setting.
+  await assertSucceeds(setDoc(doc(as('bob'), `matches/${MATCH}/messages/n3`), { ...msg, sender: 'bob' }));
+});
+
+test('with the setting off (the default), anyone in the match can message', async () => {
+  await assertSucceeds(setDoc(doc(as('alice'), `matches/${MATCH}/messages/n4`), { sender: 'alice', text: 'hey', read: false, timestamp: Timestamp.now() }));
+});
