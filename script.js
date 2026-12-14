@@ -14001,32 +14001,9 @@ function renderProfileScreen() {
   const bioEl = document.getElementById('profileBioDisplay');
   const interestsEl = document.getElementById('profileInterestsDisplay');
 
-  const nameInput = document.getElementById('editName');
-  const ageInput = document.getElementById('editAge');
-  const bioInput = document.getElementById('editBio');
-  const locInput = document.getElementById('editLocation');
-  const interestsInput = document.getElementById('editInterests');
-  const intentInput = document.getElementById('editIntent');
-  const occInput = document.getElementById('editOccupation');
-  const eduInput = document.getElementById('editEducation');
-  const workoutInput = document.getElementById('editWorkout');
-  const drinkInput = document.getElementById('editDrinking');
-  const smokeInput = document.getElementById('editSmoking');
-  const promptQ1 = document.getElementById('editPromptQ1');
-  const promptA1 = document.getElementById('editPromptA1');
-
-  if (intentInput) intentInput.value = currentUser.intent || '';
-  if (occInput) occInput.value = currentUser.occupation || currentUser.lifestyle?.occupation || '';
-  if (eduInput) eduInput.value = currentUser.education || currentUser.lifestyle?.education || '';
-  if (workoutInput) workoutInput.value = currentUser.workout || currentUser.lifestyle?.workout || '';
-  if (drinkInput) drinkInput.value = currentUser.drinking || currentUser.lifestyle?.drinking || '';
-  if (smokeInput) smokeInput.value = currentUser.smoking || currentUser.lifestyle?.smoking || '';
-
-  const userPrompts = Array.isArray(currentUser.prompts) && currentUser.prompts.length > 0
-    ? currentUser.prompts[0]
-    : { question: 'My ideal Sunday looks like...', answer: '' };
-  if (promptQ1) promptQ1.value = userPrompts.question || 'My ideal Sunday looks like...';
-  if (promptA1) promptA1.value = userPrompts.answer || '';
+  // The edit form is filled only when it opens (fillEditProfileForm). This screen is redrawn
+  // while the form is open (a photo added, a voice intro recorded, the session restored), and
+  // writing saved values into the inputs here wiped the answers the person had not saved yet.
 
   // Voice Intro status in Edit Profile
   const voiceStatus = document.getElementById('editVoiceStatus');
@@ -14134,14 +14111,6 @@ function renderProfileScreen() {
     }
   }
 
-  // Pre-fill the edit form with the user's real values only
-  if (nameInput) nameInput.value = (currentUser.name || currentUser.displayName || '');
-  if (ageInput) ageInput.value = displayAge || '';
-  if (bioInput) bioInput.value = displayBio;
-  if (locInput) locInput.value = displayLoc;
-  if (interestsInput) interestsInput.value = displayInterests.join(', ');
-  renderEditInterestChips();
-
   // Profile strength: the same score and tip as the edit sheet.
   const { pct: strength, tip: strengthTip } = profileStrength(currentUser);
   const strengthVal = document.getElementById('hkStrengthPercent');
@@ -14199,6 +14168,33 @@ window.profileStrength = profileStrength;
 let _editProfilePhotos = [null, null, null, null, null, null];
 let _activeEditPhotoSlot = 0;
 
+const DEFAULT_PROFILE_PROMPT = 'My ideal Sunday looks like...';
+
+// Puts the saved profile into the edit form. Called only when the form opens, so nothing
+// redrawn while it is open can replace answers the person has not saved yet.
+function fillEditProfileForm(u = currentUser || {}) {
+  const set = (id, value) => { const el = document.getElementById(id); if (el) el.value = value; };
+  const life = (u.lifestyle && typeof u.lifestyle === 'object') ? u.lifestyle : {};
+  const age = Number(u.age);
+  set('editName', u.name || u.displayName || '');
+  set('editAge', Number.isFinite(age) && age >= 18 ? age : '');
+  set('editGender', u.gender || '');
+  set('editLocation', String(u.location || '').replace(/^[📍\s]+/, '').trim());
+  set('editBio', String(u.bio || '').trim());
+  set('editInterests', (Array.isArray(u.interests) ? u.interests.filter(Boolean) : []).join(', '));
+  set('editIntent', u.intent || '');
+  set('editOccupation', u.occupation || life.occupation || '');
+  set('editEducation', u.education || life.education || '');
+  set('editWorkout', u.workout || life.workout || '');
+  set('editDrinking', u.drinking || life.drinking || '');
+  set('editSmoking', u.smoking || life.smoking || '');
+  const prompt = (Array.isArray(u.prompts) && u.prompts[0]) || {};
+  set('editPromptQ1', prompt.question || DEFAULT_PROFILE_PROMPT);
+  set('editPromptA1', prompt.answer || '');
+  if (typeof renderEditInterestChips === 'function') renderEditInterestChips();
+}
+window.fillEditProfileForm = fillEditProfileForm;
+
 function openEditProfileModal() {
   const modal = document.getElementById('editProfileModal');
   if (modal) {
@@ -14216,19 +14212,7 @@ function openEditProfileModal() {
       _renderEditPhotoSlot(i, _editProfilePhotos[i]);
     }
 
-    const nameInput = document.getElementById('editName');
-    const ageInput = document.getElementById('editAge');
-    const bioInput = document.getElementById('editBio');
-    const locInput = document.getElementById('editLocation');
-    const interestsInput = document.getElementById('editInterests');
-    if (nameInput) nameInput.value = currentUser.name || currentUser.displayName || '';
-    if (ageInput) ageInput.value = currentUser.age || '';
-    if (bioInput) bioInput.value = currentUser.bio || '';
-    if (locInput) locInput.value = currentUser.location || '';
-    if (interestsInput) interestsInput.value = (currentUser.interests || []).join(', ');
-    renderEditInterestChips();
-    const genderSelect = document.getElementById('editGender');
-    if (genderSelect) genderSelect.value = currentUser.gender || '';
+    fillEditProfileForm();
 
     const editErr = document.getElementById('editProfileError');
     if (editErr) editErr.textContent = '';
@@ -14586,7 +14570,7 @@ function saveProfile() {
   currentUser.workout = val('editWorkout');
   currentUser.drinking = val('editDrinking');
   currentUser.smoking = val('editSmoking');
-  const q1Val = val('editPromptQ1') || 'My ideal Sunday looks like...';
+  const q1Val = val('editPromptQ1') || DEFAULT_PROFILE_PROMPT;
   const a1Val = val('editPromptA1');
   currentUser.prompts = a1Val ? [{ question: q1Val, answer: a1Val }] : [];
 
@@ -14607,11 +14591,24 @@ function saveProfile() {
       bio: currentUser.bio,
       location: currentUser.location,
       interests: currentUser.interests || [],
+      // The optional answers are saved to the account too. They used to stay only on this
+      // phone, so after a reinstall or a cleared cache they came back blank and the profile
+      // asked for them again.
+      intent: currentUser.intent || '',
+      occupation: currentUser.occupation || '',
+      education: currentUser.education || '',
+      workout: currentUser.workout || '',
+      drinking: currentUser.drinking || '',
+      smoking: currentUser.smoking || '',
+      prompts: currentUser.prompts || [],
       image: currentUser.image || currentUser.avatar || '',
       avatar: currentUser.image || currentUser.avatar || '',
       photos: currentUser.photos || [],
       updatedAt: firebase.firestore.FieldValue.serverTimestamp()
-    }, { merge: true }).catch(err => console.warn('Could not sync profile to Firestore:', err));
+    }, { merge: true }).catch(err => {
+      console.warn('Could not sync profile to Firestore:', err);
+      showToast("Saved on this phone, but it couldn't reach your account. Check your connection and save again.", 'error', 6000);
+    });
     syncPublicProfileToFirestore({ age: currentUser.age, gender: currentUser.gender }).catch(err => console.warn('Could not sync public profile:', err));
     if (typeof checkProfileCompletenessAndAlert === 'function') checkProfileCompletenessAndAlert();
   }
