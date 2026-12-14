@@ -622,6 +622,7 @@ async function fetchRealUsersFromFirestore() {
     if (Number(prefs.minAge) >= 18) params.set('minAge', String(prefs.minAge));
     if (Number(prefs.maxAge) >= 18) params.set('maxAge', String(prefs.maxAge));
     if (me.interestedIn) params.set('interestedIn', String(me.interestedIn));
+    if (prefs.verifiedOnly) params.set('verifiedOnly', '1');
     const res = await fetch(BACKEND_URL + '/discovery?' + params.toString(), { headers });
     const data = await res.json().catch(() => ({}));
     if (!res.ok || !data.success) {
@@ -984,7 +985,7 @@ async function sendRealtimeMessage(matchId, text, isVoice = false, audioUrl = ""
       if (partnerId) queueMessagePush({ toUserId: partnerId, matchId, msgId: msgRef.id, messageText: previewText });
     }).catch((err) => {
       console.warn('message not accepted by the server:', err && err.message);
-      try { window.dispatchEvent(new CustomEvent('hmbs-send-failed', { detail: { matchId, localId, partnerId } })); } catch (_) {}
+      try { window.dispatchEvent(new CustomEvent('hmbs-send-failed', { detail: { matchId, localId, partnerId, code: err && err.code } })); } catch (_) {}
     });
     return true;
   } catch (err) {

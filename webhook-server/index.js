@@ -1244,6 +1244,7 @@ app.get('/discovery', requireAuth, async (req, res) => {
       interestedIn = String((me.exists && (me.data() || {}).interestedIn) || 'everyone').toLowerCase();
     }
     const wantGenders = GENDERS_FOR[interestedIn] || null;
+    const verifiedOnly = req.query.verifiedOnly === '1';
 
     const [outgoing, incoming, swipes, likedMe, boosted] = await Promise.all([
       db.collection('blocks').where('blockedBy','==',uid).get(),
@@ -1269,6 +1270,7 @@ app.get('/discovery', requireAuth, async (req, res) => {
         if (!userImage || !Number.isFinite(age) || age < minAge || age > maxAge || d.active !== true) return;
         const gender = String(d.gender || '').toLowerCase();
         if (wantGenders && gender && !wantGenders.includes(gender)) return;
+        if (verifiedOnly && d.verified !== true) return;
         const userPhotos = Array.isArray(d.photos) && d.photos.length > 0 ? d.photos : (userImage ? [userImage] : []);
         excluded.add(doc.id);
         const priority = priorityNotes.has(doc.id);

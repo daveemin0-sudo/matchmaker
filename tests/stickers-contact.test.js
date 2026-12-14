@@ -306,3 +306,15 @@ test('profile photos labelled as AI-made or AI-edited are refused before upload;
     assert.match(src, new RegExp(`async function ${f}\\(event\\) \\{[\\s\\S]{0,300}if \\(await rejectIfAiPhoto\\(file, event\\.target\\)\\) return;`), f);
   }
 });
+
+test('verified only: a Discover filter (app and server) and "Only verified people can message me" enforced by the rules', () => {
+  assert.match(html, /id="filterVerifiedOnly"/);
+  assert.match(html, /id="toggleOnlyVerified" onchange="setPrivacy\(\{ onlyVerified: this\.checked \}\)"/);
+  assert.match(src, /if \(curSettings\.verifiedOnly && !\(p\.isVerified \|\| p\.verified\)\) return false;/);
+  assert.match(read('firebase-config.js'), /if \(prefs\.verifiedOnly\) params\.set\('verifiedOnly', '1'\);/);
+  assert.match(read('webhook-server/index.js'), /if \(verifiedOnly && d\.verified !== true\) return;/);
+  const rules = read('firestore.rules');
+  assert.match(rules, /&& notBlocked\(matchId\)\n          && verifiedGateOk\(matchId\)/);
+  assert.match(rules, /get\(theirPath\)\.data\.get\('privacy', \{\}\)\.get\('onlyVerified', false\) != true/);
+  assert.match(src, /code === 'permission-denied' && !\(me\.isVerified \|\| me\.verified\)/, 'the sender is told why and offered verification');
+});

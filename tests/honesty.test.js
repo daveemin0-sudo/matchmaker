@@ -137,7 +137,9 @@ test('nothing lets a user grant themselves a verification badge', () => {
   assert.doesNotMatch(js, /completeSelfieVerification|openSelfieVerifyModal|hmbs_verified/, 'self-service verification flow must not exist');
   assert.doesNotMatch(html, /selfieVerifyModal|Face Match|Identity Confirmed|Blue Badge/i);
   assert.doesNotMatch(js, /Face Match|Identity Confirmed|Blue Badge/i);
-  assert.doesNotMatch(html + js, /verifiedOnly|filterVerifiedOnly/, 'a "verified only" filter would hide everyone');
+  // "Verified only" is off by default, and when it finds no one Discover says so and offers everyone in one tap.
+  assert.match(js, /verifiedOnly: false,\n  notifMatches: true,/);
+  assert.match(js, /if \(settings\.verifiedOnly\) rows\.push\(\['badge-check', 'Showing verified people only', 'Show everyone', 'showEveryoneInDiscover\(\)'\]\);/);
   // Sample profiles must not claim a verification the app cannot perform.
   const demo = js.slice(js.indexOf('const PROFILES_DATA'), js.indexOf('const PROFILES_DATA') + 12000);
   assert.doesNotMatch(demo, /isVerified:\s*true/);

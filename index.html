@@ -40,23 +40,23 @@
   <link rel="preconnect" href="https://www.gstatic.com" crossorigin>
   <link rel="preconnect" href="https://firestore.googleapis.com" crossorigin>
   <link rel="preconnect" href="https://matchmaker-ohio.onrender.com" crossorigin>
-  <link rel="stylesheet" href="style.css?v=146.0">
-  <link rel="stylesheet" href="premium.css?v=146.0">
+  <link rel="stylesheet" href="style.css?v=147.0">
+  <link rel="stylesheet" href="premium.css?v=147.0">
   <link rel="preload" href="fonts/plus-jakarta-sans-latin-wght-normal.woff2" as="font" type="font/woff2" crossorigin>
-  <link rel="stylesheet" href="css/tokens.css?v=146.0">
-  <link rel="stylesheet" href="css/base.css?v=146.0">
-  <link rel="stylesheet" href="css/components.css?v=146.0">
-  <link rel="stylesheet" href="css/shell.css?v=146.0">
-  <link rel="stylesheet" href="css/auth.css?v=146.0">
-  <link rel="stylesheet" href="css/discovery.css?v=146.0">
-  <link rel="stylesheet" href="css/matches.css?v=146.0">
-  <link rel="stylesheet" href="css/paywall.css?v=146.0">
-  <link rel="stylesheet" href="css/inbox.css?v=146.0">
-  <link rel="stylesheet" href="css/chat.css?v=146.0">
-  <link rel="stylesheet" href="css/call.css?v=146.0">
-  <link rel="stylesheet" href="css/account.css?v=146.0">
-  <link rel="stylesheet" href="css/social.css?v=146.0">
-  <link rel="stylesheet" href="css/theme-bold.css?v=146.0">
+  <link rel="stylesheet" href="css/tokens.css?v=147.0">
+  <link rel="stylesheet" href="css/base.css?v=147.0">
+  <link rel="stylesheet" href="css/components.css?v=147.0">
+  <link rel="stylesheet" href="css/shell.css?v=147.0">
+  <link rel="stylesheet" href="css/auth.css?v=147.0">
+  <link rel="stylesheet" href="css/discovery.css?v=147.0">
+  <link rel="stylesheet" href="css/matches.css?v=147.0">
+  <link rel="stylesheet" href="css/paywall.css?v=147.0">
+  <link rel="stylesheet" href="css/inbox.css?v=147.0">
+  <link rel="stylesheet" href="css/chat.css?v=147.0">
+  <link rel="stylesheet" href="css/call.css?v=147.0">
+  <link rel="stylesheet" href="css/account.css?v=147.0">
+  <link rel="stylesheet" href="css/social.css?v=147.0">
+  <link rel="stylesheet" href="css/theme-bold.css?v=147.0">
   <meta name="theme-color" content="#0A0710" id="metaThemeColor">
   <!-- No automatic reload when an app update arrives: the service worker fetches the page,
        scripts and styles from the network first, so the app already opened on the newest code.
@@ -1547,6 +1547,11 @@
                 <span class="row-body"><span class="row-title">Read receipts</span><span class="row-sub">Turn off and people won’t see when you’ve read their messages. You won’t see theirs either</span></span>
                 <span class="switch"><input type="checkbox" id="toggleReadReceipts" checked onchange="setPrivacy({ readReceipts: this.checked })" aria-label="Read receipts"><span class="track"></span></span>
               </label>
+              <label class="row" for="toggleOnlyVerified">
+                <span class="row-icon"><svg class="i" aria-hidden="true"><use href="#i-badge-check"/></svg></span>
+                <span class="row-body"><span class="row-title">Only verified people can message me</span><span class="row-sub">People who haven’t verified their photo can’t send you messages</span></span>
+                <span class="switch"><input type="checkbox" id="toggleOnlyVerified" onchange="setPrivacy({ onlyVerified: this.checked })" aria-label="Only verified people can message me"><span class="track"></span></span>
+              </label>
               <label class="row" for="toggleBlurExplicit">
                 <span class="row-icon"><svg class="i" aria-hidden="true"><use href="#i-eye-off"/></svg></span>
                 <span class="row-body"><span class="row-title">Blur explicit photos</span><span class="row-sub">Photos that may contain nudity are blurred until you tap to view</span></span>
@@ -1750,6 +1755,11 @@
               <button type="button" class="chip chip-choice filter-chip" aria-pressed="false" data-intent="friends" onclick="selectFilterIntent('friends', this)">Friends</button>
             </div>
           </div>
+          <label class="ctl filter-verified-row" for="filterVerifiedOnly">
+            <span class="row-icon"><svg class="i" aria-hidden="true"><use href="#i-badge-check"/></svg></span>
+            <span class="row-body"><span class="row-title">Verified profiles only</span><span class="row-sub">People who proved their photos are really them</span></span>
+            <span class="switch"><input type="checkbox" id="filterVerifiedOnly" onchange="updateFilterCountPreview && updateFilterCountPreview()" aria-label="Verified profiles only"><span class="track"></span></span>
+          </label>
         </div>
 
         <div class="sheet-foot">
@@ -2132,13 +2142,13 @@
   <script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-storage-compat.js"></script>
 
   <!-- Firebase & Paystack Adapter Module -->
-  <script src="firebase-config.js?v=146.0"></script>
+  <script src="firebase-config.js?v=147.0"></script>
 
   <!-- Main Application Logic -->
-  <script src="script.js?v=146.0"></script>
-  <script src="photo-editor.js?v=146.0"></script>
-  <script src="stickers.js?v=146.0"></script>
-  <script src="profile-view.js?v=146.0"></script>
+  <script src="script.js?v=147.0"></script>
+  <script src="photo-editor.js?v=147.0"></script>
+  <script src="stickers.js?v=147.0"></script>
+  <script src="profile-view.js?v=147.0"></script>
 
     <!-- =====================================================
          MODAL: PREVIEW AS MATCH (Interactive Discovery Card Preview)

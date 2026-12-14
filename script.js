@@ -342,6 +342,7 @@ let settings = {
   maxDistance: 50,
   minAge: 18, maxAge: 35,
   intent: 'all',
+  verifiedOnly: false,
   notifMatches: true,
   notifMessages: true,
   notifLikes: false,
@@ -4247,6 +4248,7 @@ function renderDiscoverEmptyNext() {
   const box = document.getElementById('emptyNext');
   if (!box) return;
   const rows = [];
+  if (settings.verifiedOnly) rows.push(['badge-check', 'Showing verified people only', 'Show everyone', 'showEveryoneInDiscover()']);
   const liked = (typeof _likesYou !== 'undefined' && _likesYou.count) || 0;
   if (liked > 0) rows.push(['heart', `${liked} ${liked === 1 ? 'person likes' : 'people like'} you`, 'See who', "switchTab('matches')"]);
   const dist = parseInt(settings.maxDistance || 50, 10);
@@ -4256,6 +4258,14 @@ function renderDiscoverEmptyNext() {
       <span class="empty-next-icon" aria-hidden="true"><svg class="i"><use href="#i-${icon}"/></svg></span>
       <span class="empty-next-text">${escHtml(text)}</span><span class="empty-next-cta">${escHtml(cta)}</span></button>`).join('');
 }
+function showEveryoneInDiscover() {
+  settings.verifiedOnly = false;
+  const vo = document.getElementById('filterVerifiedOnly'); if (vo) vo.checked = false;
+  try { if (typeof saveToStorage === 'function') saveToStorage(); } catch (_) {}
+  if (typeof updateFilterActiveDot === 'function') updateFilterActiveDot();
+  refreshStack();
+}
+window.showEveryoneInDiscover = showEveryoneInDiscover;
 function widenDiscoveryDistance() {
   settings.maxDistance = Math.min(parseInt(settings.maxDistance || 50, 10) + 50, 200);
   try { if (typeof saveToStorage === 'function') saveToStorage(); } catch (_) {}
@@ -5371,6 +5381,7 @@ function getPrivacy() {
   const fromAccount = (typeof currentUser !== 'undefined' && currentUser && currentUser.privacy) || {};
   return {
     lastSeen: (p.lastSeen || fromAccount.lastSeen) === 'nobody' ? 'nobody' : 'matches',
+    onlyVerified: (p.onlyVerified !== undefined ? p.onlyVerified : fromAccount.onlyVerified) === true,
     readReceipts: (p.readReceipts !== undefined ? p.readReceipts : fromAccount.readReceipts) !== false
   };
 }
@@ -5401,6 +5412,8 @@ function applyPrivacyUI() {
   if (typeof document === 'undefined') return;
   const p = getPrivacy();
   document.querySelectorAll('[data-lastseen]').forEach(b => { const on = b.dataset.lastseen === p.lastSeen; b.classList.toggle('active', on); b.setAttribute('aria-checked', String(on)); });
+  const ov = document.getElementById('toggleOnlyVerified');
+  if (ov) ov.checked = p.onlyVerified === true;
   const rr = document.getElementById('toggleReadReceipts');
   if (rr) rr.checked = p.readReceipts;
   const sub = document.getElementById('lastSeenSub');
@@ -7135,7 +7148,15 @@ window.prefetchRecentChats = prefetchRecentChats;
 // clock: still on this phone · one tick: saved on our server · two grey: reached their phone ·
 // two coloured: they opened the chat. Read is only shown when both people have read receipts on.
 window.addEventListener('hmbs-send-failed', (e) => {
-  const { localId, partnerId } = (e && e.detail) || {};
+  const { localId, partnerId, code } = (e && e.detail) || {};
+  const me = (typeof currentUser !== 'undefined' && currentUser) || {};
+  if (code === 'permission-denied' && !(me.isVerified || me.verified) && !window._verifyAskShown) {
+    window._verifyAskShown = true;
+    setTimeout(() => { window._verifyAskShown = false; }, 60000);
+    const name = (matchedUsers || []).find(u => u && u.id === partnerId)?.name || 'This person';
+    confirmDialog({ title: 'Verify to message', message: `${name} only gets messages from verified people. Verifying your photo takes a minute, then your message can go through.`, confirmLabel: 'Verify now', cancelLabel: 'Not now' })
+      .then(ok => { if (ok && typeof openPhotoVerification === 'function') openPhotoVerification(); });
+  }
   const m = localId && partnerId && conversations[partnerId]?.messages?.find(x => x.id === localId);
   if (!m) return;
   m._uploadFailed = true;
@@ -15075,6 +15096,8 @@ function openDiscoveryFilterModal() {
   const minAge = parseInt(settings.minAge || 20, 10);
   const maxAge = parseInt(settings.maxAge || 35, 10);
   _pendingFilterIntent = settings.intent || 'all';
+  const vo = document.getElementById('filterVerifiedOnly');
+  if (vo) vo.checked = Boolean(settings.verifiedOnly);
 
   const distSlider = document.getElementById('filterDistanceSlider');
   const distVal = document.getElementById('filterDistanceVal');
@@ -15194,6 +15217,7 @@ function getMatchingProfilesCount(criteria) {
       const pIntent = (p.intent || '').toLowerCase();
       if (pIntent && pIntent !== criteria.intent) return false;
     }
+    if (criteria.verifiedOnly && !(p.isVerified || p.verified)) return false;
 
     return true;
   }).length;
@@ -15205,7 +15229,8 @@ function updateFilterCountPreview() {
   const maxAge = parseInt(document.getElementById('filterMaxAgeSlider')?.value || settings.maxAge || 35, 10);
   const intent = _pendingFilterIntent || 'all';
 
-  const count = getMatchingProfilesCount({ maxDistance: dist, minAge, maxAge, intent });
+  const verifiedOnly = Boolean(document.getElementById('filterVerifiedOnly')?.checked);
+  const count = getMatchingProfilesCount({ maxDistance: dist, minAge, maxAge, intent, verifiedOnly });
   const preview = document.getElementById('filterCountPreview');
   if (preview) {
     preview.textContent = `· ${count} profile${count === 1 ? '' : 's'}`;
@@ -15221,6 +15246,7 @@ function applyDiscoveryFiltersAndClose() {
   settings.minAge = minAge;
   settings.maxAge = maxAge;
   settings.intent = _pendingFilterIntent || 'all';
+  settings.verifiedOnly = Boolean(document.getElementById('filterVerifiedOnly')?.checked);
 
   // Sync with Settings screen controls if present
   const distSlider = document.getElementById('distanceSlider');
@@ -15262,6 +15288,8 @@ function resetDiscoveryFilters() {
   settings.minAge = 18;
   settings.maxAge = 60;
   settings.intent = 'all';
+  settings.verifiedOnly = false;
+  { const vo = document.getElementById('filterVerifiedOnly'); if (vo) vo.checked = false; }
   _pendingFilterIntent = 'all';
 
   // Sync modal inputs
@@ -15319,7 +15347,8 @@ function updateFilterActiveDot() {
     (settings.maxDistance && settings.maxDistance < 80) ||
     (settings.minAge && settings.minAge > 18) ||
     (settings.maxAge && settings.maxAge < 50) ||
-    (settings.intent && settings.intent !== 'all')
+    (settings.intent && settings.intent !== 'all') ||
+    settings.verifiedOnly
   );
   dot.style.display = isCustom ? 'block' : 'none';
 }
@@ -15337,7 +15366,10 @@ function updateEmptyStateFeedback() {
     (settings.intent && settings.intent !== 'all')
   );
 
-  if (isCustom) {
+  if (settings.verifiedOnly) {
+    if (titleEl) titleEl.textContent = 'No verified profiles here yet';
+    if (subEl) subEl.textContent = 'Verified people are still few. Show everyone, or check back soon.';
+  } else if (isCustom) {
     if (titleEl) titleEl.textContent = 'No profiles match your filters';
     if (subEl) subEl.textContent = 'Try a wider distance or age range in Filters to see more people.';
   } else {
@@ -15392,6 +15424,7 @@ function applyDiscoveryFilters(options = {}) {
       const pIntent = (p.intent || '').toLowerCase();
       if (pIntent && pIntent !== intent) return false;
     }
+    if (curSettings.verifiedOnly && !(p.isVerified || p.verified)) return false;
 
     // Legitimate gender preference matching:
     const myInterest = (curUser.interestedIn || '').toLowerCase();
