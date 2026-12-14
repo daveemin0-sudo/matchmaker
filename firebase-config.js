@@ -404,6 +404,8 @@ function listenToAuthChanges() {
              } catch (_) {}
              if (typeof renderVerificationStatus === 'function') { try { renderVerificationStatus(); } catch (_) {} }
              if (typeof tryClaimReferral === 'function') tryClaimReferral();
+             // Play Store app: switch on a membership bought or renewed through Google Play.
+             if (typeof restorePlayPurchases === 'function') setTimeout(() => restorePlayPurchases(false), 1500);
              if (window.appState) {
                window.appState.isVip = vipActive;
              }

@@ -15,6 +15,7 @@ function createHarness({ port, env = {} }) {
     faceJobs: [], faceCheck: null, photoJobs: [], explicitUrls: null,
     paystackVerifyResponse: null,
     fetchUrls: [],
+    playSubscription: null, playStatus: 200, playAcks: [],
     authUsers: {},   // uid -> user record
     idTokens: {},    // bearer token -> decoded token ({ uid, email, ... })
     authCalls: [],   // [{ fn, args }]
@@ -185,7 +186,17 @@ function createHarness({ port, env = {} }) {
     const realLoad = Module._load;
     Module._load = function (request) {
       if (request === 'firebase-admin') return adminStub;
-      if (request === 'node-fetch') return async (url) => { state.fetchUrls.push(String(url)); return { ok: true, json: async () => state.paystackVerifyResponse }; };
+      if (request === 'node-fetch') return async (url, opts = {}) => {
+        state.fetchUrls.push(String(url));
+        // Google Play's subscription API: tests set state.playSubscription (or a status to fail with).
+        if (String(url).includes('androidpublisher.googleapis.com')) {
+          if (String(url).includes(':acknowledge')) { state.playAcks.push(String(url)); return { ok: true, status: 200, json: async () => ({}) }; }
+          if (state.playStatus && state.playStatus !== 200) return { ok: false, status: state.playStatus, json: async () => ({ error: { message: 'stub' } }) };
+          return { ok: true, status: 200, json: async () => state.playSubscription || {} };
+        }
+        return { ok: true, json: async () => state.paystackVerifyResponse };
+      };
+      if (request === 'google-auth-library') return { GoogleAuth: class { async getClient() { return { getAccessToken: async () => ({ token: 'play-test-token' }) }; } } };
       if (request === 'dotenv') return { config: () => {} };
       // The real face check runs models in a child process; tests decide its result.
       if (request === './face-check-runner') return {
@@ -218,7 +229,7 @@ function createHarness({ port, env = {} }) {
     });
   }
 
-  const reset = () => { state.faceJobs = []; state.faceCheck = null; state.photoJobs = []; state.explicitUrls = null; store.clear(); state.paystackVerifyResponse = null; state.fetchUrls = []; state.authUsers = {}; state.idTokens = {}; state.authCalls = []; state.storageSaves = []; state.pushes = []; state.pushFail = null; state.defaultBucketConfigured = false; state.bucketMissing = false; };
+  const reset = () => { state.faceJobs = []; state.faceCheck = null; state.photoJobs = []; state.explicitUrls = null; store.clear(); state.paystackVerifyResponse = null; state.fetchUrls = []; state.playSubscription = null; state.playStatus = 200; state.playAcks = []; state.authUsers = {}; state.idTokens = {}; state.authCalls = []; state.storageSaves = []; state.pushes = []; state.pushFail = null; state.defaultBucketConfigured = false; state.bucketMissing = false; };
   const stop = () => setTimeout(() => process.exit(0), 50).unref();
 
   return { store, state, start, request, reset, stop };

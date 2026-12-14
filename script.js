@@ -15825,7 +15825,8 @@ window.hasVipLevel = hasVipLevel;
 function _planId() { return (VIP_LEVEL_BASE[appState.selectedVipLevel] || 0) + (appState.selectedPricingTier || 2); }
 
 function openPaywall(context) {
-  if (typeof loadPaystack === 'function') loadPaystack();
+  if (playBillingAvailable()) loadPlayProducts().then(() => selectVipLevel(appState.selectedVipLevel || 'gold')).catch(() => {});
+  else if (typeof loadPaystack === 'function') loadPaystack();
   // Which level answers what they tapped; a member is offered the next level up.
   const neededFor = { likes_you: 'gold', boost: 'gold', note: 'platinum', priority: 'platinum' };
   const needed = neededFor[context] || 'gold';
@@ -15880,6 +15881,11 @@ function selectVipLevel(level) {
   set('planNote1', 'Try it for 7 days');
   set('planNote2', `${fmt(month.price / 4)} a week`);
   set('planNote3', `${fmt(quarter.price / 3)} a month`);
+  // In the Play Store app, Google Play's own prices (in the person's currency) replace ours.
+  if (playBillingAvailable() && _playProducts) {
+    [1, 2, 3].forEach(i => { const plan = playPlanFor(appState.selectedVipLevel, i); if (plan) set('planPrice' + i, plan.price); });
+    set('planNote2', 'Renews monthly'); set('planNote3', 'Renews every 3 months'); set('planNote1', 'Renews weekly');
+  }
   const modal = document.getElementById('paywallModal');
   if (modal) modal.dataset.level = appState.selectedVipLevel;
   selectPricingTier(appState.selectedPricingTier || 2);
@@ -16097,10 +16103,15 @@ function selectPricingTier(n) {
   });
 
   const ctaEl = document.getElementById('paywallCtaLabel');
-  if (ctaEl) ctaEl.textContent = `Pay ${plan.label} with Paystack`;
+  if (ctaEl) {
+    const play = playBillingAvailable() ? playPlanFor(appState.selectedVipLevel || 'gold', appState.selectedPricingTier) : null;
+    ctaEl.textContent = playBillingAvailable() ? `Continue${play ? ' · ' + play.price : ''} with Google Play` : `Pay ${plan.label} with Paystack`;
+  }
 }
 
 function simulatePurchase() {
+  // The Play Store app must sell memberships through Google Play; the website keeps Paystack.
+  if (playBillingAvailable()) { buyWithGooglePlay(); return; }
   const btn = document.getElementById('paywallCta');
   const label = document.getElementById('paywallCtaLabel');
   const tier = PAYWALL_PLANS[_planId()] ? _planId() : 2;
@@ -16128,6 +16139,90 @@ function simulatePurchase() {
     showToast('Payment service is unavailable. Please try again.', 'error');
   }
 }
+
+// ---------- Google Play billing (the Play Store app) ----------
+// Plans are Play subscriptions: hookme_plus / hookme_gold / hookme_platinum, each with the base
+// plans weekly, monthly and quarterly. The backend checks every purchase with Google before
+// granting it (/play/verify); the app never decides who is a member.
+const PLAY_PRODUCT_FOR = { plus: 'hookme_plus', gold: 'hookme_gold', platinum: 'hookme_platinum' };
+const PLAY_BASE_PLAN_FOR = { 1: 'weekly', 2: 'monthly', 3: 'quarterly' };
+let _playProducts = null;
+function playBillingAvailable() { return Boolean(nativePlugin('HookBilling')); }
+async function loadPlayProducts() {
+  if (_playProducts) return _playProducts;
+  const r = await nativePlugin('HookBilling').getProducts({ ids: Object.values(PLAY_PRODUCT_FOR) });
+  const out = {};
+  (r && r.products || []).forEach(p => { out[p.productId] = p; });
+  _playProducts = out;
+  return out;
+}
+function playPlanFor(level, tier) {
+  const p = _playProducts && _playProducts[PLAY_PRODUCT_FOR[level]];
+  return (p && (p.plans || []).find(x => x.basePlanId === PLAY_BASE_PLAN_FOR[tier])) || null;
+}
+async function _sha256Hex(text) {
+  const buf = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(String(text)));
+  return [...new Uint8Array(buf)].map(b => b.toString(16).padStart(2, '0')).join('');
+}
+async function verifyPlayPurchase(productId, purchaseToken) {
+  const headers = await getBackendAuthHeaders();
+  const res = await fetch(`${BACKEND_URL}/play/verify`, { method: 'POST', headers, body: JSON.stringify({ productId, purchaseToken }) });
+  return res.json().catch(() => ({}));
+}
+function _applyPlayResult(r) {
+  if (!r || !r.success || !r.level) return false;
+  appState.isVip = true;
+  appState.vipLevel = r.level;
+  if (typeof currentUser !== 'undefined' && currentUser) { currentUser.isVip = true; currentUser.vipLevel = r.level; }
+  return true;
+}
+async function buyWithGooglePlay() {
+  const btn = document.getElementById('paywallCta');
+  const label = document.getElementById('paywallCtaLabel');
+  const reset = () => { selectPricingTier(appState.selectedPricingTier || 2); if (btn) { btn.disabled = false; btn.removeAttribute('aria-busy'); } };
+  const uid = fbAuth?.currentUser?.uid;
+  if (!uid) { showToast('Sign in to get a membership.', 'info'); return; }
+  const level = appState.selectedVipLevel || 'gold';
+  if (btn) { btn.disabled = true; btn.setAttribute('aria-busy', 'true'); }
+  try {
+    await loadPlayProducts();
+    const plan = playPlanFor(level, appState.selectedPricingTier || 2);
+    if (!plan) { showToast('This plan isn’t available on Google Play yet.', 'error'); return; }
+    const p = await nativePlugin('HookBilling').purchase({ productId: PLAY_PRODUCT_FOR[level], offerToken: plan.offerToken, accountId: await _sha256Hex(uid) });
+    if (p.state === 'pending') { showToast('Payment pending. Your membership starts as soon as Google Play confirms it.', 'info', 6000); return; }
+    if (label) label.textContent = 'Confirming with Google Play…';
+    const r = await verifyPlayPurchase(p.productId, p.purchaseToken);
+    if (_applyPlayResult(r)) completeVipUpgrade();
+    else showToast('Google Play hasn’t confirmed the payment yet. If you were charged, it will turn on shortly.', 'error', 6000);
+  } catch (e) {
+    const code = e && (e.code || e.message);
+    if (code === 'CANCELLED' || code === 'cancelled') return;
+    if (code === 'ALREADY_OWNED') { await restorePlayPurchases(true); return; }
+    showToast('Couldn’t complete the purchase. Please try again.', 'error');
+  } finally { reset(); }
+}
+// On start (and when a pending payment completes): memberships this Google account already has,
+// e.g. on a new phone or after a renewal, are checked with the backend and switched on.
+async function restorePlayPurchases(announce) {
+  if (!playBillingAvailable() || !fbAuth?.currentUser) return;
+  try {
+    const r = await nativePlugin('HookBilling').queryActive();
+    let any = false;
+    for (const p of (r && r.purchases) || []) {
+      if (p.state !== 'purchased') continue;
+      if (_applyPlayResult(await verifyPlayPurchase(p.productId, p.purchaseToken))) any = true;
+    }
+    if (any) { applyVipUI(); saveToStorage(); if (announce) completeVipUpgrade(); }
+  } catch (_) {}
+}
+(function watchPlayPurchases() {
+  const hook = nativePlugin('HookBilling');
+  if (!hook || typeof hook.addListener !== 'function') return;
+  hook.addListener('purchaseUpdated', async (p) => {
+    if (p && p.state === 'purchased' && _applyPlayResult(await verifyPlayPurchase(p.productId, p.purchaseToken))) completeVipUpgrade();
+  });
+})();
+window.restorePlayPurchases = restorePlayPurchases;
 
 function completeVipUpgrade() {
   appState.isVip = true;

@@ -483,6 +483,86 @@ async function grantVip({ reference, uid, tier, payment }) {
   return result;
 }
 
+/* ---------- Google Play billing (memberships bought in the Play Store app) ----------
+   The app sends the purchase token; Google is asked directly whether it is real and active.
+   Only then is the membership granted, until the date Google gives. The purchase is tied to
+   one Hook Me account: the app passes a hash of the user id to Google, and a token already used
+   by another account is refused. Google needs the purchase acknowledged within 3 days, done here
+   after granting. The backend's service account needs "View financial data" and "Manage orders
+   and subscriptions" in Play Console (Users and permissions). */
+const PLAY_PACKAGE = process.env.PLAY_PACKAGE_NAME || 'com.hookmebysam.app';
+const PLAY_PRODUCTS = { hookme_plus: 'plus', hookme_gold: 'gold', hookme_platinum: 'platinum' };
+const PLAY_BASE_PLANS = { weekly: { tier: 1, label: '1 Week' }, monthly: { tier: 2, label: '1 Month' }, quarterly: { tier: 3, label: '3 Months' } };
+const PLAY_LEVEL_TITLE = { plus: 'Hook Me Plus', gold: 'VIP Gold', platinum: 'Hook Me Platinum' };
+const PLAY_LEVEL_BASE = { gold: 0, plus: 10, platinum: 20 };
+const { GoogleAuth } = require('google-auth-library');
+let _playAuth = null;
+async function playAccessToken() {
+  if (!serviceAccount) throw new Error('Google Play checks are not configured.');
+  if (!_playAuth) {
+    _playAuth = new GoogleAuth({ credentials: serviceAccount, scopes: ['https://www.googleapis.com/auth/androidpublisher'] });
+  }
+  const client = await _playAuth.getClient();
+  const t = await client.getAccessToken();
+  return typeof t === 'string' ? t : t && t.token;
+}
+async function playApi(method, path) {
+  const token = await playAccessToken();
+  const res = await fetch(`https://androidpublisher.googleapis.com/androidpublisher/v3/applications/${encodeURIComponent(PLAY_PACKAGE)}/${path}`, {
+    method, headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' }, body: method === 'POST' ? '{}' : undefined
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) { const e = new Error((data && data.error && data.error.message) || `Google Play answered ${res.status}`); e.status = res.status; throw e; }
+  return data;
+}
+const playAccountId = (uid) => crypto.createHash('sha256').update(String(uid)).digest('hex');
+
+app.post('/play/verify', requireAuth, async (req, res) => {
+  const uid = req.user.uid;
+  const productId = String(req.body?.productId || '');
+  const purchaseToken = String(req.body?.purchaseToken || '');
+  const level = PLAY_PRODUCTS[productId];
+  if (!level || !purchaseToken || purchaseToken.length > 4096) return res.status(400).json({ error: 'Unknown plan or missing purchase.' });
+  try {
+    const sub = await playApi('GET', `purchases/subscriptionsv2/tokens/${encodeURIComponent(purchaseToken)}`);
+    const state = String(sub.subscriptionState || '');
+    const item = (sub.lineItems || []).find(l => l.productId === productId) || (sub.lineItems || [])[0] || {};
+    const expiry = item.expiryTime ? new Date(item.expiryTime) : null;
+    const owner = sub.externalAccountIdentifiers && sub.externalAccountIdentifiers.obfuscatedExternalAccountId;
+    if (owner && owner !== playAccountId(uid)) return res.status(403).json({ error: 'This purchase belongs to another Hook Me account.' });
+    const active = ['SUBSCRIPTION_STATE_ACTIVE', 'SUBSCRIPTION_STATE_IN_GRACE_PERIOD'].includes(state) && expiry && expiry > new Date();
+    if (!active) return res.json({ success: false, active: false, state });
+
+    const basePlan = PLAY_BASE_PLANS[item.offerDetails && item.offerDetails.basePlanId] || PLAY_BASE_PLANS.monthly;
+    const tokenRef = db.collection('play_purchases').doc(crypto.createHash('sha256').update(purchaseToken).digest('hex'));
+    const userRef = db.collection('users').doc(uid);
+    const granted = await db.runTransaction(async tx => {
+      const [tokSnap, userSnap] = await Promise.all([tx.get(tokenRef), tx.get(userRef)]);
+      if (tokSnap.exists && tokSnap.data().uid !== uid) return { refused: true };
+      if (!userSnap.exists) throw new Error('User account not found.');
+      tx.set(tokenRef, { uid, productId, basePlanId: (item.offerDetails && item.offerDetails.basePlanId) || '', expiry: admin.firestore.Timestamp.fromDate(expiry), state, testPurchase: Boolean(sub.testPurchase), updatedAt: admin.firestore.FieldValue.serverTimestamp() }, { merge: true });
+      // Never cut short a higher or longer membership the person already has.
+      const cur = userSnap.data() || {};
+      const curExpiry = cur.vipExpiry && cur.vipExpiry.toDate ? cur.vipExpiry.toDate() : null;
+      const curLevel = cur.isVip && curExpiry && curExpiry > new Date() ? (VIP_RANK[cur.vipLevel] ? cur.vipLevel : 'gold') : null;
+      if (curLevel && VIP_RANK[curLevel] >= VIP_RANK[level] && curExpiry >= expiry) return { kept: true, level: curLevel, expiry: curExpiry };
+      tx.set(userRef, {
+        isVip: true, vipLevel: level, vipTier: PLAY_LEVEL_BASE[level] + basePlan.tier, vipPlan: `${basePlan.label} ${PLAY_LEVEL_TITLE[level]}`,
+        vipExpiry: admin.firestore.Timestamp.fromDate(expiry), vipActivatedAt: admin.firestore.FieldValue.serverTimestamp(), vipSource: 'google_play'
+      }, { merge: true });
+      return { level, expiry };
+    });
+    if (granted.refused) return res.status(403).json({ error: 'This purchase belongs to another Hook Me account.' });
+    if (sub.acknowledgementState === 'ACKNOWLEDGEMENT_STATE_PENDING') {
+      await playApi('POST', `purchases/subscriptions/${encodeURIComponent(productId)}/tokens/${encodeURIComponent(purchaseToken)}:acknowledge`).catch(e => console.warn('Play acknowledge failed (will retry next check):', e.message));
+    }
+    return res.json({ success: true, active: true, level: granted.level, expiry: granted.expiry.toISOString() });
+  } catch (err) {
+    console.error('Play verify error:', err.message);
+    return res.status(err.status === 404 || err.status === 400 || err.status === 410 ? 400 : 502).json({ error: 'Could not confirm the purchase with Google Play.' });
+  }
+});
+
 /* Paystack webhook: verify raw signature, then verify transaction server-to-server. */
 app.post('/webhook/paystack', async (req, res) => {
   try {
