@@ -735,11 +735,12 @@ body[data-theme="light"] {
 [data-theme="light"] h2,
 [data-theme="light"] h3,
 [data-theme="light"] h4 {
-  color: #15121A !important;
+  color: var(--text, #15121A) !important;
 }
 
+/* Follows the theme's own colours (a fixed grey here was unreadable on the light Gold themes). */
 [data-theme="light"] p {
-  color: #5B5364 !important;
+  color: var(--text-2, #3C3C43) !important;
 }
 
 /* Forms */

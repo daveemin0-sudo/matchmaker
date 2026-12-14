@@ -1219,3 +1219,17 @@ html[data-palette="onyx"] { --read-tick: #062A5E; }
 
 /* The what-and-where line on a Discover card sits on the photo: always white, in light mode too. */
 .profile-card .card-info .card-meta { color: rgba(255, 255, 255, .9) !important; }
+
+/* Readability fixes from the contrast scan (every text checked against the pixels behind it). */
+.count-badge.count-badge-quiet { color: var(--text) !important; background: var(--surface-raised); }
+.filter-count-preview { opacity: 1; }
+.msg-bubble.received .msg-time-badge { color: var(--text-2); }
+.msg-bubble.sent .msg-time-badge { opacity: 1; }
+[data-theme="light"] .badge-vip, html[data-scene][data-theme="light"] .badge-vip { color: #5C3D00; background: #FBE6B5; }
+[data-theme="light"] .completeness-pct { color: #6B4700; }
+html[data-scene] .acct-hint, html[data-scene] .empty-text, html[data-scene] .convo-preview-text, html[data-scene] .convo-time { color: var(--text-2) !important; }
+html[data-scene] :is(.btn-ghost, .btn-secondary) { background: var(--surface-raised) !important; color: var(--text) !important; }
+html[data-scene] .filter-age-val { color: var(--text) !important; }
+html[data-scene]:not([data-theme="light"]) .call-card-title.missed { color: #FFB8B8 !important; }
+html[data-scene] .stack-empty { background: color-mix(in srgb, var(--bg) 72%, transparent); border-radius: 28px; padding: 24px 16px; }
+.chat-load-earlier { display: block; margin: 8px auto 12px; padding: 6px 14px; border: 1px solid var(--border); border-radius: 999px; background: var(--surface-raised); color: var(--text-2); font: inherit; font-size: .8rem; font-weight: 700; }

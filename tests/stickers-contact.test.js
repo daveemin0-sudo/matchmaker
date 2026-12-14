@@ -259,3 +259,50 @@ test('Discover: one profile tip at a time, a first-time how-to, what they do on 
   assert.match(src, /function renderDiscoverEmptyNext\(\) \{/);
   assert.match(src, /settings\.maxDistance = Math\.min\(parseInt\(settings\.maxDistance \|\| 50, 10\) \+ 50, 200\);/);
 });
+
+test('no function is defined twice (the later one silently replaces the earlier: Boost was fake because of this)', () => {
+  const seen = new Map(), dups = [];
+  for (const f of ['firebase-config.js', 'script.js', 'photo-editor.js', 'stickers.js', 'profile-view.js']) {
+    read(f).split('\n').forEach((l, i) => {
+      const m = l.match(/^(?:async\s+)?function\s+([A-Za-z_$][\w$]*)\s*\(/);
+      if (!m) return;
+      if (seen.has(m[1])) dups.push(`${m[1]}: ${seen.get(m[1])} and ${f}:${i + 1}`);
+      else seen.set(m[1], `${f}:${i + 1}`);
+    });
+  }
+  assert.deepEqual(dups, []);
+  assert.match(src, /const res = await fetch\(`\$\{BACKEND_URL\}\/boost`/, 'Boost asks the server');
+});
+
+test('weak network: a message is saved on the phone at once and sent when there is network; the other person is always notified', () => {
+  const fbc = read('firebase-config.js');
+  assert.match(fbc, /let matchSnap = await matchRef\.get\(\{ source: 'cache' \}\)/, 'match check from the phone first');
+  assert.match(fbc, /const batch = fbDb\.batch\(\);\n    batch\.set\(msgRef, msgData\);/, 'message and chat line saved together');
+  assert.doesNotMatch(fbc, /await fbDb\.collection\('matches'\)\.doc\(matchId\)\.collection\('messages'\)\.add\(msgData\)/, 'never waits for the server before saving');
+  assert.match(fbc, /batch\.commit\(\)\.then\(\(\) => \{\n      \/\/ On the server now[\s\S]{0,120}queueMessagePush\(/, 'notified after the server has it, for every kind of message');
+  assert.match(fbc, /localStorage\.setItem\(PUSH_OUTBOX_KEY/, 'pending notifications survive a restart');
+  assert.match(fbc, /window\.addEventListener\('online', \(\) => \{ _pushTries = 0; flushMessagePushes\(\); \}\);/);
+  assert.doesNotMatch(src, /fcm\/new-message/, 'no screen sends its own notification any more');
+  assert.match(src, /window\.addEventListener\('hmbs-send-failed'/, 'a refused message shows as failed (tap to retry)');
+});
+
+test('a long chat draws only its latest 60 messages; older ones load on scroll, search and quote-jump see everything', () => {
+  assert.match(src, /const CHAT_PAGE = 60;/);
+  assert.match(src, /const _start = Math\.max\(0, hist\.length - \(_chatWindow\[partnerId\] \|\| CHAT_PAGE\)\);/);
+  assert.match(src, /if \(idx < _start\) return;/);
+  assert.match(src, /function openChatSearch\(\) \{\n  showWholeChat\(\);/);
+  assert.match(src, /if \(!document\.querySelector\(`\.msg-row\[data-msg-id="\$\{msgId\}"\]`\)\) showWholeChat\(\);/);
+});
+
+test('profile photos labelled as AI-made or AI-edited are refused before upload; ordinary photos pass', () => {
+  const vm = require('node:vm');
+  const code = src.slice(src.indexOf('const AI_PHOTO_MARKERS = ['), src.indexOf('async function rejectIfAiPhoto('));
+  const ctx = { Uint8Array, String }; vm.createContext(ctx); vm.runInContext(code + ';this.aiPhotoLabel = aiPhotoLabel;', ctx);
+  const bytes = (s) => Uint8Array.from(Buffer.from('\xFF\xD8\xFF\xE1' + s + '\x00'.repeat(500), 'latin1'));
+  assert.equal(ctx.aiPhotoLabel(bytes('<Iptc4xmpExt:DigitalSourceType>http://cv.iptc.org/newscodes/digitalsourcetype/trainedAlgorithmicMedia</Iptc4xmpExt:DigitalSourceType>')), 'trainedAlgorithmicMedia');
+  assert.equal(ctx.aiPhotoLabel(bytes('parameters a woman in Lagos, Negative prompt: blurry, Steps: 30, Sampler: DPM++')), 'Negative prompt:');
+  assert.equal(ctx.aiPhotoLabel(bytes('Exif MM Make Samsung Model SM-A155F Software A155FXXU1AXA1')), '', 'a phone photo passes');
+  for (const f of ['handleSignupPhotoUpload', 'handleProfilePhotoUpload', 'handleEditProfilePhotoUpload']) {
+    assert.match(src, new RegExp(`async function ${f}\\(event\\) \\{[\\s\\S]{0,300}if \\(await rejectIfAiPhoto\\(file, event\\.target\\)\\) return;`), f);
+  }
+});
