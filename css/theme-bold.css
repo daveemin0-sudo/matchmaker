@@ -738,6 +738,11 @@ body, .app-shell { background-color: var(--bg); }
   box-shadow: var(--glow-shadow);
 }
 .btn-primary:hover:not(:disabled) { filter: brightness(1.06); }
+/* The age screen sits on the brand pink, so its main button is solid white with dark text
+   (the pink glow above would leave dark text on pink). */
+.gate .btn-primary { background: #FFFFFF !important; color: #8E1736 !important; box-shadow: 0 10px 28px rgba(0, 0, 0, 0.22); }
+.gate .btn-primary:hover:not(:disabled) { background: #FFF1F4 !important; filter: none; }
+.gate .gate-foot { color: rgba(255, 255, 255, 0.92) !important; }
 .btn { border-radius: var(--r-pill); }
 .btn, .circ-btn, .header-btn, .nav-tab, .convo-item, .tile, .match-card, .chat-send-btn, .chat-mic-btn, .acct-card, .reaction-btn {
   -webkit-tap-highlight-color: transparent;
