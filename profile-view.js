@@ -137,7 +137,7 @@
     var status = (typeof appState !== 'undefined' && appState.currentChatId === id && document.getElementById('chatPartnerStatus')) ? document.getElementById('chatPartnerStatus').textContent.trim() : '';
     var place = p.location || p.city || '';
     var verified = Boolean(p.isVerified || p.verified);
-    var intentKey = ({ dating: 'casual dating', friends: 'friendship' })[p.intent] || p.intent;
+    var intentKey = typeof normalizeIntent === 'function' ? normalizeIntent(p.intent) : p.intent;
     var intent = (typeof INTENT_LABELS !== 'undefined' && INTENT_LABELS[intentKey]) ? 'Looking for ' + INTENT_LABELS[intentKey] : '';
     var muted = typeof mutedChatIds !== 'undefined' && mutedChatIds.has && mutedChatIds.has(id);
     var hasWall = false;

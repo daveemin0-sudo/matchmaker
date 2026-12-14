@@ -753,6 +753,34 @@ function safePhotoUrl(value) {
 }
 const safePhotoList = (list) => (Array.isArray(list) ? list : []).map(safePhotoUrl).filter(Boolean).slice(0, 6);
 
+// The optional answers from Edit profile (what they are looking for, work, education, exercise,
+// drinking, smoking and their prompt). They come from the user's own document, which the app
+// writes directly, so each one is cut to plain, short text before anyone else sees it. A blank
+// answer is published as blank, so an answer someone removes also disappears for others.
+const PROFILE_ANSWER_LIMITS = { intent: 40, occupation: 60, education: 60, workout: 60, drinking: 60, smoking: 60 };
+function plainProfileText(value, max) {
+  if (typeof value !== 'string') return '';
+  return value.replace(/[\u0000-\u001f\u007f]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, max);
+}
+function publicProfileAnswers(d = {}) {
+  const life = (d.lifestyle && typeof d.lifestyle === 'object') ? d.lifestyle : {};
+  const out = {};
+  for (const [key, max] of Object.entries(PROFILE_ANSWER_LIMITS)) out[key] = plainProfileText(d[key] || life[key], max);
+  out.prompts = (Array.isArray(d.prompts) ? d.prompts : [])
+    .filter(p => p && typeof p === 'object')
+    .map(p => ({ question: plainProfileText(p.question, 80), answer: plainProfileText(p.answer, 200) }))
+    .filter(p => p.question && p.answer)
+    .slice(0, 3);
+  return out;
+}
+// The same answers as they go out in a list of profiles: only the ones that are filled in.
+function profileAnswersForList(d = {}) {
+  const a = publicProfileAnswers(d);
+  const out = {};
+  for (const [k, v] of Object.entries(a)) if (Array.isArray(v) ? v.length : v) out[k] = v;
+  return out;
+}
+
 /*
  * Nudity check for profile photos. A photo is published on someone's profile only after the
  * server has checked it (photo_checks/{hash}, server-only). New photos are checked in the
@@ -871,6 +899,7 @@ app.post('/profiles/sync', requireAuth, async (req, res) => {
       image: imageNow,
       photos: okNow.length ? okNow : (imageNow ? [imageNow] : []),
       ...(city ? {city} : {}),
+      ...publicProfileAnswers(d),
       active: d.accountStatus !== 'suspended' && d.accountStatus !== 'merged' && d.suspended !== true && !d.deletedAt && !d.mergedInto && !hiddenByModeration,
       updatedAt: admin.firestore.FieldValue.serverTimestamp()
     }, {merge:true});
@@ -1354,7 +1383,7 @@ app.get('/discovery', requireAuth, async (req, res) => {
         const userPhotos = Array.isArray(d.photos) && d.photos.length > 0 ? d.photos : (userImage ? [userImage] : []);
         excluded.add(doc.id);
         const priority = priorityNotes.has(doc.id);
-        users.push({id:doc.id,name:d.displayName||'User',age:Math.floor(age),bio:d.bio||'',gender:d.gender||'',image:userImage,photos:userPhotos,tags:Array.isArray(d.interests)?d.interests:[],city:d.city||'',...(d.voiceIntro&&d.voiceIntro.durationSeconds?{voiceIntro:{duration:d.voiceIntro.duration,hasAudio:true}}:{}),...(priority?{priorityLike:true,likeNote:priorityNotes.get(doc.id)||''}:{}),...(d.verified===true?{isVerified:true}:{}),isRealUser:true});
+        users.push({id:doc.id,name:d.displayName||'User',age:Math.floor(age),bio:d.bio||'',gender:d.gender||'',image:userImage,photos:userPhotos,tags:Array.isArray(d.interests)?d.interests:[],city:d.city||'',...profileAnswersForList(d),...(d.voiceIntro&&d.voiceIntro.durationSeconds?{voiceIntro:{duration:d.voiceIntro.duration,hasAudio:true}}:{}),...(priority?{priorityLike:true,likeNote:priorityNotes.get(doc.id)||''}:{}),...(d.verified===true?{isVerified:true}:{}),isRealUser:true});
     };
     if (priorityIds.length) {
       const refs = priorityIds.slice(0, 30).map(id => db.collection('public_profiles').doc(id));
@@ -1963,6 +1992,7 @@ app.get('/likes/received', requireAuth, async (req, res) => {
       return { id: s.id, name: d.displayName || 'User', age: Number(d.age) || null, image,
         photos: Array.isArray(d.photos) && d.photos.length ? d.photos : (image ? [image] : []),
         bio: d.bio || '', tags: Array.isArray(d.interests) ? d.interests : [], city: d.city || '',
+        ...profileAnswersForList(d),
         superlike: info.superlike, note: info.note, likedAt: info.at, isVerified: d.verified === true };
     });
     return res.json({ success: true, count: likes.length, locked: false, likes });
