@@ -3168,6 +3168,93 @@ app.get('/turn/credentials', requireAuth, async (_req, res) => {
   }
 });
 
+/*
+ * Answering a call through this server. From a phone that has only just opened the app, each
+ * Firestore transaction (read, then write) took 2.5 to 3.5 s; this server sits next to
+ * Firestore, so the same check-and-write is one short request from the phone. The phone falls
+ * back to Firestore itself if this server can't be reached.
+ * The body is plain text (JSON inside, with the sign-in token) so the browser sends it
+ * straight away, without first asking the server whether it may (a CORS preflight).
+ */
+const callRequestBody = [
+  express.text({ type: 'text/plain', limit: '64kb' }),
+  (req, res, next) => {
+    if (typeof req.body === 'string') {
+      try { req.body = JSON.parse(req.body); } catch (_) { return res.status(400).json({ error: 'Bad request.' }); }
+    }
+    const token = req.body && typeof req.body.idToken === 'string' ? req.body.idToken : '';
+    if (token && !req.headers.authorization) req.headers.authorization = 'Bearer ' + token;
+    next();
+  },
+  requireAuth
+];
+
+const CALL_ID_RE = /^[A-Za-z0-9_-]{1,128}$/;
+// The call, if this person is its callee in an active, unblocked match; otherwise null.
+async function calleeCallRef(uid, body) {
+  const matchId = String((body && body.matchId) || '');
+  const callId = String((body && body.callId) || '');
+  if (!CALL_ID_RE.test(matchId) || !CALL_ID_RE.test(callId)) return null;
+  const parts = matchId.split('_');
+  if (parts.length !== 2 || parts[0] === parts[1] || !parts.includes(uid)) return null;
+  const partnerId = parts[0] === uid ? parts[1] : parts[0];
+  try { await assertActiveMatchAccess(uid, partnerId, matchId); } catch (_) { return null; }
+  return db.collection('matches').doc(matchId).collection('calls').doc(callId);
+}
+
+// Take a ringing call ("connecting"), so no other device answers it and the caller stops its
+// ring timer. Answers { taken, call } where call is the call document (with the offer).
+app.post('/calls/claim', callRequestBody, async (req, res) => {
+  const uid = req.user.uid;
+  if (!rateLimit('call-answer:' + uid, 60, 10 * 60 * 1000)) return res.status(429).json({ error: 'Too many requests. Please try again later.' });
+  const ref = await calleeCallRef(uid, req.body);
+  if (!ref) return res.status(403).json({ error: 'Not your call.' });
+  const claimToken = String(req.body.claimToken || '').slice(0, 64);
+  try {
+    const out = await db.runTransaction(async tx => {
+      const snap = await tx.get(ref);
+      if (!snap.exists) return { taken: false, status: 'gone' };
+      const d = snap.data() || {};
+      if (d.calleeId && d.calleeId !== uid) return null;
+      if (d.status !== 'ringing') return { taken: false, status: String(d.status || '') };
+      tx.update(ref, { status: 'connecting', answeredAt: admin.firestore.FieldValue.serverTimestamp(), ...(claimToken ? { claimedBy: claimToken } : {}) });
+      const call = {};
+      for (const k of ['offer', 'type', 'callType', 'callerId', 'callerName', 'calleeId']) if (d[k] !== undefined) call[k] = d[k];
+      return { taken: true, call };
+    });
+    if (!out) return res.status(403).json({ error: 'Not your call.' });
+    return res.json(out);
+  } catch (err) {
+    console.error('Call claim error:', err.message);
+    return res.status(500).json({ error: 'Could not take the call.' });
+  }
+});
+
+// Send the answer, only while the call is still on (an ended call is never revived).
+app.post('/calls/answer', callRequestBody, async (req, res) => {
+  const uid = req.user.uid;
+  if (!rateLimit('call-answer:' + uid, 60, 10 * 60 * 1000)) return res.status(429).json({ error: 'Too many requests. Please try again later.' });
+  const a = req.body && req.body.answer;
+  if (!a || a.type !== 'answer' || typeof a.sdp !== 'string' || !a.sdp || a.sdp.length > 60000) return res.status(400).json({ error: 'Bad answer.' });
+  const ref = await calleeCallRef(uid, req.body);
+  if (!ref) return res.status(403).json({ error: 'Not your call.' });
+  try {
+    const out = await db.runTransaction(async tx => {
+      const snap = await tx.get(ref);
+      const d = snap.exists ? (snap.data() || {}) : {};
+      if (d.calleeId && d.calleeId !== uid) return null;
+      if (d.status !== 'ringing' && d.status !== 'connecting') return { ok: false, status: String(d.status || 'gone') };
+      tx.update(ref, { answer: { type: 'answer', sdp: a.sdp }, status: 'active' });
+      return { ok: true };
+    });
+    if (!out) return res.status(403).json({ error: 'Not your call.' });
+    return res.json(out);
+  } catch (err) {
+    console.error('Call answer error:', err.message);
+    return res.status(500).json({ error: 'Could not send the answer.' });
+  }
+});
+
 async function deleteQueryDocs(query) {
   while (true) {
     const snap = await query.limit(450).get();

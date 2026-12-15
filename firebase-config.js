@@ -2079,6 +2079,11 @@ function describeLastAnswer(log) {
 }
 window.describeLastAnswer = describeLastAnswer;
 
+// A call is coming in: open the connection to the server now, so answering doesn't wait for it.
+function warmBackendConnection() {
+  try { if (typeof fetch === 'function') fetch(BACKEND_URL + '/', { cache: 'no-store' }).catch(() => {}); } catch (_) {}
+}
+
 function nativeLog(message) {
   const plugin = nativePushPlugin();
   if (plugin && typeof plugin.log === 'function') plugin.log({ message: String(message) }).catch(() => {});
@@ -2108,6 +2113,8 @@ async function handleNativeNotificationAction(a) {
   if (!firstTimeNativeAction(a)) return;
   if (a.action === 'hangup') return handleNativeHangup(a);
   if (a.action === 'answer' && a.callId) window._nativeAnsweredCallId = String(a.callId);
+  // Answering: open the connection to the server while the app finishes starting.
+  if (a.action === 'answer' && a.type === 'incoming_call') warmBackendConnection();
   if (!(await waitForSignedInApp())) return;
   // fromUserId (newer pushes) is the person; matchId is the chat ("uidA_uidB"), which openChat maps.
   const chatTarget = a.callerId || a.fromUserId || a.matchId;
@@ -2188,6 +2195,7 @@ function handleNativeForegroundPush(data) {
   }
   if (!fbAuth?.currentUser) return;
   if (data.type === 'incoming_call' && data.test !== '1') {
+    warmBackendConnection();
     if (typeof showIncomingCallPrompt === 'function' && data.callId && data.matchId && fbDb) {
       fbDb.collection('matches').doc(data.matchId).collection('calls').doc(data.callId).get().then(snap => {
         if (snap.exists && snap.data()?.status === 'ringing') showIncomingCallPrompt(data.callId, { ...snap.data(), matchId: data.matchId });
