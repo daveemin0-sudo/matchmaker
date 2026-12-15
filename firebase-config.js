@@ -571,6 +571,7 @@ function listenToAuthChanges() {
          window.appState.isLoggedIn = false;
          window.appState.isVip = false;
        }
+      if (typeof window.resetLoginButton === 'function') window.resetLoginButton();
       if (typeof showScreen === 'function') showScreen('login');
       if (typeof updateHeader === 'function') updateHeader('login');
     }
@@ -2010,15 +2011,13 @@ async function openCallCheck() {
     }
     list.appendChild(li);
   }
-  // The last answered calls, step by step with the time of each (no names): shows where the
-  // seconds between pressing Answer and "Connected" go.
-  const steps = String(d.log || '').split('\n').filter(l => /answer|connecting screen|call failed/i.test(l)).slice(0, 8);
-  if (steps.length) {
-    const det = document.createElement('details');
-    det.className = 'call-check-log';
-    det.innerHTML = '<summary>Last answered calls</summary><pre></pre>';
-    det.querySelector('pre').textContent = steps.reverse().join('\n');
-    ov.querySelector('.sheet-body').appendChild(det);
+  // One plain line on how quickly the last answered call connected (no names, no raw log).
+  const lastAnswer = String(d.log || '').split('\n').map(l => /answer: connected after (.+)$/.exec(l)).find(Boolean);
+  if (lastAnswer) {
+    const p = document.createElement('p');
+    p.className = 'call-check-speed';
+    p.textContent = 'Your last answered call connected ' + lastAnswer[1].trim() + ' after you tapped Answer.';
+    ov.querySelector('.sheet-body').appendChild(p);
   }
   ov.querySelector('.call-check-summary').textContent = items.every(it => it.ok)
     ? 'All set. Calls will ring on this phone, even when the app is closed.'

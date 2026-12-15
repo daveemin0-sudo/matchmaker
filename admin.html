@@ -450,8 +450,11 @@ const BACKEND_URL = (
   ? `http://${window.location.hostname || '127.0.0.1'}:3001`
   : 'https://matchmaker-ohio.onrender.com';
 
-firebase.initializeApp(firebaseConfig);
-const auth = firebase.auth();
+// The admin board keeps its own sign-in, apart from the app's. Both pages are on the same
+// website, so with one shared sign-in, opening the board with a member account (it then signs
+// out) signed that member out of the app in every other tab too.
+const adminApp = firebase.initializeApp(firebaseConfig, "admin-board");
+const auth = adminApp.auth();
 const $ = (id) => document.getElementById(id);
 const loginCard = $("loginCard"), app = $("app"), loginStatus = $("loginStatus"), adminStatus = $("adminStatus");
 

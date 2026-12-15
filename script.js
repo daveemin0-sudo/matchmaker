@@ -2892,6 +2892,7 @@ async function handleLogin() {
 
       appState.isLoggedIn = true;
       saveToStorage();
+      resetLoginButton();
       showScreen('discovery');
       initMainApp();
 
@@ -2956,6 +2957,17 @@ async function handleLogin() {
 
   if (btn) { btn.disabled = false; btn.removeAttribute('aria-busy'); btn.textContent = 'Sign in'; }
 }
+
+// The sign-in button goes back to "Sign in" once a sign-in has finished, so it never shows
+// "Signing in…" again if the session later ends and the sign-in screen comes back.
+function resetLoginButton() {
+  const btn = document.getElementById('loginBtn');
+  if (!btn) return;
+  btn.disabled = false;
+  btn.removeAttribute('aria-busy');
+  btn.textContent = 'Sign in';
+}
+window.resetLoginButton = resetLoginButton;
 
 // PHONE NUMBER SIGN-IN HANDLER
 let _loginPendingPhone = '';
@@ -11964,7 +11976,41 @@ async function acceptIncomingCall(incomingOverride) {
   if (mediaPromise) mediaPromise.catch(() => {});
   const turnReady = refreshTurnCredentials().catch(() => {});
   const dropMedia = () => {
-    if (mediaPromise) mediaPromise.then(st => st && st.getTracks().forEach(t => t.stop())).catch(() => {});
+    if (mediaPromise) mediaPromise.then(st => {
+      if (!st) return;
+      st.getTracks().forEach(t => t.stop());
+      if (activeMediaStream === st) activeMediaStream = null;
+    }).catch(() => {});
+  };
+  // Build the connection (camera/microphone, call servers, finding a route) while the call is
+  // being taken, instead of after. Nothing is sent to the caller until the call is ours.
+  let prebuilt = null;
+  if (knownType && incoming.matchId && incoming.callId && typeof RTCPeerConnection === 'function') {
+    pendingRemoteCandidates = [];
+    const preRef = fbDb.collection('matches').doc(incoming.matchId).collection('calls').doc(incoming.callId);
+    prebuilt = turnReady.then(async () => {
+      const pc = new RTCPeerConnection({ ...peerConnectionConfig, iceCandidatePoolSize: 1 });
+      try {
+        await wireCallPeerConnection(type, pc, preRef, mediaPromise);
+      } catch (e) {
+        try { pc.close(); } catch (_) {}
+        throw e;
+      }
+      pc.__unsubCandidates = activeCandidateListener;
+      return pc;
+    });
+    prebuilt.catch(() => {});
+  }
+  const dropPrebuilt = () => {
+    if (!prebuilt) return;
+    prebuilt.then(pc => {
+      try { pc.close(); } catch (_) {}
+      if (pc.__unsubCandidates) {
+        try { pc.__unsubCandidates(); } catch (_) {}
+        if (activeCandidateListener === pc.__unsubCandidates) activeCandidateListener = null;
+      }
+    }).catch(() => {});
+    prebuilt = null;
   };
   // Always check it's still ringing first: the caller may have hung up, or it was declined on
   // the phone's call screen, while this screen was still showing it. Taking it is that check:
@@ -11975,6 +12021,7 @@ async function acceptIncomingCall(incomingOverride) {
       const latest = {};
       if (!(await claimRingingCall(cref, latest))) {
         _acceptingCallId = null;
+        dropPrebuilt();
         dropMedia();
         if (activePeerConnection && activeCallId === incoming.callId) return; // connected elsewhere in the app
         if (typeof nativeCallEnded === 'function') nativeCallEnded();
@@ -11985,6 +12032,7 @@ async function acceptIncomingCall(incomingOverride) {
     } catch (err) {
       console.warn('Could not load the call to answer it:', err.message);
       _acceptingCallId = null;
+      dropPrebuilt();
       dropMedia();
       if (typeof nativeCallEnded === 'function') nativeCallEnded();
       showToast('Could not accept the call. Please try again.', 'error');
@@ -11994,6 +12042,7 @@ async function acceptIncomingCall(incomingOverride) {
   if (typeof nativeLog === 'function') nativeLog('answer: call taken after ' + took());
   const realType = (incoming.type === 'video' || incoming.callType === 'video') ? 'video' : 'audio';
   if (!mediaPromise || realType !== type) {
+    dropPrebuilt();
     dropMedia();
     type = realType;
     mediaPromise = startCallMedia(type);
@@ -12017,7 +12066,8 @@ async function acceptIncomingCall(incomingOverride) {
     activeCallIsRinging = false;
     activeCallType = type;
     activeCallDirection = 'incoming';
-    pendingRemoteCandidates = [];
+    // The prebuilt connection may already hold the caller's routes: keep them.
+    if (!prebuilt) pendingRemoteCandidates = [];
     const overlay = document.getElementById(type === 'video' ? 'videoCallOverlay' : 'voiceCallOverlay');
     const nameEl = document.getElementById(type === 'video' ? 'videoCallName' : 'callName');
     const avatarEl = document.getElementById('callAvatar');
@@ -12033,15 +12083,22 @@ async function acceptIncomingCall(incomingOverride) {
     // The app's own call screen is up: remove the phone's "Connecting…" cover.
     if (typeof nativeHideConnecting === 'function') nativeHideConnecting();
 
-    await turnReady;
-    if (activeCallId !== incoming.callId) { _acceptingCallId = null; dropMedia(); return; } // ended meanwhile
-    // iceCandidatePoolSize: start finding a route (including the relay server) now, while the
-    // camera is still starting, instead of only once the answer is made.
-    const pc = new RTCPeerConnection({ ...peerConnectionConfig, iceCandidatePoolSize: 1 });
-    activePeerConnection = pc;
-    _acceptingCallId = null;
-
-    await wireCallPeerConnection(type, pc, callRef, mediaPromise);
+    let pc;
+    if (prebuilt) {
+      pc = await prebuilt;
+      if (activeCallId !== incoming.callId) { _acceptingCallId = null; dropPrebuilt(); dropMedia(); return; } // ended meanwhile
+      activePeerConnection = pc;
+      _acceptingCallId = null;
+    } else {
+      await turnReady;
+      if (activeCallId !== incoming.callId) { _acceptingCallId = null; dropMedia(); return; } // ended meanwhile
+      // iceCandidatePoolSize: start finding a route (including the relay server) now, while the
+      // camera is still starting, instead of only once the answer is made.
+      pc = new RTCPeerConnection({ ...peerConnectionConfig, iceCandidatePoolSize: 1 });
+      activePeerConnection = pc;
+      _acceptingCallId = null;
+      await wireCallPeerConnection(type, pc, callRef, mediaPromise);
+    }
     resetCallExtras(type);
     await pc.setRemoteDescription(new RTCSessionDescription(incoming.offer));
     await flushPendingRemoteCandidates(pc);
