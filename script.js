@@ -11352,6 +11352,17 @@ function updateCallUi(type, status) {
   }
 }
 
+// The next call starts at 0:00: the last call's time was left on screen (shown next to
+// "Calling…") until the new one connected.
+function resetCallTimerUi() {
+  const aEl = document.getElementById('callLiveTimer');
+  if (aEl) { aEl.textContent = '0:00'; aEl.style.display = 'none'; }
+  const vEl = document.getElementById('videoCallTimer');
+  if (vEl) vEl.textContent = '';
+  const fcbTimer = document.getElementById('fcbTimer');
+  if (fcbTimer) fcbTimer.textContent = '0:00';
+}
+
 function startCallTimer(type) {
   clearInterval(activeCallTimerInterval);
   activeCallSeconds = 0;
@@ -11633,6 +11644,7 @@ async function startPeerCall(type) {
     }
     if (overlay) overlay.style.display = 'flex';
     callScreenMode(true);
+    resetCallTimerUi();
     updateCallUi(type, 'Calling... 📞');
     playRingtone();
 
@@ -12016,6 +12028,7 @@ async function acceptIncomingCall(incomingOverride) {
     }
     if (overlay) overlay.style.display = 'flex';
     callScreenMode(true);
+    resetCallTimerUi();
     updateCallUi(type, 'Connecting…');
     // The app's own call screen is up: remove the phone's "Connecting…" cover.
     if (typeof nativeHideConnecting === 'function') nativeHideConnecting();
@@ -12335,6 +12348,7 @@ function endCall(showToastMessage = true, explicitStatus = null) {
   pendingRemoteCandidates = [];
   clearInterval(activeCallTimerInterval);
   activeCallTimerInterval = null;
+  resetCallTimerUi();
 
   const voice = document.getElementById('voiceCallOverlay');
   const video = document.getElementById('videoCallOverlay');
@@ -12675,6 +12689,7 @@ var _lastPeerState = {};
 
 function resetCallExtras(type) {
   _renegHandled = 0; _renegPending = 0; _pipSwapped = false; _lastPeerState = {};
+  document.getElementById('videoRemoteBg')?.classList.remove('fit-whole');
   setCallStatusNote('');
   setPeerNote('');
   bindCallVideos();
@@ -12992,6 +13007,37 @@ window.swapCallVideos = swapCallVideos;
     };
     pip.addEventListener('pointerup', end);
     pip.addEventListener('pointercancel', end);
+  };
+  if (typeof document !== 'undefined') {
+    if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', start); else setTimeout(start, 0);
+  }
+})();
+
+// Double-tap the big picture to switch between filling the screen and seeing the whole
+// picture. A laptop camera is wide: filling a tall phone screen crops it and enlarges what's
+// left about three times, which looks soft. The first time that happens, a note says so.
+(function wireCallPictureFit() {
+  const start = () => {
+    const bg = document.getElementById('videoRemoteBg');
+    const big = document.getElementById('remoteVideoStream');
+    if (!bg || bg.__fit) return;
+    bg.__fit = true;
+    bg.style.touchAction = 'manipulation';
+    let lastTap = 0;
+    bg.addEventListener('pointerup', () => {
+      const now = Date.now();
+      if (now - lastTap < 350) { bg.classList.toggle('fit-whole'); lastTap = 0; } else lastTap = now;
+    });
+    if (big) big.addEventListener('resize', () => {
+      const wide = big.videoWidth > big.videoHeight * 1.2;
+      const tall = window.innerHeight > window.innerWidth * 1.2;
+      if (!wide || !tall || _pipSwapped) return;
+      try {
+        if (localStorage.getItem('hm_fit_hint')) return;
+        localStorage.setItem('hm_fit_hint', '1');
+      } catch (_) { return; }
+      showToast('Double-tap the picture to see all of it', 'info', 4000);
+    });
   };
   if (typeof document !== 'undefined') {
     if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', start); else setTimeout(start, 0);

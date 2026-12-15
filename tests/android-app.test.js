@@ -178,12 +178,14 @@ test('"Answer" on the call screen opens the chat and answers that call', async (
   const { ctx, listeners, calls } = nativeSandbox();
   assert.equal(typeof listeners.notificationAction, 'function');
   await ctx.handleNativeNotificationAction({ action: 'answer', type: 'incoming_call', matchId: 'ada_bob', callId: 'c9', callerId: 'ada' });
-  assert.deepEqual(calls.filter(c => Array.isArray(c)), [['openChat', 'ada'], ['accept', 'c9', 'ada_bob']]);
+  await new Promise(r => setImmediate(r));
+  // The call is answered first; the chat opens once it is connected, so loading it doesn't slow the call.
+  assert.deepEqual(calls.filter(c => Array.isArray(c)), [['accept', 'c9', 'ada_bob'], ['openChat', 'ada']]);
   // Answering doesn't read the call first: taking it (in acceptIncomingCall) is the check.
   assert.equal(ctx.pendingIncomingCall.callerId, 'ada');
   const cfg = read('firebase-config.js');
-  const answer = cfg.slice(cfg.indexOf("if (a.action === 'answer' && typeof acceptIncomingCall === 'function') {"), cfg.indexOf("const cref = fbDb.collection('matches').doc(a.matchId)"));
-  assert.match(answer, /acceptIncomingCall\(\);\s*return;/);
+  const answer = cfg.slice(cfg.indexOf('      if (answering) {'), cfg.indexOf("const cref = fbDb.collection('matches').doc(a.matchId)"));
+  assert.match(answer, /Promise\.resolve\(acceptIncomingCall\(\)\)\.catch\(\(\) => \{\}\)\.then\(openTheChat\);\s*return;/);
   assert.doesNotMatch(answer, /\.get\(/);
 });
 
@@ -269,7 +271,7 @@ test('Answer like WhatsApp: one tap connects; a repeated tap or the in-app box n
 
   // The in-app listener connected it first (it clears the answered id): no "already ended" toast.
   const s2 = nativeSandbox();
-  s2.ctx.openChat = () => { s2.ctx.window._nativeAnsweredCallId = null; };
+  s2.ctx.activePeerConnection = {};
   await s2.ctx.handleNativeNotificationAction({ ...tap, callId: 'c8' });
   assert.deepEqual(s2.calls.filter(c => Array.isArray(c) && c[0] !== 'openChat'), []);
 });
@@ -296,7 +298,7 @@ test('Answer like WhatsApp: wiring in the app and the website', () => {
 test('Connecting screen: the website removes it when its call screen is up; End on it ends the call', async () => {
   const app = read('script.js');
   const accept = app.slice(app.indexOf('async function acceptIncomingCall('), app.indexOf('async function declineIncomingCall('));
-  assert.match(accept, /overlay\.style\.display = 'flex';\s*callScreenMode\(true\);\s*updateCallUi\(type, 'Connecting…'\);[\s\S]{0,200}nativeHideConnecting\(\)/);
+  assert.match(accept, /overlay\.style\.display = 'flex';\s*callScreenMode\(true\);\s*resetCallTimerUi\(\);\s*updateCallUi\(type, 'Connecting…'\);[\s\S]{0,200}nativeHideConnecting\(\)/);
   assert.match(read('android/app/src/main/java/com/hookmebysam/app/MainActivity.java'), /showConnecting\(data\)/);
 
   const { ctx, calls } = nativeSandbox();

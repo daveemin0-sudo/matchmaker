@@ -43,7 +43,7 @@
 
 /* Video */
 .video-remote-bg { position: absolute; inset: 0; background: #000; }
-.video-remote-bg video { width: 100%; height: 100%; object-fit: cover; pointer-events: none; }
+.video-remote-bg video { display: block; width: 100%; height: 100%; object-fit: cover; pointer-events: none; }
 .video-pip {
   position: absolute; z-index: 3;
   top: calc(var(--safe-top) + 72px); right: var(--s-3);
@@ -57,8 +57,17 @@
   max-width: calc(100% - var(--s-8)); font-size: var(--fs-lg); font-weight: 800;
   text-shadow: 0 1px 8px rgba(0, 0, 0, 0.7); overflow-wrap: anywhere;
 }
-.video-call-ov .call-top-actions { background: linear-gradient(to bottom, rgba(0, 0, 0, 0.55), transparent); }
-.video-call-ov .call-controls-row { background: linear-gradient(to top, rgba(0, 0, 0, 0.6), transparent); }
+/* The shading behind the top and bottom controls runs to the very edges of the screen (the
+   picture fills the whole screen, including behind the hidden status bar). It used to start
+   below the status bar's space, which left a bright, unshaded strip of picture at the top. */
+.video-call-ov::before, .video-call-ov::after {
+  content: ""; position: absolute; left: 0; right: 0; z-index: 2; pointer-events: none;
+}
+.video-call-ov::before { top: 0; height: calc(var(--safe-top) + 120px); background: linear-gradient(to bottom, rgba(0, 0, 0, 0.55), transparent); }
+.video-call-ov::after { bottom: 0; height: calc(var(--safe-bottom) + 200px); background: linear-gradient(to top, rgba(0, 0, 0, 0.6), transparent); }
+/* Double-tap the picture: see the whole picture (a laptop camera is wide, so filling a tall
+   phone screen crops and enlarges it), double-tap again to fill the screen. */
+.video-remote-bg.fit-whole video { object-fit: contain; }
 
 /* Controls */
 .call-controls-row {
