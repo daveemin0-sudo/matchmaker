@@ -11938,7 +11938,6 @@ function showIncomingCallPrompt(callId, data) {
   if (pendingIncomingCall || activePeerConnection) return;
   if (_acceptingCallId === String(callId) || activeCallId === callId) return; // being answered already
   pendingIncomingCall = { callId, ...data };
-  if (typeof warmBackendConnection === 'function') warmBackendConnection(); // answering won't wait for it
   watchRingingCall(callId, data);
   startIncomingRingTimeout(callId, data);
   // Already answered on the phone's call screen (Android app): connect, don't ask again.
@@ -11949,6 +11948,7 @@ function showIncomingCallPrompt(callId, data) {
   }
   _ringInApp();
   refreshTurnCredentials(); // load call servers while it rings, not after Answer
+  if (typeof warmBackendConnection === 'function') warmBackendConnection(); // answering won't wait for it
   const partner = matchedUsers.find(u => u.id === data.callerId) || PROFILES_DATA.find(u => u.id === data.callerId);
   const name = partner?.name || data.callerName || 'Someone';
   // Call documents store the kind in `type`; push payloads use `callType` (their `type` is 'incoming_call').
