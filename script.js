@@ -11830,14 +11830,51 @@ async function endCallIfStillRinging(callRef) {
 // the call's details (the offer) are copied into `into`, so no separate read is needed.
 async function claimRingingCall(cref, into) {
   if (!fbDb || !cref || typeof fbDb.runTransaction !== 'function') return true;
+  // Through the server first: one short request instead of a Firestore transaction from a
+  // phone that has just opened the app (that alone took 2.5 to 3.5 s).
+  const claimToken = Math.random().toString(36).slice(2) + Date.now().toString(36);
+  const matchId = cref.parent && cref.parent.parent && cref.parent.parent.id;
+  if (matchId && cref.id) {
+    const r = await callServerRequest('/calls/claim', { matchId, callId: cref.id, claimToken });
+    if (r && typeof r.taken === 'boolean') {
+      if (r.taken && into) Object.assign(into, r.call || {});
+      return r.taken;
+    }
+  }
   return fbDb.runTransaction(async tx => {
     const snap = await tx.get(cref);
-    if (!snap.exists || (snap.data() || {}).status !== 'ringing') return false;
-    if (into) Object.assign(into, snap.data());
-    tx.update(cref, { status: 'connecting', answeredAt: firebase.firestore.FieldValue.serverTimestamp() });
+    const d = snap.exists ? (snap.data() || {}) : null;
+    // The server may have taken it for us just before its reply was lost: still ours.
+    const ours = !!d && d.status === 'connecting' && d.claimedBy === claimToken;
+    if (!d || (d.status !== 'ringing' && !ours)) return false;
+    if (into) Object.assign(into, d);
+    if (!ours) tx.update(cref, { status: 'connecting', answeredAt: firebase.firestore.FieldValue.serverTimestamp() });
     return true;
   });
 }
+
+// Answering through the server (see /calls/claim and /calls/answer). Plain-text body with the
+// sign-in token inside, so the request goes at once, without a CORS preflight first. Gives
+// null when the server can't be used, and the caller then uses Firestore directly.
+async function callServerRequest(path, body) {
+  if (typeof fetch !== 'function' || typeof BACKEND_URL === 'undefined' || !fbAuth?.currentUser) return null;
+  try {
+    const idToken = await fbAuth.currentUser.getIdToken();
+    const ctrl = typeof AbortController === 'function' ? new AbortController() : null;
+    const timer = ctrl ? setTimeout(() => ctrl.abort(), 6000) : null;
+    try {
+      const res = await fetch(BACKEND_URL + path, {
+        method: 'POST',
+        headers: { 'Content-Type': 'text/plain' },
+        body: JSON.stringify({ ...body, idToken }),
+        signal: ctrl ? ctrl.signal : undefined
+      });
+      if (!res.ok) return null;
+      return await res.json();
+    } finally { if (timer) clearTimeout(timer); }
+  } catch (_) { return null; }
+}
+
 
 function dismissIncomingCall(callId, reason) {
   const pending = pendingIncomingCall;
@@ -11911,6 +11948,7 @@ function showIncomingCallPrompt(callId, data) {
   }
   _ringInApp();
   refreshTurnCredentials(); // load call servers while it rings, not after Answer
+  if (typeof warmBackendConnection === 'function') warmBackendConnection(); // answering won't wait for it
   const partner = matchedUsers.find(u => u.id === data.callerId) || PROFILES_DATA.find(u => u.id === data.callerId);
   const name = partner?.name || data.callerName || 'Someone';
   // Call documents store the kind in `type`; push payloads use `callType` (their `type` is 'incoming_call').
@@ -12118,9 +12156,11 @@ async function acceptIncomingCall(incomingOverride) {
     const answer = await pc.createAnswer();
     answer.sdp = tuneCallSdp(answer.sdp);
     await pc.setLocalDescription(answer);
-    const stillOn = await fbDb.runTransaction(async tx => {
+    const sent = await callServerRequest('/calls/answer', { matchId: incoming.matchId, callId: incoming.callId, answer: { type: answer.type, sdp: answer.sdp } });
+    const stillOn = (sent && typeof sent.ok === 'boolean') ? sent.ok : await fbDb.runTransaction(async tx => {
       const cur = await tx.get(callRef);
       const st = cur.exists ? (cur.data() || {}).status : 'gone';
+      if (st === 'active' && ((cur.data() || {}).answer || {}).sdp === answer.sdp) return true; // the server sent it
       if (st !== 'ringing' && st !== 'connecting') return false;
       tx.update(callRef, { answer: { type: answer.type, sdp: answer.sdp }, status: 'active' });
       return true;
