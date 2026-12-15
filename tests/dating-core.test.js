@@ -86,7 +86,7 @@ test('free accounts hit the daily swipe cap; active VIP accounts do not', async 
 
 // ---------- reports ----------
 test('every reason the report sheet can send is accepted, records the reporter, and blocks the reported user', async () => {
-  const reasons = ['inappropriate', 'spam', 'fake', 'harassment', 'other'];
+  const reasons = ['inappropriate', 'spam', 'fake', 'harassment', 'underage', 'other'];
   for (const reason of reasons) {
     h.reset();
     const a = asUser('a'); asUser('b', { displayName: 'Bola' });
