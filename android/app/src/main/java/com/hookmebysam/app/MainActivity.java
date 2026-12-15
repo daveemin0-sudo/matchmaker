@@ -29,6 +29,15 @@ public class MainActivity extends BridgeActivity {
 
     private static WeakReference<MainActivity> current = new WeakReference<>(null);
 
+    /** The app was started behind a ringing call screen, so it is ready when the call is answered. */
+    static final String ACTION_WARM = "warm";
+    private boolean warming;
+
+    static boolean isRunning() {
+        MainActivity a = current.get();
+        return a != null && !a.isFinishing();
+    }
+
     /**
      * Before the app is brought to the front for an answered call: let it show over the lock
      * screen, so answering never asks to unlock (Android checks this when the app comes forward).
@@ -145,6 +154,12 @@ public class MainActivity extends BridgeActivity {
             showConnecting(pendingConnecting);
             pendingConnecting = null;
         }
+        if (warming) {
+            warming = false;
+            // Loading goes on behind the call screen, which comes back in front at once.
+            if (!IncomingCallActivity.bringBackToFront(this)) moveTaskToBack(true);
+            overridePendingTransition(0, 0);
+        }
     }
 
     @Override
@@ -158,6 +173,13 @@ public class MainActivity extends BridgeActivity {
         if (intent == null) return;
         String action = intent.getStringExtra(NotificationHelper.EXTRA_ACTION);
         if (action != null) PushLog.add(this, "  app received: " + action);
+        if (ACTION_WARM.equals(action)) {
+            intent.removeExtra(NotificationHelper.EXTRA_ACTION); // nothing for the web app to do
+            // Only for the moment it takes to start: the call screen then covers it again.
+            warming = true;
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) setShowWhenLocked(true);
+            return;
+        }
         if (!"answer".equals(action)) return;
         callActive = true;
         NotificationHelper.cancelCall(this, intent.getStringExtra("callId"), false);
