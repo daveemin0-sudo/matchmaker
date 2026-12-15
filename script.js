@@ -11949,6 +11949,16 @@ function showIncomingCallPrompt(callId, data) {
   setTimeout(() => { const panel = ov.querySelector('[role="dialog"]') || ov; if (!panel.hasAttribute('tabindex')) panel.setAttribute('tabindex', '-1'); panel.setAttribute('data-dialog-focus', ''); panel.focus({ preventScroll: true }); }, 50);
 }
 
+// Answering: each step's time goes to the phone's call log, so Settings > Calls on this phone
+// can say which step a slow answer spent its time on. How long the page had been open says
+// whether the app had only just started (answering from a closed app).
+function answerStepLogger(took) {
+  if (typeof nativeLog === 'function' && typeof performance !== 'undefined' && performance.now) {
+    nativeLog('answer: app open for ' + (performance.now() / 1000).toFixed(1) + ' s');
+  }
+  return (what) => { if (typeof nativeLog === 'function') nativeLog('answer: ' + what + ' after ' + took()); };
+}
+
 // Answering used to do one step after another: read the call, take it, fetch the call
 // servers, then start the microphone/camera, each waiting for the last. On a phone that added
 // up to 10 seconds or more of "Connecting…". Now they all start at once.
@@ -11974,6 +11984,8 @@ async function acceptIncomingCall(incomingOverride) {
   // Start the microphone/camera and the call servers while the call is being taken.
   let mediaPromise = knownType ? startCallMedia(type) : null;
   if (mediaPromise) mediaPromise.catch(() => {});
+  const logStep = answerStepLogger(took); // each step's time, for Settings > Calls on this phone
+  if (mediaPromise) mediaPromise.then(() => logStep('camera and microphone ready'), () => {});
   const turnReady = refreshTurnCredentials().catch(() => {});
   const dropMedia = () => {
     if (mediaPromise) mediaPromise.then(st => {
@@ -11999,7 +12011,7 @@ async function acceptIncomingCall(incomingOverride) {
       pc.__unsubCandidates = activeCandidateListener;
       return pc;
     });
-    prebuilt.catch(() => {});
+    prebuilt.then(() => logStep('connection ready'), () => {});
   }
   const dropPrebuilt = () => {
     if (!prebuilt) return;
