@@ -769,7 +769,7 @@ body, .app-shell { background-color: var(--bg); }
 .nav-tab.active .nav-icon-wrap { background: var(--glow) !important; color: #fff !important; box-shadow: var(--glow-shadow); transform: translateY(-1px); }
 .nav-tab.active .nav-label { color: var(--text); font-weight: 800; }
 .nav-tab:active .nav-icon-wrap { transform: scale(0.9); }
-.nav-tab .nav-count-badge { top: -4px; left: calc(100% - 14px); box-shadow: 0 0 0 2px var(--surface-raised); }
+.nav-tab .nav-count-badge { position: absolute; margin-left: 0; top: -4px; left: calc(100% - 14px); box-shadow: 0 0 0 2px var(--surface-raised); }
 @media (min-width: 900px) {
   .bottom-nav { margin: 0; border-radius: 0; box-shadow: none; backdrop-filter: none; -webkit-backdrop-filter: none; }
 }

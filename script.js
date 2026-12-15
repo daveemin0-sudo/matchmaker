@@ -3450,7 +3450,7 @@ async function confirmAccountLink() {
   } finally {
     if (submitBtn) {
       submitBtn.disabled = false;
-      submitBtn.textContent = 'Verify & Link';
+      submitBtn.textContent = 'Verify and link';
     }
   }
 }
@@ -3878,7 +3878,7 @@ async function completeSignup() {
       .catch((err) => {
         console.warn("Signup error code:", err.code, err.message);
         const msgs = {
-          'auth/email-already-in-use': 'An account with this email address already exists. Please Sign In instead.',
+          'auth/email-already-in-use': 'An account with this email address already exists. Sign in instead.',
           'auth/weak-password': 'Password is too weak. Please use at least 8 characters with uppercase, numbers, and symbols.',
           'auth/invalid-email': 'Please enter a valid, real email address.'
         };
@@ -6293,7 +6293,7 @@ function renderChatsInbox(filterQuery) {
     col.innerHTML = officialRowHtml(filterQuery || '') + `
       <div class="empty">
         <svg class="i" aria-hidden="true"><use href="#i-message-circle"/></svg>
-        <div class="empty-title">No conversations yet</div>
+        <div class="empty-title">No chats with matches yet</div>
         <p class="empty-text">When you match with someone, you can message them here.</p>
         <button type="button" class="btn btn-primary" onclick="switchTab('discovery')">Go to Discover</button>
       </div>`;
