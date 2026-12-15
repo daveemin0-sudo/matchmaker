@@ -571,6 +571,7 @@ function listenToAuthChanges() {
          window.appState.isLoggedIn = false;
          window.appState.isVip = false;
        }
+      if (typeof window.resetLoginButton === 'function') window.resetLoginButton();
       if (typeof showScreen === 'function') showScreen('login');
       if (typeof updateHeader === 'function') updateHeader('login');
     }
