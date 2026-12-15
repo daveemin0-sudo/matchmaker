@@ -49,9 +49,55 @@ public class IncomingCallActivity extends AppCompatActivity {
                 moveTaskToBack(true);
             }
         });
-        handler.postDelayed(this::finish, NotificationHelper.RING_TIMEOUT_MS);
+        handler.postDelayed(this::close, NotificationHelper.RING_TIMEOUT_MS);
         startPulse();
         if (getIntent().getBooleanExtra(EXTRA_AUTO_ANSWER, false)) answer();
+        else warmAppBehind();
+    }
+
+    /** Brings this screen back in front of the app that was just started behind it. */
+    static final String EXTRA_BACK_TO_FRONT = "hmbs_back_to_front";
+
+    /** True when this screen started the app behind itself, so it must not be left on screen. */
+    private boolean warmedApp;
+    private boolean answered;
+
+    /**
+     * A closed app takes several seconds to open after Answer, and its camera and microphone are
+     * slow to start. So while the phone rings, start the app behind this screen: by the time
+     * Answer is tapped it is open, signed in and ready. Nothing is turned on until Answer.
+     */
+    private void warmAppBehind() {
+        if ("1".equals(data.get("test")) || MainActivity.isRunning()) return;
+        try {
+            Intent warm = new Intent(this, MainActivity.class);
+            warm.addFlags(Intent.FLAG_ACTIVITY_NO_ANIMATION);
+            warm.putExtra(NotificationHelper.EXTRA_ACTION, MainActivity.ACTION_WARM);
+            warmedApp = true;
+            startActivity(warm);
+            overridePendingTransition(0, 0);
+            PushLog.add(this, "  starting the app while it rings");
+        } catch (Exception e) {
+            warmedApp = false;
+            PushLog.add(this, "  could not start the app while it rings: " + e.getClass().getSimpleName());
+        }
+    }
+
+    /** Called by the app once it has started behind this screen. */
+    static boolean bringBackToFront(android.content.Context ctx) {
+        IncomingCallActivity a = current.get();
+        if (a == null || a.isFinishing()) return false;
+        Intent back = new Intent(ctx, IncomingCallActivity.class);
+        back.addFlags(Intent.FLAG_ACTIVITY_REORDER_TO_FRONT | Intent.FLAG_ACTIVITY_NO_ANIMATION);
+        back.putExtra(EXTRA_BACK_TO_FRONT, true);
+        ctx.startActivity(back);
+        return true;
+    }
+
+    /** Leaves the screen; an app started only for this call goes back to the background with it. */
+    private void close() {
+        if (warmedApp && !answered) moveTaskToBack(true);
+        finish();
     }
 
     /** "Answer" on the ringing notification comes through this (lock-screen safe) screen. */
@@ -60,6 +106,7 @@ public class IncomingCallActivity extends AppCompatActivity {
     @Override
     protected void onNewIntent(Intent intent) {
         super.onNewIntent(intent);
+        if (intent.getBooleanExtra(EXTRA_BACK_TO_FRONT, false)) { overridePendingTransition(0, 0); return; }
         setIntent(intent);
         bind(intent);
         if (intent.getBooleanExtra(EXTRA_AUTO_ANSWER, false)) answer();
@@ -131,7 +178,8 @@ public class IncomingCallActivity extends AppCompatActivity {
     }
 
     private void answer() {
-        PushLog.add(this, "  answered on the call screen");
+        PushLog.add(this, "  answered on the call screen" + (MainActivity.isRunning() ? " (app already open)" : ""));
+        answered = true;
         NotificationHelper.cancelCall(this, callId, false);
         boolean isTest = "1".equals(data.get("test"));
         Intent open = NotificationHelper.appIntent(this, data, isTest ? "open" : "answer");
@@ -157,7 +205,7 @@ public class IncomingCallActivity extends AppCompatActivity {
     static void finishFor(String callId) {
         IncomingCallActivity a = current.get();
         if (a == null) return;
-        if (callId == null || callId.equals(a.callId)) a.runOnUiThread(a::finish);
+        if (callId == null || callId.equals(a.callId)) a.runOnUiThread(a::close);
     }
 
     @Override
