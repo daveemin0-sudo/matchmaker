@@ -11369,7 +11369,7 @@ function startCallTimer(type) {
 }
 
 function getVideoCallConstraints(facingMode = 'user') {
-  const quality = localStorage.getItem('videoCallQuality') || '720p';
+  const quality = localStorage.getItem('videoCallQuality') || '1080p';
   if (quality === '1080p') {
     return {
       facingMode: facingMode,
@@ -12648,7 +12648,7 @@ function resetCallExtras(type) {
 // and take a while to climb, which looks blurry at the start of every video call.
 function tuneCallSdp(sdp) {
   if (!sdp || typeof sdp !== 'string') return sdp;
-  const quality = localStorage.getItem('videoCallQuality') || '720p';
+  const quality = localStorage.getItem('videoCallQuality') || '1080p';
   const max = quality === '1080p' ? 2500 : (quality === '720p' ? 1500 : 600);
   const start = Math.min(1200, max);
   const lines = sdp.split('\r\n');
@@ -12668,7 +12668,7 @@ function tuneCallSdp(sdp) {
 
 function tuneVideoSender(sender) {
   if (!sender || !sender.track || sender.track.kind !== 'video') return;
-  const quality = localStorage.getItem('videoCallQuality') || '720p';
+  const quality = localStorage.getItem('videoCallQuality') || '1080p';
   const maxBitrate = quality === '1080p' ? 2500000 : (quality === '720p' ? 1500000 : 600000);
   try {
     const params = sender.getParameters();
@@ -14981,7 +14981,7 @@ function renderSettingsScreen() {
   }
 
   // Video call streaming quality subtext
-  const currentQuality = localStorage.getItem('videoCallQuality') || '720p';
+  const currentQuality = localStorage.getItem('videoCallQuality') || '1080p';
   const qualitySub = document.getElementById('videoQualitySubtext');
   if (qualitySub) {
     if (currentQuality === '1080p') qualitySub.textContent = '1080p (uses more data)';
@@ -19794,7 +19794,7 @@ window.requestAllDevicePermissions = requestAllDevicePermissions;
 
 // Video Call Quality Selection Modal
 function openVideoQualityModal() {
-  const current = localStorage.getItem('videoCallQuality') || '720p';
+  const current = localStorage.getItem('videoCallQuality') || '1080p';
   const options = [
     ['1080p', '1080p', 'Sharpest picture (1920×1080). Uses the most data.'],
     ['720p', '720p', 'Balanced picture (1280×720). Moderate data use.'],
