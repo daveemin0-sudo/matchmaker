@@ -50,6 +50,9 @@
 .call-check-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: var(--s-3); }
 .call-check-list li { display: flex; align-items: center; gap: var(--s-3); }
 .call-check-list .cc-text { flex: 1; min-width: 0; }
+.call-check-log { margin-top: var(--s-3); font-size: var(--fs-xs); color: var(--text-2, inherit); }
+.call-check-log summary { cursor: pointer; font-weight: 600; padding: var(--s-2) 0; }
+.call-check-log pre { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; font-family: ui-monospace, monospace; font-size: 11px; line-height: 1.5; }
 .call-check-list .cc-title { font-weight: 600; }
 .call-check-list .cc-sub { font-size: var(--fs-sm); color: var(--text-2); }
 .call-check-summary { margin: var(--s-4) 0 0; color: var(--text-2); font-size: var(--fs-sm); }

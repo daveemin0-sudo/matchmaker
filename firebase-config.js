@@ -2010,6 +2010,16 @@ async function openCallCheck() {
     }
     list.appendChild(li);
   }
+  // The last answered calls, step by step with the time of each (no names): shows where the
+  // seconds between pressing Answer and "Connected" go.
+  const steps = String(d.log || '').split('\n').filter(l => /answer|connecting screen|call failed/i.test(l)).slice(0, 8);
+  if (steps.length) {
+    const det = document.createElement('details');
+    det.className = 'call-check-log';
+    det.innerHTML = '<summary>Last answered calls</summary><pre></pre>';
+    det.querySelector('pre').textContent = steps.reverse().join('\n');
+    ov.querySelector('.sheet-body').appendChild(det);
+  }
   ov.querySelector('.call-check-summary').textContent = items.every(it => it.ok)
     ? 'All set. Calls will ring on this phone, even when the app is closed.'
     : 'Tap Fix next to each item above so calls always reach you.';
@@ -2076,19 +2086,22 @@ async function handleNativeNotificationAction(a) {
   // fromUserId (newer pushes) is the person; matchId is the chat ("uidA_uidB"), which openChat maps.
   const chatTarget = a.callerId || a.fromUserId || a.matchId;
   if (a.type === 'incoming_call' && a.callId && a.matchId) {
-    if (typeof openChat === 'function' && chatTarget) openChat(chatTarget);
+    const openTheChat = () => { if (typeof openChat === 'function' && chatTarget) openChat(chatTarget); };
+    const answering = a.action === 'answer' && typeof acceptIncomingCall === 'function';
+    // Answering: the chat opens once the call is connected, so loading it doesn't slow the call.
+    if (!answering) openTheChat();
     // The in-app call listener may have connected it already (see showIncomingCallPrompt).
     const connectedElsewhere = () => a.action === 'answer' &&
       (window._nativeAnsweredCallId !== String(a.callId) || (typeof activePeerConnection !== 'undefined' && activePeerConnection));
     try {
-      if (connectedElsewhere()) return;
-      if (a.action === 'answer' && typeof acceptIncomingCall === 'function') {
+      if (connectedElsewhere()) { if (answering) openTheChat(); return; }
+      if (answering) {
         // Answer at once: taking the call checks it still rings and loads it, so a separate
         // read first only added a wait.
-        nativeLog('answered: connecting the call');
+        nativeLog('answered: app ready, connecting the call');
         window._nativeAnsweredCallId = null;
         pendingIncomingCall = { callId: a.callId, matchId: a.matchId, callerId: a.callerId || a.fromUserId, callerName: a.callerName, callType: a.callType };
-        acceptIncomingCall();
+        Promise.resolve(acceptIncomingCall()).catch(() => {}).then(openTheChat);
         return;
       }
       const cref = fbDb.collection('matches').doc(a.matchId).collection('calls').doc(a.callId);

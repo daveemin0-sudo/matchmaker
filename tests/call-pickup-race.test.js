@@ -117,3 +117,21 @@ test('answering starts the microphone, the call servers and taking the call toge
   assert.match(accept, /new RTCPeerConnection\(\{ \.\.\.peerConnectionConfig, iceCandidatePoolSize: 1 \}\)/);
   assert.match(accept, /_acceptingCallId === String\(incoming\.callId\)/, 'answered twice connects once');
 });
+
+test('a new call starts at 0:00: the last call\'s time is never left next to "Calling…"', () => {
+  assert.match(src, /function resetCallTimerUi\(\) \{[\s\S]{0,200}callLiveTimer[\s\S]{0,80}textContent = '0:00'; aEl\.style\.display = 'none';/);
+  const start = extract('async function startPeerCall(', '\n// The ringing stops everywhere');
+  assert.match(start, /resetCallTimerUi\(\);\s*updateCallUi\(type, 'Calling\.\.\. /);
+  const accept = extract('async function acceptIncomingCall(', 'async function declineIncomingCall(');
+  assert.match(accept, /resetCallTimerUi\(\);\s*updateCallUi\(type, 'Connecting…'\)/);
+  const end = extract('function endCall(', 'function endVideoCall(');
+  assert.match(end, /resetCallTimerUi\(\);/);
+});
+
+test('video calls: shading reaches the screen edges, and a double-tap shows the whole picture', () => {
+  const css = fs.readFileSync(path.join(__dirname, '..', 'css', 'call.css'), 'utf8');
+  assert.match(css, /\.video-call-ov::before \{ top: 0; height: calc\(var\(--safe-top\) \+ 120px\)/);
+  assert.doesNotMatch(css, /\.video-call-ov \.call-top-actions \{ background:/, 'no shading that starts below the status bar space');
+  assert.match(css, /\.video-remote-bg\.fit-whole video \{ object-fit: contain; \}/);
+  assert.match(src, /bg\.classList\.toggle\('fit-whole'\)/);
+});
