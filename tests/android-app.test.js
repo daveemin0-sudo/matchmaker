@@ -179,6 +179,12 @@ test('"Answer" on the call screen opens the chat and answers that call', async (
   assert.equal(typeof listeners.notificationAction, 'function');
   await ctx.handleNativeNotificationAction({ action: 'answer', type: 'incoming_call', matchId: 'ada_bob', callId: 'c9', callerId: 'ada' });
   assert.deepEqual(calls.filter(c => Array.isArray(c)), [['openChat', 'ada'], ['accept', 'c9', 'ada_bob']]);
+  // Answering doesn't read the call first: taking it (in acceptIncomingCall) is the check.
+  assert.equal(ctx.pendingIncomingCall.callerId, 'ada');
+  const cfg = read('firebase-config.js');
+  const answer = cfg.slice(cfg.indexOf("if (a.action === 'answer' && typeof acceptIncomingCall === 'function') {"), cfg.indexOf("const cref = fbDb.collection('matches').doc(a.matchId)"));
+  assert.match(answer, /acceptIncomingCall\(\);\s*return;/);
+  assert.doesNotMatch(answer, /\.get\(/);
 });
 
 test('tapping a message opens that chat; tapping a test notification only opens the app', async () => {
@@ -263,7 +269,7 @@ test('Answer like WhatsApp: one tap connects; a repeated tap or the in-app box n
 
   // The in-app listener connected it first (it clears the answered id): no "already ended" toast.
   const s2 = nativeSandbox();
-  s2.ctx.fbDb = { collection: () => ({ doc: () => ({ collection: () => ({ doc: () => ({ get: async () => { s2.ctx.window._nativeAnsweredCallId = null; return { exists: true, data: () => ({ status: 'answered' }) }; } }) }) }) }) };
+  s2.ctx.openChat = () => { s2.ctx.window._nativeAnsweredCallId = null; };
   await s2.ctx.handleNativeNotificationAction({ ...tap, callId: 'c8' });
   assert.deepEqual(s2.calls.filter(c => Array.isArray(c) && c[0] !== 'openChat'), []);
 });
