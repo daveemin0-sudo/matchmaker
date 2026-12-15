@@ -17347,6 +17347,7 @@ const REPORT_REASON_OPTIONS = [
   ['spam', 'Spam, advertising or a scam'],
   ['fake', 'Fake profile or impersonation'],
   ['harassment', 'Harassment, hate speech or abuse'],
+  ['underage', 'Someone under 18, or harm to a child'],
   ['other', 'Something else']
 ];
 

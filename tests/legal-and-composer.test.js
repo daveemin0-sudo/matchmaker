@@ -85,3 +85,13 @@ test('Google Play: a public page to delete an account without the app, linked fr
   for (const f of ['terms', 'privacy', 'guidelines', 'copyright']) assert.match(read(f + '.html'), /href="\/delete-account"/);
   assert.match(L.privacy.body, /hookmebysam\.com\/delete-account/);
 });
+
+test('child safety standards page for Google Play: public, linked, with a contact and an in-app report reason', () => {
+  const page = read('child-safety.html');
+  assert.match(page, /<h1>Child Safety Standards<\/h1>/);
+  assert.match(page, /zero tolerance for child sexual abuse and exploitation/);
+  assert.match(page, /mailto:hookmebysam@gmail\.com/, 'a child safety contact is published');
+  assert.match(page, /Someone under 18, or harm to a child/, 'the page names the in-app report reason');
+  for (const f of ['terms', 'privacy', 'guidelines', 'copyright']) assert.match(read(f + '.html'), /href="\/child-safety"/, f + ' links to it');
+  assert.match(read('script.js'), /\['underage', 'Someone under 18, or harm to a child'\]/, 'members can report a possible minor in the app');
+});
