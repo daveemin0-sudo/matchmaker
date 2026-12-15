@@ -338,9 +338,11 @@ let deletedConvoIds = (() => {
     return new Set();
   }
 })();
+// One set of Discover defaults, used for a new account, the filter sheet, Settings and Reset.
+const DISCOVERY_DEFAULTS = { maxDistance: 50, minAge: 18, maxAge: 50 };
 let settings = {
-  maxDistance: 50,
-  minAge: 18, maxAge: 35,
+  maxDistance: DISCOVERY_DEFAULTS.maxDistance,
+  minAge: DISCOVERY_DEFAULTS.minAge, maxAge: DISCOVERY_DEFAULTS.maxAge,
   intent: 'all',
   verifiedOnly: false,
   notifMatches: true,
@@ -3448,7 +3450,7 @@ async function confirmAccountLink() {
   } finally {
     if (submitBtn) {
       submitBtn.disabled = false;
-      submitBtn.textContent = 'Verify & Link';
+      submitBtn.textContent = 'Verify and link';
     }
   }
 }
@@ -3570,6 +3572,16 @@ function selectGender(gender, el) {
   el.setAttribute('aria-checked', 'true');
 }
 
+
+window.normalizeInterestedIn = normalizeInterestedIn;
+function selectSignupInterestedIn(value, el) {
+  appState.signupInterestedIn = normalizeInterestedIn(value);
+  document.querySelectorAll('.meet-option').forEach(o => { o.classList.remove('selected'); o.setAttribute('aria-checked', 'false'); });
+  el.classList.add('selected');
+  el.setAttribute('aria-checked', 'true');
+}
+window.selectSignupInterestedIn = selectSignupInterestedIn;
+
 function toggleInterest(tag, el) {
   if (el.classList.contains('selected')) {
     el.classList.remove('selected');
@@ -3649,14 +3661,19 @@ function nextSignupStep() {
       if (errorEl) errorEl.textContent = 'Please enter your first name.';
       return;
     }
-    if (isNaN(age) || age < 18 || age > 80) {
-      if (errorEl) errorEl.textContent = 'Please enter a valid age (18–80).';
+    if (isNaN(age) || age < 18 || age > 99) {
+      if (errorEl) errorEl.textContent = 'Enter an age from 18 to 99.';
       return;
     }
     if (!appState.signupGender) {
       if (errorEl) errorEl.textContent = 'Please choose how you identify.';
       return;
     }
+    if (!appState.signupInterestedIn) {
+      if (errorEl) errorEl.textContent = 'Choose who you want to meet.';
+      return;
+    }
+    currentUser.interestedIn = appState.signupInterestedIn;
     currentUser.name = name;
     currentUser.age = age;
     currentUser.gender = appState.signupGender;
@@ -3678,7 +3695,8 @@ function nextSignupStep() {
       return;
     }
     currentUser.bio = bio;
-    currentUser.location = location || 'Lagos, Nigeria';
+    // Location is optional: a blank answer stays blank rather than becoming Lagos.
+    currentUser.location = location;
     currentUser.intent = appState.signupIntent || 'relationship';
     if (typeof calculateProfileCompleteness === 'function') {
       calculateProfileCompleteness();
@@ -3710,6 +3728,16 @@ async function syncPublicProfileToFirestore(fields = {}) {
   return syncPublicProfileToBackend(fields);
 }
 
+// Email sign-up does not ask for a username, so one is made from the first name plus four
+// digits (ade_4821). Many people share a first name, and a 2-letter name alone is too short.
+// They can change it any time in Settings.
+function makeStarterUsername(name) {
+  const base = String(name || '').toLowerCase().replace(/[^a-z0-9_]/g, '').slice(0, 20) || 'user';
+  const digits = String(Math.floor(1000 + Math.random() * 9000));
+  return `${base}_${digits}`;
+}
+window.makeStarterUsername = makeStarterUsername;
+
 async function completeSignup() {
   const email = (document.getElementById('signupEmail')?.value || '').trim();
   let phone = (document.getElementById('signupPhone')?.value || '').replace(/\D/g, '');
@@ -3736,8 +3764,10 @@ async function completeSignup() {
     return;
   }
 
-  if (!phone || phone.length < 10) {
-    if (errorEl) errorEl.textContent = 'Please enter a valid 10-digit Nigerian phone number.';
+  // The phone number is optional until text-message codes are switched on; if one is given
+  // it must still look like a Nigerian number.
+  if (phone && phone.length !== 10) {
+    if (errorEl) errorEl.textContent = 'Enter a 10-digit Nigerian number after +234, or leave it blank.';
     return;
   }
 
@@ -3767,7 +3797,7 @@ async function completeSignup() {
   const signupGender = currentUser.gender || appState.signupGender || '';
   const signupInterests = [...(currentUser.interests || appState.signupInterests || [])];
   const signupBio = (currentUser.bio || document.getElementById('signupBio')?.value || '').trim();
-  const signupLocation = (currentUser.location || document.getElementById('signupLocation')?.value || '').trim() || 'Lagos, Nigeria';
+  const signupLocation = (currentUser.location || document.getElementById('signupLocation')?.value || '').trim();
   const signupPhotos = (window._signupPhotos || []).filter(Boolean).length
     ? (window._signupPhotos || []).filter(Boolean)
     : (userPhoto ? [userPhoto] : []);
@@ -3805,16 +3835,20 @@ async function completeSignup() {
         const profileData = {
           id: user.uid,
           email: email,
-          phone: '+234' + phone,
+          phone: phone ? '+234' + phone : '',
           phoneVerified: false,
           name: userName,
           displayName: userName,
-          username: (currentUser.username || userName).toLowerCase().replace(/[^a-z0-9_]/g, '') || 'user',
+          username: currentUser.username || makeStarterUsername(userName),
           age: finalSignupAge,
           bio: signupBio,
           gender: signupGender,
           interests: signupInterests,
           location: signupLocation,
+          // Who they want to meet and what they are looking for are saved to the account, so
+          // Discover and matching use them on every phone, not only this one.
+          interestedIn: normalizeInterestedIn(currentUser.interestedIn || appState.signupInterestedIn) || 'everyone',
+          intent: normalizeIntent(currentUser.intent || appState.signupIntent) || '',
           image: userPhoto,
           avatar: userPhoto,
           photos: signupPhotos,
@@ -3844,7 +3878,7 @@ async function completeSignup() {
       .catch((err) => {
         console.warn("Signup error code:", err.code, err.message);
         const msgs = {
-          'auth/email-already-in-use': 'An account with this email address already exists. Please Sign In instead.',
+          'auth/email-already-in-use': 'An account with this email address already exists. Sign in instead.',
           'auth/weak-password': 'Password is too weak. Please use at least 8 characters with uppercase, numbers, and symbols.',
           'auth/invalid-email': 'Please enter a valid, real email address.'
         };
@@ -3910,6 +3944,20 @@ function normalizeIntent(value) {
   const v = String(value || '').trim().toLowerCase();
   return INTENT_ALIASES[v] || (INTENT_LABELS[v] ? v : '');
 }
+// "I want to meet" decides who Discover shows. It is saved to the account in the same three
+// words the server understands: men, women or everyone.
+function normalizeInterestedIn(value) {
+  const v = String(value || '').trim().toLowerCase();
+  if (v === 'men' || v === 'man' || v === 'male') return 'men';
+  if (v === 'women' || v === 'woman' || v === 'female') return 'women';
+  if (v === 'everyone' || v === 'anyone' || v === 'both' || v === 'all') return 'everyone';
+  return '';
+}
+// The Discover filter offers the same five answers as sign-up and Edit profile, in short words.
+const FILTER_INTENT_LABELS = {
+  all: 'Open to all', 'relationship': 'Serious', 'long-term dating': 'Long-term',
+  'casual dating': 'Casual', 'friendship': 'Friends', 'figuring it out': 'Not sure yet'
+};
 const EMOJI_RE = /[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}\u{FE0F}]/gu;
 const stripEmoji = (str) => String(str || '').replace(EMOJI_RE, '').trim();
 function joinList(items) {
@@ -4264,7 +4312,7 @@ function renderDiscoverEmptyNext() {
   if (settings.verifiedOnly) rows.push(['badge-check', 'Showing verified people only', 'Show everyone', 'showEveryoneInDiscover()']);
   const liked = (typeof _likesYou !== 'undefined' && _likesYou.count) || 0;
   if (liked > 0) rows.push(['heart', `${liked} ${liked === 1 ? 'person likes' : 'people like'} you`, 'See who', "switchTab('matches')"]);
-  const dist = parseInt(settings.maxDistance || 50, 10);
+  const dist = parseInt(settings.maxDistance || DISCOVERY_DEFAULTS.maxDistance, 10);
   if (dist < 200) rows.push(['map-pin', `Look further than ${dist} km`, `Up to ${Math.min(dist + 50, 200)} km`, 'widenDiscoveryDistance()']);
   rows.push(['user-plus', 'Bring your friends to Hook Me', 'Invite', 'openInviteSheet()']);
   box.innerHTML = rows.map(([icon, text, cta, act]) => `<button type="button" class="empty-next-row" onclick="${act}">
@@ -4280,7 +4328,7 @@ function showEveryoneInDiscover() {
 }
 window.showEveryoneInDiscover = showEveryoneInDiscover;
 function widenDiscoveryDistance() {
-  settings.maxDistance = Math.min(parseInt(settings.maxDistance || 50, 10) + 50, 200);
+  settings.maxDistance = Math.min(parseInt(settings.maxDistance || DISCOVERY_DEFAULTS.maxDistance, 10) + 50, 200);
   try { if (typeof saveToStorage === 'function') saveToStorage(); } catch (_) {}
   ['distanceSlider', 'filterDistanceSlider'].forEach(id => { const el = document.getElementById(id); if (el) { el.value = settings.maxDistance; if (typeof updateSliderGradient === 'function') updateSliderGradient(el); } });
   ['distanceLabel', 'filterDistanceVal'].forEach(id => { const el = document.getElementById(id); if (el) el.textContent = `${settings.maxDistance} km`; });
@@ -6245,7 +6293,7 @@ function renderChatsInbox(filterQuery) {
     col.innerHTML = officialRowHtml(filterQuery || '') + `
       <div class="empty">
         <svg class="i" aria-hidden="true"><use href="#i-message-circle"/></svg>
-        <div class="empty-title">No conversations yet</div>
+        <div class="empty-title">No chats with matches yet</div>
         <p class="empty-text">When you match with someone, you can message them here.</p>
         <button type="button" class="btn btn-primary" onclick="switchTab('discovery')">Go to Discover</button>
       </div>`;
@@ -14096,7 +14144,10 @@ function renderProfileScreen() {
   if (nameEl) nameEl.textContent = displayAge ? `${displayName}, ${displayAge}` : displayName;
 
   const vipBadge = document.getElementById('profileVipBadge');
-  if (vipBadge) vipBadge.style.display = appState.isVip ? 'inline-flex' : 'none';
+  if (vipBadge) {
+    vipBadge.style.display = appState.isVip ? 'inline-flex' : 'none';
+    setVipBadgeLabel(vipBadge);
+  }
 
   if (locEl) {
     locEl.hidden = !displayLoc;
@@ -14142,13 +14193,18 @@ function renderProfileScreen() {
   const vipSub = document.getElementById('hkVipSub');
   const vipCtaBtn = document.getElementById('hkVipCtaBtn');
   const goldRow = document.getElementById('hkGoldRow');
-  if (goldRow) goldRow.disabled = Boolean(appState.isVip);
-  if (vipHeading) vipHeading.textContent = appState.isVip ? 'Hook Me Gold is active' : 'Hook Me Gold';
-  if (vipSub) vipSub.textContent = 'Unlimited likes and rewinds';
+  // The member's own level is named (Plus, Gold or Platinum). Plus and Gold members can still
+  // open the plans to move up; only Platinum, the top level, has nothing more to offer.
+  const myLevel = typeof vipLevel === 'function' ? vipLevel() : null;
+  const topLevel = myLevel === 'platinum';
+  if (goldRow) goldRow.disabled = topLevel;
+  if (vipHeading) vipHeading.textContent = myLevel ? `${VIP_LEVEL_TITLE[myLevel]} is active` : 'Hook Me Gold';
+  if (vipSub) vipSub.textContent = !myLevel ? 'Unlimited likes and rewinds'
+    : (topLevel ? 'You have every feature' : 'See what the next level adds');
   if (vipCtaBtn) {
-    vipCtaBtn.textContent = appState.isVip ? 'Active' : 'See plans';
-    vipCtaBtn.classList.toggle('btn-gold', !appState.isVip);
-    vipCtaBtn.classList.toggle('btn-secondary', Boolean(appState.isVip));
+    vipCtaBtn.textContent = !myLevel ? 'See plans' : (topLevel ? 'Active' : 'Upgrade');
+    vipCtaBtn.classList.toggle('btn-gold', !topLevel);
+    vipCtaBtn.classList.toggle('btn-secondary', topLevel);
   }
 
   // Matches count: the same number the Matches tab shows.
@@ -14196,6 +14252,7 @@ function fillEditProfileForm(u = currentUser || {}) {
   set('editBio', String(u.bio || '').trim());
   set('editInterests', (Array.isArray(u.interests) ? u.interests.filter(Boolean) : []).join(', '));
   set('editIntent', normalizeIntent(u.intent));
+  set('editInterestedIn', normalizeInterestedIn(u.interestedIn) || 'everyone');
   set('editOccupation', u.occupation || life.occupation || '');
   set('editEducation', u.education || life.education || '');
   set('editWorkout', u.workout || life.workout || '');
@@ -14578,6 +14635,10 @@ function saveProfile() {
 
   // Optional answers stay empty when the person leaves them blank; nothing is filled in for them.
   currentUser.intent = val('editIntent');
+  const meetBefore = normalizeInterestedIn(currentUser.interestedIn) || 'everyone';
+  currentUser.interestedIn = normalizeInterestedIn(val('editInterestedIn')) || 'everyone';
+  const meetChanged = currentUser.interestedIn !== meetBefore;
+  if (meetChanged && typeof applyDiscoveryFilters === 'function') applyDiscoveryFilters();
   currentUser.occupation = val('editOccupation');
   currentUser.education = val('editEducation');
   currentUser.workout = val('editWorkout');
@@ -14608,6 +14669,7 @@ function saveProfile() {
       // phone, so after a reinstall or a cleared cache they came back blank and the profile
       // asked for them again.
       intent: currentUser.intent || '',
+      interestedIn: currentUser.interestedIn || 'everyone',
       occupation: currentUser.occupation || '',
       education: currentUser.education || '',
       workout: currentUser.workout || '',
@@ -14620,8 +14682,12 @@ function saveProfile() {
       updatedAt: firebase.firestore.FieldValue.serverTimestamp()
     }, { merge: true })
       // The server publishes from the account, so it is asked only once the answers are there.
-      .then(() => syncPublicProfileToFirestore({ age: currentUser.age, gender: currentUser.gender })
-        .catch(err => console.warn('Could not sync public profile:', err)))
+      .then(() => {
+        // A new "I want to meet" answer changes who Discover asks the server for.
+        if (meetChanged && typeof loadProfilesForDiscovery === 'function') loadProfilesForDiscovery();
+        return syncPublicProfileToFirestore({ age: currentUser.age, gender: currentUser.gender })
+          .catch(err => console.warn('Could not sync public profile:', err));
+      })
       .catch(err => {
         console.warn('Could not sync profile to Firestore:', err);
         showToast("Saved on this phone, but it couldn't reach your account. Check your connection and save again.", 'error', 6000);
@@ -14854,10 +14920,14 @@ function renderSettingsScreen() {
   // Gold status
   const vipStatus = document.getElementById('vipStatusRow');
   const goldCard = document.getElementById('settingsGoldCard');
-  if (vipStatus) vipStatus.textContent = appState.isVip ? 'Hook Me Gold is active' : 'Upgrade to Gold';
+  const myVipLevel = typeof vipLevel === 'function' ? vipLevel() : null;
+  if (vipStatus) vipStatus.textContent = myVipLevel ? `${VIP_LEVEL_TITLE[myVipLevel]} is active` : 'Upgrade to Gold';
+  const vipStatusSub = document.getElementById('vipStatusSub');
+  if (vipStatusSub) vipStatusSub.textContent = !myVipLevel ? 'Unlimited likes and rewinds'
+    : (myVipLevel === 'platinum' ? 'You have every feature' : 'Tap to see what the next level adds');
   if (goldCard) {
-    goldCard.disabled = Boolean(appState.isVip);
-    goldCard.classList.toggle('is-active', Boolean(appState.isVip));
+    goldCard.disabled = myVipLevel === 'platinum';
+    goldCard.classList.toggle('is-active', Boolean(myVipLevel));
   }
 
   // User email & verification status
@@ -15029,8 +15099,8 @@ async function saveCustomUsername() {
     if (errorEl) errorEl.textContent = 'Please enter a username.';
     return;
   }
-  if (!/^[a-z0-9_]{3,20}$/.test(rawVal)) {
-    if (errorEl) errorEl.textContent = 'Username must be 3–20 characters and contain only letters, numbers, and underscores.';
+  if (!/^[a-z0-9_]{3,30}$/.test(rawVal)) {
+    if (errorEl) errorEl.textContent = 'Use 3 to 30 letters, numbers or underscores.';
     return;
   }
 
@@ -15105,10 +15175,11 @@ function openDiscoveryFilterModal() {
   const modal = document.getElementById('discoveryFilterModal');
   if (!modal) return;
 
-  const maxDist = parseInt(settings.maxDistance || 50, 10);
-  const minAge = parseInt(settings.minAge || 20, 10);
-  const maxAge = parseInt(settings.maxAge || 35, 10);
-  _pendingFilterIntent = settings.intent || 'all';
+  const maxDist = parseInt(settings.maxDistance || DISCOVERY_DEFAULTS.maxDistance, 10);
+  const minAge = parseInt(settings.minAge || DISCOVERY_DEFAULTS.minAge, 10);
+  const maxAge = parseInt(settings.maxAge || DISCOVERY_DEFAULTS.maxAge, 10);
+  // Older saved filters used other words ("dating", "friends"); they become today's answers.
+  _pendingFilterIntent = normalizeIntent(settings.intent) || 'all';
   const vo = document.getElementById('filterVerifiedOnly');
   if (vo) vo.checked = Boolean(settings.verifiedOnly);
 
@@ -15145,8 +15216,7 @@ function openDiscoveryFilterModal() {
     chip.setAttribute('aria-pressed', String(on));
   });
   if (intentVal) {
-    const labels = { all: 'Open to all', relationship: 'Long-term', dating: 'Dating', friends: 'Friends' };
-    intentVal.textContent = labels[_pendingFilterIntent] || 'Open to all';
+    intentVal.textContent = FILTER_INTENT_LABELS[_pendingFilterIntent] || FILTER_INTENT_LABELS.all;
   }
 
   updateFilterCountPreview();
@@ -15205,8 +15275,7 @@ function selectFilterIntent(intent, btn) {
   if (btn) { btn.classList.add('active'); btn.setAttribute('aria-pressed', 'true'); }
   const intentVal = document.getElementById('filterIntentVal');
   if (intentVal) {
-    const labels = { all: 'Open to all', relationship: 'Long-term', dating: 'Dating', friends: 'Friends' };
-    intentVal.textContent = labels[intent] || 'Open to all';
+    intentVal.textContent = FILTER_INTENT_LABELS[intent] || FILTER_INTENT_LABELS.all;
   }
   updateFilterCountPreview();
   if (typeof haptic === 'function') haptic('selection');
@@ -15237,9 +15306,9 @@ function getMatchingProfilesCount(criteria) {
 }
 
 function updateFilterCountPreview() {
-  const dist = parseInt(document.getElementById('filterDistanceSlider')?.value || settings.maxDistance || 50, 10);
-  const minAge = parseInt(document.getElementById('filterMinAgeSlider')?.value || settings.minAge || 20, 10);
-  const maxAge = parseInt(document.getElementById('filterMaxAgeSlider')?.value || settings.maxAge || 35, 10);
+  const dist = parseInt(document.getElementById('filterDistanceSlider')?.value || settings.maxDistance || DISCOVERY_DEFAULTS.maxDistance, 10);
+  const minAge = parseInt(document.getElementById('filterMinAgeSlider')?.value || settings.minAge || DISCOVERY_DEFAULTS.minAge, 10);
+  const maxAge = parseInt(document.getElementById('filterMaxAgeSlider')?.value || settings.maxAge || DISCOVERY_DEFAULTS.maxAge, 10);
   const intent = _pendingFilterIntent || 'all';
 
   const verifiedOnly = Boolean(document.getElementById('filterVerifiedOnly')?.checked);
@@ -15297,9 +15366,11 @@ function applyDiscoveryFiltersAndClose() {
 window.applyDiscoveryFiltersAndClose = applyDiscoveryFiltersAndClose;
 
 function resetDiscoveryFilters() {
-  settings.maxDistance = 100;
-  settings.minAge = 18;
-  settings.maxAge = 60;
+  // Reset goes back to the same defaults a new account starts with.
+  const D = DISCOVERY_DEFAULTS;
+  settings.maxDistance = D.maxDistance;
+  settings.minAge = D.minAge;
+  settings.maxAge = D.maxAge;
   settings.intent = 'all';
   settings.verifiedOnly = false;
   { const vo = document.getElementById('filterVerifiedOnly'); if (vo) vo.checked = false; }
@@ -15308,19 +15379,21 @@ function resetDiscoveryFilters() {
   // Sync modal inputs
   const distSlider = document.getElementById('filterDistanceSlider');
   const distVal = document.getElementById('filterDistanceVal');
-  if (distSlider) { distSlider.value = 100; updateSliderGradient(distSlider); }
-  if (distVal) distVal.textContent = '100 km';
+  if (distSlider) { distSlider.value = D.maxDistance; updateSliderGradient(distSlider); }
+  if (distVal) distVal.textContent = `${D.maxDistance} km`;
 
   const minSlider = document.getElementById('filterMinAgeSlider');
   const maxSlider = document.getElementById('filterMaxAgeSlider');
   const minAgeVal = document.getElementById('filterMinAgeVal');
   const maxAgeVal = document.getElementById('filterMaxAgeVal');
   const ageVal = document.getElementById('filterAgeVal');
-  if (minSlider) { minSlider.value = 18; updateSliderGradient(minSlider); }
-  if (maxSlider) { maxSlider.value = 60; updateSliderGradient(maxSlider); }
-  if (minAgeVal) minAgeVal.textContent = '18';
-  if (maxAgeVal) maxAgeVal.textContent = '60';
-  if (ageVal) ageVal.textContent = '18 – 60';
+  if (minSlider) { minSlider.value = D.minAge; updateSliderGradient(minSlider); }
+  if (maxSlider) { maxSlider.value = D.maxAge; updateSliderGradient(maxSlider); }
+  if (minAgeVal) minAgeVal.textContent = String(D.minAge);
+  if (maxAgeVal) maxAgeVal.textContent = String(D.maxAge);
+  if (ageVal) ageVal.textContent = `${D.minAge} – ${D.maxAge}`;
+  const intentVal = document.getElementById('filterIntentVal');
+  if (intentVal) intentVal.textContent = FILTER_INTENT_LABELS.all;
 
   document.querySelectorAll('#filterIntentChips .filter-chip').forEach(c => {
     const on = c.dataset.intent === 'all';
@@ -15331,13 +15404,13 @@ function resetDiscoveryFilters() {
   // Sync settings screen
   const distSlider2 = document.getElementById('distanceSlider');
   const distLabel2 = document.getElementById('distanceLabel');
-  if (distSlider2) { distSlider2.value = 100; if (distLabel2) distLabel2.textContent = '100 km'; }
+  if (distSlider2) { distSlider2.value = D.maxDistance; if (distLabel2) distLabel2.textContent = `${D.maxDistance} km`; }
   const minSlider2 = document.getElementById('minAgeSlider');
   const maxSlider2 = document.getElementById('maxAgeSlider');
   const ageLabel2 = document.getElementById('ageRangeLabel');
-  if (minSlider2) minSlider2.value = 18;
-  if (maxSlider2) maxSlider2.value = 60;
-  if (ageLabel2) ageLabel2.textContent = '18–60';
+  if (minSlider2) minSlider2.value = D.minAge;
+  if (maxSlider2) maxSlider2.value = D.maxAge;
+  if (ageLabel2) ageLabel2.textContent = `${D.minAge}–${D.maxAge}`;
 
   // Clear swiped in session so all profiles can be seen again
   if (window._swipedProfileIds) window._swipedProfileIds.clear();
@@ -15393,9 +15466,9 @@ function updateEmptyStateFeedback() {
 
 function applyDiscoveryFilters(options = {}) {
   const curSettings = window.settings || settings;
-  const minAge = parseInt(curSettings.minAge || 18, 10);
-  const maxAge = parseInt(curSettings.maxAge || 60, 10);
-  const maxDistance = parseInt(curSettings.maxDistance || 100, 10);
+  const minAge = parseInt(curSettings.minAge || DISCOVERY_DEFAULTS.minAge, 10);
+  const maxAge = parseInt(curSettings.maxAge || DISCOVERY_DEFAULTS.maxAge, 10);
+  const maxDistance = parseInt(curSettings.maxDistance || DISCOVERY_DEFAULTS.maxDistance, 10);
   const intent = curSettings.intent || 'all';
 
   if (!window._masterDiscoveryPool || window._masterDiscoveryPool.length === 0) {
@@ -15831,6 +15904,16 @@ const VIP_LEVEL_PERKS = {
   gold: ['Unlimited likes and rewinds', 'See who liked you', '1 free Boost every week: 30 minutes at the front of Discover', '30+ Gold themes: Shattered, Eclipse, Kintsugi, Adire and more'],
   platinum: ['Everything in Gold', 'Add a note to your like, before you match', 'Your likes are shown first in their Discover']
 };
+// The crown badge names the member's own level, not always Gold.
+function setVipBadgeLabel(badge) {
+  if (!badge) return;
+  const lvl = vipLevel() || 'gold';
+  const label = VIP_LEVEL_TITLE[lvl].replace('Hook Me ', '');
+  const last = badge.lastChild;
+  if (last && last.nodeType === 3) last.textContent = label;
+  else badge.appendChild(document.createTextNode(label));
+}
+window.setVipBadgeLabel = setVipBadgeLabel;
 function vipLevel() { return appState.isVip ? (VIP_LEVEL_RANK[appState.vipLevel] ? appState.vipLevel : 'gold') : null; }
 function hasVipLevel(needed) { const l = vipLevel(); return Boolean(l && VIP_LEVEL_RANK[l] >= VIP_LEVEL_RANK[needed]); }
 window.vipLevel = vipLevel;
@@ -15891,7 +15974,7 @@ function selectVipLevel(level) {
   const week = PAYWALL_PLANS[base + 1], month = PAYWALL_PLANS[base + 2], quarter = PAYWALL_PLANS[base + 3];
   const set = (id, t) => { const el = document.getElementById(id); if (el) el.textContent = t; };
   set('planPrice1', week.label); set('planPrice2', month.label); set('planPrice3', quarter.label);
-  set('planNote1', 'Try it for 7 days');
+  set('planNote1', '7 days of access');
   set('planNote2', `${fmt(month.price / 4)} a week`);
   set('planNote3', `${fmt(quarter.price / 3)} a month`);
   // In the Play Store app, Google Play's own prices (in the person's currency) replace ours.
@@ -16268,7 +16351,10 @@ function applyVipUI() {
 
   // 3. Profile Screen VIP badge
   const profileVipBadge = document.getElementById('profileVipBadge');
-  if (profileVipBadge) profileVipBadge.style.display = isVip ? 'inline-flex' : 'none';
+  if (profileVipBadge) {
+    profileVipBadge.style.display = isVip ? 'inline-flex' : 'none';
+    setVipBadgeLabel(profileVipBadge);
+  }
 
   // 4. Badges (Rewind & AI count show infinity for VIP)
   updateLimitBadges();
@@ -20108,7 +20194,7 @@ async function obFinish() {
   if (_obState.gender) currentUser.gender = _obState.gender;
   if (_obState.bio) currentUser.bio = _obState.bio;
   if (_obState.interests.length) currentUser.interests = _obState.interests;
-  if (_obState.interestedIn) currentUser.interestedIn = _obState.interestedIn;
+  if (_obState.interestedIn) currentUser.interestedIn = normalizeInterestedIn(_obState.interestedIn) || 'everyone';
   if (_obState.intent) currentUser.intent = _obState.intent;
 
   if (typeof calculateProfileCompleteness === 'function') {
@@ -20169,13 +20255,20 @@ async function saveUserProfileToFirestore(user) {
     image: userPhoto,
     avatar: userPhoto,
     photos: userPhotos,
-    location: target.location || 'Lagos, Nigeria',
+    location: target.location || '',
     onboardingComplete: target.onboardingComplete === true,
     accountStatus: (cleanAge && target.gender && cleanUsername && target.onboardingComplete === true) ? 'active' : 'pending_onboarding',
     updatedAt: (typeof firebase !== 'undefined' && firebase.firestore?.FieldValue?.serverTimestamp)
       ? firebase.firestore.FieldValue.serverTimestamp()
       : Date.now()
   };
+
+  // Who they want to meet and what they are looking for go to the account too. They used to
+  // stay only on this phone, so Discover fell back to showing everyone after a reinstall.
+  const meet = normalizeInterestedIn(target.interestedIn);
+  if (meet) payload.interestedIn = meet;
+  const goal = normalizeIntent(target.intent);
+  if (goal) payload.intent = goal;
 
   if (typeof fbDb !== 'undefined' && fbDb) {
     try {
@@ -20663,13 +20756,13 @@ window.triggerSuperLike = function() {
 // ==========================================================
 // IN-APP RATING & FEEDBACK MODAL SYSTEM
 // ==========================================================
-let _currentRatingScore = 5;
+let _currentRatingScore = 0;
 
 function showRatingModal() {
   const overlay = document.getElementById('ratingModalOverlay');
   if (!overlay) return;
-  _currentRatingScore = 5;
-  setRatingScore(5);
+  // Start with no stars picked, so the rating is the person's own choice.
+  setRatingScore(0);
   overlay.style.display = 'flex';
   haptic('light');
 }
@@ -20684,8 +20777,10 @@ function setRatingScore(score) {
 
   const feedbackArea = document.getElementById('ratingFeedbackArea');
   if (feedbackArea) {
-    feedbackArea.style.display = score <= 4 ? '' : 'none';
+    feedbackArea.style.display = score >= 1 && score <= 4 ? '' : 'none';
   }
+  const sendBtn = document.getElementById('ratingSubmitBtn');
+  if (sendBtn) sendBtn.disabled = !(score >= 1);
 }
 window.setRatingScore = setRatingScore;
 
@@ -20696,6 +20791,10 @@ async function submitRating() {
   const errEl = document.getElementById('ratingError');
   const btn = document.getElementById('ratingSubmitBtn');
   if (errEl) errEl.textContent = '';
+  if (!(_currentRatingScore >= 1)) {
+    if (errEl) errEl.textContent = 'Pick a star rating first.';
+    return;
+  }
 
   if (typeof fbDb === 'undefined' || !fbDb || typeof fbAuth === 'undefined' || !fbAuth?.currentUser) {
     if (errEl) errEl.textContent = 'Sign in to send feedback.';

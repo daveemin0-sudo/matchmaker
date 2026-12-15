@@ -2,22 +2,22 @@
 <html lang="en">
 <head>
   <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover, interactive-widget=resizes-content">
-  <meta name="description" content="hookmebysam — Nigeria's #1 premium dating &amp; matchmaking app. Meet real people nearby, swipe, match, and connect.">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover, interactive-widget=resizes-content">
+  <meta name="description" content="Hook Me by Sam — Nigeria's #1 premium dating &amp; matchmaking app. Meet real people nearby, swipe, match, and connect.">
   <meta name="keywords" content="dating app, matchmaking, nigeria, lagos, relationships, meet people nearby">
     <meta name="mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="default">
-  <meta name="apple-mobile-web-app-title" content="hookmebysam">
+  <meta name="apple-mobile-web-app-title" content="Hook Me by Sam">
   <!-- Open Graph / Facebook -->
   <meta property="og:type" content="website">
   <meta property="og:url" content="https://hookmebysam.com/">
-  <meta property="og:title" content="hookmebysam | Premium Dating App">
+  <meta property="og:title" content="Hook Me by Sam | Dating app">
   <meta property="og:description" content="Meet amazing people near you. Premium connections, real vibes. Nigeria's #1 matchmaking app.">
   <meta property="og:image" content="https://hookmebysam.com/og-image.jpg">
   <!-- Twitter Card -->
   <meta name="twitter:card" content="summary_large_image">
-  <meta name="twitter:title" content="hookmebysam | Premium Dating App">
+  <meta name="twitter:title" content="Hook Me by Sam | Dating app">
   <meta name="twitter:description" content="Meet amazing people near you. Real vibes, premium connections.">
   <title>Hook Me by Sam | Dating in Nigeria</title>
   <!-- Fonts: self-hosted via CSS @font-face to avoid Google Fonts privacy tracking -->
@@ -40,23 +40,23 @@
   <link rel="preconnect" href="https://www.gstatic.com" crossorigin>
   <link rel="preconnect" href="https://firestore.googleapis.com" crossorigin>
   <link rel="preconnect" href="https://matchmaker-ohio.onrender.com" crossorigin>
-  <link rel="stylesheet" href="style.css?v=150.0">
-  <link rel="stylesheet" href="premium.css?v=150.0">
+  <link rel="stylesheet" href="style.css?v=151.0">
+  <link rel="stylesheet" href="premium.css?v=151.0">
   <link rel="preload" href="fonts/plus-jakarta-sans-latin-wght-normal.woff2" as="font" type="font/woff2" crossorigin>
-  <link rel="stylesheet" href="css/tokens.css?v=150.0">
-  <link rel="stylesheet" href="css/base.css?v=150.0">
-  <link rel="stylesheet" href="css/components.css?v=150.0">
-  <link rel="stylesheet" href="css/shell.css?v=150.0">
-  <link rel="stylesheet" href="css/auth.css?v=150.0">
-  <link rel="stylesheet" href="css/discovery.css?v=150.0">
-  <link rel="stylesheet" href="css/matches.css?v=150.0">
-  <link rel="stylesheet" href="css/paywall.css?v=150.0">
-  <link rel="stylesheet" href="css/inbox.css?v=150.0">
-  <link rel="stylesheet" href="css/chat.css?v=150.0">
-  <link rel="stylesheet" href="css/call.css?v=150.0">
-  <link rel="stylesheet" href="css/account.css?v=150.0">
-  <link rel="stylesheet" href="css/social.css?v=150.0">
-  <link rel="stylesheet" href="css/theme-bold.css?v=150.0">
+  <link rel="stylesheet" href="css/tokens.css?v=151.0">
+  <link rel="stylesheet" href="css/base.css?v=151.0">
+  <link rel="stylesheet" href="css/components.css?v=151.0">
+  <link rel="stylesheet" href="css/shell.css?v=151.0">
+  <link rel="stylesheet" href="css/auth.css?v=151.0">
+  <link rel="stylesheet" href="css/discovery.css?v=151.0">
+  <link rel="stylesheet" href="css/matches.css?v=151.0">
+  <link rel="stylesheet" href="css/paywall.css?v=151.0">
+  <link rel="stylesheet" href="css/inbox.css?v=151.0">
+  <link rel="stylesheet" href="css/chat.css?v=151.0">
+  <link rel="stylesheet" href="css/call.css?v=151.0">
+  <link rel="stylesheet" href="css/account.css?v=151.0">
+  <link rel="stylesheet" href="css/social.css?v=151.0">
+  <link rel="stylesheet" href="css/theme-bold.css?v=151.0">
   <meta name="theme-color" content="#0A0710" id="metaThemeColor">
   <!-- No automatic reload when an app update arrives: the service worker fetches the page,
        scripts and styles from the network first, so the app already opened on the newest code.
@@ -405,7 +405,7 @@
 
             <div class="field">
               <label class="field-label" for="signupAge">Age</label>
-              <input class="input" id="signupAge" type="number" placeholder="18 or older" min="18" max="80" inputmode="numeric">
+              <input class="input" id="signupAge" type="number" placeholder="18 or older" min="18" max="99" inputmode="numeric">
               <span class="field-hint">You must be 18 or older.</span>
             </div>
 
@@ -416,6 +416,15 @@
                 <button type="button" class="choice gender-option" role="radio" aria-checked="false" onclick="selectGender('Female', this)">Woman</button>
                 <button type="button" class="choice gender-option" role="radio" aria-checked="false" onclick="selectGender('Non-binary', this)">Non-binary</button>
                 <button type="button" class="choice gender-option" role="radio" aria-checked="false" onclick="selectGender('Other', this)">Other</button>
+              </div>
+            </div>
+
+            <div class="field" role="radiogroup" aria-labelledby="signupMeetLabel">
+              <span class="field-label" id="signupMeetLabel">I want to meet</span>
+              <div class="choice-grid">
+                <button type="button" class="choice meet-option" role="radio" aria-checked="false" data-val="men" onclick="selectSignupInterestedIn('men', this)">Men</button>
+                <button type="button" class="choice meet-option" role="radio" aria-checked="false" data-val="women" onclick="selectSignupInterestedIn('women', this)">Women</button>
+                <button type="button" class="choice meet-option" role="radio" aria-checked="false" data-val="everyone" onclick="selectSignupInterestedIn('everyone', this)">Everyone</button>
               </div>
             </div>
 
@@ -444,6 +453,11 @@
               <button type="button" class="chip chip-choice" aria-pressed="false" onclick="toggleInterest('Dancing 💃', this)">Dancing</button>
               <button type="button" class="chip chip-choice" aria-pressed="false" onclick="toggleInterest('Tech 💻', this)">Tech</button>
               <button type="button" class="chip chip-choice" aria-pressed="false" onclick="toggleInterest('Yoga 🧘', this)">Yoga</button>
+              <button type="button" class="chip chip-choice" aria-pressed="false" onclick="toggleInterest('Beach 🏖️', this)">Beach</button>
+              <button type="button" class="chip chip-choice" aria-pressed="false" onclick="toggleInterest('Wine 🍷', this)">Wine</button>
+              <button type="button" class="chip chip-choice" aria-pressed="false" onclick="toggleInterest('Afrobeats 🎶', this)">Afrobeats</button>
+              <button type="button" class="chip chip-choice" aria-pressed="false" onclick="toggleInterest('Sports ⚽', this)">Sports</button>
+              <button type="button" class="chip chip-choice" aria-pressed="false" onclick="toggleInterest('Photography 📷', this)">Photography</button>
             </div>
 
             <div class="field-error auth-error" id="signupError2" role="alert"></div>
@@ -522,7 +536,7 @@
           <!-- Step 4: Account -->
           <div class="signup-step" id="signupStep4">
             <h1 class="signup-step-title">Create your login</h1>
-            <p class="signup-step-sub">Use an email and phone number you can access. We verify real contact details.</p>
+            <p class="signup-step-sub">Use an email you can open. We send you a link to confirm it.</p>
 
             <div class="field">
               <label class="field-label" for="signupEmail">Email</label>
@@ -533,7 +547,7 @@
             </div>
 
             <div class="field">
-              <label class="field-label" for="signupPhone">Phone number</label>
+              <label class="field-label" for="signupPhone">Phone number <span class="u-muted">(optional)</span></label>
               <div class="phone-field">
                 <span class="phone-prefix" aria-hidden="true">+234</span>
                 <input class="input" id="signupPhone" type="tel" placeholder="801 234 5678" inputmode="tel" autocomplete="tel-national" aria-label="Phone number, without the country code">
@@ -617,11 +631,11 @@
             <div class="incomplete-banner-content">
               <svg class="i incomplete-banner-icon" aria-hidden="true"><use href="#i-circle-alert"/></svg>
               <div class="incomplete-banner-text">
-                <strong class="incomplete-banner-title">Profile Hidden from Discovery</strong>
+                <strong class="incomplete-banner-title">Your profile is hidden from Discover</strong>
                 <span id="incompleteProfileBannerText">An adult age (18+) and gender are required to be visible to others.</span>
               </div>
             </div>
-            <button type="button" class="btn btn-sm btn-primary incomplete-banner-btn" onclick="openProfileRecovery()">Complete Profile</button>
+            <button type="button" class="btn btn-sm btn-primary incomplete-banner-btn" onclick="openProfileRecovery()">Finish profile</button>
           </div>
 
           <!-- One tip at a time to make your profile stronger (signed in, dismissible for 3 days) -->
@@ -1288,6 +1302,15 @@
                   <option value="figuring it out">Still figuring it out</option>
                 </select>
               </div>
+              <div class="field">
+                <label class="field-label" for="editInterestedIn">I want to meet</label>
+                <select class="select" id="editInterestedIn">
+                  <option value="everyone">Everyone</option>
+                  <option value="men">Men</option>
+                  <option value="women">Women</option>
+                </select>
+                <p class="field-hint">This decides who Discover shows you.</p>
+              </div>
             </section>
 
             <section class="edit-sec" aria-labelledby="editLife2Label">
@@ -1431,20 +1454,20 @@
                     <label class="row-title" for="distanceSlider">Maximum distance</label>
                     <output class="acct-value" id="distanceLabel" for="distanceSlider">50 km</output>
                   </div>
-                  <input class="range" id="distanceSlider" type="range" min="5" max="200" value="50" oninput="updateDistanceSetting()">
+                  <input class="range" id="distanceSlider" type="range" min="2" max="200" value="50" oninput="updateDistanceSetting()">
                 </div>
               </div>
               <div class="row acct-slider-row">
                 <div class="acct-slider">
                   <div class="acct-slider-head">
                     <span class="row-title" id="ageRangeTitle">Age range</span>
-                    <output class="acct-value" id="ageRangeLabel">20–35</output>
+                    <output class="acct-value" id="ageRangeLabel">18–50</output>
                   </div>
                   <div class="acct-slider-pair" role="group" aria-labelledby="ageRangeTitle">
                     <label class="acct-mini" for="minAgeSlider">Youngest</label>
-                    <input class="range" id="minAgeSlider" type="range" min="18" max="60" value="20" oninput="updateAgeSetting()">
+                    <input class="range" id="minAgeSlider" type="range" min="18" max="79" value="18" oninput="updateAgeSetting()">
                     <label class="acct-mini" for="maxAgeSlider">Oldest</label>
-                    <input class="range" id="maxAgeSlider" type="range" min="19" max="80" value="35" oninput="updateAgeSetting()">
+                    <input class="range" id="maxAgeSlider" type="range" min="19" max="80" value="50" oninput="updateAgeSetting()">
                   </div>
                 </div>
               </div>
@@ -1535,7 +1558,7 @@
               </button>
               <div class="row row-stack" id="settingsLastSeenRow">
                 <span class="row-icon"><svg class="i" aria-hidden="true"><use href="#i-clock"/></svg></span>
-                <span class="row-body"><span class="row-title" id="lastSeenTitle">Last seen &amp; online</span><span class="row-sub" id="lastSeenSub">Your matches see when you’re online and last active</span>
+                <span class="row-body"><span class="row-title" id="lastSeenTitle">Last seen and online</span><span class="row-sub" id="lastSeenSub">Your matches see when you’re online and last active</span>
                   <span class="seg settings-seg" role="radiogroup" aria-labelledby="lastSeenTitle">
                     <button type="button" class="active" role="radio" data-lastseen="matches" aria-checked="true" onclick="setPrivacy({ lastSeen: 'matches' })">My matches</button>
                     <button type="button" role="radio" data-lastseen="nobody" aria-checked="false" onclick="setPrivacy({ lastSeen: 'nobody' })">Nobody</button>
@@ -1564,7 +1587,7 @@
               </button>
               <button type="button" class="row" onclick="showLegalModal('terms')">
                 <span class="row-icon"><svg class="i" aria-hidden="true"><use href="#i-file"/></svg></span>
-                <span class="row-body"><span class="row-title">Terms and Community Guidelines</span><span class="row-sub">The rules for using Hook Me</span></span>
+                <span class="row-body"><span class="row-title">Terms and Community Guidelines</span><span class="row-sub">The rules for using Hook Me by Sam</span></span>
                 <svg class="i row-trail" aria-hidden="true"><use href="#i-chevron-right"/></svg>
               </button>
             </div>
@@ -1661,7 +1684,7 @@
             <button type="button" class="plan" id="pricingCard1" role="radio" aria-checked="false" onclick="selectPricingTier(1)">
               <span class="plan-name">1 week</span>
               <span class="plan-price" id="planPrice1">₦1,500</span>
-              <span class="plan-note" id="planNote1">Try it for 7 days</span>
+              <span class="plan-note" id="planNote1">7 days of access</span>
             </button>
             <button type="button" class="plan is-selected" id="pricingCard2" role="radio" aria-checked="true" onclick="selectPricingTier(2)">
               <span class="plan-name">1 month</span>
@@ -1679,14 +1702,14 @@
           <table class="compare compare-levels">
             <caption class="compare-caption">Compare</caption>
             <thead>
-              <tr><th scope="col">Feature</th><th scope="col">Free</th><th scope="col">Plus</th><th scope="col" class="compare-gold">Gold</th><th scope="col">Platinum</th></tr>
+              <tr><th scope="col">Feature</th><th scope="col">Free</th><th scope="col">Plus</th><th scope="col">Gold</th><th scope="col">Platinum</th></tr>
             </thead>
             <tbody>
-              <tr><th scope="row">Daily likes</th><td>Limited</td><td>Unlimited</td><td class="compare-gold">Unlimited</td><td>Unlimited</td></tr>
-              <tr><th scope="row">Rewinds</th><td>1</td><td>Unlimited</td><td class="compare-gold">Unlimited</td><td>Unlimited</td></tr>
-              <tr><th scope="row">See who liked you</th><td>—</td><td>—</td><td class="compare-gold">✓</td><td>✓</td></tr>
-              <tr><th scope="row">1 Boost every week</th><td>—</td><td>—</td><td class="compare-gold">✓</td><td>✓</td></tr>
-              <tr><th scope="row">Gold themes</th><td>—</td><td>—</td><td class="compare-gold">✓</td><td>✓</td></tr>
+              <tr><th scope="row">Daily likes</th><td>Limited</td><td>Unlimited</td><td>Unlimited</td><td>Unlimited</td></tr>
+              <tr><th scope="row">Rewinds</th><td>1</td><td>Unlimited</td><td>Unlimited</td><td>Unlimited</td></tr>
+              <tr><th scope="row">See who liked you</th><td>—</td><td>—</td><td>✓</td><td>✓</td></tr>
+              <tr><th scope="row">1 Boost every week</th><td>—</td><td>—</td><td>✓</td><td>✓</td></tr>
+              <tr><th scope="row">Gold themes</th><td>—</td><td>—</td><td>✓</td><td>✓</td></tr>
               <tr><th scope="row">Add a note to your like</th><td>—</td><td>—</td><td>—</td><td>✓</td></tr>
               <tr><th scope="row">Your likes shown first</th><td>—</td><td>—</td><td>—</td><td>✓</td></tr>
             </tbody>
@@ -1726,20 +1749,20 @@
               <label class="ctl-label" for="filterDistanceSlider">Maximum distance</label>
               <output class="acct-value" id="filterDistanceVal" for="filterDistanceSlider">50 km</output>
             </div>
-            <input type="range" class="range" id="filterDistanceSlider" min="2" max="150" value="50" oninput="onFilterDistanceChange(this.value)">
-            <div class="ctl-marks" aria-hidden="true"><span>2 km</span><span>150 km</span></div>
+            <input type="range" class="range" id="filterDistanceSlider" min="2" max="200" value="50" oninput="onFilterDistanceChange(this.value)">
+            <div class="ctl-marks" aria-hidden="true"><span>2 km</span><span>200 km</span></div>
           </div>
 
           <div class="ctl" role="group" aria-labelledby="filterAgeLabel">
             <div class="ctl-head">
               <span class="ctl-label" id="filterAgeLabel">Age range</span>
-              <output class="acct-value" id="filterAgeVal">20 – 35</output>
+              <output class="acct-value" id="filterAgeVal">18 – 50</output>
             </div>
             <div class="acct-slider-pair">
-              <label class="acct-mini" for="filterMinAgeSlider">Youngest <strong id="filterMinAgeVal" class="filter-age-val">20</strong></label>
-              <input type="range" class="range" id="filterMinAgeSlider" min="18" max="60" value="20" oninput="onFilterAgeChange()">
-              <label class="acct-mini" for="filterMaxAgeSlider">Oldest <strong id="filterMaxAgeVal" class="filter-age-val">35</strong></label>
-              <input type="range" class="range" id="filterMaxAgeSlider" min="19" max="75" value="35" oninput="onFilterAgeChange()">
+              <label class="acct-mini" for="filterMinAgeSlider">Youngest <strong id="filterMinAgeVal" class="filter-age-val">18</strong></label>
+              <input type="range" class="range" id="filterMinAgeSlider" min="18" max="79" value="18" oninput="onFilterAgeChange()">
+              <label class="acct-mini" for="filterMaxAgeSlider">Oldest <strong id="filterMaxAgeVal" class="filter-age-val">50</strong></label>
+              <input type="range" class="range" id="filterMaxAgeSlider" min="19" max="80" value="50" oninput="onFilterAgeChange()">
             </div>
           </div>
 
@@ -1750,9 +1773,11 @@
             </div>
             <div class="chip-row" id="filterIntentChips">
               <button type="button" class="chip chip-choice filter-chip active" aria-pressed="true" data-intent="all" onclick="selectFilterIntent('all', this)">Anyone</button>
-              <button type="button" class="chip chip-choice filter-chip" aria-pressed="false" data-intent="relationship" onclick="selectFilterIntent('relationship', this)">Long-term</button>
-              <button type="button" class="chip chip-choice filter-chip" aria-pressed="false" data-intent="dating" onclick="selectFilterIntent('dating', this)">Dating</button>
-              <button type="button" class="chip chip-choice filter-chip" aria-pressed="false" data-intent="friends" onclick="selectFilterIntent('friends', this)">Friends</button>
+              <button type="button" class="chip chip-choice filter-chip" aria-pressed="false" data-intent="relationship" onclick="selectFilterIntent('relationship', this)">Serious</button>
+              <button type="button" class="chip chip-choice filter-chip" aria-pressed="false" data-intent="long-term dating" onclick="selectFilterIntent('long-term dating', this)">Long-term</button>
+              <button type="button" class="chip chip-choice filter-chip" aria-pressed="false" data-intent="casual dating" onclick="selectFilterIntent('casual dating', this)">Casual</button>
+              <button type="button" class="chip chip-choice filter-chip" aria-pressed="false" data-intent="friendship" onclick="selectFilterIntent('friendship', this)">Friends</button>
+              <button type="button" class="chip chip-choice filter-chip" aria-pressed="false" data-intent="figuring it out" onclick="selectFilterIntent('figuring it out', this)">Not sure yet</button>
             </div>
           </div>
           <label class="ctl filter-verified-row" for="filterVerifiedOnly">
@@ -1871,7 +1896,7 @@
           <div class="list">
             <button type="button" class="row" onclick="openShareMyDate(appState.activeSafetyPartner?.id)">
               <span class="row-icon"><svg class="i" aria-hidden="true"><use href="#i-map-pin"/></svg></span>
-              <span class="row-body"><span class="row-title">Share my date</span><span class="row-sub">Send a friend who, where and when, and we’ll check you got home</span></span>
+              <span class="row-body"><span class="row-title">Share my date</span><span class="row-sub">Send a friend who, where and when. We remind you to check in while the app is open</span></span>
               <svg class="i row-trail" aria-hidden="true"><use href="#i-chevron-right"/></svg>
             </button>
           </div>
@@ -1926,14 +1951,14 @@
             <div class="story-user-avatar" id="storyUserAvatar"></div>
             <div class="story-user-meta">
               <div class="story-user-name-wrap">
-                <span class="story-user-name" id="storyUserName">My Status</span>
+                <span class="story-user-name" id="storyUserName">My status</span>
                 <span class="story-user-age" id="storyUserAge"></span>
               </div>
               <span class="story-user-loc" id="storyUserLoc"></span>
             </div>
           </div>
           <div style="display:flex;align-items:center;gap:6px">
-            <button class="story-close-btn is-hidden" id="storyDeleteBtn" style="display:none !important;background:rgba(255,46,112,0.2)" onclick="deleteCurrentUserStory()" title="Delete Story" aria-label="Delete Story">
+            <button class="story-close-btn is-hidden" id="storyDeleteBtn" style="display:none !important;background:rgba(255,46,112,0.2)" onclick="deleteCurrentUserStory()" title="Delete story" aria-label="Delete story">
               <svg width="18" height="18" viewBox="0 0 24 24" fill="#FF2E70"><path d="M6 19c0 1.1.9 2 2 2h8c1.1 0 2-.9 2-2V7H6v12zM19 4h-3.5l-1-1h-5l-1 1H5v2h14V4z"/></svg>
             </button>
             <button class="story-close-btn is-hidden" id="storyAddMoreBtn" style="display:none !important;background:rgba(255,255,255,0.15)" onclick="openYourStoryUpload()" title="Add another photo or video" aria-label="Add media">
@@ -1979,11 +2004,11 @@
         <div id="storyOwnActionBar" style="display:none;width:100%;align-items:center;justify-content:space-between;padding:10px 16px;background:rgba(18,10,28,0.75);border-radius:20px;border:1px solid rgba(255,255,255,0.12);backdrop-filter:blur(10px)">
           <div style="display:flex;align-items:center;gap:8px">
             <svg class="i" aria-hidden="true"><use href="#i-camera"/></svg>
-            <span style="font-size:0.82rem;font-weight:600;color:rgba(255,255,255,0.85)">Your Status • 24h</span>
+            <span style="font-size:0.82rem;font-weight:600;color:rgba(255,255,255,0.85)">Your status • 24h</span>
           </div>
           <div style="display:flex;gap:8px">
-            <button onclick="openYourStoryUpload()" style="background:rgba(255,255,255,0.15);color:#fff;border:none;border-radius:14px;padding:6px 12px;font-size:0.78rem;font-weight:700;cursor:pointer">➕ Add</button>
-            <button onclick="deleteCurrentUserStory()" style="background:#FF2E70;color:#fff;border:none;border-radius:14px;padding:6px 12px;font-size:0.78rem;font-weight:700;cursor:pointer">🗑️ Delete</button>
+            <button onclick="openYourStoryUpload()" style="background:rgba(255,255,255,0.15);color:#fff;border:none;border-radius:14px;padding:6px 12px;font-size:0.78rem;font-weight:700;cursor:pointer">Add</button>
+            <button onclick="deleteCurrentUserStory()" style="background:#FF2E70;color:#fff;border:none;border-radius:14px;padding:6px 12px;font-size:0.78rem;font-weight:700;cursor:pointer">Delete</button>
           </div>
         </div>
       </div>
@@ -2068,7 +2093,7 @@
             <label class="field-label" for="phoneNumberInput">Phone number</label>
             <div class="input-wrap">
               <span class="input-prefix" aria-hidden="true">+234</span>
-              <input class="input has-prefix" id="phoneNumberInput" type="tel" placeholder="812 345 6789" inputmode="numeric" maxlength="11" autocomplete="tel-national">
+              <input class="input has-prefix" id="phoneNumberInput" type="tel" placeholder="801 234 5678" inputmode="numeric" maxlength="11" autocomplete="tel-national">
             </div>
           </div>
           <p class="field-error" id="phoneStep1Error" role="alert"></p>
@@ -2103,9 +2128,9 @@
           <label class="field-label" for="customUsernameInput">Username</label>
           <div class="input-wrap">
             <span class="input-prefix" aria-hidden="true">@</span>
-            <input class="input has-prefix-sm" id="customUsernameInput" type="text" placeholder="your_username" maxlength="20" autocomplete="off" autocorrect="off" autocapitalize="none" spellcheck="false" aria-describedby="usernameModalError">
+            <input class="input has-prefix-sm" id="customUsernameInput" type="text" placeholder="your_username" maxlength="30" autocomplete="off" autocorrect="off" autocapitalize="none" spellcheck="false" aria-describedby="usernameModalError">
           </div>
-          <p class="field-hint">Letters, numbers and underscores. It must be unique.</p>
+          <p class="field-hint">3 to 30 letters, numbers or underscores.</p>
         </div>
         <p class="field-error" id="usernameModalError" role="alert"></p>
         <button type="button" class="btn btn-primary btn-block" onclick="saveCustomUsername()">Save username</button>
@@ -2134,7 +2159,7 @@
   <!-- Paystack Inline Payment Gateway SDK -->
 
   <!-- Firebase v9 Compat SDKs (Auth, Firestore, Storage) -->
-  <script src="legal-content.js?v=150.0" defer></script>
+  <script src="legal-content.js?v=151.0" defer></script>
   <script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-app-compat.js"></script>
   <script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-auth-compat.js"></script>
   <script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-firestore-compat.js"></script>
@@ -2142,13 +2167,13 @@
   <script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-storage-compat.js"></script>
 
   <!-- Firebase & Paystack Adapter Module -->
-  <script src="firebase-config.js?v=150.0"></script>
+  <script src="firebase-config.js?v=151.0"></script>
 
   <!-- Main Application Logic -->
-  <script src="script.js?v=150.0"></script>
-  <script src="photo-editor.js?v=150.0"></script>
-  <script src="stickers.js?v=150.0"></script>
-  <script src="profile-view.js?v=150.0"></script>
+  <script src="script.js?v=151.0"></script>
+  <script src="photo-editor.js?v=151.0"></script>
+  <script src="stickers.js?v=151.0"></script>
+  <script src="profile-view.js?v=151.0"></script>
 
     <!-- =====================================================
          MODAL: PREVIEW AS MATCH (Interactive Discovery Card Preview)
@@ -2220,7 +2245,7 @@
   <div id="pwaBanner" style="display:none;position:fixed;bottom:0;left:0;right:0;z-index:99990;padding:0 16px 16px;pointer-events:none">
     <div class="pwa-banner-card" style="pointer-events:auto">
       <div class="pwa-banner-icon">
-        <img src="logo.png" alt="hookmebysam" onerror="this.style.display='none'">
+        <img src="logo.png" alt="Hook Me by Sam" onerror="this.style.display='none'">
       </div>
       <div class="pwa-banner-text">
         <div class="pwa-banner-title">Add to Home Screen</div>
@@ -2378,11 +2403,11 @@
       <div class="sheet-body">
         <p class="dlg-text">Rate the app. Your feedback goes straight to the team.</p>
         <div class="rating-stars" id="ratingStarsRow" role="radiogroup" aria-label="Rating">
-          <button type="button" class="rating-star-btn" role="radio" aria-checked="true" data-star="1" onclick="setRatingScore(1)" aria-label="1 star"><svg class="i i-lg" aria-hidden="true"><use href="#i-star"/></svg></button>
-          <button type="button" class="rating-star-btn" role="radio" aria-checked="true" data-star="2" onclick="setRatingScore(2)" aria-label="2 stars"><svg class="i i-lg" aria-hidden="true"><use href="#i-star"/></svg></button>
-          <button type="button" class="rating-star-btn" role="radio" aria-checked="true" data-star="3" onclick="setRatingScore(3)" aria-label="3 stars"><svg class="i i-lg" aria-hidden="true"><use href="#i-star"/></svg></button>
-          <button type="button" class="rating-star-btn" role="radio" aria-checked="true" data-star="4" onclick="setRatingScore(4)" aria-label="4 stars"><svg class="i i-lg" aria-hidden="true"><use href="#i-star"/></svg></button>
-          <button type="button" class="rating-star-btn" role="radio" aria-checked="true" data-star="5" onclick="setRatingScore(5)" aria-label="5 stars"><svg class="i i-lg" aria-hidden="true"><use href="#i-star"/></svg></button>
+          <button type="button" class="rating-star-btn" role="radio" aria-checked="false" data-star="1" onclick="setRatingScore(1)" aria-label="1 star"><svg class="i i-lg" aria-hidden="true"><use href="#i-star"/></svg></button>
+          <button type="button" class="rating-star-btn" role="radio" aria-checked="false" data-star="2" onclick="setRatingScore(2)" aria-label="2 stars"><svg class="i i-lg" aria-hidden="true"><use href="#i-star"/></svg></button>
+          <button type="button" class="rating-star-btn" role="radio" aria-checked="false" data-star="3" onclick="setRatingScore(3)" aria-label="3 stars"><svg class="i i-lg" aria-hidden="true"><use href="#i-star"/></svg></button>
+          <button type="button" class="rating-star-btn" role="radio" aria-checked="false" data-star="4" onclick="setRatingScore(4)" aria-label="4 stars"><svg class="i i-lg" aria-hidden="true"><use href="#i-star"/></svg></button>
+          <button type="button" class="rating-star-btn" role="radio" aria-checked="false" data-star="5" onclick="setRatingScore(5)" aria-label="5 stars"><svg class="i i-lg" aria-hidden="true"><use href="#i-star"/></svg></button>
         </div>
         <div class="field" id="ratingFeedbackArea" style="display:none">
           <label class="field-label" for="ratingFeedbackText">What could we improve?</label>
@@ -2392,7 +2417,7 @@
       </div>
       <div class="sheet-foot">
         <button type="button" class="btn btn-secondary" onclick="closeRatingModal(true)">Not now</button>
-        <button type="button" class="btn btn-primary" id="ratingSubmitBtn" onclick="submitRating()">Send</button>
+        <button type="button" class="btn btn-primary" id="ratingSubmitBtn" onclick="submitRating()" disabled>Send</button>
       </div>
     </div>
   </div>
@@ -2403,13 +2428,13 @@
   <div class="sheet-overlay confirm-overlay" id="accountLinkModalOverlay" style="display:none" onclick="if(event.target===this)closeAccountLinkModal()">
     <div class="sheet confirm-sheet" role="dialog" aria-modal="true" aria-labelledby="accountLinkTitle">
       <div class="sheet-head">
-        <h2 class="sheet-title" id="accountLinkTitle">Link Existing Account</h2>
+        <h2 class="sheet-title" id="accountLinkTitle">Link your existing account</h2>
         <button type="button" class="btn btn-icon btn-ghost" onclick="closeAccountLinkModal()" aria-label="Close"><svg class="i" aria-hidden="true"><use href="#i-x"/></svg></button>
       </div>
       <div class="sheet-body">
         <p class="dlg-text" id="accountLinkPrompt">An existing account was found for your email. Enter your password to verify ownership and link your Google account.</p>
         <div class="field">
-          <label class="field-label" for="accountLinkPassword">Account Password</label>
+          <label class="field-label" for="accountLinkPassword">Account password</label>
           <div class="password-field-wrap">
             <input class="input" id="accountLinkPassword" type="password" autocomplete="current-password" placeholder="Enter your current password">
             <button type="button" class="btn btn-icon btn-ghost password-toggle-btn" onclick="togglePasswordVisibility('accountLinkPassword', this)" aria-label="Show password"><svg class="i" aria-hidden="true"><use href="#i-eye"/></svg></button>
@@ -2422,7 +2447,7 @@
       </div>
       <div class="sheet-foot">
         <button type="button" class="btn btn-secondary" onclick="closeAccountLinkModal()">Cancel</button>
-        <button type="button" class="btn btn-primary" id="accountLinkSubmitBtn" onclick="confirmAccountLink()">Verify &amp; Link</button>
+        <button type="button" class="btn btn-primary" id="accountLinkSubmitBtn" onclick="confirmAccountLink()">Verify and link</button>
       </div>
     </div>
   </div>

@@ -33,8 +33,11 @@
 .compare thead th { font-size: var(--fs-xs); font-weight: 700; color: var(--text-3); text-transform: uppercase; letter-spacing: 0.06em; }
 .compare tbody th { font-weight: 600; color: var(--text); }
 .compare td { color: var(--text-2); }
-.compare .compare-gold { color: var(--gold-text); font-weight: 700; }
-.compare thead .compare-gold { color: var(--gold-text); }
+/* The compare table highlights the column of the level picked above it
+   (Plus = 3rd column, Gold = 4th, Platinum = 5th). */
+#paywallModal[data-level="plus"] .compare-levels tr > :nth-child(3),
+#paywallModal[data-level="gold"] .compare-levels tr > :nth-child(4),
+#paywallModal[data-level="platinum"] .compare-levels tr > :nth-child(5) { color: var(--gold-text); font-weight: 700; }
 .compare tbody tr:last-child th, .compare tbody tr:last-child td { border-bottom: 0; }
 
 .paywall-terms { margin: 0; font-size: var(--fs-sm); line-height: var(--lh-body); color: var(--text-3); }

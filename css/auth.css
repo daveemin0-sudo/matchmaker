@@ -104,8 +104,9 @@
 .field-hint.is-ok { display: flex; align-items: center; gap: var(--s-1); color: var(--success); }
 #pwMatchFeedback { align-items: center; gap: var(--s-1); }
 
-.auth-legal { margin: 0; font-size: var(--fs-sm); line-height: var(--lh-body); color: var(--text-2); }
-.auth-legal .link-btn { font-size: inherit; }
+.auth-legal { margin: 0; font-size: var(--fs-sm); line-height: 2; color: var(--text-2); }
+/* Bigger tap area for the Terms and Privacy links without moving the text */
+.auth-legal .link-btn { font-size: inherit; display: inline-block; padding: 10px 2px; margin: -10px 0; }
 
 /* Sticky action bar so "Continue" is always reachable on long steps */
 .signup-actions {

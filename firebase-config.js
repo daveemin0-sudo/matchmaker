@@ -2,6 +2,11 @@
    hookmebysam — Firebase & Paystack Backend Module
    ========================================================== */
 
+// A person with no photo shows a plain grey silhouette, never a stock photo of someone else.
+function noPhotoPlaceholder() {
+  return (typeof BROKEN_IMG_PLACEHOLDER !== 'undefined' && BROKEN_IMG_PLACEHOLDER) || '';
+}
+
 // 1. YOUR FIREBASE CONFIG KEYS
 // Replace the placeholder values below with your keys from https://console.firebase.google.com
 const firebaseConfig = {
@@ -236,12 +241,13 @@ async function backendSignUp(email, password, userData) {
       email: email,
       name: userData.name || 'User',
       username: (userData.username || userData.name || 'user').toLowerCase().replace(/[^a-z0-9_]/g, '') || 'user',
-      age: userData.age || 24,
+      // Only what the person entered: no made-up age, gender, town or stock photo.
+      age: Math.floor(age),
       bio: userData.bio || '',
-      gender: userData.gender || 'Male',
+      gender: userData.gender || '',
       interests: userData.interests || [],
-      location: userData.location || 'Lagos, Nigeria',
-      image: userData.image || 'https://images.unsplash.com/photo-1506794778202-cad84cf45f1d?auto=format&fit=crop&w=300&q=80',
+      location: userData.location || '',
+      image: userData.image || '',
       isVip: false,
       createdAt: firebase.firestore.FieldValue.serverTimestamp()
     });
@@ -692,7 +698,7 @@ async function resolvePartnerProfile(partnerId) {
         name: data.displayName || data.name || 'Match',
         age: data.age || null,
         bio: data.bio || '',
-        image: data.image || data.avatar || 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?auto=format&fit=crop&w=500&q=80',
+        image: data.image || data.avatar || noPhotoPlaceholder(),
         interests: data.interests || [],
         // Their own answers from Edit profile, published by the server (only what they filled in).
         ...['intent', 'occupation', 'education', 'workout', 'drinking', 'smoking'].reduce((o, k) => {
@@ -742,7 +748,7 @@ function listenToUserMatches(callback) {
             name: data.displayName || data.name || 'Match',
             age: data.age || null,
             bio: data.bio || '',
-            image: data.image || data.avatar || 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?auto=format&fit=crop&w=500&q=80',
+            image: data.image || data.avatar || noPhotoPlaceholder(),
             tags: data.interests || [],
             distance: '',
             lastMessage: matchData.lastMessage || '',
@@ -825,7 +831,7 @@ async function fetchUserMatchesDirectly() {
         name: data.displayName || data.name || 'Match',
         age: data.age || null,
         bio: data.bio || '',
-        image: data.image || data.avatar || 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?auto=format&fit=crop&w=500&q=80',
+        image: data.image || data.avatar || noPhotoPlaceholder(),
         tags: data.interests || [],
         distance: '',
         lastMessage: matchData.lastMessage || '',

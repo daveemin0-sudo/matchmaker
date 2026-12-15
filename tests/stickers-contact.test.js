@@ -178,8 +178,9 @@ test('sign in uses the poster design with the silk letters', () => {
   for (const id of ['loginEmail', 'loginPassword', 'loginBtn', 'loginTabPhone', 'loginPhoneBtn', 'googleLoginBtn', 'loginRememberMe', 'inviteWelcome', 'loginRateLimitBanner']) assert.ok(html.includes(`id="${id}"`), id);
 });
 
-test('no pinch or double-tap zoom in the app', () => {
-  assert.match(html, /<meta name="viewport" content="[^"]*maximum-scale=1\.0, user-scalable=no/);
+test('the website lets people pinch to zoom; double-tap zoom stays off', () => {
+  // Blocking pinch zoom stops people who need larger text from reading the site.
+  assert.doesNotMatch(html, /<meta name="viewport" content="[^"]*(maximum-scale=1|user-scalable=no)/);
   assert.match(read('css/base.css'), /html \{ touch-action: manipulation;/);
   assert.match(read('android/app/src/main/java/com/hookmebysam/app/MainActivity.java'), /ws\.setSupportZoom\(false\);/);
 });
@@ -257,7 +258,7 @@ test('Discover: one profile tip at a time, a first-time how-to, what they do on 
   assert.match(src, /dialogOpened\(el, \{ close, focus: '\.coach-ok' \}\)/, 'Back closes the how-to');
   assert.match(src, /\$\{cardMetaLine\(p\)\}/);
   assert.match(src, /function renderDiscoverEmptyNext\(\) \{/);
-  assert.match(src, /settings\.maxDistance = Math\.min\(parseInt\(settings\.maxDistance \|\| 50, 10\) \+ 50, 200\);/);
+  assert.match(src, /settings\.maxDistance = Math\.min\(parseInt\(settings\.maxDistance \|\| DISCOVERY_DEFAULTS\.maxDistance, 10\) \+ 50, 200\);/);
 });
 
 test('no function is defined twice (the later one silently replaces the earlier: Boost was fake because of this)', () => {
