@@ -11802,11 +11802,14 @@ async function endCallIfStillRinging(callRef) {
 
 // Answering: take the call while it is still ringing ("connecting"), so the caller stops its
 // ring timer and waits. Returns false if it has already ended or was answered elsewhere.
-async function claimRingingCall(cref) {
+// The transaction reads the call from the server, so it is also the check that it still rings;
+// the call's details (the offer) are copied into `into`, so no separate read is needed.
+async function claimRingingCall(cref, into) {
   if (!fbDb || !cref || typeof fbDb.runTransaction !== 'function') return true;
   return fbDb.runTransaction(async tx => {
     const snap = await tx.get(cref);
     if (!snap.exists || (snap.data() || {}).status !== 'ringing') return false;
+    if (into) Object.assign(into, snap.data());
     tx.update(cref, { status: 'connecting', answeredAt: firebase.firestore.FieldValue.serverTimestamp() });
     return true;
   });
@@ -11872,6 +11875,7 @@ function startIncomingRingTimeout(callId, data) {
 
 function showIncomingCallPrompt(callId, data) {
   if (pendingIncomingCall || activePeerConnection) return;
+  if (_acceptingCallId === String(callId) || activeCallId === callId) return; // being answered already
   pendingIncomingCall = { callId, ...data };
   watchRingingCall(callId, data);
   startIncomingRingTimeout(callId, data);
@@ -11921,38 +11925,68 @@ function showIncomingCallPrompt(callId, data) {
   setTimeout(() => { const panel = ov.querySelector('[role="dialog"]') || ov; if (!panel.hasAttribute('tabindex')) panel.setAttribute('tabindex', '-1'); panel.setAttribute('data-dialog-focus', ''); panel.focus({ preventScroll: true }); }, 50);
 }
 
+// Answering used to do one step after another: read the call, take it, fetch the call
+// servers, then start the microphone/camera, each waiting for the last. On a phone that added
+// up to 10 seconds or more of "Connecting…". Now they all start at once.
+let _acceptingCallId = null;
 async function acceptIncomingCall(incomingOverride) {
   const incoming = incomingOverride || pendingIncomingCall;
   stopRingtone();
   if (typeof cancelNativeCallRinging === 'function') cancelNativeCallRinging(incoming?.callId);
   if (!incoming || !fbAuth?.currentUser || !fbDb) return;
+  // Answered twice (the phone's call screen and the in-app box): connect it once.
+  if (incoming.callId && (_acceptingCallId === String(incoming.callId) || (activePeerConnection && activeCallId === incoming.callId))) return;
   if (incoming._unwatch) { try { incoming._unwatch(); } catch (_) {} }
   closeSheetDialog('incomingCallPrompt');
   document.getElementById('incomingCallPrompt')?.remove();
   pendingIncomingCall = null;
+  _acceptingCallId = incoming.callId ? String(incoming.callId) : null;
+  const t0 = Date.now();
+  const took = () => ((Date.now() - t0) / 1000).toFixed(1) + ' s';
 
   const uid = fbAuth.currentUser.uid;
+  let type = (incoming.type === 'video' || incoming.callType === 'video') ? 'video' : 'audio';
+  const knownType = !!(incoming.type || incoming.callType);
+  // Start the microphone/camera and the call servers while the call is being taken.
+  let mediaPromise = knownType ? startCallMedia(type) : null;
+  if (mediaPromise) mediaPromise.catch(() => {});
+  const turnReady = refreshTurnCredentials().catch(() => {});
+  const dropMedia = () => {
+    if (mediaPromise) mediaPromise.then(st => st && st.getTracks().forEach(t => t.stop())).catch(() => {});
+  };
   // Always check it's still ringing first: the caller may have hung up, or it was declined on
-  // the phone's call screen, while this screen was still showing it.
+  // the phone's call screen, while this screen was still showing it. Taking it is that check:
+  // the transaction reads the call from the server, not this phone's saved copy.
   if (incoming.matchId && incoming.callId) {
     try {
-      // From the server, not this phone's saved copy, which can still say "ringing".
       const cref = fbDb.collection('matches').doc(incoming.matchId).collection('calls').doc(incoming.callId);
-      const snap = await cref.get({ source: 'server' }).catch(() => cref.get());
-      if (!snap.exists || snap.data()?.status !== 'ringing' || !(await claimRingingCall(cref))) {
+      const latest = {};
+      if (!(await claimRingingCall(cref, latest))) {
+        _acceptingCallId = null;
+        dropMedia();
+        if (activePeerConnection && activeCallId === incoming.callId) return; // connected elsewhere in the app
         if (typeof nativeCallEnded === 'function') nativeCallEnded();
         showToast('That call has already ended.', 'info');
         return;
       }
-      Object.assign(incoming, snap.data());
+      Object.assign(incoming, latest);
     } catch (err) {
       console.warn('Could not load the call to answer it:', err.message);
+      _acceptingCallId = null;
+      dropMedia();
       if (typeof nativeCallEnded === 'function') nativeCallEnded();
       showToast('Could not accept the call. Please try again.', 'error');
       return;
     }
   }
-  const type = (incoming.type === 'video' || incoming.callType === 'video') ? 'video' : 'audio';
+  if (typeof nativeLog === 'function') nativeLog('answer: call taken after ' + took());
+  const realType = (incoming.type === 'video' || incoming.callType === 'video') ? 'video' : 'audio';
+  if (!mediaPromise || realType !== type) {
+    dropMedia();
+    type = realType;
+    mediaPromise = startCallMedia(type);
+    mediaPromise.catch(() => {});
+  }
   // The call lives under the match, so the caller is a match even if the list of matches has
   // not loaded yet (answering from a closed app): show their name from the call and load the
   // real profile, instead of declining or showing a placeholder.
@@ -11963,12 +11997,7 @@ async function acceptIncomingCall(incomingOverride) {
   }
 
   try {
-    const mediaPromise = startCallMedia(type);
-    mediaPromise.catch(() => {});
-    await refreshTurnCredentials();
     const callRef = fbDb.collection('matches').doc(incoming.matchId).collection('calls').doc(incoming.callId);
-    const pc = new RTCPeerConnection(peerConnectionConfig);
-    activePeerConnection = pc;
     activeCallDocRef = callRef;
     activeCallPartnerId = incoming.callerId;
     activeCallId = incoming.callId;
@@ -11977,7 +12006,6 @@ async function acceptIncomingCall(incomingOverride) {
     activeCallType = type;
     activeCallDirection = 'incoming';
     pendingRemoteCandidates = [];
-
     const overlay = document.getElementById(type === 'video' ? 'videoCallOverlay' : 'voiceCallOverlay');
     const nameEl = document.getElementById(type === 'video' ? 'videoCallName' : 'callName');
     const avatarEl = document.getElementById('callAvatar');
@@ -11991,6 +12019,14 @@ async function acceptIncomingCall(incomingOverride) {
     updateCallUi(type, 'Connecting…');
     // The app's own call screen is up: remove the phone's "Connecting…" cover.
     if (typeof nativeHideConnecting === 'function') nativeHideConnecting();
+
+    await turnReady;
+    if (activeCallId !== incoming.callId) { _acceptingCallId = null; dropMedia(); return; } // ended meanwhile
+    // iceCandidatePoolSize: start finding a route (including the relay server) now, while the
+    // camera is still starting, instead of only once the answer is made.
+    const pc = new RTCPeerConnection({ ...peerConnectionConfig, iceCandidatePoolSize: 1 });
+    activePeerConnection = pc;
+    _acceptingCallId = null;
 
     await wireCallPeerConnection(type, pc, callRef, mediaPromise);
     resetCallExtras(type);
@@ -12024,7 +12060,9 @@ async function acceptIncomingCall(incomingOverride) {
 
     updateCallUi(type, 'Connected');
     startCallTimer(type);
+    if (typeof nativeLog === 'function') nativeLog('answer: connected after ' + took());
   } catch (err) {
+    _acceptingCallId = null;
     console.warn('Accept call failed:', err);
     const micProblem = err && (err.name === 'MediaTimeout' || err.name === 'NotAllowedError' || err.name === 'NotReadableError');
     showToast(micProblem

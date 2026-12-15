@@ -2082,6 +2082,15 @@ async function handleNativeNotificationAction(a) {
       (window._nativeAnsweredCallId !== String(a.callId) || (typeof activePeerConnection !== 'undefined' && activePeerConnection));
     try {
       if (connectedElsewhere()) return;
+      if (a.action === 'answer' && typeof acceptIncomingCall === 'function') {
+        // Answer at once: taking the call checks it still rings and loads it, so a separate
+        // read first only added a wait.
+        nativeLog('answered: connecting the call');
+        window._nativeAnsweredCallId = null;
+        pendingIncomingCall = { callId: a.callId, matchId: a.matchId, callerId: a.callerId || a.fromUserId, callerName: a.callerName, callType: a.callType };
+        acceptIncomingCall();
+        return;
+      }
       const cref = fbDb.collection('matches').doc(a.matchId).collection('calls').doc(a.callId);
       const snap = await cref.get({ source: 'server' }).catch(() => cref.get());
       if (connectedElsewhere()) return;

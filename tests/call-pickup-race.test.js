@@ -84,7 +84,7 @@ test('the caller waits on "connecting" instead of timing out, with its own limit
 
 test('the answer is written only while the call is still on; an ended call is never revived', () => {
   const accept = extract('async function acceptIncomingCall(', 'async function declineIncomingCall(');
-  assert.match(accept, /snap\.data\(\)\?\.status !== 'ringing' \|\| !\(await claimRingingCall\(cref\)\)/);
+  assert.match(accept, /if \(!\(await claimRingingCall\(cref, latest\)\)\) \{/);
   assert.match(accept, /if \(st !== 'ringing' && st !== 'connecting'\) return false;\s*tx\.update\(callRef, \{ answer: \{ type: answer\.type, sdp: answer\.sdp \}, status: 'active' \}\);/);
   assert.doesNotMatch(accept, /await callRef\.update\(\{\s*answer:/, 'no blind answer write');
   assert.match(accept, /if \(!stillOn\) \{[\s\S]{0,200}That call has already ended\.[\s\S]{0,40}endCall\(false\);\s*return;/);
@@ -93,4 +93,27 @@ test('the answer is written only while the call is still on; an ended call is ne
 test('a call picked up on another device is not shown as missed', () => {
   assert.match(src, /\(st === 'connecting' \|\| st === 'active'\) \? 'answered' : 'ended'/);
   assert.match(src, /\(data\.status === 'connecting' \|\| data\.status === 'active'\) \? 'answered' : 'ended'/);
+});
+
+test('taking the call also loads it (the offer), so answering needs no separate read first', async () => {
+  const { db, ref } = fakeDb('ringing');
+  db.doc.offer = { type: 'offer', sdp: 'x' };
+  const into = {};
+  assert.equal(await load(db).claimRingingCall(ref, into), true);
+  assert.deepEqual(into.offer, { type: 'offer', sdp: 'x' });
+  const ended = fakeDb('ended');
+  const none = {};
+  assert.equal(await load(ended.db).claimRingingCall(ended.ref, none), false);
+  assert.deepEqual(none, {});
+});
+
+test('answering starts the microphone, the call servers and taking the call together', () => {
+  const accept = extract('async function acceptIncomingCall(', 'async function declineIncomingCall(');
+  const claim = accept.indexOf('await claimRingingCall(');
+  assert.ok(accept.indexOf('startCallMedia(type)') < claim, 'microphone/camera start before the call is taken');
+  assert.ok(accept.indexOf('refreshTurnCredentials()') < claim, 'call servers load before the call is taken');
+  assert.doesNotMatch(accept, /cref\.get\(/, 'no extra read before taking the call');
+  assert.doesNotMatch(accept, /await refreshTurnCredentials\(\)/, 'never waits on the call servers by themselves');
+  assert.match(accept, /new RTCPeerConnection\(\{ \.\.\.peerConnectionConfig, iceCandidatePoolSize: 1 \}\)/);
+  assert.match(accept, /_acceptingCallId === String\(incoming\.callId\)/, 'answered twice connects once');
 });
