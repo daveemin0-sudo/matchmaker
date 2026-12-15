@@ -2012,11 +2012,11 @@ async function openCallCheck() {
     list.appendChild(li);
   }
   // One plain line on how quickly the last answered call connected (no names, no raw log).
-  const lastAnswer = String(d.log || '').split('\n').map(l => /answer: connected after (.+)$/.exec(l)).find(Boolean);
-  if (lastAnswer) {
+  const speed = describeLastAnswer(d.log);
+  if (speed) {
     const p = document.createElement('p');
     p.className = 'call-check-speed';
-    p.textContent = 'Your last answered call connected ' + lastAnswer[1].trim() + ' after you tapped Answer.';
+    p.textContent = speed;
     ov.querySelector('.sheet-body').appendChild(p);
   }
   ov.querySelector('.call-check-summary').textContent = items.every(it => it.ok)
@@ -2051,6 +2051,33 @@ function firstTimeNativeAction(a) {
   _handledNativeActions.set(key, now);
   return true;
 }
+
+// The last answered call's steps, in plain words, from the phone's call log (newest first).
+// Says which step a slow answer spent its time on.
+function describeLastAnswer(log) {
+  const lines = String(log || '').split('\n');
+  const end = lines.findIndex(l => /answer: connected after /.test(l));
+  if (end === -1) return '';
+  const steps = {};
+  for (let i = end; i < lines.length; i++) {
+    if (i > end && /answer: connected after /.test(lines[i])) break; // an earlier call
+    const m = /answer: (.+?) (?:after|for) ([\d.]+ s)\s*$/.exec(lines[i]);
+    if (!m) continue;
+    if (!(m[1] in steps)) steps[m[1]] = m[2];
+    if (m[1] === 'app open') break; // the start of that answer
+  }
+  const parts = [];
+  if (steps['call taken']) parts.push('taken after ' + steps['call taken']);
+  if (steps['camera and microphone ready']) parts.push('camera and microphone ready after ' + steps['camera and microphone ready']);
+  if (steps['connection ready']) parts.push('connection ready after ' + steps['connection ready']);
+  let text = 'Your last answered call connected ' + steps['connected'] + ' after you tapped Answer';
+  text += parts.length ? ' (' + parts.join(', ') + ').' : '.';
+  if (steps['app open'] && parseFloat(steps['app open']) < 60) {
+    text += ' The app had only been open ' + steps['app open'] + ' when the call was answered.';
+  }
+  return text;
+}
+window.describeLastAnswer = describeLastAnswer;
 
 function nativeLog(message) {
   const plugin = nativePushPlugin();

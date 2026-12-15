@@ -49,6 +49,7 @@ async function answer(status, callType) {
     callScreenMode() {}, updateCallUi: (_t, s) => log.push('ui ' + s), nativeHideConnecting() {},
     nativeLog: m => log.push(m.replace(/ after .*/, '')), nativeCallEnded() {}, showToast: m => log.push('toast ' + m),
     handleCallDocUpdate() {}, startCallTimer() {}, endCall: () => log.push('endCall'), mediaUrl: x => x,
+    answerStepLogger: () => () => {},
   };
   const a = src.indexOf('async function claimRingingCall(');
   const b = src.indexOf('function dismissIncomingCall(');
