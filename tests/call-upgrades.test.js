@@ -21,10 +21,10 @@ test('sharper video: the stream starts at a good bitrate instead of ~300 kbps', 
   const sdp = ['v=0', 'm=audio 9 UDP/TLS/RTP/SAVPF 111', 'a=rtpmap:111 opus/48000/2', 'a=fmtp:111 minptime=10;useinbandfec=1',
     'm=video 9 UDP/TLS/RTP/SAVPF 96 102', 'a=rtpmap:96 VP8/90000', 'a=rtpmap:102 H264/90000', 'a=fmtp:102 profile-level-id=42e01f', 'a=fmtp:96 x-foo=1'].join('\r\n');
   const out = tune(sdp);
-  assert.match(out, /a=fmtp:102 profile-level-id=42e01f;x-google-start-bitrate=1200;x-google-max-bitrate=2500/);
+  assert.match(out, /a=fmtp:102 profile-level-id=42e01f;x-google-start-bitrate=1200;x-google-max-bitrate=2000/);
   assert.match(out, /a=fmtp:96 x-foo=1;x-google-start-bitrate=1200/);
   assert.match(out, /a=fmtp:111 minptime=10;useinbandfec=1\r\n/, 'audio untouched');
-  assert.match(pick('tuneVideoSender'), /degradationPreference = 'balanced'/);
+  assert.match(pick('tuneVideoSender'), /degradationPreference = 'maintain-resolution'/);
 });
 
 test('voice call → video call without hanging up (renegotiation through the call document)', () => {

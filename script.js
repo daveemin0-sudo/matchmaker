@@ -11375,14 +11375,14 @@ function getVideoCallConstraints(facingMode = 'user') {
       facingMode: facingMode,
       width: { ideal: 1920, min: 1280 },
       height: { ideal: 1080, min: 720 },
-      frameRate: { ideal: 30, max: 60 }
+      frameRate: { ideal: 24, max: 30 }
     };
   } else if (quality === '720p') {
     return {
       facingMode: facingMode,
       width: { ideal: 1280, min: 960 },
       height: { ideal: 720, min: 540 },
-      frameRate: { ideal: 30 }
+      frameRate: { ideal: 24, max: 30 }
     };
   } else {
     // 480p Data Saver
@@ -12646,10 +12646,12 @@ function resetCallExtras(type) {
 
 // Faster start and a sharper picture: Chrome-based WebViews otherwise begin around 300 kbps
 // and take a while to climb, which looks blurry at the start of every video call.
+// Calls send 24 frames a second, not 30, so the top bitrate is 20% lower with the same detail
+// in every frame: the same sharp picture for about a fifth less data.
 function tuneCallSdp(sdp) {
   if (!sdp || typeof sdp !== 'string') return sdp;
   const quality = localStorage.getItem('videoCallQuality') || '1080p';
-  const max = quality === '1080p' ? 2500 : (quality === '720p' ? 1500 : 600);
+  const max = quality === '1080p' ? 2000 : (quality === '720p' ? 1200 : 500);
   const start = Math.min(1200, max);
   const lines = sdp.split('\r\n');
   const videoPts = new Set();
@@ -12669,14 +12671,15 @@ function tuneCallSdp(sdp) {
 function tuneVideoSender(sender) {
   if (!sender || !sender.track || sender.track.kind !== 'video') return;
   const quality = localStorage.getItem('videoCallQuality') || '1080p';
-  const maxBitrate = quality === '1080p' ? 2500000 : (quality === '720p' ? 1500000 : 600000);
+  const maxBitrate = quality === '1080p' ? 2000000 : (quality === '720p' ? 1200000 : 500000);
   try {
     const params = sender.getParameters();
     if (!params.encodings || !params.encodings.length) params.encodings = [{}];
     params.encodings[0].maxBitrate = maxBitrate;
-    params.encodings[0].maxFramerate = 30;
+    params.encodings[0].maxFramerate = 24;
     params.encodings[0].scaleResolutionDownBy = 1;
-    params.degradationPreference = 'balanced';
+    // When the network is short, drop frames rather than picture size, so faces stay sharp.
+    params.degradationPreference = 'maintain-resolution';
     sender.setParameters(params).catch(() => {});
   } catch (_) {}
 }
@@ -12726,8 +12729,8 @@ window.addEventListener('online', () => {
 });
 
 // Call quality: every 2 s, read how the call is doing (round trip, lost audio, jitter). After two bad
-// readings show "Poor connection" and send video at half size so the sound keeps going; after three
-// good ones, back to normal.
+// readings show "Poor connection" and send fewer video frames (same picture size, so it stays sharp)
+// so the sound keeps going; after three good ones, back to normal.
 function startCallQualityWatch(pc) {
   clearInterval(pc.__qualityTimer);
   let bad = 0, good = 0, lost0 = 0, recv0 = 0, poorShown = false;
@@ -12747,17 +12750,18 @@ function startCallQualityWatch(pc) {
     const lossRate = dLost + dRecv > 0 ? dLost / (dLost + dRecv) : 0;
     const poor = (rtt !== null && rtt > 0.7) || lossRate > 0.08 || jitter > 0.08;
     if (poor) { bad++; good = 0; } else { good++; bad = 0; }
-    if (bad >= 2 && !poorShown) { poorShown = true; setCallStatusNote('Poor connection'); setCallVideoScale(pc, 2); }
-    else if (good >= 3 && poorShown) { poorShown = false; setCallStatusNote(''); setCallVideoScale(pc, 1); }
+    if (bad >= 2 && !poorShown) { poorShown = true; setCallStatusNote('Poor connection'); setCallVideoSlow(pc, true); }
+    else if (good >= 3 && poorShown) { poorShown = false; setCallStatusNote(''); setCallVideoSlow(pc, false); }
   }, 2000);
 }
-function setCallVideoScale(pc, scale) {
+function setCallVideoSlow(pc, slow) {
   const sender = pc.getSenders().find(s => s.track && s.track.kind === 'video');
   if (!sender) return;
   try {
     const params = sender.getParameters();
     if (!params.encodings || !params.encodings.length) return;
-    params.encodings[0].scaleResolutionDownBy = scale;
+    params.encodings[0].maxFramerate = slow ? 12 : 24;
+    params.encodings[0].scaleResolutionDownBy = 1;
     sender.setParameters(params).catch(() => {});
   } catch (_) {}
 }
