@@ -76,3 +76,10 @@ test('round 3: no action buttons over the empty Discover, VIP pill off the app n
   assert.match(css, /#chatsNewMatchesRow \{ padding: 4px var\(--s-4\)/);
   assert.match(css, /\.msg-call-card \{[\s\S]*?border-radius: var\(--r-pill\);/);
 });
+
+// Sign-in poster: typed text must stay white in the light theme, and autofill must not repaint the fields.
+test('sign-in poster keeps typed text readable in light theme and after autofill', () => {
+  const css = read('css/theme-bold.css');
+  assert.match(css, /\[data-theme\] #loginScreen\.login-poster input\.input \{[^}]*color: #fff !important;[^}]*-webkit-text-fill-color: #fff !important/);
+  assert.match(css, /#loginScreen\.login-poster input\.input:is\(:-webkit-autofill[^{]*\{[^}]*box-shadow: 0 0 0 1000px #08060B inset !important/);
+});
