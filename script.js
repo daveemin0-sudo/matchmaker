@@ -2314,6 +2314,40 @@ function updateBottomNav(screenId) {
     activeTab.classList.add('active');
     activeTab.setAttribute('aria-current', 'page');
   }
+  syncNavPill();
+}
+
+// Tap pill glide: one highlight pill under the bottom bar that slides to the tab you tap.
+// Phones only (the wide-screen side rail keeps its own highlight). It moves with transform
+// alone, and jumps straight there when the bar was hidden or the phone asks for less motion.
+function syncNavPill() {
+  const nav = document.getElementById('bottomNav');
+  if (!nav) return;
+  let pill = nav.querySelector('.nav-pill');
+  if (!pill) {
+    pill = document.createElement('span');
+    pill.className = 'nav-pill';
+    pill.setAttribute('aria-hidden', 'true');
+    nav.prepend(pill);
+    if ('ResizeObserver' in window) {
+      new ResizeObserver(() => syncNavPill()).observe(nav);
+    }
+  }
+  const tab = nav.querySelector('.nav-tab.active');
+  const wrap = tab && tab.querySelector('.nav-icon-wrap');
+  if (!wrap || !wrap.offsetWidth) { nav._pillShown = false; return; } // bar hidden: place it when it shows
+  // offsetLeft/Top ignore the tap's press-in scale, so the pill always lands on the resting spot.
+  const x = tab.offsetLeft + wrap.offsetLeft;
+  const y = tab.offsetTop + wrap.offsetTop - 1;
+  const w = wrap.offsetWidth, h = wrap.offsetHeight;
+  const instant = !nav._pillShown || !motionAllowed();
+  if (instant) nav.classList.add('pill-instant');
+  pill.style.width = w + 'px';
+  pill.style.height = h + 'px';
+  pill.style.transform = `translate3d(${x}px, ${y}px, 0)`;
+  nav.classList.add('has-pill');
+  if (instant) { void pill.offsetWidth; nav.classList.remove('pill-instant'); }
+  nav._pillShown = true;
 }
 
 function closeAnyOpenModal() {
@@ -4274,6 +4308,8 @@ function renderCardStack() {
   const topPickEl = document.getElementById('todayTopPickCard');
 
   if (!stack) return;
+  // Grey placeholder cards still showing: keep them for a moment and fade them off the real cards.
+  const leavingSkeletons = motionAllowed() ? Array.from(stack.querySelectorAll('.skeleton-card:not(.sk-leaving)')) : [];
   stack.innerHTML = '';
 
   if (profileStack.length === 0) {
@@ -4304,10 +4340,23 @@ function renderCardStack() {
 
     stack.appendChild(card);
   }
+  handOffSkeletons(stack, leavingSkeletons);
 
   if (typeof renderTodayTopPick === 'function') {
     renderTodayTopPick();
   }
+}
+
+// Skeleton handoff: the placeholders sit on top of the real cards and fade away,
+// so the grey shapes turn into profiles instead of blinking out.
+function handOffSkeletons(stack, skeletons) {
+  if (!stack || !skeletons || !skeletons.length) return;
+  skeletons.forEach(sk => {
+    sk.classList.add('sk-leaving');
+    sk.setAttribute('aria-hidden', 'true');
+    stack.appendChild(sk);
+  });
+  setTimeout(() => skeletons.forEach(sk => sk.remove()), 380);
 }
 
 // "Product Designer @ Paystack · Lekki Phase 1": what they do and where, one short line.
@@ -4632,6 +4681,7 @@ function onDragEnd() {
   const dx = appState.currentX - appState.startX;
 
   if (dx > 110) {
+    playLiquidHeart(document.querySelector('#actionRow .btn-like'));
     doSwipe('right');
   } else if (dx < -110) {
     doSwipe('left');
@@ -4756,7 +4806,7 @@ document.addEventListener('keydown', (e) => {
 })();
 
 // In-app replacement for window.confirm()/alert(). Resolves true when confirmed.
-function confirmDialog({ title, message = '', confirmLabel = 'Confirm', cancelLabel = 'Cancel', danger = false }) {
+function confirmDialog({ title, message = '', confirmLabel = 'Confirm', cancelLabel = 'Cancel', danger = false, hold = false }) {
   return new Promise((resolve) => {
     document.getElementById('confirmDialog')?.remove();
     const ov = document.createElement('div');
@@ -4771,7 +4821,7 @@ function confirmDialog({ title, message = '', confirmLabel = 'Confirm', cancelLa
         </div>
         <div class="sheet-foot">
           ${cancelLabel ? '<button type="button" class="btn btn-secondary" data-r="0"></button>' : ''}
-          <button type="button" class="btn ${danger ? 'btn-danger-fill' : 'btn-primary'}" data-r="1"></button>
+          <button type="button" class="btn ${danger ? 'btn-danger-fill' : 'btn-primary'}" ${hold ? 'data-hold' : 'data-r="1"'}></button>
         </div>
       </div>`;
     ov.querySelector('#confirmTitle').textContent = title;
@@ -4780,15 +4830,17 @@ function confirmDialog({ title, message = '', confirmLabel = 'Confirm', cancelLa
     msgEl.style.whiteSpace = 'pre-line';
     if (!message) msgEl.remove();
     if (cancelLabel) ov.querySelector('[data-r="0"]').textContent = cancelLabel;
-    ov.querySelector('[data-r="1"]').textContent = confirmLabel;
+    const okBtn = ov.querySelector(hold ? '[data-hold]' : '[data-r="1"]');
+    okBtn.textContent = confirmLabel;
     const done = (v) => { dialogClosed(ov); ov.remove(); resolve(v); };
+    if (hold) setupHoldToConfirm(okBtn, () => done(true));
     ov.addEventListener('click', (e) => {
       if (e.target === ov) return done(false);
       const b = e.target.closest('[data-r]');
       if (b) done(b.dataset.r === '1');
     });
     document.body.appendChild(ov);
-    dialogOpened(ov, { close: () => done(false), focus: cancelLabel ? '[data-r="0"]' : '[data-r="1"]' });
+    dialogOpened(ov, { close: () => done(false), focus: cancelLabel ? '[data-r="0"]' : (hold ? '[data-hold]' : '[data-r="1"]') });
   });
 }
 
@@ -4857,8 +4909,97 @@ function pulseClick(el) {
   el.classList.add('btn-clicked');
 }
 
+function motionAllowed() {
+  try { return !window.matchMedia('(prefers-reduced-motion: reduce)').matches; } catch (_) { return true; }
+}
+
+// Liquid heart: the heart on a like button squashes, pops and fills up like liquid.
+// Only transform and opacity move, so it stays smooth on low-end phones.
+function playLiquidHeart(btn) {
+  if (!btn || !motionAllowed()) return;
+  btn.classList.remove('lh-go');
+  void btn.offsetWidth; // restart on a quick second tap
+  btn.classList.add('lh-go');
+  clearTimeout(btn._lhTimer);
+  btn._lhTimer = setTimeout(() => btn.classList.remove('lh-go'), 720);
+}
+window.playLiquidHeart = playLiquidHeart;
+
+// Hold to confirm: for steps that can't be undone (unmatch, block, delete account).
+// A finger or mouse has to stay on the button while it fills; letting go early empties it.
+// Keyboard and screen readers (a click with no press before it) confirm at once, because
+// the button already sits in a confirmation dialog.
+const HOLD_CONFIRM_MS = 1200;
+function setupHoldToConfirm(btn, onConfirm, ms = HOLD_CONFIRM_MS) {
+  if (!btn) return;
+  btn._holdConfirm = onConfirm;
+  btn._holdDone = false;
+  btn.style.setProperty('--hold', '0');
+  btn.classList.remove('holding', 'hold-nudge');
+  if (btn._holdReady) return;
+  btn._holdReady = true;
+  btn.classList.add('hold-btn');
+  if (!btn.title) btn.title = 'Press and hold';
+  const fill = document.createElement('span');
+  fill.className = 'hold-fill';
+  fill.setAttribute('aria-hidden', 'true');
+  btn.prepend(fill);
+
+  let pressed = false, raf = 0, start = 0, sx = 0, sy = 0, lastPress = 0;
+  const finish = () => {
+    if (btn._holdDone) return;
+    btn._holdDone = true;
+    if (typeof haptic === 'function') haptic('medium');
+    try { if (typeof btn._holdConfirm === 'function') btn._holdConfirm(); } catch (err) { console.warn('hold confirm failed', err); }
+  };
+  const tick = (now) => {
+    if (!pressed) return;
+    if (!btn.isConnected) { pressed = false; return; }
+    const p = Math.min(1, (now - start) / ms);
+    btn.style.setProperty('--hold', p.toFixed(3));
+    if (p >= 1) { pressed = false; btn.classList.remove('holding'); finish(); return; }
+    raf = requestAnimationFrame(tick);
+  };
+  const release = () => {
+    if (!pressed) return;
+    pressed = false;
+    cancelAnimationFrame(raf);
+    const heldFor = performance.now() - start;
+    btn.classList.remove('holding');
+    btn.style.setProperty('--hold', '0');
+    if (heldFor < 450 && motionAllowed()) { // a quick tap: a small shake says "keep holding"
+      btn.classList.remove('hold-nudge'); void btn.offsetWidth; btn.classList.add('hold-nudge');
+    }
+  };
+  btn.addEventListener('pointerdown', (e) => {
+    if ((e.button && e.button !== 0) || btn.disabled || btn._holdDone) return;
+    pressed = true;
+    lastPress = Date.now();
+    start = performance.now();
+    sx = e.clientX; sy = e.clientY;
+    try { btn.setPointerCapture(e.pointerId); } catch (_) {}
+    btn.classList.remove('hold-nudge');
+    btn.classList.add('holding');
+    cancelAnimationFrame(raf);
+    raf = requestAnimationFrame(tick);
+  });
+  btn.addEventListener('pointermove', (e) => {
+    if (pressed && Math.hypot(e.clientX - sx, e.clientY - sy) > 24) release(); // slid off: cancel
+  });
+  ['pointerup', 'pointercancel', 'lostpointercapture'].forEach(t => btn.addEventListener(t, release));
+  btn.addEventListener('contextmenu', (e) => e.preventDefault()); // no long-press menu on Android
+  btn.addEventListener('click', (e) => {
+    e.preventDefault();
+    if (btn._holdDone || btn.disabled) return;
+    if (Date.now() - lastPress < 1500) return; // finger or mouse: it has to be held
+    finish(); // keyboard or screen reader
+  });
+}
+window.setupHoldToConfirm = setupHoldToConfirm;
+
 function triggerManualSwipe(dir) {
   if (!appState.activeCard) return;
+  if (dir === 'right') playLiquidHeart(document.querySelector('#actionRow .btn-like'));
   appState.activeCard.style.transition = 'transform 0.45s ease-in-out, opacity 0.4s';
   const stamp = appState.activeCard.querySelector(dir === 'right' ? '.stamp-like' : '.stamp-nope');
   if (stamp) stamp.style.opacity = 1;
@@ -5368,6 +5509,36 @@ function renderMatchesConnectionsGrid() {
   if (countEl) countEl.textContent = (matchedUsers || []).length;
   if (!grid) return;
 
+  // First load with nothing saved on this phone: grey match cards until the list arrives.
+  const stillLoading = (typeof isRealUserLoggedIn === 'function' && isRealUserLoggedIn()) &&
+    !window._initialMatchesLoaded && !window._matchesSkeletonTimedOut && (!matchedUsers || matchedUsers.length === 0);
+  if (stillLoading) {
+    if (!grid.querySelector('.match-card-skeleton')) {
+      grid.innerHTML = Array.from({ length: 4 }, () => `
+        <div class="match-card match-card-skeleton" aria-hidden="true">
+          <span class="match-card-photo sk-shimmer"></span>
+          <span class="mc-sk-lines"><span class="mc-sk-line"></span><span class="mc-sk-line short"></span></span>
+        </div>`).join('');
+      grid.setAttribute('aria-busy', 'true');
+      // Never wait forever: after 10 s show whatever is there.
+      clearTimeout(renderMatchesConnectionsGrid._giveUp);
+      renderMatchesConnectionsGrid._giveUp = setTimeout(() => {
+        window._matchesSkeletonTimedOut = true;
+        renderMatchesConnectionsGrid();
+      }, 10000);
+    }
+    return;
+  }
+  const hadSkeleton = !!grid.querySelector('.match-card-skeleton');
+  if (hadSkeleton) {
+    clearTimeout(renderMatchesConnectionsGrid._giveUp);
+    grid.removeAttribute('aria-busy');
+    if (motionAllowed()) {
+      grid.classList.add('mc-handoff');
+      setTimeout(() => grid.classList.remove('mc-handoff'), 700);
+    }
+  }
+
   if (!matchedUsers || matchedUsers.length === 0) {
     grid.innerHTML = `
       <div class="empty">
@@ -5379,14 +5550,14 @@ function renderMatchesConnectionsGrid() {
     return;
   }
 
-  grid.innerHTML = matchedUsers.map(u => {
+  grid.innerHTML = matchedUsers.map((u, idx) => {
     const online = typeof getUserOnlineStatus === 'function' ? Boolean(getUserOnlineStatus(u).isOnline) : false;
     const compat = calculateCompatibility(currentUser, u);
     const inCommon = compat.sharedTags.length;
     const idArg = escHtml(JSON.stringify(String(u.id)));
     const subtitle = u.location || (Array.isArray(u.tags) && u.tags[0]) || '';
     return `
-      <article class="match-card">
+      <article class="match-card" style="--i:${Math.min(idx, 7)}">
         <button type="button" class="match-card-open" onclick="openChat(${idArg})" aria-label="Message ${escHtml(u.name)}">
           <span class="match-card-photo">
             ${u.image ? `<img src="${escHtml(mediaUrl(u.image, 'thumb'))}" alt="" loading="lazy">` : '<svg class="i" aria-hidden="true"><use href="#i-user"/></svg>'}
@@ -16007,6 +16178,7 @@ window.closeProfileDetailSheet = closeProfileDetailSheet;
 
 function actionFromDetailSheet(action) {
   if (typeof haptic === 'function') haptic('medium');
+  if (action === 'like') playLiquidHeart(document.querySelector('#detailSheetActionsBar .btn-like'));
   const likerId = appState.detailLikerId;
   const detailId = appState.activeDetailProfileId;
   closeProfileDetailSheet();
@@ -16108,7 +16280,7 @@ async function handleLogout(skipConfirm) {
 }
 
 async function handleDeleteAccount() {
-  if (!(await confirmDialog({ title: 'Delete your account?', message: 'Your profile, matches and messages are permanently deleted. This cannot be undone.', confirmLabel: 'Delete account', danger: true }))) return;
+  if (!(await confirmDialog({ title: 'Delete your account?', message: 'Your profile, matches and messages are permanently deleted. This cannot be undone.', confirmLabel: 'Hold to delete account', danger: true, hold: true }))) return;
 
   if (typeof fbAuth === 'undefined' || !fbAuth?.currentUser) {
     showToast('Please sign in before deleting your account.', 'error');
@@ -17322,10 +17494,14 @@ function sendStoryDirectMessage(story, replyText) {
 function likeStoryProfile() {
   const list = _viewingUserStory ? userStories : getAllCommunityStories();
   const story = list[currentStoryIndex];
-  if (!story) return;
+  if (!story || likeStoryProfile._busy) return;
 
   sendStoryDirectMessage(story, '❤️');
-  closeStoryViewer();
+  if (!motionAllowed()) { closeStoryViewer(); return; }
+  // Let the heart fill before the status closes.
+  likeStoryProfile._busy = true;
+  playLiquidHeart(document.querySelector('.story-like-btn'));
+  setTimeout(() => { likeStoryProfile._busy = false; closeStoryViewer(); }, 480);
 }
 
 function sendStoryReply() {
@@ -17463,15 +17639,14 @@ function reportUser() {
     id: 'reportModalOverlay',
     title: `Report or block ${name}?`,
     body,
-    foot: '<div class="dlg-actions"><button type="button" class="btn btn-danger-fill btn-block" data-act="report">Report and block</button><div class="dlg-grid-2"><button type="button" class="btn btn-secondary" data-act="block">Block only</button><button type="button" class="btn btn-ghost" data-act="cancel">Cancel</button></div></div>'
+    foot: '<div class="dlg-actions"><button type="button" class="btn btn-danger-fill btn-block" data-hold="report">Hold to report and block</button><div class="dlg-grid-2"><button type="button" class="btn btn-secondary" data-hold="block">Hold to block</button><button type="button" class="btn btn-ghost" data-act="cancel">Cancel</button></div></div>'
   });
   const ov = document.getElementById('reportModalOverlay');
+  setupHoldToConfirm(ov.querySelector('[data-hold="report"]'), () => executeReportAndBlock(userId, name));
+  setupHoldToConfirm(ov.querySelector('[data-hold="block"]'), () => blockUser(userId, name));
   ov.querySelector('.sheet-foot').addEventListener('click', (e) => {
     const act = e.target.closest('[data-act]')?.dataset.act;
-    if (!act) return;
-    if (act === 'report') executeReportAndBlock(userId, name);
-    else if (act === 'block') blockUser(userId, name);
-    else close();
+    if (act === 'cancel') close();
   });
 }
 
@@ -17696,6 +17871,8 @@ function openGentleUnmatchModal(targetProfileId) {
     titleEl.textContent = `Unmatch ${partner.name}?`;
   }
 
+  setupHoldToConfirm(document.getElementById('unmatchHoldBtn'), () => confirmUnmatch());
+
   const modal = document.getElementById('unmatchReasonModal');
   if (modal) modal.style.display = 'flex';
 }
@@ -17764,7 +17941,11 @@ function promptBlockActiveUser() {
   const partner = appState.activeSafetyPartner ||
                   (appState.currentChatId ? (matchedUsers.find(u => u.id === appState.currentChatId) || PROFILES_DATA.find(u => u.id === appState.currentChatId)) : null);
   if (partner) {
-    blockUser(partner.id, partner.name);
+    confirmDialog({
+      title: `Block ${partner.name || 'this person'}?`,
+      message: 'They won’t be able to message or call you. They are not told.',
+      confirmLabel: 'Hold to block', danger: true, hold: true
+    }).then(ok => { if (ok) blockUser(partner.id, partner.name); });
   } else {
     reportUser();
   }

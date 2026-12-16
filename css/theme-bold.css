@@ -1270,3 +1270,102 @@ html[data-scene] .stack-empty { background: color-mix(in srgb, var(--bg) 72%, tr
 .filter-verified-row .row-body { flex: 1; display: flex; flex-direction: column; gap: 2px; }
 .filter-verified-row .row-title { font-weight: 700; color: var(--text); }
 .filter-verified-row .row-sub { font-size: .8rem; color: var(--text-2); }
+
+/* ==========================================================================
+   Motion: liquid heart, hold to confirm, skeleton handoff, tap pill glide.
+   Only transform and opacity animate, so they stay smooth on low-end phones,
+   and each one stands still when the phone asks for less motion.
+   ========================================================================== */
+
+/* ---------- Liquid heart (like buttons) ---------- */
+.liquid-heart { overflow: visible; transform-origin: 50% 60%; }
+.liquid-heart .lh-liquid { fill: currentColor; stroke: none; }
+.liquid-heart .lh-ghost { fill: currentColor; stroke: none; opacity: 0; }
+.lh-go .liquid-heart { animation: lh-pop 600ms cubic-bezier(.3, 1.35, .5, 1) both; }
+.lh-go .liquid-heart .lh-liquid { animation: lh-rise 560ms cubic-bezier(.25, .8, .35, 1) both; }
+.lh-go .liquid-heart .lh-ghost { animation: lh-ghost 600ms linear both; }
+.circ-btn.btn-like::after, .story-like-btn::after {
+  content: ""; position: absolute; inset: 0; border-radius: 50%;
+  border: 2px solid var(--primary); opacity: 0; pointer-events: none;
+}
+.story-like-btn { position: relative; }
+.story-like-btn::after { border-color: currentColor; }
+.lh-go.circ-btn.btn-like::after, .lh-go.story-like-btn::after { animation: lh-ring 560ms var(--ease-out) both; }
+@keyframes lh-pop {
+  0% { transform: scale(1); }
+  16% { transform: scale(1.22, .76); }
+  38% { transform: scale(.86, 1.18); }
+  60% { transform: scale(1.07, .95); }
+  80% { transform: scale(.98, 1.02); }
+  100% { transform: scale(1); }
+}
+@keyframes lh-rise {
+  0% { transform: translate(12px, 24px); }
+  100% { transform: translate(0, 0); }
+}
+@keyframes lh-ghost { 0%, 80% { opacity: .35; } 100% { opacity: 0; } }
+@keyframes lh-ring {
+  0% { opacity: .7; transform: scale(1); }
+  100% { opacity: 0; transform: scale(1.55); }
+}
+
+/* ---------- Hold to confirm (unmatch, block, delete account) ---------- */
+.hold-btn {
+  position: relative; overflow: hidden; isolation: isolate;
+  touch-action: none; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none;
+}
+.hold-btn > .hold-fill {
+  position: absolute; inset: 0; z-index: -1; pointer-events: none;
+  background: currentColor; opacity: .2;
+  transform: scaleX(var(--hold, 0)); transform-origin: left center;
+  transition: transform 220ms var(--ease-out);
+}
+.hold-btn.holding > .hold-fill { transition: none; }
+.hold-btn.hold-nudge { animation: hold-nudge 320ms var(--ease-out); }
+@keyframes hold-nudge {
+  20% { transform: translateX(-4px); }
+  45% { transform: translateX(4px); }
+  70% { transform: translateX(-2px); }
+  100% { transform: none; }
+}
+
+/* ---------- Skeleton handoff (Discover and Matches loading) ---------- */
+.skeleton-card.sk-leaving { z-index: 30; pointer-events: none; animation: sk-leave 340ms var(--ease-out) forwards; }
+.skeleton-card.sk-back.sk-leaving { animation-name: sk-leave-back; }
+@keyframes sk-leave { to { opacity: 0; transform: scale(1.02); } }
+@keyframes sk-leave-back { to { opacity: 0; transform: scale(0.96) translateY(-10px); } }
+#actionRow { transition: opacity 260ms var(--ease-out); }
+
+.match-card-skeleton { box-shadow: none; pointer-events: none; }
+.match-card-skeleton .match-card-photo { display: block; }
+.match-card-skeleton .match-card-photo::after { display: none; }
+.mc-sk-lines { position: absolute; left: var(--s-3); right: var(--s-3); bottom: var(--s-3); display: flex; flex-direction: column; gap: 6px; }
+.mc-sk-line { display: block; width: 64%; height: 14px; border-radius: var(--r-xs); background: var(--border-strong); }
+.mc-sk-line.short { width: 40%; height: 11px; }
+.match-grid.mc-handoff > * { animation: mc-in 320ms var(--ease-out) both; animation-delay: calc(var(--i, 0) * 40ms); }
+@keyframes mc-in { from { opacity: 0; transform: translateY(8px) scale(.98); } }
+
+/* ---------- Tap pill glide (bottom bar on phones) ---------- */
+.bottom-nav { position: relative; }
+.nav-pill { display: none; }
+@media (max-width: 899px) {
+  .bottom-nav.has-pill .nav-pill {
+    display: block; position: absolute; left: 0; top: 0; z-index: 0; pointer-events: none;
+    border-radius: 16px; background: var(--glow); box-shadow: var(--glow-shadow);
+    transition: transform 380ms cubic-bezier(.3, 1.25, .45, 1);
+    will-change: transform;
+  }
+  .bottom-nav.has-pill.pill-instant .nav-pill { transition: none; }
+  .bottom-nav.has-pill .nav-tab { z-index: 1; }
+  .bottom-nav.has-pill .nav-tab.active .nav-icon-wrap { background: transparent !important; box-shadow: none; }
+  /* the icon turns light as the pill arrives, and dark again as soon as it leaves */
+  .bottom-nav.has-pill .nav-tab .nav-icon-wrap { transition: transform 200ms cubic-bezier(.3,1.5,.5,1), color 160ms ease; }
+  .bottom-nav.has-pill .nav-tab.active .nav-icon-wrap { transition-delay: 0s, 120ms; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .lh-go .liquid-heart, .lh-go .liquid-heart .lh-liquid, .lh-go .liquid-heart .lh-ghost,
+  .lh-go.circ-btn.btn-like::after, .lh-go.story-like-btn::after,
+  .hold-btn.hold-nudge, .skeleton-card.sk-leaving, .match-grid.mc-handoff > * { animation: none; }
+  .hold-btn > .hold-fill, .bottom-nav.has-pill .nav-pill { transition: none; }
+}

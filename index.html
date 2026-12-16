@@ -40,23 +40,23 @@
   <link rel="preconnect" href="https://www.gstatic.com" crossorigin>
   <link rel="preconnect" href="https://firestore.googleapis.com" crossorigin>
   <link rel="preconnect" href="https://matchmaker-ohio.onrender.com" crossorigin>
-  <link rel="stylesheet" href="style.css?v=161.0">
-  <link rel="stylesheet" href="premium.css?v=161.0">
+  <link rel="stylesheet" href="style.css?v=162.0">
+  <link rel="stylesheet" href="premium.css?v=162.0">
   <link rel="preload" href="fonts/plus-jakarta-sans-latin-wght-normal.woff2" as="font" type="font/woff2" crossorigin>
-  <link rel="stylesheet" href="css/tokens.css?v=161.0">
-  <link rel="stylesheet" href="css/base.css?v=161.0">
-  <link rel="stylesheet" href="css/components.css?v=161.0">
-  <link rel="stylesheet" href="css/shell.css?v=161.0">
-  <link rel="stylesheet" href="css/auth.css?v=161.0">
-  <link rel="stylesheet" href="css/discovery.css?v=161.0">
-  <link rel="stylesheet" href="css/matches.css?v=161.0">
-  <link rel="stylesheet" href="css/paywall.css?v=161.0">
-  <link rel="stylesheet" href="css/inbox.css?v=161.0">
-  <link rel="stylesheet" href="css/chat.css?v=161.0">
-  <link rel="stylesheet" href="css/call.css?v=161.0">
-  <link rel="stylesheet" href="css/account.css?v=161.0">
-  <link rel="stylesheet" href="css/social.css?v=161.0">
-  <link rel="stylesheet" href="css/theme-bold.css?v=161.0">
+  <link rel="stylesheet" href="css/tokens.css?v=162.0">
+  <link rel="stylesheet" href="css/base.css?v=162.0">
+  <link rel="stylesheet" href="css/components.css?v=162.0">
+  <link rel="stylesheet" href="css/shell.css?v=162.0">
+  <link rel="stylesheet" href="css/auth.css?v=162.0">
+  <link rel="stylesheet" href="css/discovery.css?v=162.0">
+  <link rel="stylesheet" href="css/matches.css?v=162.0">
+  <link rel="stylesheet" href="css/paywall.css?v=162.0">
+  <link rel="stylesheet" href="css/inbox.css?v=162.0">
+  <link rel="stylesheet" href="css/chat.css?v=162.0">
+  <link rel="stylesheet" href="css/call.css?v=162.0">
+  <link rel="stylesheet" href="css/account.css?v=162.0">
+  <link rel="stylesheet" href="css/social.css?v=162.0">
+  <link rel="stylesheet" href="css/theme-bold.css?v=162.0">
   <meta name="theme-color" content="#0A0710" id="metaThemeColor">
   <!-- No automatic reload when an app update arrives: the service worker fetches the page,
        scripts and styles from the network first, so the app already opened on the newest code.
@@ -698,7 +698,7 @@
               <svg class="i i-lg" aria-hidden="true"><use href="#i-x"/></svg>
             </button>
             <button type="button" class="circ-btn btn-like" onclick="pulseClick(this);triggerManualSwipe('right')" title="Like" aria-label="Like this profile">
-              <svg class="i i-lg i-fill" aria-hidden="true"><use href="#i-heart"/></svg>
+              <svg class="i i-lg liquid-heart" viewBox="0 0 24 24" aria-hidden="true"><defs><clipPath id="lhClipDiscover"><path d="M2 9.5a5.5 5.5 0 0 1 9.591-3.676.56.56 0 0 0 .818 0A5.49 5.49 0 0 1 22 9.5c0 2.29-1.5 4-3 5.5l-5.492 5.313a2 2 0 0 1-3 .019L5 15c-1.5-1.5-3-3.2-3-5.5"/></clipPath></defs><g clip-path="url(#lhClipDiscover)"><path class="lh-liquid" d="M-24 1q3-2 6 0t6 0t6 0t6 0t6 0t6 0t6 0t6 0V30H-24Z"/></g><use href="#i-heart"/></svg>
             </button>
           </div>
         </div>
@@ -1818,7 +1818,7 @@
             <svg class="i" aria-hidden="true"><use href="#i-message-circle-heart"/></svg>
           </button>
           <button type="button" class="circ-btn btn-like" onclick="actionFromDetailSheet('like')" aria-label="Like" title="Like">
-            <svg class="i i-lg i-fill" aria-hidden="true"><use href="#i-heart"/></svg>
+            <svg class="i i-lg liquid-heart" viewBox="0 0 24 24" aria-hidden="true"><defs><clipPath id="lhClipDetail"><path d="M2 9.5a5.5 5.5 0 0 1 9.591-3.676.56.56 0 0 0 .818 0A5.49 5.49 0 0 1 22 9.5c0 2.29-1.5 4-3 5.5l-5.492 5.313a2 2 0 0 1-3 .019L5 15c-1.5-1.5-3-3.2-3-5.5"/></clipPath></defs><g clip-path="url(#lhClipDetail)"><path class="lh-liquid" d="M-24 1q3-2 6 0t6 0t6 0t6 0t6 0t6 0t6 0t6 0V30H-24Z"/></g><use href="#i-heart"/></svg>
           </button>
         </div>
       </div>
@@ -1925,7 +1925,7 @@
         </div>
         <div class="sheet-foot">
           <button type="button" class="btn btn-secondary" onclick="closeGentleUnmatchModal()">Keep match</button>
-          <button type="button" class="btn btn-danger-fill" onclick="confirmUnmatch()">Unmatch</button>
+          <button type="button" class="btn btn-danger-fill" id="unmatchHoldBtn">Hold to unmatch</button>
         </div>
       </div>
     </div>
@@ -1996,7 +1996,7 @@
             </button>
           </div>
           <button class="story-like-btn" onclick="likeStoryProfile()" title="Like status" aria-label="Like status">
-            <svg width="24" height="24" viewBox="0 0 24 24" fill="#FF2E70"><path d="M12 21.35l-1.45-1.32C5.4 15.36 2 12.28 2 8.5 2 5.42 4.42 3 7.5 3c1.74 0 3.41.81 4.5 2.09C13.09 3.81 14.76 3 16.5 3 19.58 3 22 5.42 22 8.5c0 3.78-3.4 6.86-8.55 11.54L12 21.35z"/></svg>
+            <svg class="liquid-heart" width="24" height="24" viewBox="0 0 24 24" style="color:#FF2E70" aria-hidden="true"><defs><clipPath id="lhClipStory"><path d="M12 21.35l-1.45-1.32C5.4 15.36 2 12.28 2 8.5 2 5.42 4.42 3 7.5 3c1.74 0 3.41.81 4.5 2.09C13.09 3.81 14.76 3 16.5 3 19.58 3 22 5.42 22 8.5c0 3.78-3.4 6.86-8.55 11.54L12 21.35z"/></clipPath></defs><path class="lh-ghost" d="M12 21.35l-1.45-1.32C5.4 15.36 2 12.28 2 8.5 2 5.42 4.42 3 7.5 3c1.74 0 3.41.81 4.5 2.09C13.09 3.81 14.76 3 16.5 3 19.58 3 22 5.42 22 8.5c0 3.78-3.4 6.86-8.55 11.54L12 21.35z"/><g clip-path="url(#lhClipStory)"><path class="lh-liquid" d="M-24 1q3-2 6 0t6 0t6 0t6 0t6 0t6 0t6 0t6 0V30H-24Z"/></g></svg>
           </button>
         </div>
 
@@ -2159,7 +2159,7 @@
   <!-- Paystack Inline Payment Gateway SDK -->
 
   <!-- Firebase v9 Compat SDKs (Auth, Firestore, Storage) -->
-  <script src="legal-content.js?v=161.0" defer></script>
+  <script src="legal-content.js?v=162.0" defer></script>
   <script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-app-compat.js"></script>
   <script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-auth-compat.js"></script>
   <script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-firestore-compat.js"></script>
@@ -2167,13 +2167,13 @@
   <script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-storage-compat.js"></script>
 
   <!-- Firebase & Paystack Adapter Module -->
-  <script src="firebase-config.js?v=161.0"></script>
+  <script src="firebase-config.js?v=162.0"></script>
 
   <!-- Main Application Logic -->
-  <script src="script.js?v=161.0"></script>
-  <script src="photo-editor.js?v=161.0"></script>
-  <script src="stickers.js?v=161.0"></script>
-  <script src="profile-view.js?v=161.0"></script>
+  <script src="script.js?v=162.0"></script>
+  <script src="photo-editor.js?v=162.0"></script>
+  <script src="stickers.js?v=162.0"></script>
+  <script src="profile-view.js?v=162.0"></script>
 
     <!-- =====================================================
          MODAL: PREVIEW AS MATCH (Interactive Discovery Card Preview)
