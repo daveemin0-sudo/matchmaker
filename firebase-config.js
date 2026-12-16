@@ -1683,6 +1683,45 @@ async function verifyPhoneOwnershipOnly(phoneNumber, otpCode) {
   return { success: false };
 }
 
+// One phone number, one account. Before an account is made, ask the server whether a number
+// is free; once it exists, the server saves the number to it (the app can't write it itself).
+// Both answer { ok, taken, error }. ok:false with taken:false means the server couldn't answer.
+async function checkPhoneAvailable(phoneNumber) {
+  try {
+    const res = await fetch(BACKEND_URL + '/phone/check', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ phone: phoneNumber })
+    });
+    const data = await res.json().catch(() => ({}));
+    if (res.ok && data.available === true) return { ok: true, taken: false };
+    if (res.ok && data.available === false) return { ok: false, taken: true, error: data.error };
+    return { ok: false, taken: false, error: data.error };
+  } catch (err) {
+    console.warn('Phone check unreachable:', err.message);
+    return { ok: false, taken: false };
+  }
+}
+
+async function claimAccountPhone(phoneNumber) {
+  try {
+    const headers = await getBackendAuthHeaders();
+    const res = await fetch(BACKEND_URL + '/phone/claim', {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({ phone: phoneNumber })
+    });
+    const data = await res.json().catch(() => ({}));
+    if (res.ok && data.success) return { ok: true, taken: false, phone: data.phone };
+    return { ok: false, taken: data.code === 'phone_taken', error: data.error };
+  } catch (err) {
+    console.warn('Phone claim unreachable:', err.message);
+    return { ok: false, taken: false };
+  }
+}
+window.checkPhoneAvailable = checkPhoneAvailable;
+window.claimAccountPhone = claimAccountPhone;
+
 // ----------------------------------------------------------
 // VIP STATUS VERIFIER — Re-check from Firestore on app load
 // Prevents VIP expiry bypass via localStorage manipulation
