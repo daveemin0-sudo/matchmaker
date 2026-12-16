@@ -1519,6 +1519,8 @@ function showScreen(screenId, { fromHistory = false } = {}) {
   if (typeof closeMediaPreview === 'function') closeMediaPreview();
   document.querySelectorAll('.chat-dropdown-menu, .lightbox-dropdown-menu').forEach(m => { m.style.display = 'none'; });
 
+  if (typeof onRatingMomentLeftChat === 'function') onRatingMomentLeftChat(screenId);
+
   // Hide all screens
   document.querySelectorAll('.screen').forEach(s => s.classList.remove('active'));
 
@@ -5290,8 +5292,11 @@ window.triggerMatchPopup = triggerMatchPopup;
 function closeMatchPopup() {
   const popup = document.getElementById('matchPopup');
   if (!popup) return;
+  const wasOpen = popup.style.display === 'flex';
   popup.style.display = 'none';
   appState.activeMatchProfile = null;
+  // Just after a match is a good moment to ask for a rating, if it's due.
+  if (wasOpen && typeof checkShowRatingPrompt === 'function') setTimeout(checkShowRatingPrompt, 1500);
 }
 window.closeMatchPopup = closeMatchPopup;
 
@@ -13250,6 +13255,7 @@ function sendMessage() {
 
   conversations[appState.currentChatId].messages.push(newMsgObj);
   conversations[appState.currentChatId].lastReadTimestamp = Date.now();
+  if (typeof noteRatingMessageSent === 'function') noteRatingMessageSent();
   input.value = '';
   input.style.height = 'auto';
   onChatInputChange(); // swap the send button back to the mic, like WhatsApp
@@ -20684,7 +20690,8 @@ window.doSwipe = async function(dir) {
     // Initialize GPS Geolocation and Daily Swipe Timer
     initUserGeolocation();
     initSwipeResetTimer();
-    setTimeout(checkShowRatingPrompt, 8000);
+    // No rating ask here: opening the app is not a reason to ask. Just note today as a day of use.
+    if (typeof noteRatingDayUsed === 'function') noteRatingDayUsed();
   };
 })();
 
@@ -21031,35 +21038,114 @@ function closeRatingModal(isDismiss) {
 }
 window.closeRatingModal = closeRatingModal;
 
+// When to ask for a rating. Change the numbers here.
+// The ask never shows when the app opens or right after sign-in. It waits for a good
+// moment (just after a match, or after leaving a chat where they sent a message), and
+// only once the person has really used the app.
+const RATING_RULES = {
+  minDaysUsed: 3,          // opened the app on at least 3 different days
+  minMatches: 1,           // has at least 1 match
+  minMessagesSent: 3,      // has sent at least 3 chat messages
+  minMinutesInSession: 1,  // has been in the app at least 1 minute this time
+  snoozeDays: 14,          // after "Not now", wait 14 days before asking again
+  maxTimesAsked: 3         // stop asking after 3 times
+};
+window.RATING_RULES = RATING_RULES;
+
+const _ratingSessionStart = Date.now();
+let _ratingAskedThisSession = false;
+let _ratingSentInThisChat = false;
+
+function _ratingToday() {
+  const d = new Date();
+  return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
+}
+
+function _ratingDaysUsed() {
+  try {
+    const days = JSON.parse(localStorage.getItem('hmbs_days_used') || '[]');
+    return Array.isArray(days) ? days : [];
+  } catch (_) { return []; }
+}
+
+// Remember each different day the app is used (the last 30 are kept).
+function noteRatingDayUsed() {
+  try {
+    const today = _ratingToday();
+    const days = _ratingDaysUsed();
+    if (!days.includes(today)) {
+      days.push(today);
+      localStorage.setItem('hmbs_days_used', JSON.stringify(days.slice(-30)));
+    }
+  } catch (_) {}
+}
+window.noteRatingDayUsed = noteRatingDayUsed;
+
+// Called when a chat message is sent.
+function noteRatingMessageSent() {
+  try {
+    const n = parseInt(localStorage.getItem('hmbs_messages_sent') || '0', 10) + 1;
+    localStorage.setItem('hmbs_messages_sent', n.toString());
+  } catch (_) {}
+  noteRatingDayUsed();
+  _ratingSentInThisChat = true;
+}
+window.noteRatingMessageSent = noteRatingMessageSent;
+
+// Called when a screen changes: leaving a chat where they sent a message is a good moment.
+function onRatingMomentLeftChat(nextScreen) {
+  if (nextScreen === 'chat' || !_ratingSentInThisChat) return;
+  _ratingSentInThisChat = false;
+  setTimeout(checkShowRatingPrompt, 1500);
+}
+window.onRatingMomentLeftChat = onRatingMomentLeftChat;
+
+// Only true when the person has really used the app and hasn't said no lately.
+function isRatingAskDue() {
+  if (localStorage.getItem('hmbs_has_rated')) return false;
+  if (typeof fbAuth === 'undefined' || !fbAuth?.currentUser) return false; // feedback needs a signed-in account
+  if (_ratingAskedThisSession) return false;
+  if (Date.now() - _ratingSessionStart < RATING_RULES.minMinutesInSession * 60000) return false;
+
+  const timesAsked = parseInt(localStorage.getItem('hmbs_rating_asked_count') || '0', 10);
+  if (timesAsked >= RATING_RULES.maxTimesAsked) return false;
+  const dismissed = parseInt(localStorage.getItem('hmbs_rating_dismissed') || '0', 10);
+  if (dismissed && Date.now() - dismissed < RATING_RULES.snoozeDays * 86400000) return false;
+
+  if (_ratingDaysUsed().length < RATING_RULES.minDaysUsed) return false;
+
+  const matchCount = Math.max(
+    typeof matchedUsers !== 'undefined' && Array.isArray(matchedUsers) ? matchedUsers.length : 0,
+    parseInt(localStorage.getItem('hmbs_match_count') || '0', 10)
+  );
+  if (matchCount < RATING_RULES.minMatches) return false;
+  const messagesSent = parseInt(localStorage.getItem('hmbs_messages_sent') || '0', 10);
+  if (messagesSent < RATING_RULES.minMessagesSent) return false;
+  return true;
+}
+window.isRatingAskDue = isRatingAskDue;
+
 function checkShowRatingPrompt() {
   try {
-    if (localStorage.getItem('hmbs_has_rated')) return;
-    if (typeof fbAuth === 'undefined' || !fbAuth?.currentUser) return; // feedback needs a signed-in account
-    const dismissed = localStorage.getItem('hmbs_rating_dismissed');
-    if (dismissed && Date.now() - parseInt(dismissed, 10) < 3 * 86400000) return; // 3 days cooldown
+    if (!isRatingAskDue()) return;
+    // Don't cover a chat or the match screen.
+    if (typeof appState !== 'undefined' && appState.currentChatId) return;
+    const matchPopup = document.getElementById('matchPopup');
+    if (matchPopup && matchPopup.style.display === 'flex') return;
 
-    const swipeCount = parseInt(localStorage.getItem('hmbs_swipe_count') || '0', 10);
-    const matchCount = (typeof matchedUsers !== 'undefined' ? matchedUsers.length : 0);
-
-    if (swipeCount >= 15 || matchCount >= 2) {
-      setTimeout(showRatingModal, 2000);
-    }
+    _ratingAskedThisSession = true;
+    const timesAsked = parseInt(localStorage.getItem('hmbs_rating_asked_count') || '0', 10) + 1;
+    localStorage.setItem('hmbs_rating_asked_count', timesAsked.toString());
+    showRatingModal();
   } catch (_) {}
 }
 window.checkShowRatingPrompt = checkShowRatingPrompt;
 
-// Patch doSwipe to record swipes and check rating prompt
+// Count swipes as use of the app on that day.
 (function patchDoSwipeForRating() {
   const existingDoSwipe = window.doSwipe;
   window.doSwipe = async function(dir) {
-    try {
-      const sc = parseInt(localStorage.getItem('hmbs_swipe_count') || '0', 10) + 1;
-      localStorage.setItem('hmbs_swipe_count', sc.toString());
-      if (sc === 15 || sc === 30) {
-        setTimeout(checkShowRatingPrompt, 1500);
-      }
-    } catch (_) {}
-
+    noteRatingDayUsed();
     if (typeof existingDoSwipe === 'function') {
       return existingDoSwipe.apply(this, arguments);
     }
