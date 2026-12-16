@@ -1141,6 +1141,31 @@ html[data-scene] .acct-gold > .i:first-child { color: #FFD27A !important; }
 #loginScreen.login-poster .check input:checked + .box { background: var(--lp-hot); border-color: var(--lp-hot); }
 #loginScreen.login-poster .auth-row .btn-ghost { color: #fff; text-decoration: underline; text-underline-offset: 3px; }
 
+/* What you type on the sign-in poster is always white. The poster stays dark in the light theme too,
+   but the light theme paints every input's text near-black with !important, so the email you typed
+   (and the password dots) were dark on dark and couldn't be read. */
+[data-theme] #loginScreen.login-poster input.input {
+  color: #fff !important; -webkit-text-fill-color: #fff !important; caret-color: #fff; background: transparent !important;
+}
+[data-theme] #loginScreen.login-poster input.input::placeholder { color: rgba(255,255,255,.55) !important; -webkit-text-fill-color: rgba(255,255,255,.55) !important; }
+/* When the phone fills in a saved email or password, it paints the box navy (or pale blue) and picks
+   its own text colour, so one field looked different from the other. Keep both fields the same:
+   poster background, white text. */
+#loginScreen.login-poster input.input:is(:-webkit-autofill, :-webkit-autofill:hover, :-webkit-autofill:focus, :autofill) {
+  -webkit-box-shadow: 0 0 0 1000px #08060B inset !important; box-shadow: 0 0 0 1000px #08060B inset !important;
+  -webkit-text-fill-color: #fff !important; caret-color: #fff;
+  transition: background-color 600000s 0s, color 600000s 0s;
+}
+/* Smaller tidy-ups on the same page. */
+[data-theme] #loginScreen .lp-lede { color: #fff !important; }
+/* The big "HOOK ME." keeps its silk colours in the light theme too (the light theme made it plain white). */
+[data-theme] #loginScreen .lp-word { color: transparent !important; -webkit-text-fill-color: transparent; }
+[data-theme] #loginScreen.login-poster .auth-native-note { color: rgba(255,255,255,.72) !important; text-wrap: balance; line-height: 1.5; }
+#loginScreen.login-poster .auth-row .btn-ghost { padding-right: 0; padding-left: 0; background: transparent !important; }
+#loginScreen.login-poster .auth-row .check span:last-child { color: rgba(255,255,255,.85); }
+#loginScreen.login-poster .auth-switch .btn-ghost { padding-left: 4px; padding-right: 4px; background: transparent !important; }
+#loginScreen.login-poster .input-action { color: rgba(255,255,255,.7); }
+
 /* Sign in: a white pill with an arrow */
 #loginScreen.login-poster #loginBtn, #loginScreen.login-poster #loginPhoneBtn {
   position: relative; justify-content: flex-start; padding-left: 26px; min-height: 58px;
