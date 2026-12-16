@@ -213,6 +213,8 @@ const SECURITY_RULES = {
   otp_sent:             { severity: 'info',     threshold: 15, windowMs: 60 * 60 * 1000, by: 'ip' },
   otp_send_burst:       { severity: 'high',     threshold: 60, windowMs: 60 * 60 * 1000, by: 'global' },
   otp_verify_failed:    { severity: 'medium',   threshold: 5,  windowMs: 10 * 60 * 1000, by: 'target' },
+  // Someone tried to put a number that is already on another account on a new one.
+  phone_taken:          { severity: 'low',      threshold: 3,  windowMs: 24 * 60 * 60 * 1000, by: 'target' },
   webhook_bad_signature:{ severity: 'high',     threshold: 3,  windowMs: 10 * 60 * 1000, by: 'ip' },
   payment_mismatch:     { severity: 'high',     threshold: 1,  windowMs: 60 * 60 * 1000, by: 'uid' },
   upload_rejected:      { severity: 'medium',   threshold: 10, windowMs: 10 * 60 * 1000, by: 'uid' },
@@ -384,11 +386,13 @@ async function requireAuth(req, res, next) {
 }
 
 function normalizeNigerianPhone(phone) {
-  let p = String(phone || '').trim().replace(/[\s()-]/g, '');
+  let p = String(phone || '').trim().replace(/[\s().-]/g, '');
   if (p.startsWith('00')) p = '+' + p.slice(2);
   if (p.startsWith('0')) p = '+234' + p.slice(1);
   else if (p.startsWith('234')) p = '+' + p;
   else if (!p.startsWith('+')) p = '+234' + p;
+  // "+234 0803 ..." (the 0 kept after the country code) is the same number as +234803...
+  if (/^\+2340\d{10}$/.test(p)) p = '+234' + p.slice(5);
   if (!/^\+234\d{10}$/.test(p)) throw new Error('Invalid Nigerian phone number.');
   return p;
 }
@@ -1819,25 +1823,140 @@ app.post('/auth/verify-phone', requireAuth, async (req, res) => {
       return res.status(400).json({ success: false, error: result.error });
     }
 
+    // One number, one account: a number already on another account can't be added here either.
+    const userRef = db.collection('users').doc(req.user.uid);
+    const mine = (await userRef.get()).data() || {};
+    const alreadyMine = samePhone(mine.phone, phone);
+    if (await claimPhone(req.user.uid, phone, { alreadyMine }) === 'taken') {
+      securityEvent('phone_taken', { req, uid: req.user.uid, target: phone });
+      return res.status(409).json({ success: false, code: 'phone_taken', error: PHONE_TAKEN_MSG });
+    }
+
     let updated;
     try {
       updated = await admin.auth().updateUser(req.user.uid, { phoneNumber: phone });
     } catch (err) {
+      if (!alreadyMine) await releasePhone(req.user.uid, phone);
       if (err.code === 'auth/phone-number-already-exists') {
-        return res.status(409).json({ success: false, error: 'That phone number is already linked to another account.' });
+        return res.status(409).json({ success: false, code: 'phone_taken', error: PHONE_TAKEN_MSG });
       }
       throw err;
     }
 
-    await db.collection('users').doc(req.user.uid).set({
+    await userRef.set({
       phone,
       phoneVerified: true
     }, { merge: true });
+    let oldPhone = '';
+    try { oldPhone = mine.phone ? normalizeNigerianPhone(mine.phone) : ''; } catch (_) {}
+    if (oldPhone && oldPhone !== phone) await releasePhone(req.user.uid, oldPhone);
 
     return res.json({ success: true, uid: updated.uid });
   } catch (err) {
     console.error('Phone verification error:', err.message);
     return res.status(502).json({ success: false, error: 'Verification service is temporarily unavailable.' });
+  }
+});
+
+/* One phone number, one account (like WhatsApp). phone_numbers/{+234...} holds which account
+ * owns each number; only this server reads or writes it. Accounts from before this rule have
+ * no entry there yet, so a number is also "taken" when another account's own record or its
+ * Firebase sign-in already has it. Two old accounts that already share a number keep it: only
+ * new accounts, or adding the number to another account, are refused. */
+const PHONE_TAKEN_MSG = 'This phone number is already used on another Hook Me by Sam account. Sign in to that account, or use a different number.';
+function phoneVariants(e164) {
+  const local = e164.slice(4);
+  return [e164, '234' + local, '0' + local, local];
+}
+function samePhone(a, b) {
+  try { return Boolean(a) && normalizeNigerianPhone(a) === b; } catch (_) { return false; }
+}
+// The uid of another account that already uses this number, or null.
+async function otherAccountWithPhone(phone, uid) {
+  const claim = await db.collection('phone_numbers').doc(phone).get();
+  const owner = claim.exists ? String((claim.data() || {}).uid || '') : '';
+  if (owner && owner !== uid) return owner;
+  if (owner === uid) return null;
+  const authUser = await authUserForPhone(phone);
+  if (authUser && authUser.uid !== uid) return authUser.uid;
+  const snap = await db.collection('users').where('phone', 'in', phoneVariants(phone)).limit(10).get();
+  const other = snap.docs.find(d => d.id !== uid && !(d.data() || {}).mergedInto && !(d.data() || {}).deletedAt);
+  return other ? other.id : null;
+}
+// Gives the number to this account unless another account has it. Returns 'claimed' or 'taken'.
+// The entry is written in a transaction, so two people trying the same new number at the same
+// moment can't both get it.
+async function claimPhone(uid, phone, { alreadyMine = false } = {}) {
+  if (!alreadyMine && await otherAccountWithPhone(phone, uid)) return 'taken';
+  const ref = db.collection('phone_numbers').doc(phone);
+  return db.runTransaction(async (tx) => {
+    const snap = await tx.get(ref);
+    const owner = snap.exists ? String((snap.data() || {}).uid || '') : '';
+    if (owner && owner !== uid) return alreadyMine ? 'claimed' : 'taken';
+    if (!owner) tx.set(ref, { uid, claimedAt: admin.firestore.FieldValue.serverTimestamp() });
+    return 'claimed';
+  });
+}
+// The account's old number goes back when it changes to another one.
+async function releasePhone(uid, phone) {
+  if (!phone) return;
+  const ref = db.collection('phone_numbers').doc(phone);
+  const snap = await ref.get().catch(() => null);
+  if (snap && snap.exists && (snap.data() || {}).uid === uid) await ref.delete().catch(() => {});
+}
+
+// Before an account is made: is this number free? Only yes or no, and only a few checks per
+// connection, so the sign-up form can't be used to look up who is on the app.
+app.post('/phone/check', async (req, res) => {
+  let phone;
+  try { phone = normalizeNigerianPhone(req.body?.phone); }
+  catch (_) { return res.status(400).json({ error: 'Enter a 10-digit Nigerian number after +234.' }); }
+  if (!rateLimit(`phone-check-ip:${req.ip}`, 10, 10 * 60 * 1000) ||
+      !(await persistentRateLimit(`phone-check-ip:${req.ip}`, 30, 60 * 60 * 1000))) {
+    return res.status(429).json({ error: 'Too many tries. Please wait a few minutes and try again.' });
+  }
+  try {
+    const taken = Boolean(await otherAccountWithPhone(phone, ''));
+    if (taken) securityEvent('phone_taken', { req, target: phone });
+    return res.json(taken ? { available: false, error: PHONE_TAKEN_MSG } : { available: true });
+  } catch (err) {
+    console.error('Phone check error:', err.message);
+    return res.status(503).json({ error: 'We couldn’t check that number just now. Please try again.' });
+  }
+});
+
+// Saves a phone number to the signed-in account (sign-up's optional number). The account's own
+// record can't take a phone number from the app any more: it goes through here.
+app.post('/phone/claim', requireAuth, async (req, res) => {
+  const uid = req.user.uid;
+  let phone;
+  try { phone = normalizeNigerianPhone(req.body?.phone); }
+  catch (_) { return res.status(400).json({ error: 'Enter a 10-digit Nigerian number after +234.' }); }
+  if (!rateLimit(`phone-claim:${uid}`, 5, 10 * 60 * 1000)) {
+    return res.status(429).json({ error: 'Too many tries. Please wait a few minutes and try again.' });
+  }
+  try {
+    const userRef = db.collection('users').doc(uid);
+    const mine = (await userRef.get()).data() || {};
+    const alreadyMine = samePhone(mine.phone, phone);
+    // A verified number is changed in Settings with a code, not here.
+    if (mine.phoneVerified === true && mine.phone && !alreadyMine) {
+      return res.status(409).json({ code: 'verified_phone', error: 'Change your verified number in Settings.' });
+    }
+    if (await claimPhone(uid, phone, { alreadyMine }) === 'taken') {
+      securityEvent('phone_taken', { req, uid, target: phone });
+      return res.status(409).json({ code: 'phone_taken', error: PHONE_TAKEN_MSG });
+    }
+    if (!alreadyMine) {
+      let oldPhone = '';
+      try { oldPhone = mine.phone ? normalizeNigerianPhone(mine.phone) : ''; } catch (_) {}
+      await userRef.set({ phone, phoneVerified: false }, { merge: true });
+      if (oldPhone && oldPhone !== phone) await releasePhone(uid, oldPhone);
+    }
+    return res.json({ success: true, phone });
+  } catch (err) {
+    console.error('Phone claim error:', err.message);
+    return res.status(503).json({ error: 'We couldn’t save your number just now. Please try again.' });
   }
 });
 
@@ -3309,6 +3428,8 @@ app.post('/account/delete', requireAuth, async (req, res) => {
     await deleteQueryDocs(db.collection('blocks').where('blockedBy', '==', uid));
     await deleteQueryDocs(db.collection('blocks').where('blockedUserId', '==', uid));
     await deleteQueryDocs(db.collection('reports').where('reportedBy', '==', uid));
+    // Their phone number is free again for a new account.
+    await deleteQueryDocs(db.collection('phone_numbers').where('uid', '==', uid));
     // View once media they sent or received (files go with their Cloudinary media; records too).
     for (const field of ['sender', 'recipient']) {
       const vo = await db.collection('view_once').where(field, '==', uid).limit(500).get().catch(() => ({ docs: [] }));
