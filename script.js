@@ -14465,8 +14465,82 @@ function fillEditProfileForm(u = currentUser || {}) {
   set('editPromptQ1', prompt.question || DEFAULT_PROFILE_PROMPT);
   set('editPromptA1', prompt.answer || '');
   if (typeof renderEditInterestChips === 'function') renderEditInterestChips();
+  // What the form showed when it opened, so saving can tell an answer the person cleared from
+  // one this phone simply never had.
+  _editAnswersShown = {};
+  for (const id of Object.values(EDIT_ANSWER_FIELDS)) {
+    const el = document.getElementById(id);
+    _editAnswersShown[id] = el ? String(el.value || '').trim() : '';
+  }
 }
 window.fillEditProfileForm = fillEditProfileForm;
+
+// The optional answers and the form field each one is edited in.
+const EDIT_ANSWER_FIELDS = {
+  intent: 'editIntent', occupation: 'editOccupation', education: 'editEducation',
+  workout: 'editWorkout', drinking: 'editDrinking', smoking: 'editSmoking', prompts: 'editPromptA1'
+};
+let _editAnswersShown = {};
+
+// The optional answers to save. A filled answer is always saved. A blank one is saved (as
+// blank) only when the form showed an answer and the person cleared it. A blank the form
+// showed only because this phone did not have the answer is left out, so it can never
+// replace the answer kept in the account.
+function editAnswersToSave(shown = _editAnswersShown) {
+  const val = (id) => (document.getElementById(id)?.value || '').trim();
+  const out = {};
+  for (const [key, id] of Object.entries(EDIT_ANSWER_FIELDS)) {
+    if (key === 'prompts') continue;
+    const now = val(id);
+    if (now || (shown[id] || '')) out[key] = now;
+  }
+  const answer = val('editPromptA1');
+  if (answer) out.prompts = [{ question: val('editPromptQ1') || DEFAULT_PROFILE_PROMPT, answer }];
+  else if (shown.editPromptA1) out.prompts = [];
+  return out;
+}
+
+// The form opens straight away from this phone's copy, then takes any answer the account holds
+// that this phone is missing (saved on another phone, or in the browser). Fields the person
+// has already started changing are left alone.
+async function refreshEditAnswersFromAccount() {
+  if (typeof fbDb === 'undefined' || !fbDb || typeof fbAuth === 'undefined' || !fbAuth?.currentUser) return;
+  let account;
+  try {
+    const doc = await fbDb.collection('users').doc(fbAuth.currentUser.uid).get();
+    if (!doc || !doc.exists) return;
+    account = doc.data() || {};
+  } catch (_) { return; }
+  const life = (account.lifestyle && typeof account.lifestyle === 'object') ? account.lifestyle : {};
+  let changed = false;
+  for (const [key, id] of Object.entries(EDIT_ANSWER_FIELDS)) {
+    const el = document.getElementById(id);
+    if (!el) continue;
+    const untouched = String(el.value || '').trim() === (_editAnswersShown[id] || '');
+    if (!untouched || _editAnswersShown[id]) continue;
+    let value = '';
+    if (key === 'prompts') {
+      const p = Array.isArray(account.prompts) ? account.prompts.find(x => x && String(x.answer || '').trim()) : null;
+      if (!p) continue;
+      value = String(p.answer).trim();
+      const q = document.getElementById('editPromptQ1');
+      if (q && p.question) q.value = p.question;
+      currentUser.prompts = [{ question: p.question || DEFAULT_PROFILE_PROMPT, answer: value }];
+    } else {
+      const raw = key === 'intent' ? normalizeIntent(account.intent) : String(account[key] || life[key] || '').trim();
+      if (!raw) continue;
+      value = raw;
+      currentUser[key] = value;
+    }
+    el.value = value;
+    _editAnswersShown[id] = value;
+    changed = true;
+  }
+  if (changed) {
+    saveToStorage();
+    renderProfileScreen();
+  }
+}
 
 function openEditProfileModal() {
   const modal = document.getElementById('editProfileModal');
@@ -14486,6 +14560,7 @@ function openEditProfileModal() {
     }
 
     fillEditProfileForm();
+    refreshEditAnswersFromAccount();
 
     const editErr = document.getElementById('editProfileError');
     if (editErr) editErr.textContent = '';
@@ -14837,19 +14912,12 @@ function saveProfile() {
   currentUser.interests = val('editInterests').split(',').map(t => t.trim()).filter(Boolean).slice(0, 12);
 
   // Optional answers stay empty when the person leaves them blank; nothing is filled in for them.
-  currentUser.intent = val('editIntent');
+  const answers = editAnswersToSave();
+  Object.assign(currentUser, answers);
   const meetBefore = normalizeInterestedIn(currentUser.interestedIn) || 'everyone';
   currentUser.interestedIn = normalizeInterestedIn(val('editInterestedIn')) || 'everyone';
   const meetChanged = currentUser.interestedIn !== meetBefore;
   if (meetChanged && typeof applyDiscoveryFilters === 'function') applyDiscoveryFilters();
-  currentUser.occupation = val('editOccupation');
-  currentUser.education = val('editEducation');
-  currentUser.workout = val('editWorkout');
-  currentUser.drinking = val('editDrinking');
-  currentUser.smoking = val('editSmoking');
-  const q1Val = val('editPromptQ1') || DEFAULT_PROFILE_PROMPT;
-  const a1Val = val('editPromptA1');
-  currentUser.prompts = a1Val ? [{ question: q1Val, answer: a1Val }] : [];
 
   saveToStorage();
   renderProfileScreen();
@@ -14868,17 +14936,10 @@ function saveProfile() {
       bio: currentUser.bio,
       location: currentUser.location,
       interests: currentUser.interests || [],
-      // The optional answers are saved to the account too. They used to stay only on this
-      // phone, so after a reinstall or a cleared cache they came back blank and the profile
-      // asked for them again.
-      intent: currentUser.intent || '',
+      // The optional answers are saved to the account too, so they come back after a reinstall
+      // or a sign-out. Only answers the person filled in or cleared are sent (editAnswersToSave).
+      ...answers,
       interestedIn: currentUser.interestedIn || 'everyone',
-      occupation: currentUser.occupation || '',
-      education: currentUser.education || '',
-      workout: currentUser.workout || '',
-      drinking: currentUser.drinking || '',
-      smoking: currentUser.smoking || '',
-      prompts: currentUser.prompts || [],
       image: currentUser.image || currentUser.avatar || '',
       avatar: currentUser.image || currentUser.avatar || '',
       photos: currentUser.photos || [],
