@@ -50,7 +50,11 @@ function makePage(user) {
     syncPublicProfileToFirestore: (fields) => { syncs.push({ fields, afterWrite: writes.length }); return Promise.resolve(true); },
     escHtml: (s) => String(s), safeCssUrl: (s) => String(s), mediaUrl: (s) => s, tagLabel: (s) => s,
     fbAuth: { currentUser: { uid: 'ada' } },
-    fbDb: { collection: () => ({ doc: () => ({ set: (data, opts) => { writes.push({ data, opts }); return Promise.resolve(); } }) }) },
+    accountDoc: null,
+    fbDb: { collection: () => ({ doc: () => ({
+      set: (data, opts) => { writes.push({ data, opts }); return Promise.resolve(); },
+      get: () => Promise.resolve(ctx.accountDoc ? { exists: true, data: () => ctx.accountDoc } : { exists: false }),
+    }) }) },
     firebase: { firestore: { FieldValue: { serverTimestamp: () => 'SERVER_TIME' } } },
     _editProfilePhotos: ['https://example.com/a.jpg', 'https://example.com/b.jpg', 'https://example.com/c.jpg', null, null, null],
   };
@@ -59,6 +63,8 @@ function makePage(user) {
     "const DEFAULT_PROFILE_PROMPT = 'My ideal Sunday looks like...';",
     js.slice(js.indexOf('const INTENT_LABELS = {'), js.indexOf('const EMOJI_RE')),
     fnSource('profileStrength'), fnSource('fillEditProfileForm'), fnSource('renderProfileScreen'), fnSource('saveProfile'),
+    js.slice(js.indexOf('const EDIT_ANSWER_FIELDS'), js.indexOf('async function refreshEditAnswersFromAccount')),
+    'async ' + fnSource('refreshEditAnswersFromAccount'),
   ].join('\n'), ctx);
   ctx.renderProfileScreen = vm.runInContext('renderProfileScreen', ctx);
   return { ctx, els, writes, toasts, syncs, run: (code) => vm.runInContext(code, ctx) };
@@ -186,4 +192,86 @@ test('every "looking for" value in the app reads the same way', () => {
   for (const v of [...html.matchAll(/data-intent="([^"]+)"/g)].map(m => m[1]).filter(v => v !== 'all')) {
     assert.ok(n(v), `${v} (sign-up, onboarding or filter) is understood`);
   }
+});
+
+// Dec 16: work, education and "looking for" vanished again. A phone (or browser) whose copy of
+// the profile did not have them showed them blank in Edit profile, and saving anything there
+// wrote those blanks over the answers in the account.
+test('saving from a phone that never had the answers leaves the account answers alone', () => {
+  const page = makePage(baseUser()); // no intent, work or education on this phone
+  page.run('fillEditProfileForm()');
+  page.els.editBio.value = 'Changed only my bio on this phone.';
+  page.run('saveProfile()');
+  const saved = page.writes[0].data;
+  for (const k of ['intent', 'occupation', 'education', 'workout', 'drinking', 'smoking', 'prompts']) {
+    assert.ok(!(k in saved), `${k} is not sent as blank`);
+  }
+  assert.equal(saved.bio, 'Changed only my bio on this phone.');
+});
+
+test('an answer the person clears is still saved as blank', () => {
+  const page = makePage({ ...baseUser(), intent: 'friendship', occupation: 'IT support', prompts: [{ question: 'Q?', answer: 'A.' }] });
+  page.run('fillEditProfileForm()');
+  page.els.editIntent.value = '';
+  page.els.editOccupation.value = '';
+  page.els.editPromptA1.value = '';
+  page.run('saveProfile()');
+  const saved = page.writes[0].data;
+  assert.equal(saved.intent, '');
+  assert.equal(saved.occupation, '');
+  assert.deepEqual(JSON.parse(JSON.stringify(saved.prompts)), []);
+  assert.equal(page.ctx.currentUser.intent, '');
+});
+
+test('Edit profile takes answers saved on another phone from the account, without touching what the person is typing', async () => {
+  const page = makePage(baseUser());
+  page.ctx.accountDoc = { intent: 'friends', occupation: 'IT support', education: 'Aptech', smoking: 'Non-smoker',
+    prompts: [{ question: 'The key to my heart is...', answer: 'Honesty.' }] };
+  page.run('fillEditProfileForm()');
+  page.els.editSmoking.value = 'Social smoker'; // started editing before the account answered
+  await page.run('refreshEditAnswersFromAccount()');
+  assert.equal(page.els.editIntent.value, 'friendship');
+  assert.equal(page.els.editOccupation.value, 'IT support');
+  assert.equal(page.els.editEducation.value, 'Aptech');
+  assert.equal(page.els.editPromptA1.value, 'Honesty.');
+  assert.equal(page.els.editSmoking.value, 'Social smoker', 'the field being edited is left alone');
+  page.run('saveProfile()');
+  const saved = page.writes[0].data;
+  assert.equal(saved.intent, 'friendship');
+  assert.equal(saved.education, 'Aptech');
+  assert.equal(saved.smoking, 'Social smoker');
+  assert.equal(page.run('profileStrength(currentUser)').pct, 100);
+});
+
+test('opening Edit profile checks the account for answers', () => {
+  assert.match(fnSource('openEditProfileModal'), /refreshEditAnswersFromAccount\(\)/);
+});
+
+// Sign-in: the account record is read into the app. When this phone still holds answers the
+// record lacks (saved by an older version, or blanked by a stale phone), they are kept and sent up.
+const fcfg = fs.readFileSync('firebase-config.js', 'utf8');
+function phoneOnly(phone, account) {
+  const start = fcfg.indexOf('const PROFILE_ANSWER_KEYS');
+  const end = fcfg.indexOf('window.phoneOnlyProfileAnswers');
+  const ctx = {};
+  vm.createContext(ctx);
+  vm.runInContext(fcfg.slice(start, end) + '\nthis.f = phoneOnlyProfileAnswers;', ctx);
+  return JSON.parse(JSON.stringify(ctx.f(phone, account)));
+}
+
+test('sign-in keeps answers this phone has but the account lacks', () => {
+  const phone = { intent: 'friendship', occupation: 'IT support', education: 'Aptech', drinking: 'Rarely',
+    prompts: [{ question: 'Q?', answer: 'A.' }] };
+  assert.deepEqual(phoneOnly(phone, { intent: '', education: 'OAU', lifestyle: { drinking: 'Never' } }),
+    { intent: 'friendship', occupation: 'IT support', prompts: [{ question: 'Q?', answer: 'A.' }] });
+  assert.deepEqual(phoneOnly({}, { intent: 'relationship' }), {}, 'nothing on the phone: the account wins');
+  assert.deepEqual(phoneOnly(phone, { ...phone }), {}, 'already in the account: nothing to send');
+});
+
+test('sign-in sends phone-only answers to the account before the public profile is republished', () => {
+  const fn = fcfg.slice(fcfg.indexOf('function listenToAuthChanges'));
+  const keep = fn.indexOf('phoneOnlyProfileAnswers(targetUser, docData)');
+  const write = fn.indexOf(".set(keepFromPhone, { merge: true })");
+  const sync = fn.indexOf('await syncPublicProfileToBackend()');
+  assert.ok(keep > 0 && write > keep && sync > write);
 });

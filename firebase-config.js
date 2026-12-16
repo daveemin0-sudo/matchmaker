@@ -301,6 +301,29 @@ async function loadBlockedUsersFromFirestore() {
   }
 }
 
+// The optional Edit profile answers. Older versions of the app kept them only on the phone,
+// and a phone holding an out-of-date form could save them to the account as blank. When this
+// phone still has an answer the account record lacks, it is kept and sent to the account,
+// instead of being replaced by the blank and lost at the next sign-out.
+const PROFILE_ANSWER_KEYS = ['intent', 'occupation', 'education', 'workout', 'drinking', 'smoking'];
+function phoneOnlyProfileAnswers(phone, account) {
+  const keep = {};
+  if (!phone || typeof phone !== 'object' || !account || typeof account !== 'object') return keep;
+  const life = (account.lifestyle && typeof account.lifestyle === 'object') ? account.lifestyle : {};
+  const filled = (v) => typeof v === 'string' && v.trim() !== '';
+  for (const k of PROFILE_ANSWER_KEYS) {
+    if (filled(phone[k]) && !filled(account[k]) && !filled(life[k])) keep[k] = phone[k].trim();
+  }
+  const hasPrompt = (list) => Array.isArray(list) && list.some(p => p && filled(p.answer));
+  if (hasPrompt(phone.prompts) && !hasPrompt(account.prompts)) {
+    keep.prompts = phone.prompts.filter(p => p && filled(p.question) && filled(p.answer))
+      .slice(0, 3).map(p => ({ question: p.question, answer: p.answer }));
+    if (!keep.prompts.length) delete keep.prompts;
+  }
+  return keep;
+}
+window.phoneOnlyProfileAnswers = phoneOnlyProfileAnswers;
+
 function listenToAuthChanges() {
   if (!fbAuth) return;
   fbAuth.onAuthStateChanged(async (user) => {
@@ -378,7 +401,15 @@ function listenToAuthChanges() {
                if (typeof handleLogout === 'function') handleLogout();
                return;
              }
-             targetUser = Object.assign({}, targetUser, docData);
+             const keepFromPhone = phoneOnlyProfileAnswers(targetUser, docData);
+             targetUser = Object.assign({}, targetUser, docData, keepFromPhone);
+             if (Object.keys(keepFromPhone).length > 0) {
+               try {
+                 await fbDb.collection('users').doc(user.uid).set(keepFromPhone, { merge: true });
+               } catch (e) {
+                 console.warn('Could not send saved answers to the account:', e.message);
+               }
+             }
              targetUser.id = user.uid;
              targetUser.email = (user.email || targetUser.email || '').toLowerCase();
              targetUser.name = docData.name || docData.displayName || targetUser.name || 'User';
