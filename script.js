@@ -1701,7 +1701,7 @@ function updateHeader(screenId) {
   const showBoost = screenId === 'discovery' && appState.isLoggedIn;
   setHeaderBtnVisible(document.getElementById('boostHeaderBtn'), showBoost);
   document.getElementById('appHeader')?.classList.toggle('has-boost', showBoost);
-  if (screenId === 'matches') refreshLikesYou();
+  if (screenId === 'matches') { refreshLikesYou(); if (typeof renderDailyPicks === 'function') renderDailyPicks(); }
   // Settings live under Profile (four tabs): a gear in Profile's top bar.
   setHeaderBtnVisible(settingsBtn, screenId === 'profile');
 
@@ -4041,10 +4041,26 @@ function joinList(items) {
   return `${items.slice(0, -1).join(', ')} and ${items[items.length - 1]}`;
 }
 
+// A first message about one of their prompts. Known questions get a matching reply; any other
+// question gets a general one that still names it.
+function promptIcebreaker(question) {
+  const q = String(question || '').trim();
+  const l = q.toLowerCase();
+  if (l.includes('sunday')) return 'Your ideal Sunday sounds good. Brunch out or a day at home?';
+  if (l.includes('green flag') || l.includes('boundary')) return 'Your green flag answer caught my eye. What earns your respect straight away?';
+  if (l.includes('pleasures')) return 'What is next on your list of simple pleasures?';
+  if (l.includes('first date')) return 'I like your first date idea. Where would we go after?';
+  if (l.includes('jollof')) return 'Bold jollof claim. What makes that spot the best?';
+  if (l.includes('two truths')) return 'Okay, I have my guess for the lie. Want to hear it?';
+  if (l.includes('known for')) return 'I need the story behind what you are known for.';
+  const short = q.replace(/(\.\.\.|…)$/, '').trim();
+  return short ? `Your answer to "${short}" caught my eye. Tell me more?` : 'What made you smile today?';
+}
+
 function calculateCompatibility(me, partner) {
   const generic = [
-    '"What made you smile today?"',
-    '"What is your favourite way to spend a weekend?"'
+    'What made you smile today?',
+    'What is your favourite way to spend a weekend?'
   ];
   if (!partner) {
     return { rank: 0, headline: '', reasons: [], icebreakers: generic, sharedTags: [], sameIntent: false };
@@ -4075,25 +4091,22 @@ function calculateCompatibility(me, partner) {
     ? `${shared.length} ${shared.length === 1 ? 'interest' : 'interests'} in common`
     : (sameIntent ? 'Looking for the same thing' : '');
 
-  // Conversation starters grounded in the profile, with generic fallbacks.
-  const pName = partner?.name || 'them';
+  // Conversation starters grounded in the profile, with generic fallbacks. Plain text, no quote marks,
+  // so they can go straight into the message box.
+  const pName = String(partner?.name || '').trim().split(/\s+/)[0] || '';
   const icebreakers = [];
   if (shared.length > 0) {
     const topic = stripEmoji(shared[0]);
     const t = topic.toLowerCase();
-    if (t.includes('music') || t.includes('afrobeat') || t.includes('amapiano')) icebreakers.push('"We both like music. What are you playing on repeat right now?"');
-    else if (t.includes('travel')) icebreakers.push('"What is the best trip you have taken?"');
-    else if (t.includes('food') || t.includes('brunch')) icebreakers.push('"What is your most underrated food spot in town?"');
-    else icebreakers.push(`"What do you like most about ${topic.toLowerCase()}?"`);
+    if (t.includes('music') || t.includes('afrobeat') || t.includes('amapiano')) icebreakers.push('We both like music. What are you playing on repeat right now?');
+    else if (t.includes('travel')) icebreakers.push('What is the best trip you have taken?');
+    else if (t.includes('food') || t.includes('brunch')) icebreakers.push('What is your most underrated food spot in town?');
+    else icebreakers.push(`What do you like most about ${topic.toLowerCase()}?`);
   }
-  if (Array.isArray(partner?.prompts) && partner.prompts.length > 0) {
-    const q1 = partner.prompts[0]?.question || '';
-    if (q1.includes('Sunday')) icebreakers.push('"Your ideal Sunday sounds good. Brunch out or a day at home?"');
-    else if (q1.includes('green flag') || q1.includes('boundary')) icebreakers.push('"Your green flag answer caught my eye. What earns your respect straight away?"');
-    else if (q1.includes('pleasures')) icebreakers.push('"What is next on your list of simple pleasures?"');
-  }
-  if (icebreakers.length < 3) icebreakers.push(`"Hi ${pName}, what made you smile today?"`);
-  if (icebreakers.length < 3) icebreakers.push('"What do you do to unwind after a busy week?"');
+  const answered = (Array.isArray(partner?.prompts) ? partner.prompts : []).filter(p => p && p.question && String(p.answer || '').trim());
+  if (answered.length) icebreakers.push(promptIcebreaker(answered[0].question));
+  if (icebreakers.length < 3) icebreakers.push(pName ? `Hi ${pName}, what made you smile today?` : 'Hi, what made you smile today?');
+  if (icebreakers.length < 3) icebreakers.push('What do you do to unwind after a busy week?');
 
   const rank = 50 + shared.length * 8 + (sameIntent ? 15 : 0) + (verified ? 3 : 0) + (partner?.voiceIntro ? 2 : 0);
 
@@ -4226,8 +4239,17 @@ function _resetVoiceIntroUI(profileId) {
   if (detailText) detailText.textContent = `Listen to ${profile?.name || 'them'}`;
 }
 
+// A reply to one of a match's prompts opens the chat with the prompt named, ready to finish.
+function replyToPrompt(partnerId, prompt) {
+  if (!prompt || !partnerId) return;
+  const q = String(prompt.question || '').replace(/(\.\.\.|…)$/, '').trim();
+  startChatWithIcebreaker(partnerId, q ? `Re "${q}": ` : '');
+}
+window.replyToPrompt = replyToPrompt;
+
 function startChatWithIcebreaker(partnerId, text) {
-  if (typeof closeProfileDetailModal === 'function') closeProfileDetailModal();
+  text = String(text || '').replace(/^["“]+|["”]+$/g, '');
+  if (typeof closeProfileDetailSheet === 'function') closeProfileDetailSheet();
   if (typeof openChat === 'function') {
     openChat(partnerId);
     setTimeout(() => {
@@ -5523,6 +5545,7 @@ window.sendQuickMessageFromMatch = sendQuickMessageFromMatch;
 
 function renderMatchesView() {
   renderMatchesConnectionsGrid();
+  if (typeof renderDailyPicks === 'function') renderDailyPicks();
   renderNewMatchesBubbles();
   renderConversationList();
   renderChatsInbox(); // keep chat inbox in sync
@@ -7927,12 +7950,27 @@ function toggleMuteMatch(matchId, isMuted) {
 }
 window.toggleMuteMatch = toggleMuteMatch;
 
+// Three first-message ideas for a chat with no messages yet, built from the other person's profile.
+function chatEmptyStarters(partner) {
+  const compat = typeof calculateCompatibility === 'function' ? calculateCompatibility(currentUser, partner) : null;
+  const ideas = (compat && Array.isArray(compat.icebreakers) ? compat.icebreakers : [])
+    .map(t => String(t || '').replace(/^["“']+|["”']+$/g, '').trim()).filter(Boolean);
+  for (const t of ['How is your day going?', 'What is your favourite way to spend a weekend?', 'What made you smile today?']) {
+    if (ideas.length >= 3) break;
+    if (!ideas.includes(t)) ideas.push(t);
+  }
+  return ideas.slice(0, 3);
+}
+window.chatEmptyStarters = chatEmptyStarters;
+
+// A tapped idea goes into the message box, so the person can make it their own before sending.
 function sendChatEmptyStarter(partnerId, text) {
-  haptic('medium');
+  haptic('light');
   const input = document.getElementById('chatInput');
   if (input) {
     input.value = text;
-    sendMessage();
+    input.focus();
+    if (typeof onChatInputChange === 'function') onChatInputChange();
   }
 }
 window.sendChatEmptyStarter = sendChatEmptyStarter;
@@ -8918,16 +8956,13 @@ function renderChatThread() {
 
   if (hist.length === 0) {
     const pid = escHtml(JSON.stringify(String(partnerId)));
-    const starters = [
-      `Hey ${partner?.name || ''}! How is your day going?`.replace('  ', ' '),
-      'What kind of music have you been playing lately?',
-      'Describe your perfect Sunday.'
-    ];
+    // First-message ideas from their profile (shared interests, their prompts), then general ones.
+    const starters = chatEmptyStarters(partner);
     container.innerHTML = `
       <div class="chat-match-milestone">
         <span class="avatar avatar-xl">${partnerPhoto ? `<img src="${escHtml(mediaUrl(partnerPhoto, 'thumb'))}" alt="">` : ''}</span>
         <h2 class="chat-match-title">You matched with ${partnerName}</h2>
-        <p class="chat-match-sub">Say something first. A few ideas:</p>
+        <p class="chat-match-sub">Say something first. Tap an idea to edit it, then send:</p>
         <div class="chat-empty-icebreakers">
           ${starters.map(t => `<button type="button" class="chat-empty-ib-btn" onclick="sendChatEmptyStarter(${pid}, ${escHtml(JSON.stringify(t))})">${escHtml(t)}</button>`).join('')}
         </div>
@@ -14660,14 +14695,18 @@ function fillEditProfileForm(u = currentUser || {}) {
   set('editWorkout', u.workout || life.workout || '');
   set('editDrinking', u.drinking || life.drinking || '');
   set('editSmoking', u.smoking || life.smoking || '');
-  const prompt = (Array.isArray(u.prompts) && u.prompts[0]) || {};
-  set('editPromptQ1', prompt.question || DEFAULT_PROFILE_PROMPT);
-  set('editPromptA1', prompt.answer || '');
+  // Up to three prompts, each in its own slot. A slot with no answer shows its own suggestion.
+  const prompts = (Array.isArray(u.prompts) ? u.prompts : []).filter(p => p && String(p.answer || '').trim()).slice(0, PROMPT_SLOTS.length);
+  PROMPT_SLOTS.forEach((n, i) => {
+    const p = prompts[i] || {};
+    setPromptQuestion(n, p.question || PROMPT_SLOT_DEFAULTS[i]);
+    set(`editPromptA${n}`, p.answer || '');
+  });
   if (typeof renderEditInterestChips === 'function') renderEditInterestChips();
   // What the form showed when it opened, so saving can tell an answer the person cleared from
   // one this phone simply never had.
   _editAnswersShown = {};
-  for (const id of Object.values(EDIT_ANSWER_FIELDS)) {
+  for (const id of [...Object.values(EDIT_ANSWER_FIELDS), ...EDIT_PROMPT_ANSWER_IDS]) {
     const el = document.getElementById(id);
     _editAnswersShown[id] = el ? String(el.value || '').trim() : '';
   }
@@ -14681,6 +14720,35 @@ const EDIT_ANSWER_FIELDS = {
 };
 let _editAnswersShown = {};
 
+// Profile prompts: three slots (editPromptQ1..3 / editPromptA1..3). The server publishes up to 3.
+const PROMPT_SLOTS = [1, 2, 3];
+const PROMPT_SLOT_DEFAULTS = [DEFAULT_PROFILE_PROMPT, 'The key to my heart is...', 'Biggest green flag I look for...'];
+const EDIT_PROMPT_ANSWER_IDS = PROMPT_SLOTS.map(n => `editPromptA${n}`);
+
+// Shows a question in a slot. A question saved by an older version that is no longer in the
+// list is added to it, so it is never swapped for another question without the person knowing.
+function setPromptQuestion(n, question) {
+  const el = document.getElementById(`editPromptQ${n}`);
+  if (!el) return;
+  if (el.options && typeof document.createElement === 'function' && ![...el.options].some(o => o.value === question)) {
+    const opt = document.createElement('option');
+    opt.value = question; opt.textContent = question;
+    el.appendChild(opt);
+  }
+  el.value = question;
+}
+
+// The prompts the form holds now: every slot with an answer, in slot order.
+function promptsInForm() {
+  const val = (id) => (document.getElementById(id)?.value || '').trim();
+  const out = [];
+  PROMPT_SLOTS.forEach((n, i) => {
+    const answer = val(`editPromptA${n}`);
+    if (answer) out.push({ question: val(`editPromptQ${n}`) || PROMPT_SLOT_DEFAULTS[i], answer });
+  });
+  return out;
+}
+
 // The optional answers to save. A filled answer is always saved. A blank one is saved (as
 // blank) only when the form showed an answer and the person cleared it. A blank the form
 // showed only because this phone did not have the answer is left out, so it can never
@@ -14693,9 +14761,11 @@ function editAnswersToSave(shown = _editAnswersShown) {
     const now = val(id);
     if (now || (shown[id] || '')) out[key] = now;
   }
-  const answer = val('editPromptA1');
-  if (answer) out.prompts = [{ question: val('editPromptQ1') || DEFAULT_PROFILE_PROMPT, answer }];
-  else if (shown.editPromptA1) out.prompts = [];
+  // Prompts are saved as one list. Nothing is sent when the form never showed any and none was
+  // typed, so a phone that never had them can't wipe the ones in the account.
+  const prompts = promptsInForm();
+  if (prompts.length) out.prompts = prompts;
+  else if (EDIT_PROMPT_ANSWER_IDS.some(id => shown[id])) out.prompts = [];
   return out;
 }
 
@@ -14713,27 +14783,40 @@ async function refreshEditAnswersFromAccount() {
   const life = (account.lifestyle && typeof account.lifestyle === 'object') ? account.lifestyle : {};
   let changed = false;
   for (const [key, id] of Object.entries(EDIT_ANSWER_FIELDS)) {
+    if (key === 'prompts') continue;
     const el = document.getElementById(id);
     if (!el) continue;
     const untouched = String(el.value || '').trim() === (_editAnswersShown[id] || '');
     if (!untouched || _editAnswersShown[id]) continue;
-    let value = '';
-    if (key === 'prompts') {
-      const p = Array.isArray(account.prompts) ? account.prompts.find(x => x && String(x.answer || '').trim()) : null;
-      if (!p) continue;
-      value = String(p.answer).trim();
-      const q = document.getElementById('editPromptQ1');
-      if (q && p.question) q.value = p.question;
-      currentUser.prompts = [{ question: p.question || DEFAULT_PROFILE_PROMPT, answer: value }];
-    } else {
-      const raw = key === 'intent' ? normalizeIntent(account.intent) : String(account[key] || life[key] || '').trim();
-      if (!raw) continue;
-      value = raw;
-      currentUser[key] = value;
-    }
-    el.value = value;
-    _editAnswersShown[id] = value;
+    const raw = key === 'intent' ? normalizeIntent(account.intent) : String(account[key] || life[key] || '').trim();
+    if (!raw) continue;
+    el.value = raw;
+    currentUser[key] = raw;
+    _editAnswersShown[id] = raw;
     changed = true;
+  }
+  // Prompts the account has and the form doesn't go into empty slots the person hasn't touched.
+  const inForm = new Set(promptsInForm().map(p => `${p.question}\u0000${p.answer}`));
+  const missing = (Array.isArray(account.prompts) ? account.prompts : [])
+    .filter(p => p && String(p.answer || '').trim())
+    .map(p => ({ question: String(p.question || '').trim(), answer: String(p.answer).trim() }))
+    .filter(p => !inForm.has(`${p.question}\u0000${p.answer}`));
+  const added = [];
+  for (const n of PROMPT_SLOTS) {
+    if (!missing.length) break;
+    const id = `editPromptA${n}`;
+    const el = document.getElementById(id);
+    if (!el || String(el.value || '').trim() || _editAnswersShown[id]) continue;
+    const p = missing.shift();
+    if (p.question) setPromptQuestion(n, p.question);
+    el.value = p.answer;
+    _editAnswersShown[id] = p.answer;
+    added.push({ question: p.question || PROMPT_SLOT_DEFAULTS[n - 1], answer: p.answer });
+    changed = true;
+  }
+  if (added.length) {
+    const kept = (Array.isArray(currentUser.prompts) ? currentUser.prompts : []).filter(p => p && String(p.answer || '').trim());
+    currentUser.prompts = kept.concat(added).slice(0, PROMPT_SLOTS.length);
   }
   if (changed) {
     saveToStorage();
@@ -16027,6 +16110,8 @@ function openProfileDetailSheet(profileId, event, opts = {}) {
   appState.activeDetailProfileId = profile.id;
   appState.activeDetailProfile = profile;
   const compat = calculateCompatibility(currentUser, profile);
+  // Replies and first messages need a match: chats only exist between two people who liked each other.
+  const alreadyMatched = !opts.likerId && Array.isArray(matchedUsers) && matchedUsers.some(u => u && u.id === profile.id);
 
   const modal = document.getElementById('profileDetailModal');
   const sheet = modal?.querySelector('.profile-detail-sheet');
@@ -16070,6 +16155,7 @@ function openProfileDetailSheet(profileId, event, opts = {}) {
       <figure class="detail-prompt-card">
         <figcaption class="prompt-question">${escHtml(pr.question || '')}</figcaption>
         <p class="prompt-answer">${escHtml(pr.answer)}</p>
+        ${alreadyMatched ? `<button type="button" class="btn btn-sm btn-secondary prompt-reply-btn" data-prompt-reply="${pIdx}" aria-label="Reply to ${escHtml(pr.question || 'this prompt')}">${icon('message-circle')}Reply</button>` : ''}
       </figure>`;
   });
   // (All photos are in the swipeable gallery at the top, so they are not repeated here.)
@@ -16117,9 +16203,9 @@ function openProfileDetailSheet(profileId, event, opts = {}) {
     ${section('Prompts and photos', streamHTML)}
     ${section('Interests', tagsHTML ? `<div class="detail-tags-cloud">${tagsHTML}</div>` : '')}
 
-    ${section('Say hello', compat.icebreakers.length ? `
+    ${section('Say hello', alreadyMatched && compat.icebreakers.length ? `
       <div class="compat-icebreaker-chips">
-        ${compat.icebreakers.map(ib => `<button type="button" class="compat-icebreaker-chip" onclick="startChatWithIcebreaker('${profile.id}', ${escHtml(JSON.stringify(ib))})">${escHtml(ib)}</button>`).join('')}
+        ${compat.icebreakers.map((ib, i) => `<button type="button" class="compat-icebreaker-chip" data-icebreaker="${i}">${escHtml(ib)}</button>`).join('')}
       </div>` : '')}
 
     <div class="detail-report-section">
@@ -16128,6 +16214,13 @@ function openProfileDetailSheet(profileId, event, opts = {}) {
       </button>
     </div>
   `;
+
+  content.querySelectorAll('[data-prompt-reply]').forEach(b => {
+    b.addEventListener('click', () => replyToPrompt(profile.id, prompts[Number(b.dataset.promptReply)]));
+  });
+  content.querySelectorAll('[data-icebreaker]').forEach(b => {
+    b.addEventListener('click', () => startChatWithIcebreaker(profile.id, compat.icebreakers[Number(b.dataset.icebreaker)]));
+  });
 
   // Photo gallery: swipe sideways, or tap the left / right side; dots and "2 / 4" follow.
   const carousel = content.querySelector('#detailCarousel');
@@ -16155,7 +16248,6 @@ function openProfileDetailSheet(profileId, event, opts = {}) {
   content.scrollTop = 0;
   const detailActions = document.getElementById('detailSheetActionsBar');
   // Already matched: Pass/Like make no sense, so offer "Message" instead (like Tinder/Hinge).
-  const alreadyMatched = !opts.likerId && Array.isArray(matchedUsers) && matchedUsers.some(u => u && u.id === profile.id);
   if (detailActions) {
     detailActions.hidden = Boolean(opts.hideActions);
     detailActions.classList.toggle('is-matched', alreadyMatched);
@@ -16235,6 +16327,9 @@ window.actionFromDetailSheet = actionFromDetailSheet;
 
 async function likeOrPassDirectly(profile, like) {
   if (!profile || !profile.id) return;
+  if (!window._swipedProfileIds) window._swipedProfileIds = new Set();
+  window._swipedProfileIds.add(profile.id);
+  if (typeof renderDailyPicks === 'function') renderDailyPicks();
   if (Array.isArray(profileStack)) {
     const i = profileStack.findIndex(p => p && p.id === profile.id);
     if (i >= 0) { profileStack.splice(i, 1); if (typeof renderCardStack === 'function') renderCardStack(); }
@@ -16534,6 +16629,121 @@ function openLikerProfile(uid) {
   const profile = { id: l.id, name: l.name, age: l.age, image: l.image, photos: l.photos, bio: l.bio, tags: l.tags, city: l.city, isRealUser: true, likedYou: true };
   if (typeof openProfileDetailSheet === 'function') openProfileDetailSheet(uid, null, { likerId: uid, profile });
 }
+
+// ---------- Today's picks ----------
+// Up to five people chosen once a day from who Discover has for you, most in common first.
+// The set stays the same all day (so it is worth coming back to) and is chosen again the next
+// day. People you already liked, passed, matched or blocked drop out of it.
+const DAILY_PICKS_KEY = 'hmbs_daily_picks';
+const DAILY_PICKS_MAX = 5;
+
+function dailyPicksDay(now = new Date()) {
+  const y = now.getFullYear(), m = String(now.getMonth() + 1).padStart(2, '0'), d = String(now.getDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
+}
+
+// A steady tie-breaker: the same person gets the same small bump all day, a different one tomorrow.
+function dailyPickJitter(seed) {
+  let h = 2166136261;
+  for (let i = 0; i < seed.length; i++) { h ^= seed.charCodeAt(i); h = Math.imul(h, 16777619); }
+  return ((h >>> 0) % 1000) / 1000;
+}
+
+function dailyPickOwner() {
+  return (typeof fbAuth !== 'undefined' && fbAuth?.currentUser?.uid) || currentUser?.id || currentUser?.uid || 'guest';
+}
+
+function loadDailyPicks() {
+  try {
+    const saved = JSON.parse(localStorage.getItem(DAILY_PICKS_KEY) || 'null');
+    if (saved && saved.owner === dailyPickOwner() && saved.day === dailyPicksDay() && Array.isArray(saved.ids)) return saved;
+  } catch (_) {}
+  return { owner: dailyPickOwner(), day: dailyPicksDay(), ids: [], snap: {} };
+}
+
+function saveDailyPicks(state) {
+  try { localStorage.setItem(DAILY_PICKS_KEY, JSON.stringify(state)); } catch (_) {}
+}
+
+// Who can be a pick right now: real people Discover has for you, with a photo, not yet acted on.
+function dailyPickCandidates() {
+  const pool = [];
+  const seen = new Set();
+  const add = (list) => (Array.isArray(list) ? list : []).forEach(p => { if (p && p.id && !seen.has(p.id)) { seen.add(p.id); pool.push(p); } });
+  add(typeof profileStack !== 'undefined' ? profileStack : []);
+  add(window._masterDiscoveryPool);
+  return pool.filter(p => !dailyPickTaken(p.id) && (p.image || (Array.isArray(p.photos) && p.photos[0])));
+}
+
+// Already you, matched, liked or passed, or blocked: not a pick any more.
+function dailyPickTaken(id) {
+  if (id === dailyPickOwner()) return true;
+  if ((Array.isArray(matchedUsers) ? matchedUsers : []).some(u => u && u.id === id)) return true;
+  if ((window._swipedProfileIds || new Set()).has(id)) return true;
+  return typeof isContactBlocked === 'function' && !!isContactBlocked(id);
+}
+
+// Chooses today's set, keeps it for the day, and tops it up to five if Discover had fewer
+// people when it was first chosen. Returns the picks still open, best first.
+function computeDailyPicks() {
+  const state = loadDailyPicks();
+  const candidates = dailyPickCandidates();
+  const byId = new Map(candidates.map(p => [p.id, p]));
+  if (state.ids.length < DAILY_PICKS_MAX && candidates.length) {
+    const ranked = candidates
+      .filter(p => !state.ids.includes(p.id))
+      .map(p => ({ p, score: calculateCompatibility(currentUser, p).rank + dailyPickJitter(`${state.day}:${state.owner}:${p.id}`) * 6 }))
+      .sort((a, b) => b.score - a.score);
+    for (const { p } of ranked) {
+      if (state.ids.length >= DAILY_PICKS_MAX) break;
+      state.ids.push(p.id);
+    }
+  }
+  const out = [];
+  for (const id of state.ids) {
+    const p = byId.get(id);
+    if (p) {
+      const compat = calculateCompatibility(currentUser, p);
+      state.snap[id] = { id, name: p.name || '', age: p.age || '', image: p.image || (Array.isArray(p.photos) ? p.photos[0] : '') || '', reason: compat.reasons[0] || '' };
+      out.push({ profile: p, reason: state.snap[id].reason });
+    } else if (!candidates.length && state.snap[id] && !dailyPickTaken(id)) {
+      // Discover hasn't loaded yet: show what was chosen this morning until it does.
+      out.push({ profile: { ...state.snap[id], isRealUser: true }, reason: state.snap[id].reason });
+    }
+  }
+  saveDailyPicks(state);
+  return out;
+}
+
+function renderDailyPicks() {
+  const section = document.getElementById('dailyPicksSection');
+  const row = document.getElementById('dailyPicksRow');
+  if (!section || !row) return;
+  let picks = [];
+  try { picks = computeDailyPicks(); } catch (err) { console.warn('Daily picks:', err); }
+  section.style.display = picks.length ? '' : 'none';
+  window._dailyPicks = picks;
+  if (!picks.length) { row.innerHTML = ''; return; }
+  row.innerHTML = picks.map(({ profile: p, reason }) => {
+    const img = p.image || (Array.isArray(p.photos) ? p.photos[0] : '');
+    const label = `${p.name || 'Someone'}${p.age ? ', ' + p.age : ''}`;
+    return `<button type="button" class="like-tile pick-tile" role="listitem" data-uid="${escHtml(p.id)}" aria-label="${escHtml(label)}${reason ? '. ' + escHtml(reason) : ''}">
+      ${img ? `<img src="${escHtml(mediaUrl(img, 'thumb'))}" alt="" decoding="async" loading="lazy">` : `<span class="like-tile-initial" aria-hidden="true">${escHtml(String(p.name || '?').trim().charAt(0).toUpperCase() || '?')}</span>`}
+      ${(p.isVerified || p.verified) ? `<span class="like-tile-star pick-tile-verified">${svgIcon('badge-check')}</span>` : ''}
+      ${reason ? `<span class="pick-tile-reason">${escHtml(reason)}</span>` : ''}
+      <span class="like-tile-name">${escHtml(label)}</span>
+    </button>`;
+  }).join('');
+  row.querySelectorAll('.pick-tile').forEach(b => b.addEventListener('click', () => openDailyPick(b.dataset.uid)));
+}
+window.renderDailyPicks = renderDailyPicks;
+
+function openDailyPick(uid) {
+  const pick = (window._dailyPicks || []).find(x => x.profile.id === uid);
+  if (!pick || typeof openProfileDetailSheet !== 'function') return;
+  openProfileDetailSheet(uid, null, { profile: pick.profile });
+}
+window.openDailyPick = openDailyPick;
 
 // Like back = match straight away; pass = they leave the list.
 async function answerLiker(uid, like) {

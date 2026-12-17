@@ -40,23 +40,23 @@
   <link rel="preconnect" href="https://www.gstatic.com" crossorigin>
   <link rel="preconnect" href="https://firestore.googleapis.com" crossorigin>
   <link rel="preconnect" href="https://matchmaker-ohio.onrender.com" crossorigin>
-  <link rel="stylesheet" href="style.css?v=162.0">
-  <link rel="stylesheet" href="premium.css?v=162.0">
+  <link rel="stylesheet" href="style.css?v=163.0">
+  <link rel="stylesheet" href="premium.css?v=163.0">
   <link rel="preload" href="fonts/plus-jakarta-sans-latin-wght-normal.woff2" as="font" type="font/woff2" crossorigin>
-  <link rel="stylesheet" href="css/tokens.css?v=162.0">
-  <link rel="stylesheet" href="css/base.css?v=162.0">
-  <link rel="stylesheet" href="css/components.css?v=162.0">
-  <link rel="stylesheet" href="css/shell.css?v=162.0">
-  <link rel="stylesheet" href="css/auth.css?v=162.0">
-  <link rel="stylesheet" href="css/discovery.css?v=162.0">
-  <link rel="stylesheet" href="css/matches.css?v=162.0">
-  <link rel="stylesheet" href="css/paywall.css?v=162.0">
-  <link rel="stylesheet" href="css/inbox.css?v=162.0">
-  <link rel="stylesheet" href="css/chat.css?v=162.0">
-  <link rel="stylesheet" href="css/call.css?v=162.0">
-  <link rel="stylesheet" href="css/account.css?v=162.0">
-  <link rel="stylesheet" href="css/social.css?v=162.0">
-  <link rel="stylesheet" href="css/theme-bold.css?v=162.0">
+  <link rel="stylesheet" href="css/tokens.css?v=163.0">
+  <link rel="stylesheet" href="css/base.css?v=163.0">
+  <link rel="stylesheet" href="css/components.css?v=163.0">
+  <link rel="stylesheet" href="css/shell.css?v=163.0">
+  <link rel="stylesheet" href="css/auth.css?v=163.0">
+  <link rel="stylesheet" href="css/discovery.css?v=163.0">
+  <link rel="stylesheet" href="css/matches.css?v=163.0">
+  <link rel="stylesheet" href="css/paywall.css?v=163.0">
+  <link rel="stylesheet" href="css/inbox.css?v=163.0">
+  <link rel="stylesheet" href="css/chat.css?v=163.0">
+  <link rel="stylesheet" href="css/call.css?v=163.0">
+  <link rel="stylesheet" href="css/account.css?v=163.0">
+  <link rel="stylesheet" href="css/social.css?v=163.0">
+  <link rel="stylesheet" href="css/theme-bold.css?v=163.0">
   <meta name="theme-color" content="#0A0710" id="metaThemeColor">
   <!-- No automatic reload when an app update arrives: the service worker fetches the page,
        scripts and styles from the network first, so the app already opened on the newest code.
@@ -716,6 +716,15 @@
             <div class="tile-row" id="storiesScroll" role="list"></div>
           </section>
 
+          <!-- Today's picks: a small set of best matches, same all day, new tomorrow -->
+          <section class="likes-you-section daily-picks-section" id="dailyPicksSection" aria-labelledby="dailyPicksHeading" style="display:none">
+            <div class="section-bar">
+              <h2 class="sec-title" id="dailyPicksHeading">Today's picks</h2>
+              <span class="daily-picks-hint">New picks tomorrow</span>
+            </div>
+            <div class="likes-you-row" id="dailyPicksRow" role="list"></div>
+          </section>
+
           <!-- People who liked me (count for everyone, faces with Gold) -->
           <section class="likes-you-section" id="likesYouSection" aria-labelledby="likesYouHeading" style="display:none">
             <div class="section-bar">
@@ -1359,21 +1368,76 @@
             </section>
 
             <section class="edit-sec" aria-labelledby="editPromptLabel">
-              <h3 class="edit-sec-title" id="editPromptLabel">Conversation starter</h3>
-              <div class="field">
-                <label class="field-label" for="editPromptQ1">Prompt</label>
-                <select class="select" id="editPromptQ1">
-                  <option value="My ideal Sunday looks like...">My ideal Sunday looks like...</option>
-                  <option value="My simple pleasures...">My simple pleasures...</option>
-                  <option value="A boundary of mine is...">A boundary of mine is...</option>
-                  <option value="The key to my heart is...">The key to my heart is...</option>
-                  <option value="Biggest green flag I look for...">Biggest green flag I look for...</option>
-                  <option value="Something I'll never compromise on...">Something I'll never compromise on...</option>
-                </select>
+              <h3 class="edit-sec-title" id="editPromptLabel">Prompts</h3>
+              <p class="field-hint">Answer up to 3. Your matches can reply to them, so they give people something to talk about.</p>
+              <div class="prompt-slot" data-slot="1">
+                <div class="field">
+                  <label class="field-label" for="editPromptQ1">Prompt 1</label>
+                  <select class="select" id="editPromptQ1">
+                    <option value="My ideal Sunday looks like..." selected>My ideal Sunday looks like...</option>
+                    <option value="My simple pleasures...">My simple pleasures...</option>
+                    <option value="A boundary of mine is...">A boundary of mine is...</option>
+                    <option value="The key to my heart is...">The key to my heart is...</option>
+                    <option value="Biggest green flag I look for...">Biggest green flag I look for...</option>
+                    <option value="Something I'll never compromise on...">Something I'll never compromise on...</option>
+                    <option value="The way to win me over is...">The way to win me over is...</option>
+                    <option value="My perfect first date in this city...">My perfect first date in this city...</option>
+                    <option value="I'm known for...">I'm known for...</option>
+                    <option value="My go-to jollof spot is...">My go-to jollof spot is...</option>
+                    <option value="You should not go out with me if...">You should not go out with me if...</option>
+                    <option value="Two truths and a lie...">Two truths and a lie...</option>
+                  </select>
+                </div>
+                <div class="field">
+                  <label class="field-label" for="editPromptA1">Your answer</label>
+                  <textarea class="textarea" id="editPromptA1" rows="2" maxlength="200" placeholder="Optional"></textarea>
+                </div>
               </div>
-              <div class="field">
-                <label class="field-label" for="editPromptA1">Your answer</label>
-                <textarea class="textarea" id="editPromptA1" rows="2" maxlength="200" placeholder="Optional"></textarea>
+              <div class="prompt-slot" data-slot="2">
+                <div class="field">
+                  <label class="field-label" for="editPromptQ2">Prompt 2</label>
+                  <select class="select" id="editPromptQ2">
+                    <option value="My ideal Sunday looks like...">My ideal Sunday looks like...</option>
+                    <option value="My simple pleasures...">My simple pleasures...</option>
+                    <option value="A boundary of mine is...">A boundary of mine is...</option>
+                    <option value="The key to my heart is..." selected>The key to my heart is...</option>
+                    <option value="Biggest green flag I look for...">Biggest green flag I look for...</option>
+                    <option value="Something I'll never compromise on...">Something I'll never compromise on...</option>
+                    <option value="The way to win me over is...">The way to win me over is...</option>
+                    <option value="My perfect first date in this city...">My perfect first date in this city...</option>
+                    <option value="I'm known for...">I'm known for...</option>
+                    <option value="My go-to jollof spot is...">My go-to jollof spot is...</option>
+                    <option value="You should not go out with me if...">You should not go out with me if...</option>
+                    <option value="Two truths and a lie...">Two truths and a lie...</option>
+                  </select>
+                </div>
+                <div class="field">
+                  <label class="field-label" for="editPromptA2">Your answer</label>
+                  <textarea class="textarea" id="editPromptA2" rows="2" maxlength="200" placeholder="Optional"></textarea>
+                </div>
+              </div>
+              <div class="prompt-slot" data-slot="3">
+                <div class="field">
+                  <label class="field-label" for="editPromptQ3">Prompt 3</label>
+                  <select class="select" id="editPromptQ3">
+                    <option value="My ideal Sunday looks like...">My ideal Sunday looks like...</option>
+                    <option value="My simple pleasures...">My simple pleasures...</option>
+                    <option value="A boundary of mine is...">A boundary of mine is...</option>
+                    <option value="The key to my heart is...">The key to my heart is...</option>
+                    <option value="Biggest green flag I look for..." selected>Biggest green flag I look for...</option>
+                    <option value="Something I'll never compromise on...">Something I'll never compromise on...</option>
+                    <option value="The way to win me over is...">The way to win me over is...</option>
+                    <option value="My perfect first date in this city...">My perfect first date in this city...</option>
+                    <option value="I'm known for...">I'm known for...</option>
+                    <option value="My go-to jollof spot is...">My go-to jollof spot is...</option>
+                    <option value="You should not go out with me if...">You should not go out with me if...</option>
+                    <option value="Two truths and a lie...">Two truths and a lie...</option>
+                  </select>
+                </div>
+                <div class="field">
+                  <label class="field-label" for="editPromptA3">Your answer</label>
+                  <textarea class="textarea" id="editPromptA3" rows="2" maxlength="200" placeholder="Optional"></textarea>
+                </div>
               </div>
             </section>
 
@@ -2159,7 +2223,7 @@
   <!-- Paystack Inline Payment Gateway SDK -->
 
   <!-- Firebase v9 Compat SDKs (Auth, Firestore, Storage) -->
-  <script src="legal-content.js?v=162.0" defer></script>
+  <script src="legal-content.js?v=163.0" defer></script>
   <script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-app-compat.js"></script>
   <script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-auth-compat.js"></script>
   <script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-firestore-compat.js"></script>
@@ -2167,13 +2231,13 @@
   <script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-storage-compat.js"></script>
 
   <!-- Firebase & Paystack Adapter Module -->
-  <script src="firebase-config.js?v=162.0"></script>
+  <script src="firebase-config.js?v=163.0"></script>
 
   <!-- Main Application Logic -->
-  <script src="script.js?v=162.0"></script>
-  <script src="photo-editor.js?v=162.0"></script>
-  <script src="stickers.js?v=162.0"></script>
-  <script src="profile-view.js?v=162.0"></script>
+  <script src="script.js?v=163.0"></script>
+  <script src="photo-editor.js?v=163.0"></script>
+  <script src="stickers.js?v=163.0"></script>
+  <script src="profile-view.js?v=163.0"></script>
 
     <!-- =====================================================
          MODAL: PREVIEW AS MATCH (Interactive Discovery Card Preview)
