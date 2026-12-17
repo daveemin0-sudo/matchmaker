@@ -1515,6 +1515,7 @@ function saveToStorage() {
 function showScreen(screenId, { fromHistory = false } = {}) {
   // A voice note in progress stays with its own chat: leaving that chat throws it away.
   try { cancelVoiceNoteIfLeftChat(screenId, appState.currentChatId); } catch (_) {}
+  try { stopVoiceNotePlaybackIfLeftChat(screenId, appState.currentChatId); } catch (_) {}
   // Dismiss any open action sheets, reaction pickers, lightboxes, or dropdowns when changing screens
   if (typeof closeReactionPicker === 'function') closeReactionPicker();
   if (typeof closeReactionSheet === 'function') closeReactionSheet();
@@ -14060,6 +14061,7 @@ function resetVoiceNoteUi(msgId) {
 function toggleVoiceNotePlayback(msgId) {
   const bubble = document.getElementById(`voiceBubble_${msgId}`);
   if (!bubble) return;
+  _voicePlayChatId = appState.currentChatId;
   const audioSrc = bubble.dataset.audiosrc;
   const originalDuration = bubble.dataset.duration || '0:05';
 
@@ -14647,6 +14649,31 @@ function cancelVoiceRecording() {
   audioChunks = [];
 }
 window.cancelVoiceRecording = cancelVoiceRecording;
+
+// Playing a voice note stops when you leave the chat it is in.
+let _voicePlayChatId = null;   // chat the voice note being played belongs to
+function stopVoiceNotePlayback() {
+  const msgId = _currentPlayingVoiceMsgId || _synthVoiceActiveMsgId;
+  if (_currentVoiceAudio) {
+    const audio = _currentVoiceAudio;
+    _currentVoiceAudio = null;
+    audio.onended = null; audio.onerror = null; audio.ontimeupdate = null;
+    try { audio.pause(); } catch (_) {}
+  }
+  stopFallbackSynthesizedVoice();
+  if (msgId) { try { resetVoiceNoteUi(msgId); } catch (_) {} }
+  _currentPlayingVoiceMsgId = null;
+  _voicePlayChatId = null;
+}
+window.stopVoiceNotePlayback = stopVoiceNotePlayback;
+
+function stopVoiceNotePlaybackIfLeftChat(nextScreen, nextChatId) {
+  if (!_currentVoiceAudio && !_synthVoiceActiveMsgId) return false;
+  if (nextScreen === 'chat' && nextChatId && nextChatId === _voicePlayChatId) return false;
+  stopVoiceNotePlayback();
+  return true;
+}
+window.stopVoiceNotePlaybackIfLeftChat = stopVoiceNotePlaybackIfLeftChat;
 
 // Leaving the chat a voice note was started in (back, another chat, another screen or tab)
 // throws the note away and turns the mic off.
