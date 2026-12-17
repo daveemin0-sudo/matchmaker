@@ -97,7 +97,7 @@ test('paywall only lists benefits the product delivers, at the prices the server
   const pw = html.slice(html.indexOf('id="paywallModal"'), html.indexOf('MODAL: DISCOVERY FILTERS'));
   assert.match(pw, /does not renew automatically/i);
   // Features with no implementation behind them must not be sold.
-  for (const re of [/Passport/i, /Super Like/i, /Message Before Matching/i, /Zero Advertisements/i, /Top Picks/i, /Read receipts/i]) {
+  for (const re of [/Passport/i, /Message Before Matching/i, /Zero Advertisements/i, /Top Picks/i, /Read receipts/i]) {
     assert.doesNotMatch(pw, re, `paywall promises ${re}`);
   }
   // Those that are sold have a server behind them.
@@ -105,6 +105,9 @@ test('paywall only lists benefits the product delivers, at the prices the server
   assert.match(server, /app\.post\('\/boost'/, 'Boost');
   assert.match(server, /code: 'platinum_required'/, 'note with a like');
   assert.match(server, /priorityNotes/, 'likes shown first');
+  assert.match(server, /superlike_weekly/, 'Super Likes each week');
+  assert.match(server, /app\.post\('\/swipes\/undo'/, 'Rewinds');
+  assert.match(server, /app\.post\('\/incognito'/, 'Incognito');
 });
 
 test('profile and settings never show a profile the user did not write', () => {
@@ -121,15 +124,23 @@ test('profile and settings never show a profile the user did not write', () => {
 
 test('settings only lists controls that do something', () => {
   const settings = html.slice(html.indexOf('id="settingsScreen"'), html.indexOf('end .screens-container'));
-  assert.doesNotMatch(settings, /Stealth|Incognito/i, 'stealth mode is not enforced anywhere, so it is not offered');
+  assert.doesNotMatch(settings, /Stealth/i, 'stealth mode is not enforced anywhere, so it is not offered');
+  // Incognito is offered only because the server enforces it (Discover and search hide the profile).
+  if (/Incognito/i.test(settings)) {
+    const server = fs.readFileSync('webhook-server/index.js', 'utf8');
+    assert.match(server, /if \(incognitoOn\(d\) && !likedViewer\.has\(doc\.id\)\) return;/);
+  }
   assert.doesNotMatch(settings, /showToast\('Location updated'\)/);
   assert.match(settings, /handleNotifRowClick\(\)/, 'notifications row reflects and requests the real permission');
 });
 
-test('no stealth/incognito promise exists anywhere in the app', () => {
-  assert.doesNotMatch(html, /stealth|incognito/i, 'nothing enforces it, so nothing may promise it');
+test('no stealth promise exists anywhere in the app, and Incognito is enforced on the server', () => {
+  assert.doesNotMatch(html, /stealth/i, 'nothing enforces it, so nothing may promise it');
   assert.doesNotMatch(js, /stealth/i);
-  assert.doesNotMatch(js.replace(/mustache detective undercover incognito/, ''), /incognito/i);
+  // Incognito (Platinum) hides the profile in Discover and search on the server, in both places.
+  const server = fs.readFileSync('webhook-server/index.js', 'utf8');
+  assert.equal((server.match(/incognitoOn\(d\) && !likedViewer\.has\(doc\.id\)/g) || []).length, 2);
+  assert.match(server, /if \(on && !hasVipLevel\(d, 'platinum'\)\)/);
 });
 
 test('nothing lets a user grant themselves a verification badge', () => {

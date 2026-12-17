@@ -968,6 +968,7 @@ async function loadProfilesForDiscovery() {
     }
     if (_discoveryLoading) return _discoveryLoading;
     _discoveryLoading = (async () => {
+      if (typeof refreshSwipeAllowance === 'function') refreshSwipeAllowance().catch(() => {});
       const realUsers = await fetchRealUsersFromFirestore();
       window._masterDiscoveryPool = realUsers && realUsers.length ? [...realUsers] : [];
       applyDiscoveryFilters({ keepTop: true });
@@ -2917,8 +2918,18 @@ async function handleLogin() {
               currentUser.avatar = currentUser.image;
             }
             const vipExpiryMs = uData.vipExpiry?.toMillis ? uData.vipExpiry.toMillis() : 0;
-            appState.isVip = Boolean(uData.isVip && (!vipExpiryMs || vipExpiryMs > Date.now()));
+            // Same rule as the server: a membership needs an end date that hasn't passed.
+            appState.isVip = Boolean(uData.isVip && vipExpiryMs > Date.now());
+            appState.vipExpiryMs = appState.isVip ? vipExpiryMs : 0;
+            appState.incognito = appState.isVip && uData.incognito === true;
+            appState.vipSource = uData.vipSource || '';
             appState.vipLevel = appState.isVip ? (['plus', 'gold', 'platinum'].includes(uData.vipLevel) ? uData.vipLevel : 'gold') : null;
+            // A renewed Platinum plan gets a new end date; turning Incognito on again once a
+            // session moves its end date along with the plan, so it doesn't lapse at the old one.
+            if (appState.incognito && appState.vipLevel === 'platinum' && !window._incognitoRefreshed && typeof setIncognitoInBackend === 'function') {
+              window._incognitoRefreshed = true;
+              setIncognitoInBackend(true).catch(() => {});
+            }
             if (typeof applyScene === 'function') { applyScene(); applyThemePreference(); } // a Gold theme switches off if the membership ended
             currentUser.isVerified = uData.isVerified === true;
             currentUser.photoVerification = uData.photoVerification || '';
@@ -4564,7 +4575,7 @@ function buildProfileCard(p, idx) {
         </button>
       </div>
       ${cardMetaLine(p)}
-      ${p.priorityLike ? `<p class="card-priority-like"><svg class="i i-sm" aria-hidden="true"><use href="#i-gem"/></svg><span>${p.likeNote ? `“${escHtml(p.likeNote)}”` : 'Liked you with Platinum'}</span></p>` : ''}
+      ${p.priorityLike ? `<p class="card-priority-like${p.superLiked ? ' is-super' : ''}"><svg class="i i-sm" aria-hidden="true"><use href="#i-${p.superLiked ? 'star' : 'gem'}"/></svg><span>${p.likeNote ? `“${escHtml(p.likeNote)}”` : (p.superLiked ? 'Super liked you' : 'Liked you with Platinum')}</span></p>` : ''}
       ${commonLine ? `<p class="card-common"><svg class="i i-sm" aria-hidden="true"><use href="#i-sparkles"/></svg>${escHtml(commonLine)}</p>` : ''}
       ${p.bio ? `<p class="card-bio">${escHtml(p.bio)}</p>` : ''}
       ${tagsHTML ? `<div class="card-tags">${tagsHTML}</div>` : ''}
@@ -5062,10 +5073,12 @@ function triggerManualSwipe(dir) {
   setTimeout(() => doSwipe(dir), 320);
 }
 
-async function doSwipe(dir) {
+async function doSwipe(dir, opts = {}) {
   if (profileStack.length === 0) return;
   const profile = profileStack[0];
-  appState.lastAction = { profile, dir };
+  const superLike = Boolean(opts.superLike) && dir === 'right';
+  const lastAction = { profile, dir, done: null };
+  appState.lastAction = lastAction;
 
   // Smooth Card Stack Depth: Animate top card flying off and next card springing forward
   const cardStack = document.getElementById('cardStack');
@@ -5100,20 +5113,33 @@ async function doSwipe(dir) {
     // A Platinum note travels with the like it was written for.
     const pendingNote = window._pendingLikeNote && window._pendingLikeNote.profileId === profile.id && dir === 'right' ? window._pendingLikeNote.note : '';
     window._pendingLikeNote = null;
-    const result = await recordSwipeInBackend(profile.id, dir === 'right' ? 'like' : 'pass', pendingNote);
+    lastAction.done = recordSwipeInBackend(profile.id, superLike ? 'superlike' : (dir === 'right' ? 'like' : 'pass'), pendingNote);
+    const result = await lastAction.done;
     if (!result.success) {
+      if (appState.lastAction === lastAction) appState.lastAction = null; // nothing to rewind
       if (profile?.id && window._swipedProfileIds) window._swipedProfileIds.delete(profile.id);
-      profileStack.unshift(profile);
-      renderCardStack();
-      // If rate-limited, open paywall instead of silent toast
+      // The card may not have left yet (the removal waits for the animation).
+      setTimeout(() => {
+        if (!profileStack.some(p => p && p.id === profile.id)) profileStack.unshift(profile);
+        renderCardStack();
+      }, 280);
+      // Only the free daily limit opens the paywall.
       if (result.limited) {
         setTimeout(() => openPaywall('swipe_limit'), 350);
+      } else if (result.superLikesUsed) {
+        appState.superLikesLeft = 0;
+        updateLimitBadges();
+        setTimeout(() => superLikesUsedUp(), 350);
       }
       return;
     }
-    // Update swipe counter if server sends remaining count
+    // Free accounts: show how many likes are left today.
     if (typeof result.swipesRemaining === 'number') {
       updateSwipeCounter(result.swipesRemaining);
+    }
+    if (typeof result.superLikesLeft === 'number') {
+      appState.superLikesLeft = result.superLikesLeft;
+      updateLimitBadges();
     }
     if (result.matched && dir === 'right') {
       triggerMatchPopup(profile);
@@ -5150,33 +5176,96 @@ function updateSwipeCounter(remaining) {
     badge.style.display = 'none';
     return;
   }
+  // Show it once it matters: the last 20 free likes of the day.
+  if (remaining > 20) { badge.style.display = 'none'; return; }
   badge.style.display = 'flex';
-  text.textContent = remaining + ' likes left today';
+  text.textContent = remaining === 1 ? '1 free like left today' : remaining + ' free likes left today';
   badge.classList.toggle('low', remaining <= 10);
 }
 
-function undoSwipe() {
+async function undoSwipe() {
+  const last = appState.lastAction;
+  // Signed in: the rewind is saved on the server, so the person stays back in Discover.
+  if (isRealUserLoggedIn() && typeof undoSwipeInBackend === 'function') {
+    if (!last) { showToast('Pass on someone first, then you can rewind it.', 'info'); return; }
+    if (last.dir === 'right') { showToast('Rewind takes back a pass. A like can’t be taken back.', 'info'); return; }
+    if (appState.rewindsAllowance && !appState.rewindsAllowance.unlimited && appState.rewindsAllowance.left <= 0) {
+      openPaywall('rewind');
+      return;
+    }
+    if (_rewindBusy) return;
+    _rewindBusy = true;
+    try {
+      if (last.done) await last.done; // the pass must be saved before it can be taken back
+      const r = await undoSwipeInBackend(last.profile.id);
+      if (!r.success) {
+        if (r.code === 'rewinds_used') { appState.rewindsAllowance = { unlimited: false, left: 0 }; updateLimitBadges(); openPaywall('rewind'); }
+        else showToast(r.error || 'Couldn’t rewind just now. Please try again.', 'error');
+        return;
+      }
+      if (appState.rewindsAllowance && !appState.rewindsAllowance.unlimited) {
+        appState.rewindsAllowance.left = Math.max(0, appState.rewindsAllowance.left - 1);
+      }
+      appState.lastAction = null;
+      if (window._swipedProfileIds) window._swipedProfileIds.delete(last.profile.id);
+      if (!profileStack.some(p => p && p.id === last.profile.id)) profileStack.unshift(last.profile);
+      if (typeof updateEmptyStateFeedback === 'function') updateEmptyStateFeedback();
+      renderCardStack();
+      saveDiscoveryCache();
+      updateLimitBadges();
+    } finally {
+      _rewindBusy = false;
+    }
+    return;
+  }
+
+  // Demo mode: the rewind stays on this phone.
   if (!appState.isVip && appState.freeRewinds <= 0) {
     openPaywall('rewind');
     return;
   }
-  if (!appState.lastAction) return;
+  if (!last) return;
 
   if (!appState.isVip) {
     appState.freeRewinds--;
     updateLimitBadges();
   }
 
-  if (appState.lastAction?.profile?.id && window._swipedProfileIds) {
-    window._swipedProfileIds.delete(appState.lastAction.profile.id);
+  if (last.profile?.id && window._swipedProfileIds) {
+    window._swipedProfileIds.delete(last.profile.id);
   }
 
-  profileStack.unshift(appState.lastAction.profile);
+  profileStack.unshift(last.profile);
   appState.lastAction = null;
   if (typeof updateEmptyStateFeedback === 'function') updateEmptyStateFeedback();
   renderCardStack();
   saveToStorage();
 }
+var _rewindBusy = false;
+
+// This week's Super Likes and today's free rewind, from the server.
+async function refreshSwipeAllowance() {
+  if (!isRealUserLoggedIn() || typeof fetchSwipeAllowance !== 'function') return;
+  const a = await fetchSwipeAllowance();
+  if (!a) return;
+  if (a.superLikes) { appState.superLikesLeft = a.superLikes.left; appState.superLikesPerWeek = a.superLikes.perWeek; appState.superLikesResetAt = a.superLikes.resetsAt; }
+  if (a.rewinds) appState.rewindsAllowance = a.rewinds;
+  updateLimitBadges();
+}
+window.refreshSwipeAllowance = refreshSwipeAllowance;
+
+function superLikeTopCard() {
+  if (!profileStack.length) return;
+  window.triggerSuperLike();
+}
+window.superLikeTopCard = superLikeTopCard;
+
+// Out of Super Likes for this week: paid levels above them can show more; Platinum waits for Monday.
+function superLikesUsedUp() {
+  if (!hasVipLevel('platinum')) { openPaywall('super_like'); return; }
+  showToast('You’ve used this week’s Super Likes. New ones come on Monday.', 'info');
+}
+window.superLikesUsedUp = superLikesUsedUp;
 
 function refreshStack() {
   if (isRealUserLoggedIn()) {
@@ -5719,9 +5808,29 @@ function applyPrivacyUI() {
   if (ov) ov.checked = p.onlyVerified === true;
   const rr = document.getElementById('toggleReadReceipts');
   if (rr) rr.checked = p.readReceipts;
+  const inc = document.getElementById('toggleIncognito');
+  if (inc) inc.checked = appState.incognito === true && hasVipLevel('platinum');
   const sub = document.getElementById('lastSeenSub');
   if (sub) sub.textContent = p.lastSeen === 'nobody' ? 'Hidden. You won’t see other people’s either' : 'Your matches see when you’re online and last active';
 }
+// Incognito (Platinum): only people you like can see you. Saved on the server, which hides you.
+async function toggleIncognito(el) {
+  const on = Boolean(el && el.checked);
+  if (on && !hasVipLevel('platinum')) { if (el) el.checked = false; openPaywall('incognito'); return; }
+  if (typeof setIncognitoInBackend !== 'function') { if (el) el.checked = !on; return; }
+  if (el) el.disabled = true;
+  const r = await setIncognitoInBackend(on);
+  if (el) el.disabled = false;
+  if (!r.success) {
+    if (el) el.checked = !on;
+    if (r.code === 'platinum_required') openPaywall('incognito');
+    else showToast(r.error || 'Couldn’t change Incognito just now.', 'error');
+    return;
+  }
+  appState.incognito = on;
+  showToast(on ? 'Incognito is on. Only people you like can see you.' : 'Incognito is off. Everyone can see you in Discover again.', 'success');
+}
+window.toggleIncognito = toggleIncognito;
 window.getPrivacy = getPrivacy;
 window.setPrivacy = setPrivacy;
 window.readReceiptsEnabled = readReceiptsEnabled;
@@ -14735,7 +14844,7 @@ function renderProfileScreen() {
   if (goldRow) goldRow.disabled = topLevel;
   if (vipHeading) vipHeading.textContent = myLevel ? `${VIP_LEVEL_TITLE[myLevel]} is active` : 'Hook Me Gold';
   if (vipSub) vipSub.textContent = !myLevel ? 'Unlimited likes and rewinds'
-    : (topLevel ? 'You have every feature' : 'See what the next level adds');
+    : [membershipUntilText(), topLevel ? 'You have every feature' : 'See what the next level adds'].filter(Boolean).join('. ');
   if (vipCtaBtn) {
     vipCtaBtn.textContent = !myLevel ? 'See plans' : (topLevel ? 'Active' : 'Upgrade');
     vipCtaBtn.classList.toggle('btn-gold', !topLevel);
@@ -15568,7 +15677,7 @@ function renderSettingsScreen() {
   if (vipStatus) vipStatus.textContent = myVipLevel ? `${VIP_LEVEL_TITLE[myVipLevel]} is active` : 'Upgrade to Gold';
   const vipStatusSub = document.getElementById('vipStatusSub');
   if (vipStatusSub) vipStatusSub.textContent = !myVipLevel ? 'Unlimited likes and rewinds'
-    : (myVipLevel === 'platinum' ? 'You have every feature' : 'Tap to see what the next level adds');
+    : [membershipUntilText(), myVipLevel === 'platinum' ? 'You have every feature' : 'Tap to see what the next level adds'].filter(Boolean).join('. ');
   if (goldCard) {
     goldCard.disabled = myVipLevel === 'platinum';
     goldCard.classList.toggle('is-active', Boolean(myVipLevel));
@@ -16407,7 +16516,7 @@ function actionFromDetailSheet(action) {
   // like or pass THAT person, not whoever is on top of the pile.
   const top = Array.isArray(profileStack) ? profileStack[0] : null;
   if (!top || top.id !== detailId) {
-    likeOrPassDirectly(appState.activeDetailProfile, action === 'like' || action === 'superlike');
+    likeOrPassDirectly(appState.activeDetailProfile, action === 'nope' ? 'pass' : action);
     return;
   }
 
@@ -16423,27 +16532,49 @@ function actionFromDetailSheet(action) {
 }
 window.actionFromDetailSheet = actionFromDetailSheet;
 
-async function likeOrPassDirectly(profile, like) {
+async function likeOrPassDirectly(profile, likeOrAction, note = '') {
   if (!profile || !profile.id) return;
+  const action = typeof likeOrAction === 'string' ? likeOrAction : (likeOrAction ? 'like' : 'pass');
+  const like = action !== 'pass';
+  if (action === 'superlike' && appState.superLikesLeft === 0) { superLikesUsedUp(); return; }
+  // Take them off the screen straight away; put them back if the server says no.
   if (!window._swipedProfileIds) window._swipedProfileIds = new Set();
   window._swipedProfileIds.add(profile.id);
   if (typeof renderDailyPicks === 'function') renderDailyPicks();
+  let stackIndex = -1;
   if (Array.isArray(profileStack)) {
-    const i = profileStack.findIndex(p => p && p.id === profile.id);
-    if (i >= 0) { profileStack.splice(i, 1); if (typeof renderCardStack === 'function') renderCardStack(); }
+    stackIndex = profileStack.findIndex(p => p && p.id === profile.id);
+    if (stackIndex >= 0) { profileStack.splice(stackIndex, 1); if (typeof renderCardStack === 'function') renderCardStack(); }
   }
   if (typeof recordSwipeInBackend !== 'function' || !(typeof fbAuth !== 'undefined' && fbAuth?.currentUser)) {
     showToast(like ? 'Sign in to like people.' : 'Passed.', 'info');
     return;
   }
-  const result = await recordSwipeInBackend(profile.id, like ? 'like' : 'pass');
-  if (!like || !result || !result.success) return;
+  const result = await recordSwipeInBackend(profile.id, action, note);
+  if (!result || !result.success) {
+    window._swipedProfileIds.delete(profile.id);
+    if (stackIndex >= 0 && Array.isArray(profileStack) && !profileStack.some(p => p && p.id === profile.id)) {
+      profileStack.splice(Math.min(stackIndex, profileStack.length), 0, profile);
+      if (typeof renderCardStack === 'function') renderCardStack();
+    }
+    if (typeof renderDailyPicks === 'function') renderDailyPicks();
+    if (result && result.limited) setTimeout(() => openPaywall('swipe_limit'), 300);
+    else if (result && result.superLikesUsed) { appState.superLikesLeft = 0; updateLimitBadges(); superLikesUsedUp(); }
+    return;
+  }
+  if (typeof result.swipesRemaining === 'number') updateSwipeCounter(result.swipesRemaining);
+  if (typeof result.superLikesLeft === 'number') { appState.superLikesLeft = result.superLikesLeft; updateLimitBadges(); }
+  if (!like) return;
   if (result.matched) {
     triggerMatchPopup(profile);
     fbAuth.currentUser.getIdToken().then(token => fetch(BACKEND_URL + '/fcm/new-match', {
       method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + token },
       body: JSON.stringify({ matchedUserId: profile.id, matchedUserName: profile.name || 'your new match' })
     })).catch(() => {});
+  } else if (action === 'superlike') {
+    showToast(`You super liked ${profile.name || 'them'}. You’ll be shown first in their Discover.`, 'success');
+  } else if (note) {
+    showToast(`Your like and note are on their way to ${profile.name || 'them'}.`, 'success');
   } else {
     showToast(`You liked ${profile.name || 'them'}. If they like you back, you can start chatting.`, 'success');
   }
@@ -16557,10 +16688,18 @@ const VIP_LEVEL_BASE = { gold: 0, plus: 10, platinum: 20 };
 const VIP_LEVEL_RANK = { plus: 1, gold: 2, platinum: 3 };
 const VIP_LEVEL_TITLE = { plus: 'Hook Me Plus', gold: 'Hook Me Gold', platinum: 'Hook Me Platinum' };
 const VIP_LEVEL_PERKS = {
-  plus: ['Unlimited likes', 'Unlimited rewinds'],
-  gold: ['Unlimited likes and rewinds', 'See who liked you', '1 free Boost every week: 30 minutes at the front of Discover', '30+ Gold themes: Shattered, Eclipse, Kintsugi, Adire and more'],
-  platinum: ['Everything in Gold', 'Add a note to your like, before you match', 'Your likes are shown first in their Discover']
+  plus: ['Unlimited likes', 'Unlimited rewinds', '3 Super Likes a week'],
+  gold: ['Unlimited likes and rewinds', '5 Super Likes a week', 'See who liked you', '1 free Boost every week: 30 minutes at the front of Discover', '30+ Gold themes: Shattered, Eclipse, Kintsugi, Adire and more'],
+  platinum: ['Everything in Gold', '10 Super Likes a week', 'Add a note to your like, before you match', 'Your likes are shown first in their Discover', 'Incognito: only people you like can see you']
 };
+// "Active until 17 Jan 2027" for members, so they know when their plan ends (or renews on Play).
+function membershipUntilText() {
+  const ms = Number(appState.vipExpiryMs || 0);
+  if (!ms || ms > Date.UTC(2090, 0, 1)) return '';
+  const when = new Date(ms).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'Africa/Lagos' });
+  return appState.vipSource === 'google_play' ? `Renews ${when} unless you cancel in Google Play` : `Active until ${when}`;
+}
+window.membershipUntilText = membershipUntilText;
 // The crown badge names the member's own level, not always Gold.
 function setVipBadgeLabel(badge) {
   if (!badge) return;
@@ -16581,9 +16720,11 @@ function openPaywall(context) {
   if (playBillingAvailable()) loadPlayProducts().then(() => selectVipLevel(appState.selectedVipLevel || 'gold')).catch(() => {});
   else if (typeof loadPaystack === 'function') loadPaystack();
   // Which level answers what they tapped; a member is offered the next level up.
-  const neededFor = { likes_you: 'gold', boost: 'gold', note: 'platinum', priority: 'platinum' };
-  const needed = neededFor[context] || 'gold';
   const current = vipLevel();
+  // More Super Likes: offer the level above the one they have.
+  const neededFor = { likes_you: 'gold', boost: 'gold', note: 'platinum', priority: 'platinum', incognito: 'platinum',
+    super_like: current === 'gold' ? 'platinum' : 'gold' };
+  const needed = neededFor[context] || 'gold';
   const upgradeEntry = ['upgrade', 'header', 'settings', 'profile_screen'].includes(context) && current !== 'platinum';
   if (current && VIP_LEVEL_RANK[current] >= VIP_LEVEL_RANK[needed] && !upgradeEntry) {
     showToast(`${VIP_LEVEL_TITLE[current].replace('Hook Me ', '')} is active on your account.`, 'success');
@@ -16595,8 +16736,10 @@ function openPaywall(context) {
   if (!modal) return;
 
   const reasons = {
-    rewind: 'You have used your free rewind. Any plan gives you unlimited rewinds.',
-    swipe_limit: 'You have reached the daily like limit. Any plan removes it.',
+    rewind: 'You’ve used today’s free rewind. Any plan gives you unlimited rewinds.',
+    swipe_limit: 'You’ve used today’s 100 free likes. Any plan gives you unlimited likes. Passing is still free.',
+    super_like: 'You’ve used this week’s Super Likes. Get more each week and be seen first.',
+    incognito: 'Go Incognito: only people you like can see you.',
     likes_you: 'See everyone who liked you, and match with one tap.',
     boost: 'Be seen first: a Boost puts you at the front of Discover for 30 minutes.',
     note: 'Say something before you match: add a note to your like.',
@@ -16639,6 +16782,10 @@ function selectVipLevel(level) {
     [1, 2, 3].forEach(i => { const plan = playPlanFor(appState.selectedVipLevel, i); if (plan) set('planPrice' + i, plan.price); });
     set('planNote2', 'Renews monthly'); set('planNote3', 'Renews every 3 months'); set('planNote1', 'Renews weekly');
   }
+  // Play memberships renew; Paystack payments on the web don't. Say which one this is.
+  set('paywallPayNote', playBillingAvailable()
+    ? 'Renews automatically through Google Play until you cancel. You can cancel any time in Google Play, under Subscriptions.'
+    : 'One-time payment. It does not renew automatically. Paid securely with Paystack.');
   const modal = document.getElementById('paywallModal');
   if (modal) modal.dataset.level = appState.selectedVipLevel;
   selectPricingTier(appState.selectedPricingTier || 2);
@@ -16851,6 +16998,16 @@ async function answerLiker(uid, like) {
   renderLikesYou();
   if (typeof recordSwipeInBackend !== 'function') return;
   const result = await recordSwipeInBackend(uid, like ? 'like' : 'pass');
+  if (!result || !result.success) {
+    // Not saved: put them back in the list.
+    if (l && !(_likesYou.likes || []).some(x => x.id === uid)) {
+      _likesYou.likes = [l, ...(_likesYou.likes || [])];
+      _likesYou.count = (_likesYou.count || 0) + 1;
+      renderLikesYou();
+    }
+    if (result && result.limited) setTimeout(() => openPaywall('swipe_limit'), 300);
+    return;
+  }
   if (like && result.matched && l) {
     const profile = { id: l.id, name: l.name, age: l.age, image: l.image, photos: l.photos, bio: l.bio, tags: l.tags, isRealUser: true };
     triggerMatchPopup(profile);
@@ -16907,7 +17064,7 @@ window.startBoost = startBoost;
 // ---------- Like with a note (Platinum) ----------
 async function likeWithNote(profileId) {
   if (!hasVipLevel('platinum')) { openPaywall('note'); return; }
-  const p = (typeof PROFILES_DATA !== 'undefined' && PROFILES_DATA.find(x => x.id === profileId)) || {};
+  const p = findKnownProfile(profileId) || {};
   document.getElementById('likeNoteSheet')?.remove();
   const ov = document.createElement('div');
   ov.id = 'likeNoteSheet';
@@ -16932,15 +17089,35 @@ async function likeWithNote(profileId) {
     const note = input.value.trim();
     if (!note) { input.focus(); return; }
     close();
-    window._pendingLikeNote = { profileId, note };
     if (typeof closeProfileDetailSheet === 'function') { try { closeProfileDetailSheet(); } catch (_) {} }
-    if (typeof triggerManualSwipe === 'function') triggerManualSwipe('right');
+    // The note goes with a like for THIS person. Only swipe the top card when it's them;
+    // from Today's picks or search, like them directly.
+    const top = Array.isArray(profileStack) ? profileStack[0] : null;
+    if (top && top.id === profileId && appState.activeCard && typeof triggerManualSwipe === 'function') {
+      window._pendingLikeNote = { profileId, note };
+      triggerManualSwipe('right');
+    } else if (p && p.id) {
+      likeOrPassDirectly(p, 'like', note);
+    }
   });
   (document.querySelector('.app-shell') || document.body).appendChild(ov);
   dialogOpened(ov, { close }); // Back closes it
   setTimeout(() => input.focus(), 120);
 }
 window.likeWithNote = likeWithNote;
+
+// A profile we already have on this phone: Discover, the open profile sheet, Today's picks, demo data.
+function findKnownProfile(id) {
+  if (!id) return null;
+  const inStack = Array.isArray(profileStack) ? profileStack.find(x => x && x.id === id) : null;
+  if (inStack) return inStack;
+  if (appState.activeDetailProfile && appState.activeDetailProfile.id === id) return appState.activeDetailProfile;
+  const pick = (window._dailyPicks || []).find(x => x && x.profile && x.profile.id === id);
+  if (pick) return pick.profile;
+  const pool = (window._masterDiscoveryPool || []).find(x => x && x.id === id);
+  if (pool) return pool;
+  return (typeof PROFILES_DATA !== 'undefined' && PROFILES_DATA.find(x => x.id === id)) || null;
+}
 
 function triggerSuperLike() {
   if (!appState.isVip) {
@@ -17152,8 +17329,26 @@ function updateLimitBadges() {
     el.style.background = '';
     el.classList.toggle('is-empty', !isVip && remaining <= 0);
   };
-  setBadge('rewindBadge', appState.freeRewinds);
+  // Signed in, the server's numbers count: a free rewind each day, unlimited on any paid level.
+  const rw = appState.rewindsAllowance;
+  if (rw && isRealUserLoggedIn()) {
+    const el = document.getElementById('rewindBadge');
+    if (el) { el.textContent = rw.unlimited ? '∞' : String(rw.left); el.style.background = ''; el.classList.toggle('is-empty', !rw.unlimited && rw.left <= 0); }
+  } else {
+    setBadge('rewindBadge', appState.freeRewinds);
+  }
   setBadge('aiLimitBadge', appState.freeAiGens);
+  const sb = document.getElementById('superLikeBadge');
+  const sBtn = document.getElementById('superLikeBtn');
+  const left = appState.superLikesLeft;
+  if (sb) {
+    sb.hidden = typeof left !== 'number';
+    if (typeof left === 'number') { sb.textContent = String(left); sb.classList.toggle('is-empty', left <= 0); }
+  }
+  if (sBtn) {
+    sBtn.classList.toggle('is-out', left === 0);
+    sBtn.setAttribute('aria-label', typeof left === 'number' ? `Super Like this profile (${left} left this week)` : 'Super Like this profile');
+  }
 }
 
 // ==========================================================
@@ -21485,16 +21680,9 @@ window.getDynamicProfileDistance = getDynamicProfileDistance;
 const _origTriggerSuperLike = window.triggerSuperLike;
 window.triggerSuperLike = function() {
   haptic('medium');
-  if (!appState.isVip && (!appState.superLikesRemaining || appState.superLikesRemaining <= 0)) {
-    openPaywall('super_like');
-    return;
-  }
-
-  // Deduct super like if not VIP
-  if (!appState.isVip && typeof appState.superLikesRemaining === 'number') {
-    appState.superLikesRemaining = Math.max(0, appState.superLikesRemaining - 1);
-    updateLimitBadges();
-  }
+  if (!profileStack.length) return;
+  // Everyone gets Super Likes each week (more on each paid level); the server keeps count.
+  if (appState.superLikesLeft === 0) { superLikesUsedUp(); return; }
 
   // Visual Starburst overlay
   const burst = document.getElementById('superLikeFxBurst');
@@ -21535,7 +21723,7 @@ window.triggerSuperLike = function() {
   haptic('success');
 
   setTimeout(() => {
-    doSwipe('right');
+    doSwipe('right', { superLike: true });
   }, 450);
 };
 

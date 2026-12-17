@@ -428,6 +428,27 @@ function hasVipLevel(userData, needed) {
   return Boolean(level && VIP_RANK[level] >= VIP_RANK[needed]);
 }
 
+/* Super Likes: a weekly allowance for everyone, more on each paid level. Super likes are shown
+ * first in the other person's Discover with a "Super liked you" tag. The week starts on Monday,
+ * Lagos time. */
+const SUPER_LIKES_PER_WEEK = { free: 1, plus: 3, gold: 5, platinum: 10 };
+function superLikesPerWeek(userData) { return SUPER_LIKES_PER_WEEK[vipLevelOf(userData) || 'free']; }
+function nigeriaWeekKey(date = new Date()) {
+  const day = nigeriaDateKey(date); // YYYY-MM-DD in Lagos
+  const d = new Date(day + 'T00:00:00Z');
+  const back = (d.getUTCDay() + 6) % 7; // days since Monday
+  d.setUTCDate(d.getUTCDate() - back);
+  return d.toISOString().slice(0, 10);
+}
+function nextWeekStartMs(date = new Date()) {
+  const monday = new Date(nigeriaWeekKey(date) + 'T00:00:00+01:00');
+  return monday.getTime() + 7 * 24 * 3600 * 1000;
+}
+/* Rewinds take back a pass. Free accounts get one a day, every paid level gets unlimited. */
+const FREE_REWINDS_PER_DAY = 1;
+/* Incognito (Platinum): only people you like can see you in Discover and search. */
+function incognitoOn(publicData) { return Number(publicData && publicData.incognitoUntil) > Date.now(); }
+
 function expiryForTier(tier) {
   const plan = VIP_PLANS[Number(tier)];
   if (!plan) throw new Error('Invalid VIP tier.');
@@ -1196,11 +1217,18 @@ app.get('/profiles/search', requireAuth, async (req, res) => {
     const excluded = new Set([uid]);
     outgoing.forEach(s => { const d = s.data() || {}; if (d.blockedUserId) excluded.add(String(d.blockedUserId)); });
     incoming.forEach(s => { const d = s.data() || {}; if (d.blockedBy) excluded.add(String(d.blockedBy)); });
+    // Incognito profiles show only to people they've liked.
+    let likedViewer = new Set();
+    if (profiles.docs.some(doc => incognitoOn(doc.data() || {}))) {
+      const likedMe = await db.collection('swipes').where('toUserId', '==', uid).get();
+      likedMe.forEach(s => { const d = s.data() || {}; if (d.fromUserId && d.action !== 'pass') likedViewer.add(String(d.fromUserId)); });
+    }
     const users = [];
     profiles.forEach(doc => {
       if (users.length >= 20 || excluded.has(doc.id) || doc.id.startsWith('live_')) return;
       const d = doc.data() || {};
       if (d.active !== true) return;
+      if (incognitoOn(d) && !likedViewer.has(doc.id)) return;
       const nameWords = searchWords(d.displayName || d.name);
       if (!words.every(w => nameWords.some(nw => nw.startsWith(w)))) return;
       const age = Number(d.age);
@@ -1366,9 +1394,17 @@ app.get('/discovery', requireAuth, async (req, res) => {
       db.collection('swipes').where('toUserId','==',uid).get(),
       db.collection('public_profiles').where('boostedUntil','>',admin.firestore.Timestamp.now()).limit(30).get().catch(() => ({ docs: [] }))
     ]);
-    // Platinum likes (with their note) come first, then profiles boosted right now.
+    // Super Likes and Platinum likes (with their note) come first, then profiles boosted right now.
     const priorityNotes = new Map();
-    likedMe.forEach(s => { const d = s.data() || {}; if (d.priority && d.action !== 'pass' && d.fromUserId) priorityNotes.set(String(d.fromUserId), String(d.note || '')); });
+    const superLikers = new Set();
+    const likedViewer = new Set();
+    likedMe.forEach(s => {
+      const d = s.data() || {};
+      if (!d.fromUserId || d.action === 'pass') return;
+      likedViewer.add(String(d.fromUserId));
+      if (d.action === 'superlike') superLikers.add(String(d.fromUserId));
+      if (d.priority || d.action === 'superlike') priorityNotes.set(String(d.fromUserId), String(d.note || ''));
+    });
     const priorityIds = [...priorityNotes.keys(), ...boosted.docs.map(d => d.id).filter(id => !priorityNotes.has(id))];
     const excluded = new Set([uid]);
     outgoing.forEach(s => { const d=s.data()||{}; if(d.blockedUserId) excluded.add(String(d.blockedUserId)); });
@@ -1384,10 +1420,12 @@ app.get('/discovery', requireAuth, async (req, res) => {
         const gender = String(d.gender || '').toLowerCase();
         if (wantGenders && gender && !wantGenders.includes(gender)) return;
         if (verifiedOnly && d.verified !== true) return;
+        // Incognito: only people they've liked see them.
+        if (incognitoOn(d) && !likedViewer.has(doc.id)) return;
         const userPhotos = Array.isArray(d.photos) && d.photos.length > 0 ? d.photos : (userImage ? [userImage] : []);
         excluded.add(doc.id);
         const priority = priorityNotes.has(doc.id);
-        users.push({id:doc.id,name:d.displayName||'User',age:Math.floor(age),bio:d.bio||'',gender:d.gender||'',image:userImage,photos:userPhotos,tags:Array.isArray(d.interests)?d.interests:[],city:d.city||'',...profileAnswersForList(d),...(d.voiceIntro&&d.voiceIntro.durationSeconds?{voiceIntro:{duration:d.voiceIntro.duration,hasAudio:true}}:{}),...(priority?{priorityLike:true,likeNote:priorityNotes.get(doc.id)||''}:{}),...(d.verified===true?{isVerified:true}:{}),isRealUser:true});
+        users.push({id:doc.id,name:d.displayName||'User',age:Math.floor(age),bio:d.bio||'',gender:d.gender||'',image:userImage,photos:userPhotos,tags:Array.isArray(d.interests)?d.interests:[],city:d.city||'',...profileAnswersForList(d),...(d.voiceIntro&&d.voiceIntro.durationSeconds?{voiceIntro:{duration:d.voiceIntro.duration,hasAudio:true}}:{}),...(priority?{priorityLike:true,likeNote:priorityNotes.get(doc.id)||''}:{}),...(superLikers.has(doc.id)?{superLiked:true}:{}),...(d.verified===true?{isVerified:true}:{}),isRealUser:true});
     };
     if (priorityIds.length) {
       const refs = priorityIds.slice(0, 30).map(id => db.collection('public_profiles').doc(id));
@@ -1970,7 +2008,8 @@ app.post('/swipes/record', requireAuth, async (req, res) => {
   }
 
   if (!rateLimit(`swipe-rate:${req.user.uid}`, 60, 60 * 1000)) {
-    return res.status(429).json({ success: false, error: 'Too many swipes. Slow down and try again.' });
+    // Not the daily limit: no "limited" flag, so members are never shown the paywall for swiping fast.
+    return res.status(429).json({ success: false, code: 'slow_down', error: 'You’re swiping very fast. Wait a moment and try again.' });
   }
 
   try {
@@ -1981,10 +2020,12 @@ app.post('/swipes/record', requireAuth, async (req, res) => {
 
     const todayKey = nigeriaDateKey();
     const counterRef = db.collection('swipe_daily').doc(req.user.uid + '_' + todayKey);
+    const weekKey = nigeriaWeekKey();
+    const superRef = db.collection('superlike_weekly').doc(req.user.uid + '_' + weekKey);
 
     const result = await db.runTransaction(async tx => {
-      const [userSnap, targetSnap, blockASnap, blockBSnap, counterSnap] = await Promise.all([
-        tx.get(userRef), tx.get(targetRef), tx.get(blockARef), tx.get(blockBRef), tx.get(counterRef)
+      const [userSnap, targetSnap, blockASnap, blockBSnap, counterSnap, superSnap] = await Promise.all([
+        tx.get(userRef), tx.get(targetRef), tx.get(blockARef), tx.get(blockBRef), tx.get(counterRef), tx.get(superRef)
       ]);
 
       if (!userSnap.exists || !targetSnap.exists) throw Object.assign(new Error('User not found.'), { code: 'USER_NOT_FOUND' });
@@ -1997,32 +2038,54 @@ app.post('/swipes/record', requireAuth, async (req, res) => {
         userData.vipExpiry.toDate() > new Date()
       );
 
+      // The free daily limit counts likes only. Passing is always free, as the app says.
+      const isLike = action !== 'pass';
       const currentCount = counterSnap.exists ? Number(counterSnap.data().count || 0) : 0;
-      if (!vipActive && currentCount >= DAILY_FREE_SWIPES) {
+      if (isLike && !vipActive && currentCount >= DAILY_FREE_SWIPES) {
         return { limited: true };
       }
       const platinum = hasVipLevel(userData, 'platinum');
       if (note && (!platinum || action === 'pass')) return { noteRefused: true };
+
+      const superAllowance = superLikesPerWeek(userData);
+      const superUsed = superSnap.exists ? Number(superSnap.data().count || 0) : 0;
+      if (action === 'superlike' && superUsed >= superAllowance) return { superLikesUsed: true, superAllowance };
 
       const swipeRef = db.collection('swipes').doc();
       tx.set(swipeRef, {
         fromUserId: req.user.uid,
         toUserId: targetUserId,
         action,
-        // Platinum likes show first in the other person's Discover, with the note if any.
-        ...(platinum && action !== 'pass' ? { priority: true } : {}),
-        ...(note && platinum && action !== 'pass' ? { note } : {}),
+        // Platinum likes and every Super Like show first in the other person's Discover.
+        ...((platinum && isLike) || action === 'superlike' ? { priority: true } : {}),
+        ...(note && platinum && isLike ? { note } : {}),
         timestamp: admin.firestore.FieldValue.serverTimestamp()
       });
-      tx.set(counterRef, {
-        uid: req.user.uid,
-        day: todayKey,
-        count: currentCount + 1,
-        updatedAt: admin.firestore.FieldValue.serverTimestamp()
-      }, { merge: true });
+      if (isLike) {
+        tx.set(counterRef, {
+          uid: req.user.uid,
+          day: todayKey,
+          count: currentCount + 1,
+          updatedAt: admin.firestore.FieldValue.serverTimestamp()
+        }, { merge: true });
+      }
+      if (action === 'superlike') {
+        tx.set(superRef, { uid: req.user.uid, week: weekKey, count: superUsed + 1, updatedAt: admin.firestore.FieldValue.serverTimestamp() }, { merge: true });
+      }
 
-      return { limited: false };
+      return {
+        limited: false,
+        swipesRemaining: vipActive ? null : Math.max(0, DAILY_FREE_SWIPES - currentCount - (isLike ? 1 : 0)),
+        superLikesLeft: Math.max(0, superAllowance - superUsed - (action === 'superlike' ? 1 : 0))
+      };
     });
+
+    if (result.superLikesUsed) {
+      return res.status(403).json({
+        success: false, code: 'superlikes_used', superLikesLeft: 0, perWeek: result.superAllowance, resetsAt: nextWeekStartMs(),
+        error: 'You’ve used this week’s Super Likes.'
+      });
+    }
 
     if (result.noteRefused) {
       return res.status(403).json({ success: false, code: 'platinum_required', error: 'Sending a note with a like is part of Platinum.' });
@@ -2031,7 +2094,7 @@ app.post('/swipes/record', requireAuth, async (req, res) => {
       return res.status(429).json({
         success: false,
         limited: true,
-        error: `Daily swipe limit reached. Free accounts can send up to ${DAILY_FREE_SWIPES} swipes per day.`
+        error: `You’ve used today’s ${DAILY_FREE_SWIPES} free likes. Passing is still free.`
       });
     }
 
@@ -2063,12 +2126,96 @@ app.post('/swipes/record', requireAuth, async (req, res) => {
       }
     }
 
-    return res.json({ success: true, matched, matchId });
+    return res.json({
+      success: true, matched, matchId, superLikesLeft: result.superLikesLeft,
+      ...(result.swipesRemaining === null ? {} : { swipesRemaining: result.swipesRemaining })
+    });
   } catch (err) {
     if (err.code === 'BLOCKED') return res.status(403).json({ success: false, error: 'You cannot interact with this user.' });
     if (err.code === 'USER_NOT_FOUND') return res.status(404).json({ success: false, error: 'User not found.' });
     console.error('Swipe recording error:', err.message);
     return res.status(500).json({ success: false, error: 'Could not record swipe.' });
+  }
+});
+
+/* What's left of this week's Super Likes and today's free rewind. */
+app.get('/swipes/allowance', requireAuth, async (req, res) => {
+  try {
+    const uid = req.user.uid;
+    if (!(await persistentRateLimit('allowance:' + uid, 60, 60 * 1000))) return res.status(429).json({ success: false, error: 'Please slow down.' });
+    const [me, sup, rew] = await Promise.all([
+      db.collection('users').doc(uid).get(),
+      db.collection('superlike_weekly').doc(uid + '_' + nigeriaWeekKey()).get(),
+      db.collection('rewind_daily').doc(uid + '_' + nigeriaDateKey()).get()
+    ]);
+    const d = me.exists ? me.data() : {};
+    const perWeek = superLikesPerWeek(d);
+    const used = sup.exists ? Number(sup.data().count || 0) : 0;
+    const paid = Boolean(vipLevelOf(d));
+    const rewUsed = rew.exists ? Number(rew.data().count || 0) : 0;
+    return res.json({
+      success: true,
+      superLikes: { left: Math.max(0, perWeek - used), perWeek, resetsAt: nextWeekStartMs() },
+      rewinds: paid ? { unlimited: true } : { unlimited: false, left: Math.max(0, FREE_REWINDS_PER_DAY - rewUsed), perDay: FREE_REWINDS_PER_DAY }
+    });
+  } catch (err) {
+    console.error('allowance error:', err.message);
+    return res.status(500).json({ success: false, error: 'Could not load your allowance.' });
+  }
+});
+
+/* Rewind: takes back my pass on someone, so they come back to Discover for good (not only until
+ * the app reloads). Only a pass can be taken back: a like may already have made a match. */
+app.post('/swipes/undo', requireAuth, async (req, res) => {
+  const uid = req.user.uid;
+  const targetUserId = String(req.body?.targetUserId || '');
+  if (!targetUserId || targetUserId === uid) return res.status(400).json({ success: false, error: 'Invalid rewind.' });
+  if (!rateLimit(`rewind-rate:${uid}`, 30, 60 * 1000)) return res.status(429).json({ success: false, code: 'slow_down', error: 'Please slow down.' });
+  try {
+    const mine = await db.collection('swipes').where('fromUserId', '==', uid).where('toUserId', '==', targetUserId).get();
+    if (mine.empty) return res.status(404).json({ success: false, code: 'nothing_to_rewind', error: 'There’s nothing to rewind.' });
+    if (mine.docs.some(doc => (doc.data() || {}).action !== 'pass')) {
+      return res.status(409).json({ success: false, code: 'liked', error: 'You can only rewind a pass.' });
+    }
+    const dayKey = nigeriaDateKey();
+    const rewindRef = db.collection('rewind_daily').doc(uid + '_' + dayKey);
+    const allowed = await db.runTransaction(async tx => {
+      const [userSnap, rewSnap] = await Promise.all([tx.get(db.collection('users').doc(uid)), tx.get(rewindRef)]);
+      const paid = Boolean(vipLevelOf(userSnap.exists ? userSnap.data() : {}));
+      const used = rewSnap.exists ? Number(rewSnap.data().count || 0) : 0;
+      if (!paid && used >= FREE_REWINDS_PER_DAY) return false;
+      if (!paid) tx.set(rewindRef, { uid, day: dayKey, count: used + 1, updatedAt: admin.firestore.FieldValue.serverTimestamp() }, { merge: true });
+      return true;
+    });
+    if (!allowed) return res.status(403).json({ success: false, code: 'rewinds_used', error: 'You’ve used today’s free rewind.' });
+    const batch = db.batch();
+    mine.docs.forEach(doc => batch.delete(doc.ref));
+    await batch.commit();
+    return res.json({ success: true });
+  } catch (err) {
+    console.error('rewind error:', err.message);
+    return res.status(500).json({ success: false, error: 'Could not rewind just now.' });
+  }
+});
+
+/* Incognito (Platinum): while on, only people you've liked see you in Discover and search.
+ * It ends by itself when Platinum ends. */
+app.post('/incognito', requireAuth, async (req, res) => {
+  const uid = req.user.uid;
+  const on = req.body?.on === true;
+  try {
+    const me = await db.collection('users').doc(uid).get();
+    const d = me.exists ? me.data() : {};
+    if (on && !hasVipLevel(d, 'platinum')) return res.status(403).json({ success: false, code: 'platinum_required', error: 'Incognito comes with Platinum.' });
+    const until = on ? d.vipExpiry.toDate().getTime() : 0;
+    await Promise.all([
+      db.collection('public_profiles').doc(uid).set({ incognitoUntil: until }, { merge: true }),
+      db.collection('users').doc(uid).set({ incognito: on }, { merge: true })
+    ]);
+    return res.json({ success: true, incognito: on, until: until || null });
+  } catch (err) {
+    console.error('incognito error:', err.message);
+    return res.status(500).json({ success: false, error: 'Could not change Incognito just now.' });
   }
 });
 

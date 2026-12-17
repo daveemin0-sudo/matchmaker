@@ -137,6 +137,13 @@ h1, h2, h3,
 .action-row .btn-pass { width: 64px; height: 64px; background: #FFFFFF; color: #0F0F12; }
 .action-row .btn-like { width: 64px; height: 64px; background: var(--primary); color: var(--on-primary); }
 .action-row .btn-rewind { width: 48px; height: 48px; background: var(--gold); color: var(--on-gold); }
+.action-row .btn-super { width: 48px; height: 48px; background: color-mix(in srgb, #fff 92%, transparent); color: var(--info); position: relative; }
+.action-row .btn-super .i { fill: currentColor; }
+.action-row .btn-super .limit-badge {
+  top: -4px; right: -4px; min-width: 18px; height: 18px; font-size: 11px;
+  background: var(--bg); color: var(--info); border: 2px solid var(--info);
+}
+.action-row .btn-super.is-out { opacity: .55; }
 .action-row .btn-pass:hover { background: #F1F1F4; }
 .action-row .btn-like:hover { background: var(--primary-hover); }
 
@@ -511,8 +518,11 @@ h1, h2, h3,
 .likes-locked-text span { color: var(--gold-text, #f5c451); font-weight: 700; font-size: var(--fs-sm); }
 
 .circ-btn.btn-note { width: 48px; height: 48px; color: #a5b4fc; }
+.circ-btn.btn-super { width: 48px; height: 48px; color: var(--info); }
+.circ-btn.btn-super .i { fill: currentColor; }
 .card-priority-like { display: flex; gap: 6px; align-items: flex-start; margin: 4px 0; padding: 6px 10px; border-radius: 12px; background: rgba(165, 180, 252, 0.18); color: #e0e7ff; font-weight: 600; font-size: 0.9rem; }
 .card-priority-like .i { color: #a5b4fc; margin-top: 2px; flex: 0 0 auto; }
+.card-priority-like.is-super .i { color: var(--info); fill: currentColor; }
 .like-note-input { width: 100%; resize: none; }
 .like-note-count { text-align: right; font-size: var(--fs-xs); color: var(--text-3); margin-top: 4px; }
 /* Room for the Boost button on phones: the logo keeps "Hook Me", drops "by Sam" */
