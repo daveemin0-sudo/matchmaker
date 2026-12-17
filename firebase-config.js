@@ -948,8 +948,8 @@ function listenToRealtimeMessages(matchId, callback) {
       .onSnapshot({ includeMetadataChanges: true }, snapshot => {
         // _pending: still only on this phone (offline or sending), shown with a clock.
         const msgs = snapshot.docs
-          .map(doc => ({ id: doc.id, ...doc.data(), _pending: Boolean(doc.metadata && doc.metadata.hasPendingWrites) }))
-          .filter(m => !m.deleted);
+          // Deleted messages stay in the list: the chat shows "This message was deleted" in their place.
+          .map(doc => ({ id: doc.id, ...doc.data(), _pending: Boolean(doc.metadata && doc.metadata.hasPendingWrites) }));
         callback(msgs);
       }, (error) => {
         console.warn("Firestore messages listener offline/disabled:", error.message);
@@ -1116,21 +1116,28 @@ async function clearChatMessagesInFirestore(matchId) {
   return endMatchOnServer(partnerId, 'clear');
 }
 
+// "Delete for everyone", like WhatsApp: the message stays for both people as
+// "This message was deleted", with its words, media, quote and reactions wiped.
+// Step 1 (allowed by every version of the rules) marks it deleted at once, so both phones show
+// the note. Step 2 wipes what it said; it needs the rule that lets the sender blank their own message.
 async function deleteRealtimeMessage(matchId, messageId) {
-  if (!fbDb || !matchId || !messageId) return;
-  try {
-    const msgRef = fbDb.collection('matches').doc(matchId).collection('messages').doc(messageId);
-    await msgRef.delete();
-  } catch (err) {
-    console.warn("deleteRealtimeMessage delete failed, attempting soft-delete:", err.message);
-    try {
-      await fbDb.collection('matches').doc(matchId).collection('messages').doc(messageId).update({
-        deleted: true
-      });
-    } catch (e2) {
-      console.warn("deleteRealtimeMessage soft-delete failed:", e2.message);
-    }
-  }
+  if (!fbDb || !matchId || !messageId) return false;
+  const msgRef = fbDb.collection('matches').doc(matchId).collection('messages').doc(messageId);
+  const marked = msgRef.update({ deleted: true });
+  const wiped = msgRef.update({
+    deleted: true,
+    deletedAt: firebase.firestore.FieldValue.serverTimestamp(),
+    text: '',
+    imageUrl: '',
+    audioUrl: '',
+    videoUrl: '',
+    replyTo: null,
+    reactions: {}
+  });
+  let ok = false;
+  try { await marked; ok = true; } catch (err) { console.warn('deleteRealtimeMessage: could not mark it deleted:', err.message); }
+  try { await wiped; ok = true; } catch (err) { console.warn('deleteRealtimeMessage: could not wipe its content:', err.message); }
+  return ok;
 }
 
 // After the newest message is deleted or edited, point the match summary (what the chat list
@@ -1140,13 +1147,14 @@ async function refreshMatchPreview(matchId) {
   try {
     const matchRef = fbDb.collection('matches').doc(matchId);
     const snap = await matchRef.collection('messages').orderBy('timestamp', 'desc').limit(10).get();
-    const doc = snap.docs.find(d => { const m = d.data() || {}; return !m.deleted && !m.viewOnceOpened; });
+    const doc = snap.docs.find(d => { const m = d.data() || {}; return !m.viewOnceOpened; });
     if (!doc) {
       await matchRef.set({ lastMessage: '', lastSender: '' }, { merge: true });
       return;
     }
     const m = doc.data() || {};
-    const text = m.text || (m.viewOnce ? (m.viewOnceKind === 'video' ? '📹 Video (view once)' : '📷 Photo (view once)')
+    // The newest one was deleted for everyone: the chat list says so (the sender's says "You deleted this message").
+    const text = m.deleted ? 'This message was deleted' : m.text || (m.viewOnce ? (m.viewOnceKind === 'video' ? '📹 Video (view once)' : '📷 Photo (view once)')
       : (m.isVoice ? '🎤 Voice note' : (m.videoUrl ? '📹 Video' : (m.imageUrl ? '📷 Photo' : ''))));
     await matchRef.set({ lastMessage: text, lastSender: m.sender || '', lastUpdated: m.timestamp || firebase.firestore.FieldValue.serverTimestamp() }, { merge: true });
   } catch (err) {
