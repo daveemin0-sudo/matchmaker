@@ -419,9 +419,13 @@ function listenToAuthChanges() {
                .replace(/[^a-z0-9_]/g, '');
 
              const expiryMs = docData.vipExpiry?.toMillis ? docData.vipExpiry.toMillis() : (docData.vipExpiry || 0);
-             const vipActive = Boolean(docData.isVip && (!expiryMs || expiryMs > Date.now()));
+             // Same rule as the server: a membership needs an end date that hasn't passed.
+             const vipActive = Boolean(docData.isVip && expiryMs > Date.now());
              if (typeof appState !== 'undefined') {
                appState.isVip = vipActive;
+               appState.vipExpiryMs = vipActive ? expiryMs : 0;
+               appState.incognito = vipActive && docData.incognito === true;
+               appState.vipSource = docData.vipSource || '';
                appState.vipLevel = vipActive ? (['plus', 'gold', 'platinum'].includes(docData.vipLevel) ? docData.vipLevel : 'gold') : null;
                appState.lastBoostAt = docData.lastBoostAt?.toMillis ? docData.lastBoostAt.toMillis() : 0;
                appState.boostedUntil = docData.boostedUntil?.toMillis ? docData.boostedUntil.toMillis() : 0;
@@ -627,12 +631,21 @@ async function recordSwipeInBackend(targetUserId, action, note = '') {
     const data = await res.json().catch(() => ({}));
 
     if (res.ok && data?.success) {
-      return { success: true, matched: Boolean(data.matched), matchId: data.matchId || null, swipesRemaining: data.swipesRemaining };
+      return { success: true, matched: Boolean(data.matched), matchId: data.matchId || null, swipesRemaining: data.swipesRemaining, superLikesLeft: data.superLikesLeft };
     }
 
-    if (res.status === 429) {
+    // Only the free daily limit opens the paywall. A 429 without "limited" means "slow down",
+    // which can happen to paying members too.
+    if (res.status === 429 && data.limited) {
       if (data.error) showToast(data.error, 'gold');
       return { success: false, matched: false, limited: true, error: data.error, swipesRemaining: 0 };
+    }
+    if (res.status === 429) {
+      showToast(data.error || 'You’re swiping very fast. Wait a moment and try again.', 'info');
+      return { success: false, matched: false, slowDown: true, error: data.error };
+    }
+    if (res.status === 403 && data.code === 'superlikes_used') {
+      return { success: false, matched: false, superLikesUsed: true, superLikesLeft: 0, resetsAt: data.resetsAt, error: data.error };
     }
 
     if (res.status === 401) {
@@ -649,6 +662,46 @@ async function recordSwipeInBackend(targetUserId, action, note = '') {
     return { success: false, matched: false, error: 'Backend unavailable.' };
   }
 }
+
+// Rewind: takes back a pass on the server, so the person stays back in Discover after a reload.
+async function undoSwipeInBackend(targetUserId) {
+  if (!fbAuth?.currentUser) return { success: false, error: 'Sign in required.' };
+  try {
+    const headers = await getBackendAuthHeaders();
+    const res = await fetch(BACKEND_URL + '/swipes/undo', { method: 'POST', headers, body: JSON.stringify({ targetUserId }) });
+    const data = await res.json().catch(() => ({}));
+    return { success: Boolean(res.ok && data.success), code: data.code || '', error: data.error || '' };
+  } catch (_) {
+    return { success: false, code: 'network', error: 'Connection problem. Please try again.' };
+  }
+}
+
+// This week's Super Likes left and today's free rewind.
+async function fetchSwipeAllowance() {
+  if (!fbAuth?.currentUser) return null;
+  try {
+    const headers = await getBackendAuthHeaders();
+    const res = await fetch(BACKEND_URL + '/swipes/allowance', { headers });
+    const data = await res.json().catch(() => ({}));
+    return res.ok && data.success ? data : null;
+  } catch (_) { return null; }
+}
+
+// Incognito (Platinum): only people you like can see you.
+async function setIncognitoInBackend(on) {
+  if (!fbAuth?.currentUser) return { success: false, error: 'Sign in required.' };
+  try {
+    const headers = await getBackendAuthHeaders();
+    const res = await fetch(BACKEND_URL + '/incognito', { method: 'POST', headers, body: JSON.stringify({ on: Boolean(on) }) });
+    const data = await res.json().catch(() => ({}));
+    return { success: Boolean(res.ok && data.success), code: data.code || '', error: data.error || '', until: data.until || null };
+  } catch (_) {
+    return { success: false, code: 'network', error: 'Connection problem. Please try again.' };
+  }
+}
+window.undoSwipeInBackend = undoSwipeInBackend;
+window.fetchSwipeAllowance = fetchSwipeAllowance;
+window.setIncognitoInBackend = setIncognitoInBackend;
 
 // Fetch all registered users from Firestore for the swipe card stack
 async function fetchRealUsersFromFirestore() {
@@ -1767,8 +1820,8 @@ async function checkAndSyncVipStatus() {
     if (!doc.exists) return;
     const data = doc.data();
     const expiryMs = data.vipExpiry?.toMillis ? data.vipExpiry.toMillis() : 0;
-    const isVip = Boolean(data.isVip && (!expiryMs || expiryMs > Date.now()));
-    if (typeof appState !== 'undefined') appState.isVip = isVip;
+    const isVip = Boolean(data.isVip && expiryMs > Date.now());
+    if (typeof appState !== 'undefined') { appState.isVip = isVip; appState.vipExpiryMs = isVip ? expiryMs : 0; }
     if (window.appState) window.appState.isVip = isVip;
     if (typeof renderSettingsScreen === 'function') renderSettingsScreen();
     console.log(`👑 VIP Status: ${isVip ? 'ACTIVE' : 'INACTIVE'} | Expires: ${data.vipExpiry?.toDate?.()?.toDateString?.() || 'N/A'}`);
