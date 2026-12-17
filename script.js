@@ -12700,7 +12700,7 @@ function dismissIncomingCall(callId, reason) {
   const pending = pendingIncomingCall;
   if (!pending || (callId && String(pending.callId) !== String(callId))) return false;
   if (typeof stopMicCheck === 'function') stopMicCheck(pending);
-  stopRingPreview(pending);
+  if (typeof stopRingPreview === 'function') stopRingPreview(pending);
   stopRingtone();
   if (typeof cancelNativeCallRinging === 'function') cancelNativeCallRinging(pending.callId);
   clearTimeout(pending._ringTimer);
