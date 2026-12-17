@@ -6127,6 +6127,10 @@ function matchLastMessagePreview(u) {
   else if (/^(🎤\s*)?voice (note|message)$/.test(low)) icon = 'mic';
   else if (low === 'sticker') icon = 'sticker';
   else if (/(voice|video) call/.test(low)) icon = /video/.test(low) ? 'video' : 'phone';
+  // The newest message was deleted for everyone: the sender reads "You deleted this message".
+  if (low === 'this message was deleted') {
+    return { text: mine ? 'You deleted this message' : 'This message was deleted', icon: 'ban', mine, at, deletedNote: true };
+  }
   return { text: text.replace(/^(📷|🎥|📹|🎤|📞)\s*/u, ''), icon, mine, at };
 }
 window.matchLastMessagePreview = matchLastMessagePreview;
@@ -6141,7 +6145,9 @@ function _buildConvoItemHtml(u, filterQuery) {
   let lastMsgRaw = 'No messages yet. Say hello.';
   let previewIcon = '';
   if (last) {
-    if (last.isCall) {
+    if (last.deleted) {
+      previewIcon = 'ban'; lastMsgRaw = deletedNoteText(last);
+    } else if (last.isCall) {
       const isVideo = last.callType === 'video';
       const isMissed = last.callStatus === 'missed' || last.callStatus === 'declined';
       previewIcon = isVideo ? 'video' : 'phone';
@@ -6180,7 +6186,7 @@ function _buildConvoItemHtml(u, filterQuery) {
     lastMsgRaw = matchPreview.text;
     previewIcon = matchPreview.icon;
   }
-  const lastText = matchPreview ? (matchPreview.mine ? `You: ${lastMsgRaw}` : lastMsgRaw) : (last && last.sender === 'me' && !last.isCall)
+  const lastText = matchPreview ? (matchPreview.mine && !matchPreview.deletedNote ? `You: ${lastMsgRaw}` : lastMsgRaw) : (last && last.sender === 'me' && !last.isCall && !last.deleted)
     ? `You: ${lastMsgRaw}` : lastMsgRaw;
   // Unsent text for this chat shows as "Draft: …", like WhatsApp.
   const draftText = getChatDraft(u.id).replace(/\s+/g, ' ').trim();
@@ -7492,7 +7498,12 @@ function mergePrefetchedMessages(profileId, remoteMsgs) {
   let added = 0;
   for (const rm of remoteMsgs) {
     const key = String(rm.firestoreId || rm.id);
-    if (byId.has(key)) continue;
+    if (byId.has(key)) {
+      // Deleted for everyone since this phone saved it: swap it for the note.
+      const lm = byId.get(key);
+      if (rm.deleted && lm && !lm.deleted) { markMessageDeleted(lm); added++; }
+      continue;
+    }
     // A placeholder made from the match summary ("remote_<time>") stands for this same message.
     let placeholderKey = null;
     for (const [k, lm] of byId) {
@@ -7536,7 +7547,7 @@ async function prefetchRecentChats() {
         try { clearedAt = parseInt(localStorage.getItem('hmbs_cleared_' + u.id) || '0', 10) || 0; } catch (_) {}
         const msgs = snap.docs
           .map(d => ({ id: d.id, ...d.data() }))
-          .filter(m => !m.deleted && m.timestamp) // skip half-written docs with no server time yet
+          .filter(m => m.timestamp) // skip half-written docs with no server time yet (deleted ones stay, as a note)
           .map(m => mapRemoteChatMessage(m, uid, u.id))
           .filter(m => (m.timestamp || 0) > clearedAt && !m.hiddenForMe &&
             !(typeof isMessageHiddenForMe === 'function' && isMessageHiddenForMe(m)));
@@ -7713,7 +7724,7 @@ function mapRemoteChatMessage(m, uid, profileId) {
             } else {
               isMe = (senderId === uid) || (m.sender === 'me');
             }
-            return {
+            const out = {
               id: m.id || null,
               localId: m.localId || null,
               sender: isMe ? 'me' : 'them',
@@ -7750,8 +7761,11 @@ function mapRemoteChatMessage(m, uid, profileId) {
               timestamp: m.timestamp?.toMillis ? m.timestamp.toMillis() : (typeof m.timestamp === 'number' ? m.timestamp : Date.now()),
               reactions: m.reactions || {},
               firestoreId: m.id || null,
-              hiddenForMe: Array.isArray(m.hiddenFor) && m.hiddenFor.includes(uid)
+              hiddenForMe: Array.isArray(m.hiddenFor) && m.hiddenFor.includes(uid),
+              deleted: m.deleted === true
             };
+            // Deleted for everyone: show only the note, never what it said.
+            return out.deleted && typeof markMessageDeleted === 'function' ? markMessageDeleted(out) : out;
 }
 window.mapRemoteChatMessage = mapRemoteChatMessage;
 
@@ -8880,7 +8894,7 @@ async function selectionAction(act) {
     forwardMessagePrompt(ok);
   } else if (act === 'delete') {
     const myUid = (typeof fbAuth !== 'undefined' && fbAuth?.currentUser?.uid) || null;
-    const allMine = msgs.every(x => x.msg.sender === 'me' || (myUid && x.msg.senderId === myUid));
+    const allMine = msgs.every(x => !x.msg.deleted && (x.msg.sender === 'me' || (myUid && x.msg.senderId === myUid)));
     const mode = await chooseDeleteMode(allMine, msgs.length);
     if (!mode) return;
     const matchId = (typeof getActiveMatchId === 'function' ? getActiveMatchId() : null) || null;
@@ -9196,6 +9210,23 @@ function renderChatThread() {
     }
 
     const timeBadgeHtml = `<span class="msg-time-badge"><span class="msg-time">${escHtml(timeStr)}</span>${receiptHtml}</span>`;
+
+    if (msg.deleted) {
+      // Deleted for everyone: a note in its place, like WhatsApp. Tap it to clear it from your chat.
+      const note = deletedNoteText(msg);
+      html += `
+      <div data-msg-id="${msgId}" class="msg-row ${isSent ? 'sent' : 'received'} is-deleted-msg">
+        <div class="msg-line">
+          <button type="button" class="msg-bubble msg-deleted ${isSent ? 'sent' : 'received'}" aria-label="${escHtml(note)}. Tap to remove it from your chat" onclick="event.stopPropagation();removeDeletedNote('${matchId}','${msgId}')">
+            <span class="msg-text-wrap">
+              <span class="msg-text msg-deleted-text">${ic('ban')}${escHtml(note)}</span>
+              <span class="msg-time-badge"><span class="msg-time">${escHtml(timeStr)}</span></span>
+            </span>
+          </button>
+        </div>
+      </div>`;
+      return;
+    }
 
     // Calls
     const rawText = typeof msg.text === 'string' ? msg.text : '';
@@ -9816,6 +9847,7 @@ function startReplyToMessage(msgId) {
     return;
   }
   const msg = info.msg;
+  if (msg.deleted) return; // nothing left to quote
   const isSent = msg.sender === 'me';
   const partner = matchedUsers.find(u => u.id === appState.currentChatId) ||
                   PROFILES_DATA.find(u => u.id === appState.currentChatId) ||
@@ -13672,11 +13704,22 @@ function sendMessage() {
   }
 }
 
+// On a phone the keyboard's Enter key starts a new line, like WhatsApp: only the send button sends.
+// On a computer with a real keyboard, Enter still sends and Shift+Enter starts a new line.
+function chatEnterSends() {
+  try { if (typeof isNativeApp === 'function' && isNativeApp()) return false; } catch (_) {}
+  try {
+    if (window.matchMedia && window.matchMedia('(pointer: coarse)').matches && !window.matchMedia('(any-pointer: fine)').matches) return false;
+  } catch (_) {}
+  return true;
+}
+window.chatEnterSends = chatEnterSends;
+
 function handleChatKeydown(e) {
-  if (e.key === 'Enter' && !e.shiftKey) {
-    e.preventDefault();
-    sendMessage();
-  }
+  if (e.key !== 'Enter' || e.isComposing) return;
+  if (e.shiftKey || !chatEnterSends()) return; // a new line goes into the message box
+  e.preventDefault();
+  sendMessage();
 }
 
 function sendIcebreaker(text) {
@@ -19317,6 +19360,8 @@ function showReactionPicker(event, matchId, msgId) {
 
   const msgInfo = getMessageInfo(msgId);
   const msg = msgInfo.msg;
+  // A deleted message has nothing to react to, reply to or copy: the only thing left is clearing it.
+  if (msg && msg.deleted) { removeDeletedNote(matchId, msgId); return; }
   const isSent = msg ? (msg.sender === 'me') : false;
   const isText = msg ? (!msg.imageUrl && !msg.isVoice && msg.text) : true;
 
@@ -19549,7 +19594,8 @@ async function deleteMessagePrompt(matchId, msgId) {
   const { msg } = getMessageInfo(msgId);
   if (!msg) return;
   const myUid = (typeof fbAuth !== 'undefined' && fbAuth?.currentUser?.uid) || null;
-  const isMine = msg.sender === 'me' || (myUid && (msg.senderId === myUid));
+  // An already deleted message can only be cleared from your own chat.
+  const isMine = !msg.deleted && (msg.sender === 'me' || (myUid && (msg.senderId === myUid)));
   const mode = await chooseDeleteMode(isMine);
   if (!mode) return;
   _deleteOneMessage(matchId, msgId, mode);
@@ -19570,18 +19616,22 @@ function _deleteOneMessage(matchId, msgId, mode) {
   const activeMatchId = matchId && matchId !== 'null' ? matchId
     : ((typeof getActiveMatchId === 'function' ? getActiveMatchId() : null) || (myUid && appState.currentChatId ? [myUid, appState.currentChatId].sort().join('_') : null));
 
-  // Remove it from this chat right away.
   const wasLatest = Boolean(hist && idx === hist.length - 1);
-  if (hist && idx !== -1 && hist[idx]) hist.splice(idx, 1);
-  // The chat list must not keep showing a message you deleted (it falls back to the match summary).
-  if (wasLatest && appState.currentChatId) _hidePreviewUpTo(appState.currentChatId, messageTimeMs(msg) || Date.now());
+  if (mode === 'everyone' && msg.deleted) return; // already deleted for everyone
 
   if (mode === 'everyone' && isMine) {
+    // Like WhatsApp: it stays in both chats as a note ("You deleted this message" for you,
+    // "This message was deleted" for them), with its words and media gone.
+    markMessageDeleted(msg);
     if (targetFirestoreId && activeMatchId && typeof deleteRealtimeMessage === 'function') {
       Promise.resolve(deleteRealtimeMessage(activeMatchId, targetFirestoreId))
         .then(() => { if (wasLatest && typeof refreshMatchPreview === 'function') refreshMatchPreview(activeMatchId); });
     }
   } else {
+    // Delete for me (also how you clear a "deleted" note): gone from this chat right away.
+    if (hist && idx !== -1 && hist[idx]) hist.splice(idx, 1);
+    // The chat list must not keep showing a message you deleted (it falls back to the match summary).
+    if (wasLatest && appState.currentChatId) _hidePreviewUpTo(appState.currentChatId, messageTimeMs(msg) || Date.now());
     // Delete for me: remembered on this phone and on the message (only your own id is added),
     // so it stays gone after a reload or on your other devices.
     _rememberHiddenMessage(targetFirestoreId, msg.id, msgId);
@@ -19592,6 +19642,44 @@ function _deleteOneMessage(matchId, msgId, mode) {
     }
   }
 }
+
+// A message deleted for everyone keeps its place in the chat, with nothing of what it said.
+function markMessageDeleted(msg) {
+  if (!msg) return msg;
+  msg.deleted = true;
+  msg.text = '';
+  msg.imageUrl = '';
+  msg.audioUrl = '';
+  msg.videoUrl = '';
+  msg.isVoice = false;
+  msg.isVideo = false;
+  msg.sticker = false;
+  msg.viewOnce = false;
+  msg.replyTo = null;
+  msg.reactions = {};
+  msg.edited = false;
+  msg.forwarded = false;
+  return msg;
+}
+window.markMessageDeleted = markMessageDeleted;
+
+function deletedNoteText(msg) {
+  return msg && msg.sender === 'me' ? 'You deleted this message' : 'This message was deleted';
+}
+window.deletedNoteText = deletedNoteText;
+
+// Tap the note to clear it from your own chat. The other person still sees theirs.
+async function removeDeletedNote(matchId, msgId) {
+  const { msg } = getMessageInfo(msgId);
+  if (!msg || !msg.deleted) return;
+  const mode = await chooseDeleteMode(false);
+  if (mode !== 'me') return;
+  _deleteOneMessage(matchId, msgId, 'me');
+  saveToStorage();
+  renderChatThread();
+  renderConversationList();
+}
+window.removeDeletedNote = removeDeletedNote;
 
 function copyMessageText(msgId) {
   const { msg } = getMessageInfo(msgId);

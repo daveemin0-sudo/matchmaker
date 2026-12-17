@@ -85,6 +85,31 @@ test('a message can only be edited for 15 minutes (like WhatsApp); reacting stil
   await assertSucceeds(updateDoc(doc(as('bob'), `matches/${MATCH}/messages/old`), { reactions: { '❤️': ['bob'] } }));
 });
 
+test('delete for everyone: the sender blanks their own message, at any time, and it stays as a note', async () => {
+  const wipe = { deleted: true, text: '', imageUrl: '', audioUrl: '', videoUrl: '', replyTo: null, reactions: {} };
+  await assertSucceeds(updateDoc(doc(as('alice'), `matches/${MATCH}/messages/old`), wipe)); // last week too
+  await assertSucceeds(updateDoc(doc(as('alice'), `matches/${MATCH}/messages/m1`), { deleted: true }));
+  await assertSucceeds(updateDoc(doc(as('alice'), `matches/${MATCH}/messages/m1`), wipe));
+});
+
+test('delete for everyone: nobody else can blank it, and it cannot sneak in new words', async () => {
+  const wipe = { deleted: true, text: '', imageUrl: '', audioUrl: '', videoUrl: '', replyTo: null, reactions: {} };
+  await assertFails(updateDoc(doc(as('bob'), `matches/${MATCH}/messages/old`), wipe));
+  await assertFails(updateDoc(doc(as('carol'), `matches/${MATCH}/messages/old`), wipe));
+  await assertFails(updateDoc(doc(as('alice'), `matches/${MATCH}/messages/old`), { ...wipe, text: 'new words' }));
+  await assertFails(updateDoc(doc(as('alice'), `matches/${MATCH}/messages/old`), { ...wipe, imageUrl: 'https://x/y.jpg' }));
+  await assertFails(updateDoc(doc(as('alice'), `matches/${MATCH}/messages/old`), { ...wipe, sender: 'bob' }));
+  await assertFails(updateDoc(doc(as('alice'), `matches/${MATCH}/messages/old`), { text: '', deleted: false }));
+});
+
+test('either person can clear a deleted note from their own chat only', async () => {
+  await env.withSecurityRulesDisabled(async (ctx) => {
+    await setDoc(doc(ctx.firestore(), `matches/${MATCH}/messages/gone`), { sender: 'alice', text: '', deleted: true, read: true, timestamp: Timestamp.now() });
+  });
+  await assertSucceeds(updateDoc(doc(as('bob'), `matches/${MATCH}/messages/gone`), { hiddenFor: ['bob'] }));
+  await assertSucceeds(updateDoc(doc(as('alice'), `matches/${MATCH}/messages/gone`), { hiddenFor: ['bob', 'alice'] }));
+});
+
 test('only the sender can delete a message', async () => {
   await assertFails(deleteDoc(doc(as('bob'), `matches/${MATCH}/messages/m1`)));
   await assertSucceeds(deleteDoc(doc(as('alice'), `matches/${MATCH}/messages/m1`)));

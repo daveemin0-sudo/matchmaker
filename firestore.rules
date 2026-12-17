@@ -188,6 +188,18 @@ service cloud.firestore {
             && (!('text' in request.resource.data.diff(resource.data).affectedKeys())
               || request.time < resource.data.timestamp + duration.value(16, 'm')))
           || request.resource.data.diff(resource.data).affectedKeys().hasOnly(['read','readAt','reactions'])
+          // "Delete for everyone" (like WhatsApp): the sender may blank their own message at any
+          // time. It stays as "This message was deleted" for both people, with nothing left of it.
+          || (resource.data.sender == request.auth.uid
+            && request.resource.data.deleted == true
+            && request.resource.data.diff(resource.data).affectedKeys()
+              .hasOnly(['deleted','deletedAt','text','imageUrl','audioUrl','videoUrl','replyTo','reactions'])
+            && request.resource.data.get('text', '') == ''
+            && request.resource.data.get('imageUrl', '') == ''
+            && request.resource.data.get('audioUrl', '') == ''
+            && request.resource.data.get('videoUrl', '') == ''
+            && request.resource.data.get('replyTo', null) == null
+            && request.resource.data.get('reactions', {}).size() == 0)
           // "Delete for me": either participant may add their OWN id to hiddenFor, nothing else.
           || (request.resource.data.diff(resource.data).affectedKeys().hasOnly(['hiddenFor'])
             && request.resource.data.hiddenFor is list
