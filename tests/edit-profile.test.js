@@ -19,7 +19,7 @@ function fnSource(name) {
 
 const FORM_IDS = ['editName', 'editAge', 'editGender', 'editLocation', 'editBio', 'editInterests',
   'editIntent', 'editOccupation', 'editEducation', 'editWorkout', 'editDrinking', 'editSmoking',
-  'editPromptQ1', 'editPromptA1'];
+  'editPromptQ1', 'editPromptA1', 'editPromptQ2', 'editPromptA2', 'editPromptQ3', 'editPromptA3'];
 
 function makePage(user) {
   const els = {};
@@ -274,4 +274,51 @@ test('sign-in sends phone-only answers to the account before the public profile 
   const write = fn.indexOf(".set(keepFromPhone, { merge: true })");
   const sync = fn.indexOf('await syncPublicProfileToBackend()');
   assert.ok(keep > 0 && write > keep && sync > write);
+});
+
+test('up to three prompts are saved in order and come back after a reinstall', () => {
+  const page = makePage(baseUser());
+  page.run('fillEditProfileForm()');
+  page.els.editPromptQ1.value = 'My ideal Sunday looks like...'; page.els.editPromptA1.value = 'Church, then amala.';
+  page.els.editPromptQ2.value = 'I\'m known for...'; page.els.editPromptA2.value = '';
+  page.els.editPromptQ3.value = 'Two truths and a lie...'; page.els.editPromptA3.value = 'I swim, I sing, I cook.';
+  page.run('saveProfile()');
+  const saved = JSON.parse(JSON.stringify(page.writes[0].data.prompts));
+  assert.deepEqual(saved, [
+    { question: 'My ideal Sunday looks like...', answer: 'Church, then amala.' },
+    { question: 'Two truths and a lie...', answer: 'I swim, I sing, I cook.' },
+  ], 'an empty slot is skipped');
+  const fresh = makePage({ ...baseUser(), prompts: saved });
+  fresh.run('fillEditProfileForm()');
+  assert.equal(fresh.els.editPromptA1.value, 'Church, then amala.');
+  assert.equal(fresh.els.editPromptQ2.value, 'Two truths and a lie...');
+  assert.equal(fresh.els.editPromptA2.value, 'I swim, I sing, I cook.');
+  assert.equal(fresh.els.editPromptA3.value, '');
+});
+
+test('the form never saves more than three prompts', () => {
+  const four = [1, 2, 3, 4].map(n => ({ question: `Q${n}?`, answer: `A${n}.` }));
+  const page = makePage({ ...baseUser(), prompts: four });
+  page.run('fillEditProfileForm()');
+  page.run('saveProfile()');
+  assert.equal(page.writes[0].data.prompts.length, 3);
+});
+
+test('prompts from another phone fill only the empty slots', async () => {
+  const page = makePage(baseUser());
+  page.ctx.accountDoc = { prompts: [{ question: 'The key to my heart is...', answer: 'Honesty.' }] };
+  page.run('fillEditProfileForm()');
+  page.els.editPromptA1.value = 'Typing this now.';
+  await page.run('refreshEditAnswersFromAccount()');
+  assert.equal(page.els.editPromptA1.value, 'Typing this now.', 'the slot being typed in is left alone');
+  assert.equal(page.els.editPromptA2.value, 'Honesty.');
+  page.run('saveProfile()');
+  assert.equal(page.writes[0].data.prompts.length, 2);
+});
+
+test('Edit profile offers three prompt slots', () => {
+  for (const n of [1, 2, 3]) {
+    assert.match(html, new RegExp(`id="editPromptQ${n}"`));
+    assert.match(html, new RegExp(`id="editPromptA${n}"[^>]*maxlength="200"`));
+  }
 });
