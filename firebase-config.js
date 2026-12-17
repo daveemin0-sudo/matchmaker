@@ -2084,6 +2084,103 @@ async function maybeAskFullScreenCalls() {
   if (ok) plugin.openFullScreenSettings().catch(() => {});
 }
 
+// Settings → Notifications in the app (like WhatsApp): the message tone and the ringtone, each
+// picked from the phone's own sound list (Samsung's on a Samsung) without leaving the app, plus a
+// vibrate switch for each. Returns false where it can't open (the website, or an older app build
+// without it), so the caller can do what it did before.
+async function openNotificationSoundsSheet() {
+  const plugin = nativePushPlugin();
+  if (!plugin || typeof plugin.getSoundSettings !== 'function') return false;
+  let settings;
+  try { settings = await plugin.getSoundSettings(); } catch (_) { return false; }
+  if (!settings || !settings.message || !settings.call) return false;
+
+  document.getElementById('notifSoundsSheet')?.remove();
+  const chevron = '<svg class="i row-trail" aria-hidden="true"><use href="#i-chevron-right"/></svg>';
+  const section = (kind, label, rowTitle) => `
+        <p class="section-label">${label}</p>
+        <div class="acct-card">
+          <button type="button" class="row" data-pick="${kind}">
+            <span class="row-body"><span class="row-title">${rowTitle}</span><span class="row-sub" data-sound-title="${kind}"></span></span>
+            ${chevron}
+          </button>
+          <label class="row">
+            <span class="row-body"><span class="row-title">Vibrate</span></span>
+            <span class="switch"><input type="checkbox" data-vibrate="${kind}" aria-label="Vibrate for ${kind === 'call' ? 'calls' : 'messages'}"><span class="track"></span></span>
+          </label>
+        </div>`;
+  const ov = document.createElement('div');
+  ov.id = 'notifSoundsSheet';
+  ov.className = 'sheet-overlay open';
+  ov.style.display = 'flex';
+  ov.innerHTML = `
+    <div class="sheet notif-sounds" role="dialog" aria-modal="true" aria-labelledby="notifSoundsTitle">
+      <div class="sheet-body">
+        <h2 class="sheet-title" id="notifSoundsTitle">Notifications</h2>
+        ${section('message', 'Messages', 'Notification tone')}
+        ${section('call', 'Calls', 'Ringtone')}
+        <p class="section-label">More</p>
+        <div class="acct-card">
+          <button type="button" class="row" data-more>
+            <span class="row-body"><span class="row-title">More notification settings</span><span class="row-sub">Pop-ups, lock screen and turning notifications off, in your phone's settings</span></span>
+            ${chevron}
+          </button>
+        </div>
+      </div>
+      <div class="sheet-foot"><button type="button" class="btn btn-primary" data-close>Done</button></div>
+    </div>`;
+
+  const render = (s) => {
+    if (!s) return;
+    for (const kind of ['message', 'call']) {
+      const k = s[kind];
+      if (!k) continue;
+      const t = ov.querySelector(`[data-sound-title="${kind}"]`);
+      if (t) t.textContent = k.title || 'Default';
+      const v = ov.querySelector(`[data-vibrate="${kind}"]`);
+      if (v) v.checked = k.vibrate !== false;
+    }
+  };
+  render(settings);
+
+  let picking = false;
+  ov.querySelectorAll('[data-pick]').forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      if (picking) return; // one sound list at a time
+      picking = true;
+      const kind = btn.getAttribute('data-pick');
+      try {
+        const r = await plugin.pickSound({ kind });
+        render(r);
+        if (r && r.denied && typeof showToast === 'function') {
+          showToast('To use a sound you added yourself, allow Hook Me to use music and audio. Your old sound is still on.', 'warning');
+        }
+      } catch (_) {
+        // No sound list on this phone: the phone's own settings for this app have one.
+        plugin.openNotificationSettings().catch(() => {});
+      } finally {
+        picking = false;
+      }
+    });
+  });
+  ov.querySelectorAll('[data-vibrate]').forEach((input) => {
+    input.addEventListener('change', () => {
+      const kind = input.getAttribute('data-vibrate');
+      const on = input.checked;
+      plugin.setVibrate({ kind, on }).then(render).catch(() => { input.checked = !on; });
+    });
+  });
+  ov.querySelector('[data-more]').addEventListener('click', () => {
+    plugin.openNotificationSettings().catch(() => {});
+  });
+  const close = () => { if (typeof dialogClosed === 'function') dialogClosed(ov); ov.remove(); };
+  ov.addEventListener('click', (e) => { if (e.target === ov || e.target.closest('[data-close]')) close(); });
+  document.body.appendChild(ov);
+  if (typeof dialogOpened === 'function') dialogOpened(ov, { close, focus: '[data-close]' });
+  return true;
+}
+window.openNotificationSoundsSheet = openNotificationSoundsSheet;
+
 // Settings → "Calls on this phone": what the phone allows, a button to fix each part, and what
 // happened to the last pushes (recorded by the app). Answers "why didn't it ring?".
 async function openCallCheck() {

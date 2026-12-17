@@ -8,7 +8,6 @@ import android.app.PendingIntent;
 import android.content.Context;
 import android.content.Intent;
 import android.content.pm.PackageManager;
-import android.media.AudioAttributes;
 import android.media.AudioManager;
 import android.os.Build;
 import android.os.Handler;
@@ -27,24 +26,16 @@ import java.util.concurrent.ConcurrentHashMap;
 /** Builds every notification the app shows: ringing calls, missed calls, messages, matches. */
 public final class NotificationHelper {
 
-    // A channel's sound can't be changed after it exists, so the Hook Me ringtone and message
-    // sound came with new ids (v3). Before: "hmbs_calls" (some phones had no pop-ups) and
-    // "hmbs_calls_v2" (the phone's own ringtone). The old ones are removed.
-    static final String CH_CALLS = "hmbs_calls_v3";
-    static final String CH_CALLS_OLD = "hmbs_calls";
-    static final String CH_CALLS_V2 = "hmbs_calls_v2";
-    // Same for messages: "hmbs_messages" (no pop-ups on early builds), then "hmbs_messages_v2".
-    static final String CH_MESSAGES = "hmbs_messages_v3";
-    static final String CH_MESSAGES_OLD = "hmbs_messages";
-    static final String CH_MESSAGES_V2 = "hmbs_messages_v2";
+    // Calls and messages use the sound the person picked in Settings → Notifications (the
+    // phone's own default until they pick one). A channel's sound can't change once it exists,
+    // so each choice gets its own channel id (SoundSettings.channelId) and older ones are
+    // removed: "hmbs_calls", "_v2", "_v3" (Hook Me's own ringtone, dropped in 1.1.3) and the same
+    // for "hmbs_messages".
+    static final String CALLS_PREFIX = "hmbs_calls";
+    static final String MESSAGES_PREFIX = "hmbs_messages";
 
-    /** Hook Me's own sounds (made for the app, see sounds/README.md). Silent mode still silences them. */
-    static android.net.Uri ringSound(Context ctx) {
-        return android.net.Uri.parse("android.resource://" + ctx.getPackageName() + "/" + R.raw.hook_ring);
-    }
-    static android.net.Uri messageSound(Context ctx) {
-        return android.net.Uri.parse("android.resource://" + ctx.getPackageName() + "/" + R.raw.hook_message);
-    }
+    static String callsChannel(Context ctx) { return SoundSettings.channelId(ctx, SoundSettings.CALL); }
+    static String messagesChannel(Context ctx) { return SoundSettings.channelId(ctx, SoundSettings.MESSAGE); }
     static final String CH_GENERAL = "hmbs_general";
 
     /** "open" (tap a notification), "answer" (answer a call), "incoming" (the call screen). */
@@ -54,7 +45,7 @@ public final class NotificationHelper {
     static final int CALL_NOTIFICATION_ID = 7001;
     static final int MESSAGE_NOTIFICATION_ID = 7002;
     static final long RING_TIMEOUT_MS = 45_000L;
-    private static final long[] CALL_VIBRATION = {0, 800, 600, 800, 600, 800, 600};
+    private static final long[] NO_VIBRATION = {0};
 
     /** Calls that are ringing right now, so a cancelled one can become "Missed call". */
     private static final Map<String, Map<String, String>> RINGING = new ConcurrentHashMap<>();
@@ -77,31 +68,36 @@ public final class NotificationHelper {
         if (nm == null) return;
         List<NotificationChannel> channels = new ArrayList<>();
 
-        NotificationChannel calls = new NotificationChannel(CH_CALLS, "Calls", NotificationManager.IMPORTANCE_HIGH);
-        calls.setDescription("Incoming voice and video calls. Rings with the Hook Me ringtone (you can pick another here).");
-        calls.setSound(ringSound(ctx), new AudioAttributes.Builder()
-                .setUsage(AudioAttributes.USAGE_NOTIFICATION_RINGTONE)
-                .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
-                .build());
-        calls.enableVibration(true);
-        calls.setVibrationPattern(CALL_VIBRATION);
+        SoundSettings.syncFromChannel(ctx, SoundSettings.CALL);
+        SoundSettings.syncFromChannel(ctx, SoundSettings.MESSAGE);
+        String callsId = callsChannel(ctx);
+        String messagesId = messagesChannel(ctx);
+
+        NotificationChannel calls = new NotificationChannel(callsId, "Calls", NotificationManager.IMPORTANCE_HIGH);
+        calls.setDescription("Incoming voice and video calls. Pick the ringtone in Hook Me: Settings, Notifications.");
+        calls.setSound(SoundSettings.soundUri(ctx, SoundSettings.CALL), SoundSettings.attributes(SoundSettings.CALL));
+        boolean callsVibrate = SoundSettings.vibrate(ctx, SoundSettings.CALL);
+        calls.enableVibration(callsVibrate);
+        if (callsVibrate) calls.setVibrationPattern(SoundSettings.CALL_VIBRATION);
         calls.setLockscreenVisibility(Notification.VISIBILITY_PUBLIC);
         calls.setShowBadge(false);
         channels.add(calls);
 
-        NotificationChannel messages = new NotificationChannel(CH_MESSAGES, "Messages", NotificationManager.IMPORTANCE_HIGH);
-        messages.setDescription("New messages and missed calls from your matches. Pops up on screen, like WhatsApp.");
-        messages.enableVibration(true);
+        NotificationChannel messages = new NotificationChannel(messagesId, "Messages", NotificationManager.IMPORTANCE_HIGH);
+        messages.setDescription("New messages and missed calls from your matches. Pick the tone in Hook Me: Settings, Notifications.");
+        boolean messagesVibrate = SoundSettings.vibrate(ctx, SoundSettings.MESSAGE);
+        messages.enableVibration(messagesVibrate);
+        if (messagesVibrate) messages.setVibrationPattern(SoundSettings.MESSAGE_VIBRATION);
         messages.enableLights(true);
         messages.setShowBadge(true);
-        messages.setSound(messageSound(ctx), new AudioAttributes.Builder()
-                .setUsage(AudioAttributes.USAGE_NOTIFICATION_COMMUNICATION_INSTANT)
-                .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
-                .build());
+        messages.setSound(SoundSettings.soundUri(ctx, SoundSettings.MESSAGE), SoundSettings.attributes(SoundSettings.MESSAGE));
         messages.setLockscreenVisibility(Notification.VISIBILITY_PRIVATE);
         channels.add(messages);
-        for (String old : new String[]{CH_MESSAGES_OLD, CH_MESSAGES_V2, CH_CALLS_OLD, CH_CALLS_V2}) {
-            if (nm.getNotificationChannel(old) != null) nm.deleteNotificationChannel(old);
+        // Remove every older calls or messages channel (earlier versions and earlier choices).
+        for (NotificationChannel ch : nm.getNotificationChannels()) {
+            String id = ch.getId();
+            boolean ours = id.startsWith(CALLS_PREFIX) || id.startsWith(MESSAGES_PREFIX);
+            if (ours && !id.equals(callsId) && !id.equals(messagesId)) nm.deleteNotificationChannel(id);
         }
 
         NotificationChannel general = new NotificationChannel(CH_GENERAL, "Matches and likes", NotificationManager.IMPORTANCE_DEFAULT);
@@ -178,7 +174,7 @@ public final class NotificationHelper {
         Intent decline = new Intent(ctx, CallActionReceiver.class).setAction(CallActionReceiver.ACTION_DECLINE).putExtra("callId", callId);
         PendingIntent declinePi = PendingIntent.getBroadcast(ctx, req + 2, decline, piFlags());
 
-        NotificationCompat.Builder b = new NotificationCompat.Builder(ctx, CH_CALLS)
+        NotificationCompat.Builder b = new NotificationCompat.Builder(ctx, callsChannel(ctx))
                 .setSmallIcon(R.drawable.ic_stat_notify)
                 .setColor(ContextCompat.getColor(ctx, R.color.brand_crimson))
                 .setContentTitle(callerName)
@@ -196,9 +192,9 @@ public final class NotificationHelper {
                 .setStyle(NotificationCompat.CallStyle.forIncomingCall(
                         new androidx.core.app.Person.Builder().setName(callerName).setImportant(true).build(),
                         declinePi, answerPi).setIsVideo(isVideo))
-                // Android 7 (no channels): ring and vibrate from the notification itself.
-                .setSound(ringSound(ctx), AudioManager.STREAM_RING)
-                .setVibrate(CALL_VIBRATION);
+                // Android 7 and older have no channels: the sound and buzz are set here.
+                .setSound(SoundSettings.soundUri(ctx, SoundSettings.CALL), AudioManager.STREAM_RING)
+                .setVibrate(SoundSettings.vibrate(ctx, SoundSettings.CALL) ? SoundSettings.CALL_VIBRATION : NO_VIBRATION);
         Notification n = b.build();
         n.flags |= Notification.FLAG_INSISTENT; // keep ringing until answered, declined or cancelled
 
@@ -208,7 +204,7 @@ public final class NotificationHelper {
         wakeScreen(ctx);
         keepRinging(ctx.getApplicationContext(), callId, ringing, n, RING_REPOSTS);
         PushLog.add(ctx, "  call ringing: fullScreenAllowed=" + canUseFullScreen(ctx)
-                + " callsChannel=" + channelState(ctx, CH_CALLS) + " screenOn=" + screenOn(ctx)
+                + " callsChannel=" + channelState(ctx, callsChannel(ctx)) + " screenOn=" + screenOn(ctx)
                 + " locked=" + locked(ctx));
     }
 
@@ -295,6 +291,7 @@ public final class NotificationHelper {
     }
 
     static void cancelCall(Context ctx, String callId, boolean missed) {
+        SoundSettings.stop(ctx); // the ringtone the open app was playing, if any
         NotificationManager nm = (NotificationManager) ctx.getSystemService(Context.NOTIFICATION_SERVICE);
         if (callId == null || callId.isEmpty()) {
             for (String id : new ArrayList<>(RINGING.keySet())) cancelCall(ctx, id, missed);
@@ -329,14 +326,14 @@ public final class NotificationHelper {
         PendingIntent open = PendingIntent.getActivity(ctx, tag.hashCode(), appIntent(ctx, data, "open"), piFlags());
 
         // Lock screen shows only that something arrived, not who or what (it is a dating app).
-        Notification publicVersion = new NotificationCompat.Builder(ctx, isChat ? CH_MESSAGES : CH_GENERAL)
+        Notification publicVersion = new NotificationCompat.Builder(ctx, isChat ? messagesChannel(ctx) : CH_GENERAL)
                 .setSmallIcon(R.drawable.ic_stat_notify)
                 .setColor(ContextCompat.getColor(ctx, R.color.brand_crimson))
                 .setContentTitle("Hook Me by Sam")
                 .setContentText(isChat ? "New activity in your chats" : "You have a new notification")
                 .build();
 
-        NotificationCompat.Builder nb = new NotificationCompat.Builder(ctx, isChat ? CH_MESSAGES : CH_GENERAL)
+        NotificationCompat.Builder nb = new NotificationCompat.Builder(ctx, isChat ? messagesChannel(ctx) : CH_GENERAL)
                 .setSmallIcon(R.drawable.ic_stat_notify)
                 .setColor(ContextCompat.getColor(ctx, R.color.brand_crimson))
                 .setContentTitle(nonEmpty(title, "Hook Me by Sam"))
@@ -347,8 +344,15 @@ public final class NotificationHelper {
                 .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
                 .setPublicVersion(publicVersion)
                 .setAutoCancel(true)
-                .setContentIntent(open)
-                .setDefaults(NotificationCompat.DEFAULT_ALL);
+                .setContentIntent(open);
+        if (isChat) {
+            // Android 7 and older have no channels: the picked tone and buzz are set here.
+            nb.setDefaults(NotificationCompat.DEFAULT_LIGHTS)
+                    .setSound(SoundSettings.soundUri(ctx, SoundSettings.MESSAGE))
+                    .setVibrate(SoundSettings.vibrate(ctx, SoundSettings.MESSAGE) ? SoundSettings.MESSAGE_VIBRATION : NO_VIBRATION);
+        } else {
+            nb.setDefaults(NotificationCompat.DEFAULT_ALL);
+        }
 
         // App icon number: this chat's unread messages. Another message in a chat that already
         // has a notification adds one to its count (set by syncUnread or the previous message).
@@ -420,7 +424,7 @@ public final class NotificationHelper {
         data.put("type", "new_message");
         PendingIntent open = PendingIntent.getActivity(ctx, tag.hashCode(), appIntent(ctx, data, "open"), piFlags());
         String text = error != null ? line + "\n" + error : line;
-        Notification n = new NotificationCompat.Builder(ctx, CH_MESSAGES)
+        Notification n = new NotificationCompat.Builder(ctx, messagesChannel(ctx))
                 .setSmallIcon(R.drawable.ic_stat_notify)
                 .setColor(ContextCompat.getColor(ctx, R.color.brand_crimson))
                 .setContentTitle(nonEmpty(title, "Hook Me by Sam"))
@@ -485,13 +489,13 @@ public final class NotificationHelper {
             PendingIntent open = PendingIntent.getActivity(ctx, tag.hashCode(), appIntent(ctx, data, "open"), piFlags());
             String title = nonEmpty(c.optString("title", ""), "Hook Me by Sam");
             String text = count == 1 ? nonEmpty(c.optString("text", ""), "1 new message") : count + " new messages";
-            Notification publicVersion = new NotificationCompat.Builder(ctx, CH_MESSAGES)
+            Notification publicVersion = new NotificationCompat.Builder(ctx, messagesChannel(ctx))
                     .setSmallIcon(R.drawable.ic_stat_notify)
                     .setColor(ContextCompat.getColor(ctx, R.color.brand_crimson))
                     .setContentTitle("Hook Me by Sam")
                     .setContentText("New activity in your chats")
                     .build();
-            Notification n = new NotificationCompat.Builder(ctx, CH_MESSAGES)
+            Notification n = new NotificationCompat.Builder(ctx, messagesChannel(ctx))
                     .setSmallIcon(R.drawable.ic_stat_notify)
                     .setColor(ContextCompat.getColor(ctx, R.color.brand_crimson))
                     .setContentTitle(title)

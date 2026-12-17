@@ -1,6 +1,5 @@
 /* Incoming call screen: the caller's photo (or initial) in the circle, your own camera before
-   you answer a video call, the last screen at once when coming back to the app, and Hook Me's
-   own ringtone and message sound. */
+   you answer a video call, and the last screen at once when coming back to the app. */
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
@@ -109,23 +108,22 @@ test('coming back to the app: the last screen shows at once, then the real one',
   assert.match(app, /window\.addEventListener\('focus', refreshAfterResume\);/);
 });
 
-test('Hook Me ringtone and message sound: our own files, small, and quiet on silent', () => {
-  for (const f of ['sounds/hook-ring.mp3', 'sounds/hook-message.mp3', 'android/app/src/main/res/raw/hook_ring.ogg', 'android/app/src/main/res/raw/hook_message.ogg']) {
-    const size = fs.statSync(path.join(__dirname, '..', f)).size;
-    assert.ok(size > 1000 && size < 100 * 1024, `${f} is ${size} bytes`);
+test('no Hook Me sound files any more: the phone\'s own sounds are used', () => {
+  for (const f of ['sounds/hook-ring.mp3', 'sounds/hook-message.mp3', 'android/app/src/main/res/raw/hook_ring.ogg',
+    'android/app/src/main/res/raw/hook_message.ogg', 'tools/make-sounds.py']) {
+    assert.ok(!fs.existsSync(path.join(__dirname, '..', f)), `${f} is gone`);
   }
-  assert.match(read('sounds/README.md'), /made for Hook Me by Sam from scratch/);
-  assert.match(read('tools/make-sounds.py'), /Only the Python standard library is used/);
   const helper = read(javaDir + 'NotificationHelper.java');
-  assert.match(helper, /calls\.setSound\(ringSound\(ctx\)/);
-  assert.match(helper, /messages\.setSound\(messageSound\(ctx\)/);
-  assert.match(helper, /R\.raw\.hook_ring/);
+  assert.doesNotMatch(helper, /R\.raw\./);
   assert.match(read(javaDir + 'HookPushPlugin.java'), /public void getRingerMode\(PluginCall call\)/);
   const ring = pick(app, 'playRingtone');
+  assert.match(ring, /playNativeSound\('call'\)/);
   assert.match(ring, /if \(mode === 'silent'\) return;/);
-  assert.match(ring, /if \(mode !== 'vibrate'\) startRingSound\(token\);/);
+  assert.match(ring, /if \(mode !== 'vibrate'\) startRingChime\(\);/, 'the website and older app builds still ring');
   assert.match(ring, /ringtoneAudioContext = new AudioCtx\(\)/, 'the busy-call check still has its audio engine');
+  assert.match(pick(app, 'playNotificationSound'), /playNativeSound\('message'\)/);
   assert.match(pick(app, 'playNotificationSound'), /if \(mode === 'silent' \|\| mode === 'vibrate'\) return;/);
-  assert.match(pick(app, 'stopRingtone'), /ringtoneEl\.pause\(\)/);
-  assert.match(read('sw.js'), /if \(url\.pathname\.startsWith\("\/sounds\/"\)\) return;/);
+  assert.match(pick(app, 'stopRingtone'), /stopNativeSound\(\);/);
+  assert.doesNotMatch(app, /\/sounds\/|soundFile\(|ringtoneEl/);
+  assert.doesNotMatch(read('sw.js'), /\/sounds\//);
 });

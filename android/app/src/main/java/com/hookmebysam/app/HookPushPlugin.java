@@ -2,11 +2,14 @@ package com.hookmebysam.app;
 
 import android.Manifest;
 import android.app.NotificationManager;
+import android.app.Activity;
 import android.content.Intent;
+import android.media.RingtoneManager;
 import android.net.Uri;
 import android.os.Build;
 import android.provider.Settings;
 
+import androidx.activity.result.ActivityResult;
 import androidx.core.app.NotificationManagerCompat;
 
 import com.getcapacitor.JSObject;
@@ -14,6 +17,7 @@ import com.getcapacitor.PermissionState;
 import com.getcapacitor.Plugin;
 import com.getcapacitor.PluginCall;
 import com.getcapacitor.PluginMethod;
+import com.getcapacitor.annotation.ActivityCallback;
 import com.getcapacitor.annotation.CapacitorPlugin;
 import com.getcapacitor.annotation.Permission;
 import com.getcapacitor.annotation.PermissionCallback;
@@ -39,7 +43,11 @@ import java.util.Map;
         name = "HookPush",
         permissions = {
                 @Permission(strings = {Manifest.permission.POST_NOTIFICATIONS}, alias = "notifications"),
-                @Permission(strings = {Manifest.permission.RECORD_AUDIO, Manifest.permission.CAMERA}, alias = "calls")
+                @Permission(strings = {Manifest.permission.RECORD_AUDIO, Manifest.permission.CAMERA}, alias = "calls"),
+                // Only asked when someone picks a tone they downloaded themselves (the phone
+                // plays its default instead of a sound the app isn't allowed to read).
+                @Permission(strings = {Manifest.permission.READ_MEDIA_AUDIO}, alias = "audio"),
+                @Permission(strings = {Manifest.permission.READ_EXTERNAL_STORAGE}, alias = "storage")
         }
 )
 public class HookPushPlugin extends Plugin {
@@ -207,6 +215,122 @@ public class HookPushPlugin extends Plugin {
         call.resolve(o);
     }
 
+    // ---- Settings → Notifications: message tone and ringtone from the phone's own sounds ----
+
+    private static String kindOf(PluginCall call) {
+        return SoundSettings.isCall(call.getString("kind", "")) ? SoundSettings.CALL : SoundSettings.MESSAGE;
+    }
+
+    private JSObject soundState(String kind) {
+        JSObject o = new JSObject();
+        o.put("title", SoundSettings.title(getContext(), kind));
+        o.put("vibrate", SoundSettings.vibrate(getContext(), kind));
+        o.put("isDefault", SoundSettings.isDefault(getContext(), kind));
+        o.put("silent", SoundSettings.soundUri(getContext(), kind) == null);
+        return o;
+    }
+
+    private JSObject soundSettings() {
+        JSObject o = new JSObject();
+        o.put("message", soundState(SoundSettings.MESSAGE));
+        o.put("call", soundState(SoundSettings.CALL));
+        return o;
+    }
+
+    /** The chosen message tone and ringtone (names to show in Settings) and their vibrate switches. */
+    @PluginMethod
+    public void getSoundSettings(PluginCall call) {
+        SoundSettings.syncFromChannel(getContext(), SoundSettings.MESSAGE);
+        SoundSettings.syncFromChannel(getContext(), SoundSettings.CALL);
+        call.resolve(soundSettings());
+    }
+
+    /** Opens the phone's own sound list (Samsung's on a Samsung) inside the app, like WhatsApp. */
+    @PluginMethod
+    public void pickSound(PluginCall call) {
+        String kind = kindOf(call);
+        call.getData().put("kind", kind);
+        Intent i = SoundSettings.pickerIntent(getContext(), kind);
+        if (i.resolveActivity(getContext().getPackageManager()) == null) {
+            call.reject("This phone has no sound picker.", "no-picker");
+            return;
+        }
+        try {
+            startActivityForResult(call, i, "soundPicked");
+        } catch (Exception e) {
+            call.reject("Couldn't open the sound list.", "no-picker");
+        }
+    }
+
+    @ActivityCallback
+    private void soundPicked(PluginCall call, ActivityResult result) {
+        if (call == null) return;
+        String kind = kindOf(call);
+        if (result.getResultCode() != Activity.RESULT_OK || result.getData() == null) {
+            JSObject o = soundSettings();
+            o.put("cancelled", true);
+            call.resolve(o);
+            getBridge().releaseCall(call);
+            return;
+        }
+        Uri picked = result.getData().getParcelableExtra(RingtoneManager.EXTRA_RINGTONE_PICKED_URI);
+        if (picked != null && !SoundSettings.canRead(getContext(), picked)) {
+            // A tone they added themselves: ask to read audio files, or the phone would quietly
+            // play its default sound instead of this one.
+            call.getData().put("picked", picked.toString());
+            requestPermissionForAlias(Build.VERSION.SDK_INT >= 33 ? "audio" : "storage", call, "soundPermissionCallback");
+            return;
+        }
+        saveSound(call, kind, picked);
+    }
+
+    @PermissionCallback
+    private void soundPermissionCallback(PluginCall call) {
+        String kind = kindOf(call);
+        Uri picked = Uri.parse(call.getString("picked", ""));
+        if (!SoundSettings.canRead(getContext(), picked)) {
+            JSObject o = soundSettings();
+            o.put("denied", true);
+            call.resolve(o);
+            getBridge().releaseCall(call);
+            return;
+        }
+        saveSound(call, kind, picked);
+    }
+
+    private void saveSound(PluginCall call, String kind, Uri picked) {
+        SoundSettings.save(getContext(), kind, picked);
+        NotificationHelper.ensureChannels(getContext());
+        PushLog.add(getContext(), kind + " sound: " + SoundSettings.title(getContext(), kind));
+        call.resolve(soundSettings());
+        getBridge().releaseCall(call);
+    }
+
+    /** Vibrate on or off for message notifications or for ringing calls. */
+    @PluginMethod
+    public void setVibrate(PluginCall call) {
+        String kind = kindOf(call);
+        SoundSettings.setVibrate(getContext(), kind, Boolean.TRUE.equals(call.getBoolean("on", true)));
+        NotificationHelper.ensureChannels(getContext());
+        call.resolve(soundSettings());
+    }
+
+    /**
+     * Plays the chosen tone while the app is open (the phone's notification plays it when the app
+     * is closed). A call rings until stopSound. Follows the phone's silent and vibrate modes.
+     */
+    @PluginMethod
+    public void playSound(PluginCall call) {
+        SoundSettings.play(getContext(), kindOf(call));
+        call.resolve();
+    }
+
+    @PluginMethod
+    public void stopSound(PluginCall call) {
+        SoundSettings.stop(getContext());
+        call.resolve();
+    }
+
     /** Unread chats when the app goes to the background, for the app icon's number. */
     @PluginMethod
     public void syncUnread(PluginCall call) {
@@ -298,8 +422,8 @@ public class HookPushPlugin extends Plugin {
             } catch (Exception ignored) {}
         }
         o.put("backgroundRestricted", restricted);
-        o.put("callsChannel", NotificationHelper.channelState(getContext(), NotificationHelper.CH_CALLS));
-        o.put("messagesChannel", NotificationHelper.channelState(getContext(), NotificationHelper.CH_MESSAGES));
+        o.put("callsChannel", NotificationHelper.channelState(getContext(), NotificationHelper.callsChannel(getContext())));
+        o.put("messagesChannel", NotificationHelper.channelState(getContext(), NotificationHelper.messagesChannel(getContext())));
         o.put("microphone", micGranted());
         o.put("device", Build.MANUFACTURER + " " + Build.MODEL + ", Android " + Build.VERSION.RELEASE);
         try {

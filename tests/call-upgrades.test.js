@@ -82,8 +82,8 @@ test('call screens: full screen during calls; ringing shows above everything wit
   assert.match(pick('minimizeCall'), /callScreenMode\(false\);/);
   assert.match(pick('expandCall'), /callScreenMode\(true\);/);
   const helper = read('android/app/src/main/java/com/hookmebysam/app/NotificationHelper.java');
-  assert.match(helper, /CH_CALLS = "hmbs_calls_v3"/);
-  assert.match(helper, /CH_CALLS_OLD, CH_CALLS_V2\}[\s\S]*deleteNotificationChannel\(old\)/);
+  assert.match(helper, /new NotificationChannel\(callsId, "Calls", NotificationManager\.IMPORTANCE_HIGH\)/);
+  assert.match(helper, /id\.startsWith\(CALLS_PREFIX\)[\s\S]*deleteNotificationChannel\(id\)/, 'older calls channels are removed');
   assert.match(helper, /NotificationCompat\.CallStyle\.forIncomingCall\(/);
   assert.match(helper, /"callerPhoto"/);
   const act = read('android/app/src/main/java/com/hookmebysam/app/IncomingCallActivity.java');

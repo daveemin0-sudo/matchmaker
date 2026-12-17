@@ -5520,22 +5520,20 @@ function markConversationAsRead(partnerId) {
   }
 }
 
-let _messageSoundEl = null;
+// A new message while the app is open: the message tone picked in Settings → Notifications
+// (the phone's own sounds), played by the Android app. The website and older app builds play
+// the short chime below instead.
 function playNotificationSound() {
-  phoneRingerMode().then(mode => {
-    if (mode === 'silent' || mode === 'vibrate') return; // the phone is quiet: so is the app
-    try {
-      if (!_messageSoundEl) _messageSoundEl = soundFile('hook-message.mp3');
-      _messageSoundEl.currentTime = 0;
-      const p = _messageSoundEl.play();
-      if (p && typeof p.catch === 'function') p.catch(playMessageChime);
-    } catch (_) {
+  playNativeSound('message').then(played => {
+    if (played) return;
+    phoneRingerMode().then(mode => {
+      if (mode === 'silent' || mode === 'vibrate') return; // the phone is quiet: so is the app
       playMessageChime();
-    }
+    });
   });
 }
 
-// The old two-note chime, made on the spot: used only where the sound file can't play.
+// A two-note chime, made on the spot: the website's message sound.
 function playMessageChime() {
   try {
     const AudioCtx = window.AudioContext || window.webkitAudioContext;
@@ -11637,11 +11635,13 @@ function logCallInChat({ partnerId, callType, direction, status, durationSeconds
   }
 }
 
-// Hook Me's own ringtone and message sound (made for the app: sounds/README.md). In the Android
-// app they follow the phone's ring setting: nothing on silent, only a buzz on vibrate.
-let ringtoneEl = null;
+// Ringing and message sounds. In the Android app they are the phone's own sounds that the person
+// picked in Settings → Notifications (the phone's default ringtone and notification sound until
+// then), played by the app so they follow the phone: nothing on silent, only a buzz on vibrate.
+// The website and older app builds ring with the tones made below instead.
 let _ringToken = 0;
 let _ringerModeCache = { at: 0, mode: null };
+let _nativeSoundOk = null; // false once an older app build says it can't play the picked sounds
 async function phoneRingerMode() {
   const p = typeof nativePushPlugin === 'function' ? nativePushPlugin() : null;
   if (!p || typeof p.getRingerMode !== 'function') return null;
@@ -11654,16 +11654,28 @@ async function phoneRingerMode() {
   }
   return _ringerModeCache.mode;
 }
-function soundFile(name) {
-  const a = new Audio('/sounds/' + name);
-  a.preload = 'auto';
-  return a;
+function nativeSoundPlugin() {
+  if (_nativeSoundOk === false) return null;
+  const p = typeof nativePushPlugin === 'function' ? nativePushPlugin() : null;
+  return p && typeof p.playSound === 'function' ? p : null;
 }
-// Load both sounds early (about 60 KB) so the first call rings at once.
-setTimeout(() => {
-  try { if (!ringtoneEl) { ringtoneEl = soundFile('hook-ring.mp3'); ringtoneEl.loop = true; } } catch (_) {}
-  try { if (!_messageSoundEl) _messageSoundEl = soundFile('hook-message.mp3'); } catch (_) {}
-}, 4000);
+// Resolves true when the app played the picked sound (or chose silence for the phone's mode).
+async function playNativeSound(kind) {
+  const p = nativeSoundPlugin();
+  if (!p) return false;
+  try {
+    await p.playSound({ kind });
+    _nativeSoundOk = true;
+    return true;
+  } catch (_) {
+    _nativeSoundOk = false; // this app build has no playSound: use the tones below
+    return false;
+  }
+}
+function stopNativeSound() {
+  const p = nativeSoundPlugin();
+  if (p && _nativeSoundOk && typeof p.stopSound === 'function') p.stopSound().catch(() => {});
+}
 
 function playRingtone() {
   const token = ++_ringToken;
@@ -11678,31 +11690,24 @@ function playRingtone() {
     if ('vibrate' in navigator) { try { navigator.vibrate([600, 300, 600, 300, 600]); } catch (_) {} }
     return;
   }
-  phoneRingerMode().then(mode => {
-    if (token !== _ringToken || !pendingIncomingCall) return;
-    if (mode === 'silent') return;
-    if (mode !== 'vibrate') startRingSound(token);
-    if ('vibrate' in navigator) {
-      try { navigator.vibrate([600, 300, 600, 300, 600]); } catch (_) {}
+  playNativeSound('call').then(played => {
+    if (token !== _ringToken || !pendingIncomingCall) {
+      if (played) stopNativeSound(); // the call stopped ringing while the sound was starting
+      return;
     }
+    if (played) return;
+    phoneRingerMode().then(mode => {
+      if (token !== _ringToken || !pendingIncomingCall) return;
+      if (mode === 'silent') return;
+      if (mode !== 'vibrate') startRingChime();
+      if ('vibrate' in navigator) {
+        try { navigator.vibrate([600, 300, 600, 300, 600]); } catch (_) {}
+      }
+    });
   });
 }
 
-function startRingSound(token) {
-  try {
-    if (!ringtoneEl) { ringtoneEl = soundFile('hook-ring.mp3'); ringtoneEl.loop = true; }
-    if (!ringtoneEl.paused) return;
-    ringtoneEl.currentTime = 0;
-    const p = ringtoneEl.play();
-    if (p && typeof p.catch === 'function') {
-      p.catch(() => { if (token === _ringToken && pendingIncomingCall) startRingChime(); });
-    }
-  } catch (_) {
-    startRingChime();
-  }
-}
-
-// The old ring, made on the spot: used only where the sound file can't play.
+// A ring made on the spot: the website's ringtone.
 function startRingChime() {
   try {
     if (!ringtoneAudioContext) return;
@@ -11738,7 +11743,7 @@ function stopRingtone() {
   _ringToken++;
   clearInterval(callRingtoneInterval);
   callRingtoneInterval = null;
-  if (ringtoneEl) { try { ringtoneEl.pause(); ringtoneEl.currentTime = 0; } catch (_) {} }
+  stopNativeSound();
   if ('vibrate' in navigator) {
     try { navigator.vibrate(0); } catch (_) {}
   }
@@ -16241,7 +16246,7 @@ function renderNotifRow() {
   if (perm === 'unsupported') {
     sub.textContent = 'Not supported in this browser';
   } else if (perm === 'granted') {
-    sub.textContent = 'On';
+    sub.textContent = isNativeApp() ? 'On. Message tone, ringtone and vibrate' : 'On';
   } else if (perm === 'denied') {
     sub.textContent = isNativeApp() ? 'Blocked. Tap to allow them in your phone settings.' : 'Blocked. Allow notifications in your browser settings.';
   } else {
@@ -16256,7 +16261,16 @@ function handleNotifRowClick() {
     return;
   }
   if (current === 'granted') {
-    // On: the phone's own settings are where they're changed (sounds, pop-ups, turning off).
+    // On, in the app: the message tone and ringtone, picked from the phone's own sounds right
+    // here (like WhatsApp). An older app build without that opens the phone's settings instead.
+    if (typeof openNotificationSoundsSheet === 'function' && typeof isNativeApp === 'function' && isNativeApp()) {
+      openNotificationSoundsSheet().then((opened) => {
+        if (!opened && !openAppNotificationSettings()) {
+          showToast('Notifications are on. You can change them in your phone settings.', 'info');
+        }
+      });
+      return;
+    }
     if (openAppNotificationSettings()) return;
     showToast('Notifications are on. You can change them in your browser settings.', 'info');
   } else if (current === 'denied') {
@@ -20975,9 +20989,9 @@ if (document.readyState === 'loading') {
   const chatInputEl = document.getElementById('chatInput');
   const chatMessagesEl = document.getElementById('chatMessages');
   const appShell = document.querySelector('.app-shell');
-  let kbBlurTimer = null;
 
   function updateKeyboardState(isKbOpen) {
+    if (document.body.classList.contains('keyboard-open') === isKbOpen) return;
     document.body.classList.toggle('keyboard-visible', isKbOpen);
     document.body.classList.toggle('keyboard-open', isKbOpen);
     if (appShell) {
@@ -20986,13 +21000,57 @@ if (document.readyState === 'loading') {
     }
   }
 
+  // The tab bar hides while the phone's keyboard is open and comes back when it closes,
+  // like WhatsApp. The page is set to shrink with the keyboard (interactive-widget=
+  // resizes-content, and the app's WebView does the same), so the keyboard shows as the
+  // screen getting shorter than it is with the keyboard closed (keyboardBase).
+  const KB_MIN = 120; // px: the browser's address bar coming and going is less than this
+  let keyboardBase = 0;
+  let keyboardBaseWidth = 0;
+  let kbOpen = false;
+  let kbExpectUntil = 0; // a text box was just tapped: hide the tab bar before the keyboard rises
+  let kbCheckTimer = null;
+  let lastTouchAt = 0;
+  const coarsePointer = !!(window.matchMedia && window.matchMedia('(pointer: coarse)').matches);
+
+  function isTextField(el) {
+    if (!el || el === document.body) return false;
+    if (el.isContentEditable) return true;
+    if (el.tagName === 'TEXTAREA') return !el.readOnly && !el.disabled;
+    if (el.tagName !== 'INPUT' || el.readOnly || el.disabled) return false;
+    const type = (el.getAttribute('type') || 'text').toLowerCase();
+    return !['checkbox', 'radio', 'range', 'file', 'button', 'submit', 'reset', 'color', 'image', 'hidden', 'date', 'time', 'datetime-local', 'month', 'week'].includes(type);
+  }
+
+  function viewHeight() {
+    return window.visualViewport ? window.visualViewport.height : window.innerHeight;
+  }
+
+  function measureKeyboard() {
+    const w = Math.round(window.innerWidth);
+    const h = viewHeight();
+    if (w !== keyboardBaseWidth) { keyboardBaseWidth = w; keyboardBase = h; } // turned or resized
+    if (h > keyboardBase) keyboardBase = h;
+    const shrunk = keyboardBase - h > KB_MIN;
+    const typing = isTextField(document.activeElement);
+    if (shrunk && typing) kbOpen = true;      // keyboard came up for a text box
+    else if (!shrunk) kbOpen = false;          // keyboard is down again
+    updateKeyboardState(kbOpen || (typing && Date.now() < kbExpectUntil));
+  }
+
+  function expectKeyboard() {
+    if (!coarsePointer) return; // a computer has no on-screen keyboard
+    kbExpectUntil = Date.now() + 900;
+    updateKeyboardState(true);
+    clearTimeout(kbCheckTimer);
+    // No keyboard after all (a hardware keyboard): bring the tab bar back.
+    kbCheckTimer = setTimeout(measureKeyboard, 950);
+  }
+
   let scrollRaf = null;
 
   function alignViewport() {
-    const isKbOpen = window.visualViewport
-      ? (window.visualViewport.height < window.innerHeight - 70)
-      : false;
-    updateKeyboardState(isKbOpen);
+    measureKeyboard();
 
     if (appState.currentScreen === 'chat' && chatMessagesEl) {
       if (scrollRaf) cancelAnimationFrame(scrollRaf);
@@ -21002,40 +21060,38 @@ if (document.readyState === 'loading') {
     }
   }
 
+  measureKeyboard();
   if (window.visualViewport) {
     window.visualViewport.addEventListener('resize', alignViewport);
   }
+  window.addEventListener('resize', alignViewport, { passive: true });
+  window.addEventListener('orientationchange', () => setTimeout(measureKeyboard, 300), { passive: true });
 
-  // Global focusin / focusout for instant virtual keyboard reaction across all screens
+  // Tapping a text box (also one that already has the cursor, after the keyboard was closed
+  // with the back button) hides the tab bar at once, so it never rides up with the keyboard.
+  document.addEventListener('pointerdown', (e) => {
+    if (e.pointerType === 'mouse') return;
+    lastTouchAt = Date.now();
+    const field = e.target && e.target.closest ? e.target.closest('input, textarea, [contenteditable="true"], [contenteditable=""]') : null;
+    if (isTextField(field)) expectKeyboard();
+  }, { passive: true, capture: true });
+
   document.addEventListener('focusin', (e) => {
-    const target = e.target;
-    if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.isContentEditable)) {
-      const type = (target.getAttribute('type') || '').toLowerCase();
-      if (!['checkbox', 'radio', 'range', 'file', 'button', 'submit'].includes(type)) {
-        if (kbBlurTimer) {
-          clearTimeout(kbBlurTimer);
-          kbBlurTimer = null;
-        }
-        updateKeyboardState(true);
-        if (appState.currentScreen === 'chat') {
-          setTimeout(alignViewport, 150);
-        }
-      }
+    if (!isTextField(e.target)) return;
+    // Only after a tap: a box focused by the app itself doesn't open the keyboard by itself.
+    if (Date.now() - lastTouchAt < 1200) expectKeyboard();
+    else setTimeout(measureKeyboard, 400);
+    if (appState.currentScreen === 'chat') {
+      setTimeout(alignViewport, 150);
     }
   }, { passive: true });
 
+  // Leaving a text box: the tab bar comes back once the keyboard has gone down (the screen is
+  // full height again), not while it is still sliding away.
   document.addEventListener('focusout', (e) => {
-    const target = e.target;
-    if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.isContentEditable)) {
-      kbBlurTimer = setTimeout(() => {
-        const active = document.activeElement;
-        const stillTyping = active && (active.tagName === 'INPUT' || active.tagName === 'TEXTAREA' || active.isContentEditable);
-        if (!stillTyping) {
-          const isKbOpen = window.visualViewport ? (window.visualViewport.height < window.innerHeight - 70) : false;
-          updateKeyboardState(isKbOpen);
-        }
-      }, 150);
-    }
+    if (!isTextField(e.target)) return;
+    kbExpectUntil = 0;
+    setTimeout(measureKeyboard, 60);
   }, { passive: true });
 
   // Tap on chat messages area dismisses virtual keyboard (WhatsApp & Telegram style)

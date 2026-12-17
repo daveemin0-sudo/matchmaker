@@ -212,8 +212,8 @@ test('Android app wiring: manifest, push service, call screen and config', () =>
   assert.match(helper, /setFullScreenIntent\(fullPi, true\)/);
   assert.match(helper, /CATEGORY_CALL/);
   assert.match(helper, /FLAG_INSISTENT/, 'keeps ringing until answered');
-  assert.match(helper, /R\.raw\.hook_ring/, 'rings with the Hook Me ringtone');
-  assert.match(helper, /USAGE_NOTIFICATION_RINGTONE/);
+  assert.match(helper, /setSound\(SoundSettings\.soundUri\(ctx, SoundSettings\.CALL\), AudioManager\.STREAM_RING\)/, 'rings with the ringtone picked in Settings');
+  assert.match(read(dir + 'SoundSettings.java'), /USAGE_NOTIFICATION_RINGTONE/);
   assert.match(helper, /setPublicVersion/, 'message content hidden on the lock screen');
   assert.match(read(dir + 'MainActivity.java'), /registerPlugin\(HookPushPlugin\.class\)/);
 
