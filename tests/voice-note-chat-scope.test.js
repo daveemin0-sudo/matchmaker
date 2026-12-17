@@ -15,7 +15,12 @@ assert.ok(start > 0 && end > start, 'voice engine block found');
 const voiceEngine = app.slice(start, end);
 
 function el() {
-  return { style: {}, dataset: {}, textContent: '', classList: { add() {}, remove() {}, toggle() {} } };
+  const classes = new Set();
+  return {
+    style: {}, dataset: {}, textContent: '', innerHTML: '',
+    classList: { add(c) { classes.add(c); }, remove(c) { classes.delete(c); }, toggle() {}, contains: (c) => classes.has(c) },
+    querySelector() { return null; }, querySelectorAll() { return []; },
+  };
 }
 
 function makeWorld() {
@@ -23,6 +28,7 @@ function makeWorld() {
   const elements = {};
   const tracks = [];
   const recorders = [];
+  const audios = [];
   let pendingMic = [];
   const ctx = {
     console: { warn() {}, log() {} },
@@ -55,6 +61,11 @@ function makeWorld() {
         },
       },
     },
+    Audio: class {
+      constructor(src) { this.src = src; this.paused = true; this.duration = 5; this.currentTime = 0; audios.push(this); }
+      play() { this.paused = false; return Promise.resolve(); }
+      pause() { this.paused = true; }
+    },
     MediaRecorder: class {
       constructor(stream) { this.stream = stream; this.state = 'inactive'; this.mimeType = 'audio/webm'; recorders.push(this); }
       static isTypeSupported(t) { return t === 'audio/webm'; }
@@ -69,7 +80,7 @@ function makeWorld() {
   // The live waveform needs a real audio context: stand it in.
   vm.runInContext('_startLiveAudioVisualizer = () => {}; _stopLiveAudioVisualizer = () => {};', ctx);
   return {
-    ctx, tracks, recorders, listeners,
+    ctx, tracks, recorders, listeners, audios, elements,
     allowMic() { const p = pendingMic; pendingMic = []; p.forEach(f => f()); return new Promise(r => setImmediate(r)); },
     leaveTo(screen, chatId = null) {
       // What showScreen / openChat / navBack do: set the chat, then show the screen.
@@ -185,4 +196,39 @@ test('every screen change runs the check, and hold-to-record is unchanged', () =
   assert.match(show, /cancelVoiceNoteIfLeftChat\(screenId, appState\.currentChatId\)/);
   assert.match(app, /if \(dx < -VOICE_CANCEL_DX\) \{ _voiceCancelBySlide\(\); return; \}/);
   assert.match(app, /if \(_isMicHolding && !_isVoiceLocked\) \{\n    _isMicHolding = false;\n    if \(!appState\.isRecording\) return;/);
+});
+
+test('playing a received voice note stops when you leave its chat, and keeps playing if you stay', async () => {
+  const w = makeWorld();
+  const bubble = w.ctx.document.getElementById('voiceBubble_m1');
+  bubble.dataset.audiosrc = 'https://example.invalid/a.webm';
+  bubble.dataset.duration = '0:05';
+  w.ctx.toggleVoiceNotePlayback('m1');
+  assert.equal(w.audios.length, 1);
+  assert.equal(w.audios[0].paused, false, 'playing');
+
+  w.ctx.stopVoiceNotePlaybackIfLeftChat('chat', 'chatA');   // same chat shown again
+  assert.equal(w.audios[0].paused, false, 'still playing in the same chat');
+
+  w.leaveTo('chat', 'chatB');
+  w.ctx.stopVoiceNotePlaybackIfLeftChat('chat', 'chatB');
+  assert.equal(w.audios[0].paused, true, 'stopped after opening another chat');
+  assert.equal(bubble.classList.contains('playing'), false, 'play button reset');
+});
+
+test('going back to the chat list or another screen stops playback too', () => {
+  for (const screen of ['chatsList', 'discovery', 'profile']) {
+    const w = makeWorld();
+    const bubble = w.ctx.document.getElementById('voiceBubble_m1');
+    bubble.dataset.audiosrc = 'https://example.invalid/a.webm';
+    w.ctx.toggleVoiceNotePlayback('m1');
+    w.ctx.appState.currentChatId = null;
+    w.ctx.stopVoiceNotePlaybackIfLeftChat(screen, null);
+    assert.equal(w.audios[0].paused, true, screen);
+  }
+});
+
+test('every screen change also checks voice note playback', () => {
+  const show = app.slice(app.indexOf('function showScreen('), app.indexOf('function showScreen(') + 500);
+  assert.match(show, /stopVoiceNotePlaybackIfLeftChat\(screenId, appState\.currentChatId\)/);
 });
