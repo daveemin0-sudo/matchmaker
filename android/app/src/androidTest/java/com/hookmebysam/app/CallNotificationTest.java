@@ -7,10 +7,13 @@ import static org.junit.Assert.assertTrue;
 
 import android.Manifest;
 import android.app.Notification;
+import android.app.NotificationChannel;
 import android.app.NotificationManager;
 import android.content.Context;
 import android.content.ContextWrapper;
 import android.content.Intent;
+import android.net.Uri;
+import android.provider.Settings;
 import android.os.Build;
 import android.os.SystemClock;
 import android.service.notification.StatusBarNotification;
@@ -52,6 +55,84 @@ public class CallNotificationTest {
         NotificationHelper.cancelCall(ctx, null, false); // no call left ringing from another test
         nm.cancelAll();
         MainActivity.visible = false;
+    }
+
+    private void resetSounds() {
+        ctx.getSharedPreferences("hmbs_sounds", Context.MODE_PRIVATE).edit().clear().commit();
+        NotificationHelper.ensureChannels(ctx);
+    }
+
+    @Test
+    public void thePhonesDefaultSoundsAreUsedUntilSomethingIsPicked() {
+        resetSounds();
+        NotificationChannel calls = nm.getNotificationChannel(NotificationHelper.callsChannel(ctx));
+        NotificationChannel messages = nm.getNotificationChannel(NotificationHelper.messagesChannel(ctx));
+        assertNotNull(calls);
+        assertNotNull(messages);
+        assertEquals(Settings.System.DEFAULT_RINGTONE_URI, calls.getSound());
+        assertEquals(Settings.System.DEFAULT_NOTIFICATION_URI, messages.getSound());
+        assertTrue(calls.shouldVibrate());
+        assertTrue(SoundSettings.title(ctx, SoundSettings.CALL).startsWith("Default"));
+        assertTrue(SoundSettings.isDefault(ctx, SoundSettings.MESSAGE));
+        for (NotificationChannel ch : nm.getNotificationChannels()) {
+            assertTrue("no Hook Me sound channels left: " + ch.getId(), !ch.getId().endsWith("_v3"));
+        }
+    }
+
+    @Test
+    public void aPickedRingtoneGetsItsOwnChannelAndTheOldOneIsRemoved() {
+        resetSounds();
+        String before = NotificationHelper.callsChannel(ctx);
+        Uri alarm = Settings.System.DEFAULT_ALARM_ALERT_URI; // any phone sound other than the default ringtone
+        SoundSettings.save(ctx, SoundSettings.CALL, alarm);
+        NotificationHelper.ensureChannels(ctx);
+        String after = NotificationHelper.callsChannel(ctx);
+        assertTrue("a new channel for the new sound", !after.equals(before));
+        assertNull("the old one is removed", nm.getNotificationChannel(before));
+        assertEquals(alarm, nm.getNotificationChannel(after).getSound());
+        assertEquals(alarm, SoundSettings.soundUri(ctx, SoundSettings.CALL));
+        // Reading it back from the channel changes nothing (the app and the phone agree).
+        SoundSettings.syncFromChannel(ctx, SoundSettings.CALL);
+        assertEquals(after, NotificationHelper.callsChannel(ctx));
+        assertEquals(alarm, SoundSettings.soundUri(ctx, SoundSettings.CALL));
+
+        // None: no sound at all. Then back to the phone's default, on a channel never used before.
+        SoundSettings.save(ctx, SoundSettings.CALL, null);
+        NotificationHelper.ensureChannels(ctx);
+        assertNull(nm.getNotificationChannel(NotificationHelper.callsChannel(ctx)).getSound());
+        assertEquals("None", SoundSettings.title(ctx, SoundSettings.CALL));
+        SoundSettings.save(ctx, SoundSettings.CALL, Settings.System.DEFAULT_RINGTONE_URI);
+        NotificationHelper.ensureChannels(ctx);
+        String back = NotificationHelper.callsChannel(ctx);
+        assertTrue(!back.equals(before) && !back.equals(after));
+        assertEquals(Settings.System.DEFAULT_RINGTONE_URI, nm.getNotificationChannel(back).getSound());
+
+        // A call rings on the current channel.
+        deliver_unchecked(call("c7"));
+        StatusBarNotification sbn = find("call:c7");
+        assertNotNull(sbn);
+        assertEquals(back, sbn.getNotification().getChannelId());
+        resetSounds();
+    }
+
+    @Test
+    public void vibrateOffMeansTheMessagesChannelDoesNotBuzz() {
+        resetSounds();
+        SoundSettings.setVibrate(ctx, SoundSettings.MESSAGE, false);
+        NotificationHelper.ensureChannels(ctx);
+        NotificationChannel messages = nm.getNotificationChannel(NotificationHelper.messagesChannel(ctx));
+        assertTrue(!messages.shouldVibrate());
+        assertEquals(Settings.System.DEFAULT_NOTIFICATION_URI, messages.getSound());
+        SoundSettings.setVibrate(ctx, SoundSettings.MESSAGE, true);
+        NotificationHelper.ensureChannels(ctx);
+        assertTrue(nm.getNotificationChannel(NotificationHelper.messagesChannel(ctx)).shouldVibrate());
+        resetSounds();
+    }
+
+    @Test
+    public void theAppCanOpenThePhonesSoundList() {
+        android.content.Intent i = SoundSettings.pickerIntent(ctx, SoundSettings.CALL);
+        assertNotNull("a sound picker answers on this phone", i.resolveActivity(ctx.getPackageManager()));
     }
 
     @After
@@ -96,7 +177,7 @@ public class CallNotificationTest {
         StatusBarNotification sbn = find("call:c1");
         assertNotNull("the call notification is posted", sbn);
         Notification n = sbn.getNotification();
-        assertEquals(NotificationHelper.CH_CALLS, n.getChannelId());
+        assertEquals(NotificationHelper.callsChannel(ctx), n.getChannelId());
         assertTrue("keeps ringing", (n.flags & Notification.FLAG_INSISTENT) != 0);
         assertNotNull("opens the call screen", n.fullScreenIntent);
         assertEquals(Notification.CATEGORY_CALL, n.category);
@@ -106,7 +187,7 @@ public class CallNotificationTest {
         String answer = n.actions[1].title.toString();
         assertTrue("answer button, was " + answer, answer.equals("Answer") || answer.equals("Video"));
         assertEquals("Ada", n.extras.getCharSequence(Notification.EXTRA_TITLE).toString());
-        assertEquals("on", NotificationHelper.channelState(ctx, NotificationHelper.CH_CALLS));
+        assertEquals("on", NotificationHelper.channelState(ctx, NotificationHelper.callsChannel(ctx)));
     }
 
     @Test
@@ -136,7 +217,7 @@ public class CallNotificationTest {
         deliver(d);
         StatusBarNotification sbn = find("chat:ada_bob");
         assertNotNull(sbn);
-        assertEquals(NotificationHelper.CH_MESSAGES, sbn.getNotification().getChannelId());
+        assertEquals(NotificationHelper.messagesChannel(ctx), sbn.getNotification().getChannelId());
         assertNotNull(sbn.getNotification().publicVersion);
     }
 
