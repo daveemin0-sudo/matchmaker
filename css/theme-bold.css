@@ -518,19 +518,20 @@ h1, h2, h3,
 /* Room for the Boost button on phones: the logo keeps "Hook Me", drops "by Sam" */
 @media (max-width: 440px) { .app-header.has-boost .brand-word b { display: none; } }
 
-/* ---------- Scam shield ---------- */
+/* ---------- Scam shield: one slim banner above the message, once per chat ---------- */
 .scam-shield {
-  display: flex; flex-wrap: wrap; align-items: flex-start; gap: 8px 10px;
-  margin: 2px 12px 10px 0; max-width: min(86%, 380px); padding: 10px 12px;
-  border-radius: 14px; border: 1px solid rgba(245, 158, 11, 0.45);
-  background: rgba(245, 158, 11, 0.12); color: var(--text); font-size: var(--fs-sm); line-height: 1.4;
+  display: flex; align-items: center; gap: 8px;
+  margin: 4px 12px 4px 12px; max-width: min(86%, 420px); padding: 6px 6px 6px 10px;
+  border-radius: 10px; border: 1px solid var(--warning-soft); border-left: 3px solid var(--warning);
+  background: var(--warning-soft); color: var(--text-2, var(--text)); font-size: var(--fs-xs); line-height: 1.35;
 }
-.scam-shield.is-sent { margin-left: auto; margin-right: 12px; }
-.scam-shield > .i { width: 20px; height: 20px; flex: 0 0 20px; color: #f59e0b; margin-top: 1px; }
+.scam-shield.is-sent { margin-left: auto; }
+.scam-shield > .i { width: 16px; height: 16px; flex: 0 0 16px; color: var(--warning); }
 .scam-shield-text { flex: 1; min-width: 0; }
-.scam-shield-text b { color: #fbbf24; }
-.scam-shield-actions { display: flex; gap: 4px; margin-left: auto; }
-.scam-shield-actions .btn { min-height: 30px; padding: 0 10px; }
+.scam-shield-text b { color: var(--warning); font-weight: 700; }
+.scam-shield-report { border: 0; background: none; padding: 0; font: inherit; font-weight: 700; color: var(--warning); text-decoration: underline; cursor: pointer; }
+.scam-shield-close { flex: 0 0 32px; width: 32px; height: 32px; margin: -4px 0; border: 0; border-radius: 50%; background: none; color: var(--text-3, var(--text)); display: grid; place-items: center; cursor: pointer; }
+.scam-shield-close .i { width: 14px; height: 14px; }
 
 /* ---------- Photo verification ---------- */
 /* ---------- Photo verification: full-screen live check ---------- */
