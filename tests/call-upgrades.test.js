@@ -100,8 +100,9 @@ test('call screens: full screen during calls; ringing shows above everything wit
 test('ringing times out on both sides like other call apps', () => {
   const src = require('fs').readFileSync(require('path').join(__dirname, '..', 'script.js'), 'utf8');
   assert.match(src, /const CALL_RING_TIMEOUT_MS = 45000;/);
-  // Caller hangs up as unanswered when the ring time is up.
-  assert.match(src, /window\._callRingTimer = setTimeout\([\s\S]{0,500}endCallIfStillRinging\(callRef\)[\s\S]{0,200}endCall\(false, 'no_answer'\)/);
+  // Caller hangs up as unanswered when the ring time is up (showing "No answer" for a moment first).
+  assert.match(src, /window\._callRingTimer = setTimeout\([\s\S]{0,500}endCallIfStillRinging\(callRef\)[\s\S]{0,200}showCallOutcomeThenEnd\(type, 'No answer', '', 'no_answer'\)/);
+  assert.match(src, /function showCallOutcomeThenEnd\([\s\S]{0,500}endCall\(false, logStatus\)/);
   // Callee marks the call missed so it can't be answered after the timeout.
   assert.match(src, /pending._ringTimer = setTimeout\([\s\S]{0,500}status: 'missed'/);
   // Caller ends when the other side marks it missed.

@@ -11887,6 +11887,7 @@ async function wireCallPeerConnection(type, pc, callRef, streamPromise) {
   }
 
   activeMediaStream = stream;
+  try { if (stream.getAudioTracks().length) rememberMicWorks(); } catch (_) {} // so the ringing screen may check it later
   activeMediaStream.getTracks().forEach(track => pc.addTrack(track, activeMediaStream));
   wireCallControlChannel(pc);
 
@@ -11947,7 +11948,7 @@ async function wireCallPeerConnection(type, pc, callRef, streamPromise) {
         }
       }, 20000);
     } else if (st === 'connected' || st === 'completed') {
-      if (!mediaEverConnected) startCallQualityWatch(pc);
+      if (!mediaEverConnected) { startCallQualityWatch(pc); if (typeof startMicBusyWatch === 'function') startMicBusyWatch(pc); }
       mediaEverConnected = true;
       pc.__mediaConnected = true;
       clearTimeout(mediaTimer);
@@ -12089,8 +12090,7 @@ async function startPeerCall(type) {
       // The other phone may have picked up just now and still be connecting: give up only if
       // the call is still ringing, and close it in the same step so it can't be answered late.
       if (!(await endCallIfStillRinging(callRef)) || !activeCallIsRinging || activeCallId !== ringingCallId) return;
-      showToast('No answer', 'info');
-      endCall(false, 'no_answer');
+      showCallOutcomeThenEnd(type, 'No answer', '', 'no_answer');
     }, CALL_RING_TIMEOUT_MS);
 
     await wireCallPeerConnection(type, pc, callRef, mediaPromise);
@@ -12163,11 +12163,14 @@ async function startPeerCall(type) {
       }
       if (data.status === 'declined') {
         endCall(true, 'declined');
+      } else if (data.status === 'ended' && data.busy && !pc.currentRemoteDescription) {
+        // They're on another call (WhatsApp, a phone call or another Hook Me call), or their
+        // microphone was taken by one when they answered.
+        showCallOutcomeThenEnd(type, 'Busy', `${(partner.name || 'They').split(' ')[0]} is on another call. Try again later.`, 'no_answer');
       } else if (data.status === 'ended') {
         endCall(false);
       } else if (data.status === 'missed' && activeCallIsRinging) {
-        showToast('No answer', 'info');
-        endCall(false, 'no_answer');
+        showCallOutcomeThenEnd(type, 'No answer', '', 'no_answer');
       } else {
         handleCallDocUpdate(data);
       }
@@ -12256,9 +12259,185 @@ async function callServerRequest(path, body) {
 }
 
 
+// ---------- Calls while you're already on another call ----------
+// Android lets one call use the microphone at a time. If WhatsApp or a phone call has it, the
+// microphone either refuses to start (NotReadableError) or, on newer phones, starts but gives
+// this app pure silence: the call connected and they couldn't hear you, with nothing said.
+
+// The microphone is in use by something else (not "not allowed").
+function isMicBusyError(err) {
+  const name = err && err.name;
+  return name === 'NotReadableError' || name === 'TrackStartError' || name === 'AbortError';
+}
+
+// A call that is still ringing ends as "busy": the caller sees Busy at once instead of ringing
+// for 45 s. Written as ended (plus busy), so older versions of the app still stop ringing.
+async function markCallBusy(cref) {
+  if (!fbDb || !cref || typeof fbDb.runTransaction !== 'function') return false;
+  try {
+    return await fbDb.runTransaction(async tx => {
+      const snap = await tx.get(cref);
+      if (!snap.exists || (snap.data() || {}).status !== 'ringing') return false;
+      tx.update(cref, { status: 'ended', busy: true, endedAt: firebase.firestore.FieldValue.serverTimestamp() });
+      return true;
+    });
+  } catch (_) {
+    return false;
+  }
+}
+
+// Another Hook Me call comes in while you're on one (or one is already ringing): it gets Busy.
+function busyIfOtherCall(callId, data) {
+  const id = String(callId);
+  if (pendingIncomingCall && String(pendingIncomingCall.callId) === id) return false;
+  if (String(activeCallId) === id || _acceptingCallId === id) return false;
+  if (!fbDb || !data || !data.matchId) return false;
+  markCallBusy(fbDb.collection('matches').doc(data.matchId).collection('calls').doc(id));
+  return true;
+}
+
+// The caller's screen says what happened (Busy, No answer) for a moment before it closes,
+// instead of vanishing.
+function showCallOutcomeThenEnd(type, label, toastText, logStatus) {
+  const id = activeCallId;
+  if (!id || window._callOutcomeFor === id) return;
+  window._callOutcomeFor = id;
+  clearTimeout(window._callRingTimer);
+  clearTimeout(window._callConnectTimer);
+  stopRingtone();
+  updateCallUi(type, label);
+  if (toastText) showToast(toastText, 'info', 4000);
+  setTimeout(() => { if (activeCallId === id) endCall(false, logStatus); }, 2200);
+}
+
+// The microphone has worked for a call on this phone or browser before, so a quick check
+// while ringing won't bring up a permission question.
+async function micAllowedBefore() {
+  try { if (localStorage.getItem('hm_mic_ok') === '1') return true; } catch (_) {}
+  try {
+    const p = navigator.permissions && await navigator.permissions.query({ name: 'microphone' });
+    return !!p && p.state === 'granted';
+  } catch (_) { return false; }
+}
+function rememberMicWorks() {
+  try { localStorage.setItem('hm_mic_ok', '1'); } catch (_) {}
+}
+
+// Listens to the microphone for `ms`: true if every sample is exactly zero (another call has
+// it; a real microphone always picks up some sound), false if anything was heard, null if it
+// can't tell. Uses the ringtone's audio engine, so nothing new is opened for sound.
+function micStaysSilent(stream, ms) {
+  const track = stream && stream.getAudioTracks()[0];
+  if (!track) return Promise.resolve(null);
+  if (track.muted) return Promise.resolve(true);
+  const ctx = ringtoneAudioContext;
+  if (!ctx || ctx.state !== 'running' || typeof ctx.createMediaStreamSource !== 'function') return Promise.resolve(null);
+  return new Promise(resolve => {
+    let src = null, timer = null;
+    const done = (v) => { clearInterval(timer); try { src && src.disconnect(); } catch (_) {} resolve(v); };
+    try {
+      src = ctx.createMediaStreamSource(stream);
+      const an = ctx.createAnalyser();
+      an.fftSize = 2048;
+      src.connect(an);
+      const buf = new Float32Array(an.fftSize);
+      const until = Date.now() + ms;
+      timer = setInterval(() => {
+        if (track.readyState === 'ended') return done(null);
+        an.getFloatTimeDomainData(buf);
+        for (let i = 0; i < buf.length; i++) if (buf[i] !== 0) return done(false);
+        if (Date.now() >= until) done(true);
+      }, 100);
+    } catch (_) { done(null); }
+  });
+}
+
+// While a call rings with the app open: is another call using the microphone? Then the ringing
+// screen says so, before they answer. Raw microphone (no noise removal), about 2.5 s, stopped
+// as soon as they answer or decline.
+async function checkMicWhileRinging(callId) {
+  const pending = pendingIncomingCall;
+  if (!pending || String(pending.callId) !== String(callId)) return;
+  if (!navigator.mediaDevices?.getUserMedia || !(await micAllowedBefore())) return;
+  if (pendingIncomingCall !== pending) return;
+  let stream = null, stopped = false;
+  const drop = (s) => { if (s) s.getTracks().forEach(t => { try { t.stop(); } catch (_) {} }); };
+  pending._stopMicCheck = () => { stopped = true; drop(stream); };
+  let busy = null;
+  try {
+    const gum = navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false } });
+    stream = await Promise.race([gum, new Promise((_, reject) => setTimeout(() => {
+      gum.then(drop, () => {});
+      reject(Object.assign(new Error('mic check timed out'), { name: 'MediaTimeout' }));
+    }, 4000))]);
+    if (stopped) { drop(stream); return; }
+    busy = await micStaysSilent(stream, 2500);
+  } catch (err) {
+    busy = isMicBusyError(err) ? true : null;
+  } finally {
+    drop(stream);
+    pending._stopMicCheck = null;
+  }
+  if (stopped || busy !== true || pendingIncomingCall !== pending) return;
+  pending.micBusy = true;
+  if (typeof nativeLog === 'function') nativeLog('ringing: microphone in use by another call');
+  const top = document.querySelector('#incomingCallPrompt .incoming-call-top');
+  if (top && !top.querySelector('.incoming-call-busy')) {
+    const p = document.createElement('p');
+    p.className = 'incoming-call-busy';
+    p.setAttribute('role', 'status');
+    p.textContent = 'Your microphone seems busy with another call. If you answer, they may not hear you until that call ends.';
+    top.appendChild(p);
+  }
+}
+function stopMicCheck(pending) {
+  if (pending && typeof pending._stopMicCheck === 'function') { try { pending._stopMicCheck(); } catch (_) {} }
+}
+
+// During a call: if another call takes the microphone (a WhatsApp or phone call comes in, or
+// was already going when this one was answered), this call carries silence. The microphone's
+// sound energy (from the connection's own statistics) then stops growing. After 3 s like that,
+// while not muted, say so here and tell the other person; clear it when sound comes back.
+function startMicBusyWatch(pc) {
+  clearInterval(pc.__micBusyTimer);
+  let lastEnergy = null, flatSince = null;
+  pc.__micBusyTimer = setInterval(async () => {
+    if (activePeerConnection !== pc || pc.connectionState === 'closed') { clearInterval(pc.__micBusyTimer); return; }
+    if (pc.__reconnecting) return;
+    const track = activeMediaStream && activeMediaStream.getAudioTracks()[0];
+    if (!track) return;
+    if (isAudioMuted || !track.enabled) { lastEnergy = null; flatSince = null; setMyMicBusy(pc, false); return; }
+    let energy = null;
+    try {
+      const stats = await pc.getStats();
+      stats.forEach(r => {
+        if (r.type === 'media-source' && r.kind === 'audio' && typeof r.totalAudioEnergy === 'number') energy = r.totalAudioEnergy;
+      });
+    } catch (_) { return; }
+    if (activePeerConnection !== pc) return;
+    if (track.muted) { setMyMicBusy(pc, true); return; }
+    if (energy === null) return; // this phone doesn't report it: can't tell
+    if (lastEnergy !== null && energy > lastEnergy) flatSince = null;
+    else if (flatSince === null) flatSince = Date.now();
+    lastEnergy = energy;
+    setMyMicBusy(pc, flatSince !== null && Date.now() - flatSince >= 3000);
+  }, 1000);
+}
+function setMyMicBusy(pc, busy) {
+  busy = Boolean(busy);
+  if (activePeerConnection !== pc || Boolean(pc.__micBusy) === busy) return;
+  pc.__micBusy = busy;
+  const name = (document.getElementById(activeCallType === 'video' ? 'videoCallName' : 'callName')?.textContent || 'They').split(' ')[0];
+  setSelfCallNote(busy ? `Your microphone seems busy with another call, so ${name} can’t hear you. End that call to talk.` : '');
+  if (busy && typeof nativeLog === 'function') nativeLog('call: microphone taken by another call');
+  publishMyCallState();
+}
+
+
 function dismissIncomingCall(callId, reason) {
   const pending = pendingIncomingCall;
   if (!pending || (callId && String(pending.callId) !== String(callId))) return false;
+  stopMicCheck(pending);
   stopRingtone();
   if (typeof cancelNativeCallRinging === 'function') cancelNativeCallRinging(pending.callId);
   clearTimeout(pending._ringTimer);
@@ -12315,7 +12494,7 @@ function startIncomingRingTimeout(callId, data) {
 }
 
 function showIncomingCallPrompt(callId, data) {
-  if (pendingIncomingCall || activePeerConnection) return;
+  if (pendingIncomingCall || activePeerConnection) { busyIfOtherCall(callId, data); return; }
   if (_acceptingCallId === String(callId) || activeCallId === callId) return; // being answered already
   pendingIncomingCall = { callId, ...data };
   watchRingingCall(callId, data);
@@ -12363,6 +12542,7 @@ function showIncomingCallPrompt(callId, data) {
     else if (act === 'decline') declineIncomingCall();
   });
   (document.querySelector('.app-shell') || document.body).appendChild(ov);
+  checkMicWhileRinging(callId); // on another call (WhatsApp, a phone call)? say so before they answer
   // Focus the call screen (no ring drawn round Answer); Tab still reaches the buttons.
   setTimeout(() => { const panel = ov.querySelector('[role="dialog"]') || ov; if (!panel.hasAttribute('tabindex')) panel.setAttribute('tabindex', '-1'); panel.setAttribute('data-dialog-focus', ''); panel.focus({ preventScroll: true }); }, 50);
 }
@@ -12383,6 +12563,7 @@ function answerStepLogger(took) {
 let _acceptingCallId = null;
 async function acceptIncomingCall(incomingOverride) {
   const incoming = incomingOverride || pendingIncomingCall;
+  stopMicCheck(incoming);
   stopRingtone();
   if (typeof cancelNativeCallRinging === 'function') cancelNativeCallRinging(incoming?.callId);
   if (!incoming || !fbAuth?.currentUser || !fbDb) return;
@@ -12566,17 +12747,26 @@ async function acceptIncomingCall(incomingOverride) {
   } catch (err) {
     _acceptingCallId = null;
     console.warn('Accept call failed:', err);
-    const micProblem = err && (err.name === 'MediaTimeout' || err.name === 'NotAllowedError' || err.name === 'NotReadableError');
+    if (typeof nativeLog === 'function') nativeLog('call failed: ' + (err?.name || 'error') + ' ' + String(err?.message || '').slice(0, 80));
+    if (isMicBusyError(err)) {
+      // Another call (WhatsApp, a phone call) has the microphone: don't connect a silent call.
+      // The caller is told Busy.
+      const first = (partner?.name || 'them').split(' ')[0];
+      showToast(`Your microphone is busy with another call, like WhatsApp or a phone call. End that call, then call ${first} back.`, 'error', 8000);
+      endCall(false, 'busy');
+      return;
+    }
+    const micProblem = err && (err.name === 'MediaTimeout' || err.name === 'NotAllowedError');
     showToast(micProblem
       ? 'Could not start your microphone. Allow the microphone for Hook Me by Sam, then try again.'
       : 'Could not accept the call. Please try again.', 'error', 7000);
-    if (typeof nativeLog === 'function') nativeLog('call failed: ' + (err?.name || 'error') + ' ' + String(err?.message || '').slice(0, 80));
     endCall(false);
   }
 }
 
 async function declineIncomingCall(incomingOverride) {
   const incoming = incomingOverride || pendingIncomingCall;
+  stopMicCheck(incoming);
   stopRingtone();
   if (typeof cancelNativeCallRinging === 'function') cancelNativeCallRinging(incoming?.callId);
   if (incoming && incoming._unwatch) { try { incoming._unwatch(); } catch (_) {} }
@@ -12761,10 +12951,13 @@ function endCall(showToastMessage = true, explicitStatus = null) {
   // call document (queued ahead of the call-log write below, so it isn't held up behind it).
   const byeSent = sendCallBye(activePeerConnection);
   if (activeCallDocRef && fbAuth?.currentUser) {
-    activeCallDocRef.update({
+    const ended = {
       status: 'ended',
       endedAt: firebase.firestore.FieldValue.serverTimestamp()
-    }).catch(() => {});
+    };
+    // Their microphone was taken by another call when they answered: the caller sees Busy.
+    if (explicitStatus === 'busy') ended.busy = true;
+    activeCallDocRef.update(ended).catch(() => {});
   }
   clearTimeout(window._callRingTimer);
   clearTimeout(window._callConnectTimer);
@@ -12783,7 +12976,9 @@ function endCall(showToastMessage = true, explicitStatus = null) {
 
   if (partnerId) {
     let status = 'completed';
-    if (explicitStatus) {
+    if (explicitStatus === 'busy') {
+      status = (direction === 'outgoing') ? 'no_answer' : 'missed'; // the chat shows it like any unanswered call
+    } else if (explicitStatus) {
       status = explicitStatus;
     } else if (seconds > 0) {
       status = 'completed';
@@ -12866,7 +13061,7 @@ function endCall(showToastMessage = true, explicitStatus = null) {
   isSpeakerOn = false;
   if (typeof updateSpeakerButton === 'function') updateSpeakerButton();
   _pipSwapped = false;
-  if (typeof setPeerNote === 'function') setPeerNote('');
+  if (typeof setPeerNote === 'function') { setSelfCallNote(''); setPeerNote(''); }
   document.getElementById('videoRemoteBg')?.classList.remove('remote-cam-off');
   const rv = document.getElementById('remoteVideoStream'); if (rv) rv.__remote = null;
   const pipEl = document.getElementById('myVideoPip'); if (pipEl) { pipEl.style.left = ''; pipEl.style.top = ''; pipEl.style.right = ''; pipEl.style.bottom = ''; }
@@ -13180,6 +13375,7 @@ function resetCallExtras(type) {
   _renegHandled = 0; _renegPending = 0; _pipSwapped = false; _lastPeerState = {};
   document.getElementById('videoRemoteBg')?.classList.remove('fit-whole');
   setCallStatusNote('');
+  setSelfCallNote('');
   setPeerNote('');
   bindCallVideos();
   // Like WhatsApp: voice calls start on the earpiece, video calls on the loudspeaker.
@@ -13352,7 +13548,7 @@ async function handleCallDocUpdate(data) {
   }
   // What the other person did: muted, camera off.
   const theirs = data.peerState && activeCallPartnerId ? data.peerState[activeCallPartnerId] : null;
-  if (theirs && (theirs.muted !== _lastPeerState.muted || theirs.camOff !== _lastPeerState.camOff)) {
+  if (theirs && (theirs.muted !== _lastPeerState.muted || theirs.camOff !== _lastPeerState.camOff || Boolean(theirs.micBusy) !== Boolean(_lastPeerState.micBusy))) {
     _lastPeerState = { ...theirs };
     showPeerState(theirs);
   }
@@ -13363,20 +13559,31 @@ function publishMyCallState() {
   const ref = activeCallDocRef, uid = fbAuth?.currentUser?.uid;
   if (!ref || !uid) return;
   const camOff = activeCallType === 'video' && (isVideoMuted || !(activeMediaStream && activeMediaStream.getVideoTracks().length));
-  ref.update({ [`peerState.${uid}`]: { muted: Boolean(isAudioMuted), camOff: Boolean(camOff), at: Date.now() } }).catch(() => {});
+  const micBusy = Boolean(activePeerConnection && activePeerConnection.__micBusy);
+  ref.update({ [`peerState.${uid}`]: { muted: Boolean(isAudioMuted), camOff: Boolean(camOff), micBusy, at: Date.now() } }).catch(() => {});
 }
 
 function showPeerState(st) {
   const name = (document.getElementById(activeCallType === 'video' ? 'videoCallName' : 'callName')?.textContent || 'They').split(' ')[0];
   const notes = [];
   if (st.muted) notes.push(`${name} muted their microphone`);
+  else if (st.micBusy) notes.push(`${name}’s microphone is busy with another call, so they can’t talk yet`);
   if (st.camOff && activeCallType === 'video') notes.push(`${name} turned their camera off`);
   setPeerNote(notes.join(' · '));
   const bg = document.getElementById('videoRemoteBg');
   if (bg) bg.classList.toggle('remote-cam-off', Boolean(st.camOff));
 }
+// The note under the name: about the other person (muted, camera off, on another call) and,
+// first, about you (another call has your microphone).
+let _peerNoteText = '', _selfNoteText = '';
 function setPeerNote(text) {
-  document.querySelectorAll('.call-peer-note').forEach(el => { el.textContent = text; el.hidden = !text; });
+  _peerNoteText = text || '';
+  const all = [_selfNoteText, _peerNoteText].filter(Boolean).join(' · ');
+  document.querySelectorAll('.call-peer-note').forEach(el => { el.textContent = all; el.hidden = !all; });
+}
+function setSelfCallNote(text) {
+  _selfNoteText = text || '';
+  setPeerNote(_peerNoteText);
 }
 function setCallStatusNote(text) {
   const v = document.getElementById('videoCallTimer');

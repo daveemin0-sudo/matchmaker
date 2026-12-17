@@ -387,6 +387,8 @@ h1, h2, h3,
 .incoming-call-photo img { width: 100%; height: 100%; object-fit: cover; }
 .incoming-call-name { margin: var(--s-2) 0 0; font-family: var(--font-heading); font-size: 2rem; font-weight: 800; letter-spacing: -0.02em; color: #fff; }
 .incoming-call-sub { margin: 0; color: rgba(255,255,255,0.75); font-size: var(--fs-base); }
+/* Another call (WhatsApp, a phone call) has the microphone: said before they answer. */
+.incoming-call-busy { margin: var(--s-3) auto 0; max-width: 300px; padding: 8px 14px; border-radius: var(--r-pill); background: rgba(0,0,0,0.62); color: #fff; font-size: var(--fs-sm); font-weight: 600; line-height: 1.35; text-align: center; }
 .incoming-call-actions { display: flex; justify-content: space-between; width: 100%; max-width: 300px; }
 .incoming-call-btn { display: flex; flex-direction: column; align-items: center; gap: var(--s-2); border: 0; background: none; color: #fff; font-weight: 600; font-size: var(--fs-sm); cursor: pointer; }
 .incoming-call-btn .i { width: 72px; height: 72px; padding: 22px; border-radius: 50%; box-sizing: border-box; color: #fff; }
