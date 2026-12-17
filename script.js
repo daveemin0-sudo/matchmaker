@@ -8622,7 +8622,8 @@ window.openPhotoVerification = openPhotoVerification;
 // ---------- Scam shield ----------
 // Romance scams usually follow a script: a sad story, then money, airtime, an "investment" or
 // a bank account; or a push to leave the app before anyone has met. The app reads the text on
-// this phone (nothing is sent anywhere) and puts a calm warning under the message.
+// this phone (nothing is sent anywhere) and puts one small banner above the first such message in a
+// chat. No pop-up, nothing blocks reading or replying, and it can be hidden for that chat.
 const SCAM_RULES = [
   { id: 'bank', re: /\b\d{10}\b[\s\S]{0,40}\b(access|gtb|gt ?bank|zenith|uba|first ?bank|opay|palmpay|moniepoint|kuda|wema|fidelity|sterling|polaris|union|fcmb|stanbic|ecobank|keystone|providus|jaiz|account)\b|\b(access|gtb|gt ?bank|zenith|uba|first ?bank|opay|palmpay|moniepoint|kuda|wema|fidelity|sterling|polaris|fcmb|stanbic|ecobank|keystone|account (no|number|num))\b[\s\S]{0,40}\b\d{10}\b/i,
     them: 'This message has bank details.', me: 'You’re sharing bank details.' },
@@ -8635,8 +8636,15 @@ const SCAM_RULES = [
   { id: 'offapp', re: /\b(whats ?app|wa\.me|telegram|hangouts|snapchat|my (number|digits) is|call me on|text me on)\b/i,
     them: 'They want to move off Hook Me.', me: null, early: true }
 ];
-const SCAM_DISMISS_KEY = 'hmbs_scam_dismissed';
+const SCAM_DISMISS_KEY = 'hmbs_scam_dismissed';   // older per-message dismissals, still respected
+const SCAM_BANNER_KEY = 'hmbs_scam_banner';       // { "<chat>:<them|me>": { msg, off } }
 function _scamDismissed() { try { return new Set(JSON.parse(localStorage.getItem(SCAM_DISMISS_KEY) || '[]')); } catch (_) { return new Set(); } }
+function _scamBannerState() { try { const v = JSON.parse(localStorage.getItem(SCAM_BANNER_KEY) || '{}'); return v && typeof v === 'object' ? v : {}; } catch (_) { return {}; } }
+function _saveScamBannerState(state) {
+  const keys = Object.keys(state);
+  if (keys.length > 500) keys.slice(0, keys.length - 500).forEach(k => delete state[k]);
+  try { localStorage.setItem(SCAM_BANNER_KEY, JSON.stringify(state)); } catch (_) {}
+}
 function scamCheck(text, { sent = false, early = true } = {}) {
   const t = String(text || '');
   if (t.length < 6) return null;
@@ -8649,6 +8657,18 @@ function scamCheck(text, { sent = false, early = true } = {}) {
   return null;
 }
 window.scamCheck = scamCheck;
+// One light banner per chat: the first flagged message in a chat keeps it (on every re-render and
+// after a reload) until the person hides it; later flagged messages in that chat get nothing.
+// Warnings about their messages and the note on my own bank details are counted separately.
+// Returns true when the banner belongs above this message. Mutates state when it claims the slot.
+function scamBannerClaim(state, chatId, side, msgId) {
+  const key = `${chatId}:${side}`;
+  const entry = state[key];
+  if (entry && entry.off) return false;
+  if (entry && entry.msg) return entry.msg === String(msgId);
+  state[key] = { msg: String(msgId) };
+  return true;
+}
 function scamShieldHtml(msg, msgId, isSent, partnerId, partnerName) {
   if (!msg || !msg.text || msg.isCall || msg.deleted || msg.deletedForEveryone) return '';
   // "Move off the app" only matters in the first days of a chat.
@@ -8657,25 +8677,33 @@ function scamShieldHtml(msg, msgId, isSent, partnerId, partnerName) {
   const early = (Number(msg.timestamp) || Date.now()) - Number(first) < 3 * 24 * 3600 * 1000;
   const hit = scamCheck(msg.text, { sent: isSent, early });
   if (!hit || _scamDismissed().has(String(msgId))) return '';
+  const side = isSent ? 'me' : 'them';
+  const state = _scamBannerState();
+  const before = JSON.stringify(state[`${partnerId}:${side}`] || null);
+  // A message I sent can change id once the server saves it; keep the banner on it.
+  const held = state[`${partnerId}:${side}`];
+  if (held && !held.off && msg.id && held.msg === String(msg.id)) held.msg = String(msgId);
+  if (!scamBannerClaim(state, String(partnerId), side, msgId)) return '';
+  if (JSON.stringify(state[`${partnerId}:${side}`]) !== before) _saveScamBannerState(state);
   const advice = isSent
-    ? 'Only share bank details with people you know and trust in real life.'
+    ? 'Only share them with people you trust in real life.'
     : (hit.id === 'offapp'
-      ? 'Many scams start by moving the chat elsewhere. Stay here until you’ve met or had a video call.'
-      : 'Never send money, airtime or gift cards to someone you haven’t met in person, whatever the story.');
-  return `<div class="scam-shield ${isSent ? 'is-sent' : ''}" role="note" data-scam-for="${escHtml(String(msgId))}">
+      ? 'Stay here until you’ve met or had a video call.'
+      : 'Never send money, airtime or gift cards to someone you haven’t met.');
+  const chat = escHtml(String(partnerId));
+  return `<div class="scam-shield ${isSent ? 'is-sent' : ''}" role="note" data-scam-for="${escHtml(String(msgId))}" data-scam-chat="${chat}">
       <svg class="i" aria-hidden="true"><use href="#i-shield-alert"/></svg>
-      <div class="scam-shield-text"><b>${escHtml(hit.label)}</b> ${escHtml(advice)}</div>
-      <div class="scam-shield-actions">
-        ${!isSent ? `<button type="button" class="btn btn-ghost btn-sm" onclick="reportUser()">Report</button>` : ''}
-        <button type="button" class="btn btn-ghost btn-sm" onclick="dismissScamShield('${escHtml(String(msgId))}')">OK</button>
-      </div>
+      <span class="scam-shield-text"><b>${escHtml(hit.label)}</b> ${escHtml(advice)}${!isSent ? ` <button type="button" class="scam-shield-report" onclick="reportUser()">Report</button>` : ''}</span>
+      <button type="button" class="scam-shield-close" aria-label="Hide this tip" onclick="dismissScamShield('${chat}','${side}')"><svg class="i" aria-hidden="true"><use href="#i-x"/></svg></button>
     </div>`;
 }
-function dismissScamShield(msgId) {
-  const set = _scamDismissed();
-  set.add(String(msgId));
-  try { localStorage.setItem(SCAM_DISMISS_KEY, JSON.stringify([...set].slice(-500))); } catch (_) {}
-  document.querySelector(`[data-scam-for="${CSS.escape(String(msgId))}"]`)?.remove();
+function dismissScamShield(chatId, side) {
+  const state = _scamBannerState();
+  const key = `${chatId}:${side}`;
+  state[key] = { ...(state[key] || {}), off: true };
+  _saveScamBannerState(state);
+  const sel = `.scam-shield[data-scam-chat="${CSS.escape(String(chatId))}"]${side === 'me' ? '.is-sent' : ':not(.is-sent)'}`;
+  document.querySelectorAll(sel).forEach(el => el.remove());
 }
 window.dismissScamShield = dismissScamShield;
 
@@ -9196,6 +9224,8 @@ function renderChatThread() {
         ${ic('triangle-alert')}<span>Not sent. Tap to retry.</span>
       </button>` : '';
 
+    // Light safety banner sits just above the message it is about (at most once per chat).
+    html += scamShieldHtml(msg, msgId, isSent, partnerId, partner?.name || '');
     html += `
       <div class="msg-row ${isSent ? 'sent' : 'received'} ${isFailed ? 'is-failed-msg' : ''}" data-msg-id="${msgId}"
         ontouchstart="handleMsgTouchStart(event, '${msgId}')"
@@ -9213,7 +9243,6 @@ function renderChatThread() {
         ${reactionBar}
         ${failedRetryHtml}
       </div>`;
-    html += scamShieldHtml(msg, msgId, isSent, partnerId, partner?.name || '');
   });
 
   container.innerHTML = html;
