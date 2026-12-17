@@ -12437,7 +12437,7 @@ function setMyMicBusy(pc, busy) {
 function dismissIncomingCall(callId, reason) {
   const pending = pendingIncomingCall;
   if (!pending || (callId && String(pending.callId) !== String(callId))) return false;
-  stopMicCheck(pending);
+  if (typeof stopMicCheck === 'function') stopMicCheck(pending);
   stopRingtone();
   if (typeof cancelNativeCallRinging === 'function') cancelNativeCallRinging(pending.callId);
   clearTimeout(pending._ringTimer);
@@ -12499,7 +12499,7 @@ function showIncomingCallPrompt(callId, data) {
   pendingIncomingCall = { callId, ...data };
   watchRingingCall(callId, data);
   startIncomingRingTimeout(callId, data);
-  // Already answered on the phone's call screen (Android app): connect, don't ask again.
+  // Answered on the phone's call screen already: connect.
   if (window._nativeAnsweredCallId && window._nativeAnsweredCallId === String(callId)) {
     window._nativeAnsweredCallId = null;
     acceptIncomingCall();
