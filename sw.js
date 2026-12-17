@@ -8,7 +8,7 @@
    - Images, fonts, icons: from the phone first, the network only when missing.
    - Everything else (Firebase, the backend, other sites): never touched here.
    ------------------------------------------------------------------ */
-const SW_VERSION = "v168.0";
+const SW_VERSION = "v169.0";
 const CACHE_NAME = `hmbs-${SW_VERSION}`;
 const V = SW_VERSION.slice(1);
 
@@ -54,6 +54,8 @@ self.addEventListener("fetch", (e) => {
   const url = new URL(req.url);
   if (url.origin !== self.location.origin) return;
   if (url.pathname === "/sw.js" || url.pathname === "/firebase-messaging-sw.js") return;
+  // The ringtone and message sound: played in parts (range requests), which a saved copy can't answer.
+  if (url.pathname.startsWith("/sounds/")) return;
 
   // Opening the app: the saved page at once, refreshed in the background.
   if (req.mode === "navigate" && IN_APP) return;

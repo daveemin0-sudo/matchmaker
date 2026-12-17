@@ -772,18 +772,24 @@ async function refreshAppData({ manual = false, background = false } = {}) {
 }
 
 // PWA Auto-Refresh when returning to app (Instant live sync like WhatsApp)
-document.addEventListener('visibilitychange', () => {
-  if (document.visibilityState === 'visible' && isRealUserLoggedIn()) {
-    console.log('📱 App resumed in foreground — syncing notifications and matches...');
+// Coming back to the app fires both "visible" and "focus": sync once, and a moment after the
+// screen is back, so the screen shows straight away instead of waiting on the sync.
+let _resumeRefreshTimer = null;
+let _resumeRefreshAt = 0;
+function refreshAfterResume() {
+  if (!isRealUserLoggedIn()) return;
+  clearTimeout(_resumeRefreshTimer);
+  _resumeRefreshTimer = setTimeout(() => {
+    if (document.visibilityState !== 'visible' || Date.now() - _resumeRefreshAt < 2000) return;
+    _resumeRefreshAt = Date.now();
     refreshAppData({ background: true });
-  }
+  }, 600);
+}
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'visible') refreshAfterResume();
 });
 
-window.addEventListener('focus', () => {
-  if (isRealUserLoggedIn()) {
-    refreshAppData({ background: true });
-  }
-});
+window.addEventListener('focus', refreshAfterResume);
 
 // Periodic live background sync every 15 seconds (auto-updates while using the app)
 setInterval(() => {
@@ -5514,7 +5520,23 @@ function markConversationAsRead(partnerId) {
   }
 }
 
+let _messageSoundEl = null;
 function playNotificationSound() {
+  phoneRingerMode().then(mode => {
+    if (mode === 'silent' || mode === 'vibrate') return; // the phone is quiet: so is the app
+    try {
+      if (!_messageSoundEl) _messageSoundEl = soundFile('hook-message.mp3');
+      _messageSoundEl.currentTime = 0;
+      const p = _messageSoundEl.play();
+      if (p && typeof p.catch === 'function') p.catch(playMessageChime);
+    } catch (_) {
+      playMessageChime();
+    }
+  });
+}
+
+// The old two-note chime, made on the spot: used only where the sound file can't play.
+function playMessageChime() {
   try {
     const AudioCtx = window.AudioContext || window.webkitAudioContext;
     if (!AudioCtx) return;
@@ -5542,6 +5564,7 @@ function playNotificationSound() {
     gain2.connect(ctx.destination);
     osc2.start(now + 0.1);
     osc2.stop(now + 0.52);
+    setTimeout(() => { try { ctx.close(); } catch (_) {} }, 1000);
   } catch (e) {
     // Audio context auto-play fallback
   }
@@ -11614,13 +11637,75 @@ function logCallInChat({ partnerId, callType, direction, status, durationSeconds
   }
 }
 
+// Hook Me's own ringtone and message sound (made for the app: sounds/README.md). In the Android
+// app they follow the phone's ring setting: nothing on silent, only a buzz on vibrate.
+let ringtoneEl = null;
+let _ringToken = 0;
+let _ringerModeCache = { at: 0, mode: null };
+async function phoneRingerMode() {
+  const p = typeof nativePushPlugin === 'function' ? nativePushPlugin() : null;
+  if (!p || typeof p.getRingerMode !== 'function') return null;
+  if (Date.now() - _ringerModeCache.at < 3000) return _ringerModeCache.mode;
+  try {
+    const r = await p.getRingerMode();
+    _ringerModeCache = { at: Date.now(), mode: (r && r.mode) || null };
+  } catch (_) {
+    _ringerModeCache = { at: Date.now(), mode: null }; // an older app: ring as before
+  }
+  return _ringerModeCache.mode;
+}
+function soundFile(name) {
+  const a = new Audio('/sounds/' + name);
+  a.preload = 'auto';
+  return a;
+}
+// Load both sounds early (about 60 KB) so the first call rings at once.
+setTimeout(() => {
+  try { if (!ringtoneEl) { ringtoneEl = soundFile('hook-ring.mp3'); ringtoneEl.loop = true; } } catch (_) {}
+  try { if (!_messageSoundEl) _messageSoundEl = soundFile('hook-message.mp3'); } catch (_) {}
+}, 4000);
+
 function playRingtone() {
+  const token = ++_ringToken;
   try {
     const AudioCtx = window.AudioContext || window.webkitAudioContext;
-    if (!AudioCtx) return;
-    if (!ringtoneAudioContext) ringtoneAudioContext = new AudioCtx();
-    if (ringtoneAudioContext.state === 'suspended') ringtoneAudioContext.resume().catch(() => {});
+    // Kept running while it rings: the busy-call check listens to the microphone with it.
+    if (AudioCtx && !ringtoneAudioContext) ringtoneAudioContext = new AudioCtx();
+    if (ringtoneAudioContext && ringtoneAudioContext.state === 'suspended') ringtoneAudioContext.resume().catch(() => {});
+  } catch (_) {}
+  if (!pendingIncomingCall) {
+    // Calling out: a buzz only, as before (the other phone does the ringing).
+    if ('vibrate' in navigator) { try { navigator.vibrate([600, 300, 600, 300, 600]); } catch (_) {} }
+    return;
+  }
+  phoneRingerMode().then(mode => {
+    if (token !== _ringToken || !pendingIncomingCall) return;
+    if (mode === 'silent') return;
+    if (mode !== 'vibrate') startRingSound(token);
+    if ('vibrate' in navigator) {
+      try { navigator.vibrate([600, 300, 600, 300, 600]); } catch (_) {}
+    }
+  });
+}
 
+function startRingSound(token) {
+  try {
+    if (!ringtoneEl) { ringtoneEl = soundFile('hook-ring.mp3'); ringtoneEl.loop = true; }
+    if (!ringtoneEl.paused) return;
+    ringtoneEl.currentTime = 0;
+    const p = ringtoneEl.play();
+    if (p && typeof p.catch === 'function') {
+      p.catch(() => { if (token === _ringToken && pendingIncomingCall) startRingChime(); });
+    }
+  } catch (_) {
+    startRingChime();
+  }
+}
+
+// The old ring, made on the spot: used only where the sound file can't play.
+function startRingChime() {
+  try {
+    if (!ringtoneAudioContext) return;
     function playChime() {
       if (!pendingIncomingCall || !ringtoneAudioContext) return;
       try {
@@ -11643,19 +11728,17 @@ function playRingtone() {
         osc2.stop(now + 1.6);
       } catch (_) {}
     }
-
     playChime();
     clearInterval(callRingtoneInterval);
     callRingtoneInterval = setInterval(playChime, 2500);
-    if ('vibrate' in navigator) {
-      try { navigator.vibrate([600, 300, 600, 300, 600]); } catch (_) {}
-    }
   } catch (_) {}
 }
 
 function stopRingtone() {
+  _ringToken++;
   clearInterval(callRingtoneInterval);
   callRingtoneInterval = null;
+  if (ringtoneEl) { try { ringtoneEl.pause(); ringtoneEl.currentTime = 0; } catch (_) {} }
   if ('vibrate' in navigator) {
     try { navigator.vibrate(0); } catch (_) {}
   }
@@ -11892,6 +11975,8 @@ window.getVideoCallConstraints = getVideoCallConstraints;
 // Starts the microphone/camera right away, so it runs while the call document and TURN servers
 // load instead of after them (faster connecting).
 function startCallMedia(type) {
+  // A video call answered from the ringing screen: its camera, already on, carries on into the call.
+  let heldVideoTrack = stopRingPreview(null, type === 'video');
   const gum = (constraints) => Promise.race([
     navigator.mediaDevices.getUserMedia(constraints),
     new Promise((_, reject) => setTimeout(() => {
@@ -11902,6 +11987,13 @@ function startCallMedia(type) {
   ]);
   const audio = { echoCancellation: true, noiseSuppression: true, autoGainControl: true };
   if (type !== 'video') return gum({ audio });
+  if (heldVideoTrack && (currentFacingMode || 'user') !== 'user') { try { heldVideoTrack.stop(); } catch (_) {} heldVideoTrack = null; }
+  if (heldVideoTrack && heldVideoTrack.readyState === 'live') {
+    // The ringing screen's camera is already on: add the microphone to it instead of starting
+    // the camera again (that took up to a second, and some phones refuse a second camera).
+    return gum({ audio }).then(a => new MediaStream([heldVideoTrack, ...a.getAudioTracks()]),
+      e => { try { heldVideoTrack.stop(); } catch (_) {} throw e; });
+  }
   return gum({ video: getVideoCallConstraints(currentFacingMode || 'user'), audio })
     .catch(() => gum({ video: { facingMode: currentFacingMode || 'user', width: { ideal: 1280 }, height: { ideal: 720 } }, audio }))
     .catch(() => gum({ video: true, audio: true }));
@@ -11978,6 +12070,7 @@ async function wireCallPeerConnection(type, pc, callRef, streamPromise) {
 
   activeMediaStream = stream;
   try { if (stream.getAudioTracks().length) rememberMicWorks(); } catch (_) {} // so the ringing screen may check it later
+  try { if (stream.getVideoTracks().length) rememberCamWorks(); } catch (_) {} // so a video call can show you before you answer
   activeMediaStream.getTracks().forEach(track => pc.addTrack(track, activeMediaStream));
   wireCallControlChannel(pc);
 
@@ -12412,6 +12505,85 @@ async function micAllowedBefore() {
 function rememberMicWorks() {
   try { localStorage.setItem('hm_mic_ok', '1'); } catch (_) {}
 }
+function rememberCamWorks() {
+  try { localStorage.setItem('hm_cam_ok', '1'); } catch (_) {}
+}
+async function camAllowedBefore() {
+  try { if (localStorage.getItem('hm_cam_ok') === '1') return true; } catch (_) {}
+  try {
+    const p = navigator.permissions && await navigator.permissions.query({ name: 'camera' });
+    return !!p && p.state === 'granted';
+  } catch (_) { return false; }
+}
+
+// A video call ringing with the app open: your own front camera fills the ringing screen before
+// you answer, like WhatsApp. Only when the camera was allowed before (it never asks while it
+// rings), only while the app is on screen, and never for voice calls. Off on Decline, a missed
+// call or leaving the app; on Answer the same camera carries on into the call.
+let _ringPreview = null; // { pending, stream } while your camera shows on the ringing screen
+async function startRingPreview(pending) {
+  if (!pending || !navigator.mediaDevices?.getUserMedia) return;
+  if (!(pending.type === 'video' || pending.callType === 'video')) return;
+  if (_ringPreview || pending._previewStarting || document.visibilityState !== 'visible') return;
+  if (!(await camAllowedBefore()) || pendingIncomingCall !== pending) return;
+  pending._previewStarting = true;
+  let stream = null;
+  try {
+    const video = typeof getVideoCallConstraints === 'function' ? getVideoCallConstraints('user') : { facingMode: 'user' };
+    stream = await navigator.mediaDevices.getUserMedia({ video, audio: false });
+  } catch (_) {
+    stream = null; // busy or not allowed: keep the ringing screen as it is
+  } finally {
+    pending._previewStarting = false;
+  }
+  if (!stream) return;
+  const ov = document.getElementById('incomingCallPrompt');
+  if (pendingIncomingCall !== pending || !ov || _ringPreview || document.visibilityState !== 'visible') {
+    stream.getTracks().forEach(t => { try { t.stop(); } catch (_) {} });
+    return;
+  }
+  _ringPreview = { pending, stream };
+  let v = ov.querySelector('.incoming-call-self');
+  if (!v) {
+    v = document.createElement('video');
+    v.className = 'incoming-call-self';
+    v.setAttribute('aria-hidden', 'true');
+    v.muted = true; v.autoplay = true; v.playsInline = true;
+    v.setAttribute('playsinline', '');
+    ov.insertBefore(v, ov.querySelector('.incoming-call-top'));
+  }
+  v.srcObject = stream;
+  const shown = () => { if (_ringPreview && _ringPreview.stream === stream) ov.classList.add('has-self'); };
+  v.addEventListener('playing', shown, { once: true });
+  v.play().catch(() => {});
+}
+// Stops the preview (of that ringing call, or any when null); `keep` hands its live camera to
+// the call instead of stopping it.
+function stopRingPreview(pending, keep) {
+  const cur = _ringPreview;
+  if (!cur || (pending && cur.pending !== pending)) return null;
+  _ringPreview = null;
+  const stream = cur.stream;
+  const ov = document.getElementById('incomingCallPrompt');
+  if (ov) {
+    ov.classList.remove('has-self');
+    const v = ov.querySelector('.incoming-call-self');
+    if (v) v.srcObject = null;
+  }
+  if (!stream) return null;
+  const track = stream.getVideoTracks()[0];
+  if (keep && track && track.readyState === 'live') return track;
+  stream.getTracks().forEach(t => { try { t.stop(); } catch (_) {} });
+  return null;
+}
+if (typeof document !== 'undefined' && typeof document.addEventListener === 'function') {
+  document.addEventListener('visibilitychange', () => {
+    const pending = pendingIncomingCall;
+    if (!pending) return;
+    if (document.visibilityState === 'hidden') stopRingPreview(pending);
+    else startRingPreview(pending);
+  });
+}
 
 // Listens to the microphone for `ms`: true if every sample is exactly zero (another call has
 // it; a real microphone always picks up some sound), false if anything was heard, null if it
@@ -12528,6 +12700,7 @@ function dismissIncomingCall(callId, reason) {
   const pending = pendingIncomingCall;
   if (!pending || (callId && String(pending.callId) !== String(callId))) return false;
   if (typeof stopMicCheck === 'function') stopMicCheck(pending);
+  stopRingPreview(pending);
   stopRingtone();
   if (typeof cancelNativeCallRinging === 'function') cancelNativeCallRinging(pending.callId);
   clearTimeout(pending._ringTimer);
@@ -12633,6 +12806,7 @@ function showIncomingCallPrompt(callId, data) {
   });
   (document.querySelector('.app-shell') || document.body).appendChild(ov);
   checkMicWhileRinging(callId); // on another call (WhatsApp, a phone call)? say so before they answer
+  if (isVideo) startRingPreview(pendingIncomingCall); // see yourself before you answer, like WhatsApp
   // Focus the call screen (no ring drawn round Answer); Tab still reaches the buttons.
   setTimeout(() => { const panel = ov.querySelector('[role="dialog"]') || ov; if (!panel.hasAttribute('tabindex')) panel.setAttribute('tabindex', '-1'); panel.setAttribute('data-dialog-focus', ''); panel.focus({ preventScroll: true }); }, 50);
 }
@@ -12857,6 +13031,7 @@ async function acceptIncomingCall(incomingOverride) {
 async function declineIncomingCall(incomingOverride) {
   const incoming = incomingOverride || pendingIncomingCall;
   stopMicCheck(incoming);
+  stopRingPreview(incoming);
   stopRingtone();
   if (typeof cancelNativeCallRinging === 'function') cancelNativeCallRinging(incoming?.callId);
   if (incoming && incoming._unwatch) { try { incoming._unwatch(); } catch (_) {} }

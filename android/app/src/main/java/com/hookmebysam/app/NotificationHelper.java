@@ -10,7 +10,6 @@ import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.media.AudioAttributes;
 import android.media.AudioManager;
-import android.media.RingtoneManager;
 import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
@@ -28,14 +27,24 @@ import java.util.concurrent.ConcurrentHashMap;
 /** Builds every notification the app shows: ringing calls, missed calls, messages, matches. */
 public final class NotificationHelper {
 
-    // New id for the same reason as messages: an early build left "hmbs_calls" on some phones
-    // without pop-ups, so calls only showed in the notification panel.
-    static final String CH_CALLS = "hmbs_calls_v2";
+    // A channel's sound can't be changed after it exists, so the Hook Me ringtone and message
+    // sound came with new ids (v3). Before: "hmbs_calls" (some phones had no pop-ups) and
+    // "hmbs_calls_v2" (the phone's own ringtone). The old ones are removed.
+    static final String CH_CALLS = "hmbs_calls_v3";
     static final String CH_CALLS_OLD = "hmbs_calls";
-    // A channel's importance can't be raised after it exists, and phones that installed an
-    // early build kept "hmbs_messages" without pop-ups. A new id gets pop-up banners everywhere.
-    static final String CH_MESSAGES = "hmbs_messages_v2";
+    static final String CH_CALLS_V2 = "hmbs_calls_v2";
+    // Same for messages: "hmbs_messages" (no pop-ups on early builds), then "hmbs_messages_v2".
+    static final String CH_MESSAGES = "hmbs_messages_v3";
     static final String CH_MESSAGES_OLD = "hmbs_messages";
+    static final String CH_MESSAGES_V2 = "hmbs_messages_v2";
+
+    /** Hook Me's own sounds (made for the app, see sounds/README.md). Silent mode still silences them. */
+    static android.net.Uri ringSound(Context ctx) {
+        return android.net.Uri.parse("android.resource://" + ctx.getPackageName() + "/" + R.raw.hook_ring);
+    }
+    static android.net.Uri messageSound(Context ctx) {
+        return android.net.Uri.parse("android.resource://" + ctx.getPackageName() + "/" + R.raw.hook_message);
+    }
     static final String CH_GENERAL = "hmbs_general";
 
     /** "open" (tap a notification), "answer" (answer a call), "incoming" (the call screen). */
@@ -69,8 +78,8 @@ public final class NotificationHelper {
         List<NotificationChannel> channels = new ArrayList<>();
 
         NotificationChannel calls = new NotificationChannel(CH_CALLS, "Calls", NotificationManager.IMPORTANCE_HIGH);
-        calls.setDescription("Incoming voice and video calls. Rings like a phone call.");
-        calls.setSound(RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE), new AudioAttributes.Builder()
+        calls.setDescription("Incoming voice and video calls. Rings with the Hook Me ringtone (you can pick another here).");
+        calls.setSound(ringSound(ctx), new AudioAttributes.Builder()
                 .setUsage(AudioAttributes.USAGE_NOTIFICATION_RINGTONE)
                 .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
                 .build());
@@ -85,14 +94,15 @@ public final class NotificationHelper {
         messages.enableVibration(true);
         messages.enableLights(true);
         messages.setShowBadge(true);
-        messages.setSound(RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION), new AudioAttributes.Builder()
+        messages.setSound(messageSound(ctx), new AudioAttributes.Builder()
                 .setUsage(AudioAttributes.USAGE_NOTIFICATION_COMMUNICATION_INSTANT)
                 .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
                 .build());
         messages.setLockscreenVisibility(Notification.VISIBILITY_PRIVATE);
         channels.add(messages);
-        if (nm.getNotificationChannel(CH_MESSAGES_OLD) != null) nm.deleteNotificationChannel(CH_MESSAGES_OLD);
-        if (nm.getNotificationChannel(CH_CALLS_OLD) != null) nm.deleteNotificationChannel(CH_CALLS_OLD);
+        for (String old : new String[]{CH_MESSAGES_OLD, CH_MESSAGES_V2, CH_CALLS_OLD, CH_CALLS_V2}) {
+            if (nm.getNotificationChannel(old) != null) nm.deleteNotificationChannel(old);
+        }
 
         NotificationChannel general = new NotificationChannel(CH_GENERAL, "Matches and likes", NotificationManager.IMPORTANCE_DEFAULT);
         general.setDescription("New matches, likes and account notices.");
@@ -187,7 +197,7 @@ public final class NotificationHelper {
                         new androidx.core.app.Person.Builder().setName(callerName).setImportant(true).build(),
                         declinePi, answerPi).setIsVideo(isVideo))
                 // Android 7 (no channels): ring and vibrate from the notification itself.
-                .setSound(RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE), AudioManager.STREAM_RING)
+                .setSound(ringSound(ctx), AudioManager.STREAM_RING)
                 .setVibrate(CALL_VIBRATION);
         Notification n = b.build();
         n.flags |= Notification.FLAG_INSISTENT; // keep ringing until answered, declined or cancelled

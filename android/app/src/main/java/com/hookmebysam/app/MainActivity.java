@@ -218,12 +218,129 @@ public class MainActivity extends BridgeActivity {
     @Override
     public void onPause() {
         visible = false;
+        keepLastFrame();
         super.onPause();
+    }
+
+    // ---- Coming back to the app shows the last screen at once, not black ----
+    // Android's web view lets go of what it had drawn while another app is on screen, so coming
+    // back showed a dark empty screen for a moment until it drew everything again. So: keep a
+    // picture of the screen as the app leaves, show it the instant the app comes back, and take
+    // it away (with a quick fade) once the web view has drawn the real screen again.
+    private final Handler coverHandler = new Handler(Looper.getMainLooper());
+    private final Handler copyHandler = new Handler(Looper.getMainLooper());
+    private android.graphics.Bitmap lastFrame;
+    private int lastFrameUiMode;
+    private boolean stoppedSinceFrame;
+    private android.graphics.drawable.BitmapDrawable resumeCover;
+    private static final long COVER_MAX_MS = 1_500L;
+
+    private android.webkit.WebView webViewOrNull() {
+        try { return getBridge() != null ? getBridge().getWebView() : null; } catch (Exception e) { return null; }
+    }
+
+    private void keepLastFrame() {
+        removeResumeCover(false); // leaving again straight away: picture the real screen
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O || callActive || connectingView != null) { lastFrame = null; return; }
+        final android.webkit.WebView wv = webViewOrNull();
+        final android.view.Window w = getWindow();
+        if (wv == null || w == null || w.peekDecorView() == null || wv.getWidth() == 0 || wv.getHeight() == 0) return;
+        try {
+            int[] at = new int[2];
+            wv.getLocationInWindow(at);
+            android.graphics.Rect area = new android.graphics.Rect(at[0], at[1], at[0] + wv.getWidth(), at[1] + wv.getHeight());
+            // Half the memory of a full-colour picture, and it is on screen for only a moment.
+            final android.graphics.Bitmap bmp = (lastFrame != null && !lastFrame.isRecycled()
+                    && lastFrame.getWidth() == wv.getWidth() && lastFrame.getHeight() == wv.getHeight())
+                    ? lastFrame
+                    : android.graphics.Bitmap.createBitmap(wv.getWidth(), wv.getHeight(), android.graphics.Bitmap.Config.RGB_565);
+            final int uiMode = getResources().getConfiguration().uiMode;
+            lastFrame = null; // only a finished picture is used
+            android.view.PixelCopy.request(w, area, bmp, result -> {
+                if (result == android.view.PixelCopy.SUCCESS) {
+                    lastFrame = bmp;
+                    lastFrameUiMode = uiMode;
+                }
+            }, copyHandler);
+        } catch (Throwable e) {
+            lastFrame = null; // out of memory or not allowed here: come back as before
+        }
+    }
+
+    private void showResumeCover() {
+        final android.webkit.WebView wv = webViewOrNull();
+        final android.graphics.Bitmap bmp = lastFrame;
+        if (wv == null || bmp == null || bmp.isRecycled() || resumeCover != null) return;
+        if (callActive || connectingView != null || warming) return;
+        // A turned phone or a switch between light and dark: the old picture would be wrong.
+        if (bmp.getWidth() != wv.getWidth() || bmp.getHeight() != wv.getHeight()
+                || lastFrameUiMode != getResources().getConfiguration().uiMode) return;
+        resumeCover = new android.graphics.drawable.BitmapDrawable(getResources(), bmp);
+        resumeCover.setBounds(0, 0, wv.getWidth(), wv.getHeight());
+        wv.getOverlay().add(resumeCover);
+        final long shownAt = android.os.SystemClock.uptimeMillis();
+        coverHandler.postDelayed(() -> removeResumeCover(false), COVER_MAX_MS);
+        try {
+            // Called once the web view's real screen is ready to draw; two frames later it is up.
+            wv.postVisualStateCallback(shownAt, new android.webkit.WebView.VisualStateCallback() {
+                @Override public void onComplete(long requestId) {
+                    android.view.Choreographer.getInstance().postFrameCallback(t1 ->
+                            android.view.Choreographer.getInstance().postFrameCallback(t2 -> removeResumeCover(true)));
+                }
+            });
+        } catch (Throwable e) {
+            coverHandler.postDelayed(() -> removeResumeCover(true), 250);
+        }
+    }
+
+    private void removeResumeCover(boolean fade) {
+        final android.graphics.drawable.BitmapDrawable cover = resumeCover;
+        if (cover == null) return;
+        resumeCover = null;
+        coverHandler.removeCallbacksAndMessages(null);
+        final android.webkit.WebView wv = webViewOrNull();
+        if (wv == null) return;
+        if (!fade) { wv.getOverlay().remove(cover); return; }
+        android.animation.ValueAnimator a = android.animation.ValueAnimator.ofInt(255, 0);
+        a.setDuration(140);
+        a.addUpdateListener(v -> { cover.setAlpha((int) v.getAnimatedValue()); wv.invalidate(); });
+        a.addListener(new android.animation.AnimatorListenerAdapter() {
+            @Override public void onAnimationEnd(android.animation.Animator x) { wv.getOverlay().remove(cover); }
+        });
+        a.start();
+    }
+
+    @Override
+    public void onStart() {
+        super.onStart();
+        if (stoppedSinceFrame) showResumeCover();
+        stoppedSinceFrame = false;
+    }
+
+    @Override
+    public boolean dispatchTouchEvent(android.view.MotionEvent ev) {
+        // A tap must land on the real screen, never on the picture of it.
+        if (resumeCover != null && ev.getActionMasked() == android.view.MotionEvent.ACTION_DOWN) removeResumeCover(false);
+        return super.dispatchTouchEvent(ev);
+    }
+
+    @Override
+    public void onTrimMemory(int level) {
+        super.onTrimMemory(level);
+        // The phone needs memory back: the picture goes (the app then comes back as before).
+        if (level >= android.content.ComponentCallbacks2.TRIM_MEMORY_MODERATE && resumeCover == null) lastFrame = null;
+    }
+
+    @Override
+    public void onLowMemory() {
+        super.onLowMemory();
+        if (resumeCover == null) lastFrame = null;
     }
 
     @Override
     public void onStop() {
         super.onStop();
+        stoppedSinceFrame = true;
         visible = false;
         // Only an answered call may show over the lock screen; the rest of the app may not.
         // (During a call the screen turns off near the ear: that must not hide the call.)

@@ -3296,11 +3296,35 @@ async function keepViewOnceEvidence(reporterId, reportedUserId) {
   return kept.slice(0, 10);
 }
 
+// The caller's photo for the phone's ringing screen. A profile's first photo field can hold a
+// picture still being uploaded (a data: link) or nothing, while a later one is a web link: use
+// the first web link of image, avatar and photos (strings or { url }), then the public profile,
+// then the sign-in account's photo. Before, a non-web first field meant no photo at all.
+function firstWebPhoto(d) {
+  if (!d) return '';
+  const list = [d.image, d.avatar, ...(Array.isArray(d.photos) ? d.photos : []), d.photoURL];
+  for (const v of list) {
+    const raw = String((v && typeof v === 'object' ? (v.url || v.secure_url) : v) || '');
+    if (/^https:\/\//.test(raw) && raw.length <= 1500) return raw;
+  }
+  return '';
+}
 function callerPhotoUrl(d) {
-  const raw = String((d && (d.image || d.avatar || (Array.isArray(d.photos) && d.photos[0]))) || '');
-  if (!/^https:\/\//.test(raw) || raw.length > 1500) return '';
+  const raw = firstWebPhoto(d);
+  if (!raw) return '';
   // Our Cloudinary: ask for a 320px square around the face.
   return raw.replace(/^(https:\/\/res\.cloudinary\.com\/[^/]+\/image\/upload\/)(v\d+\/)/, '$1c_fill,g_face,w_320,h_320,q_auto,f_jpg/$2');
+}
+async function callerPhotoFor(uid, userData) {
+  let url = callerPhotoUrl(userData);
+  if (url) return url;
+  try {
+    const pub = await db.collection('public_profiles').doc(uid).get();
+    url = callerPhotoUrl(pub.exists ? pub.data() : null);
+    if (url) return url;
+  } catch (_) {}
+  try { url = callerPhotoUrl({ photoURL: (await admin.auth().getUser(uid)).photoURL }); } catch (_) {}
+  return url || '';
 }
 
 app.post('/fcm/incoming-call', requireAuth, async (req, res) => {
@@ -3327,7 +3351,7 @@ app.post('/fcm/incoming-call', requireAuth, async (req, res) => {
         callerId: req.user.uid,
         callerName: String(callerName),
         // A small copy of their main photo for the phone's incoming-call screen.
-        callerPhoto: callerPhotoUrl(callerDoc.data()),
+        callerPhoto: await callerPhotoFor(req.user.uid, callerDoc.data()),
         // Lets Decline on the phone's call screen reach the caller even with the app closed.
         actionToken: makePushActionToken(partnerId, String(matchId))
       }
