@@ -135,7 +135,11 @@
   border: 1px solid var(--border-strong); border-radius: var(--r-pill);
   background: transparent; color: var(--text-2); font-size: var(--fs-sm); font-weight: 600; white-space: nowrap;
 }
-button.chip:hover { border-color: var(--text-3); color: var(--text); }
+/* Hover only where a mouse can hover, and never over a picked chip, so on phones the
+   chip you just tapped keeps its picked colour instead of a leftover hover colour. */
+@media (hover: hover) {
+  button.chip:not([aria-pressed="true"]):not(.is-selected):not(.selected):hover { border-color: var(--text-3); color: var(--text); }
+}
 .chip[aria-pressed="true"],
 .chip.is-selected { background: var(--primary-soft); border-color: var(--primary-text); color: var(--primary-text); }
 .chip-static { border-color: var(--border); background: var(--surface-raised); }
@@ -225,7 +229,7 @@ a.row:hover { background: var(--surface-raised); }
   font-size: var(--fs-base); font-weight: 600; text-align: left;
   transition: border-color var(--dur-1), background var(--dur-1);
 }
-.choice:hover { border-color: var(--text-3); }
+@media (hover: hover) { .choice:not([aria-checked="true"]):not(.selected):hover { border-color: var(--text-3); } }
 .choice .i { color: var(--text-3); }
 .choice[aria-checked="true"],
 .choice.selected {
@@ -235,6 +239,15 @@ a.row:hover { background: var(--surface-raised); }
 .choice.selected .i { color: var(--primary-text); }
 .chip-choice { min-height: 40px; padding: 0 var(--s-4); font-size: var(--fs-base); }
 .chip-choice.selected { background: var(--primary-soft); border-color: var(--primary-text); color: var(--primary-text); }
+/* A small tick on picked chips and options, so "picked" never depends on colour alone. */
+.chip-choice[aria-pressed="true"]::before,
+.chip-choice.selected::before,
+.choice-grid > .choice[aria-checked="true"]:not(:has(.i))::before {
+  content: ""; flex: none; width: 14px; height: 14px; margin-right: 2px;
+  background: currentColor;
+  -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='3.2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M5 12.5l4.5 4.5L19 7.5'/%3E%3C/svg%3E") center / contain no-repeat;
+          mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='3.2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M5 12.5l4.5 4.5L19 7.5'/%3E%3C/svg%3E") center / contain no-repeat;
+}
 
 /* ---------- Photo grid (sign-up, edit profile) ---------- */
 .photo-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--s-2); }
@@ -345,7 +358,12 @@ a.row:hover { background: var(--surface-raised); }
   background: var(--surface-raised); color: var(--text);
   border: 1px solid var(--border-strong); border-radius: var(--r-md);
   box-shadow: var(--shadow-2);
+  /* Opens from the corner it hangs from: a quick fade and a small scale, no bounce. */
+  transform-origin: top right;
+  animation: menu-in 200ms var(--ease-out);
 }
+@keyframes menu-in { from { opacity: 0; transform: translateY(-4px) scale(0.95); } }
+@media (prefers-reduced-motion: reduce) { .menu { animation: none; } }
 .menu-item {
   display: flex; align-items: center; gap: var(--s-3);
   width: 100%; min-height: 44px; padding: 0 var(--s-3);
@@ -466,6 +484,8 @@ a.row:hover { background: var(--surface-raised); }
 
 /* ---------- Star rating ---------- */
 .rating-stars { display: flex; justify-content: center; gap: var(--s-1); }
+.rating-hint { margin: 0; text-align: center; }
+.rating-hint[hidden] { display: none; }
 .rating-star-btn { width: var(--tap); height: var(--tap); display: grid; place-items: center; padding: 0; border: 0; border-radius: var(--r-sm); background: none; color: var(--border-strong); }
 .rating-star-btn .i { width: 32px; height: 32px; }
 .rating-star-btn.active { color: var(--gold); }

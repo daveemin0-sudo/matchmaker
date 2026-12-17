@@ -1771,7 +1771,7 @@ async function verifyPhoneOwnershipOnly(phoneNumber, otpCode) {
     console.warn('Backend verify-phone unreachable:', err.message);
   }
 
-  showToast('Invalid verification code. Please try again.', 'error');
+  showToast('We couldn’t check that code just now. Check your connection and try again.', 'error');
   return { success: false };
 }
 

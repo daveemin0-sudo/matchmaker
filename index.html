@@ -40,23 +40,23 @@
   <link rel="preconnect" href="https://www.gstatic.com" crossorigin>
   <link rel="preconnect" href="https://firestore.googleapis.com" crossorigin>
   <link rel="preconnect" href="https://matchmaker-ohio.onrender.com" crossorigin>
-  <link rel="stylesheet" href="style.css?v=167.0">
-  <link rel="stylesheet" href="premium.css?v=167.0">
+  <link rel="stylesheet" href="style.css?v=168.0">
+  <link rel="stylesheet" href="premium.css?v=168.0">
   <link rel="preload" href="fonts/plus-jakarta-sans-latin-wght-normal.woff2" as="font" type="font/woff2" crossorigin>
-  <link rel="stylesheet" href="css/tokens.css?v=167.0">
-  <link rel="stylesheet" href="css/base.css?v=167.0">
-  <link rel="stylesheet" href="css/components.css?v=167.0">
-  <link rel="stylesheet" href="css/shell.css?v=167.0">
-  <link rel="stylesheet" href="css/auth.css?v=167.0">
-  <link rel="stylesheet" href="css/discovery.css?v=167.0">
-  <link rel="stylesheet" href="css/matches.css?v=167.0">
-  <link rel="stylesheet" href="css/paywall.css?v=167.0">
-  <link rel="stylesheet" href="css/inbox.css?v=167.0">
-  <link rel="stylesheet" href="css/chat.css?v=167.0">
-  <link rel="stylesheet" href="css/call.css?v=167.0">
-  <link rel="stylesheet" href="css/account.css?v=167.0">
-  <link rel="stylesheet" href="css/social.css?v=167.0">
-  <link rel="stylesheet" href="css/theme-bold.css?v=167.0">
+  <link rel="stylesheet" href="css/tokens.css?v=168.0">
+  <link rel="stylesheet" href="css/base.css?v=168.0">
+  <link rel="stylesheet" href="css/components.css?v=168.0">
+  <link rel="stylesheet" href="css/shell.css?v=168.0">
+  <link rel="stylesheet" href="css/auth.css?v=168.0">
+  <link rel="stylesheet" href="css/discovery.css?v=168.0">
+  <link rel="stylesheet" href="css/matches.css?v=168.0">
+  <link rel="stylesheet" href="css/paywall.css?v=168.0">
+  <link rel="stylesheet" href="css/inbox.css?v=168.0">
+  <link rel="stylesheet" href="css/chat.css?v=168.0">
+  <link rel="stylesheet" href="css/call.css?v=168.0">
+  <link rel="stylesheet" href="css/account.css?v=168.0">
+  <link rel="stylesheet" href="css/social.css?v=168.0">
+  <link rel="stylesheet" href="css/theme-bold.css?v=168.0">
   <meta name="theme-color" content="#0A0710" id="metaThemeColor">
   <!-- No automatic reload when an app update arrives: the service worker fetches the page,
        scripts and styles from the network first, so the app already opened on the newest code.
@@ -1670,9 +1670,12 @@
             <button type="button" class="btn btn-secondary btn-block" onclick="handleLogout()">
               <svg class="i" aria-hidden="true"><use href="#i-log-out"/></svg>Sign out
             </button>
-            <button type="button" class="btn btn-danger btn-block" onclick="handleDeleteAccount()">
-              <svg class="i" aria-hidden="true"><use href="#i-trash-2"/></svg>Delete account
-            </button>
+            <div class="acct-danger-zone">
+              <button type="button" class="btn btn-danger btn-block" onclick="handleDeleteAccount()">
+                <svg class="i" aria-hidden="true"><use href="#i-trash-2"/></svg>Delete account
+              </button>
+              <p class="acct-danger-note">Deletes your profile, matches and messages for good.</p>
+            </div>
           </section>
 
           <footer class="acct-foot">
@@ -2237,7 +2240,7 @@
   <!-- Paystack Inline Payment Gateway SDK -->
 
   <!-- Firebase v9 Compat SDKs (Auth, Firestore, Storage) -->
-  <script src="legal-content.js?v=167.0" defer></script>
+  <script src="legal-content.js?v=168.0" defer></script>
   <script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-app-compat.js"></script>
   <script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-auth-compat.js"></script>
   <script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-firestore-compat.js"></script>
@@ -2245,13 +2248,13 @@
   <script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-storage-compat.js"></script>
 
   <!-- Firebase & Paystack Adapter Module -->
-  <script src="firebase-config.js?v=167.0"></script>
+  <script src="firebase-config.js?v=168.0"></script>
 
   <!-- Main Application Logic -->
-  <script src="script.js?v=167.0"></script>
-  <script src="photo-editor.js?v=167.0"></script>
-  <script src="stickers.js?v=167.0"></script>
-  <script src="profile-view.js?v=167.0"></script>
+  <script src="script.js?v=168.0"></script>
+  <script src="photo-editor.js?v=168.0"></script>
+  <script src="stickers.js?v=168.0"></script>
+  <script src="profile-view.js?v=168.0"></script>
 
     <!-- =====================================================
          MODAL: PREVIEW AS MATCH (Interactive Discovery Card Preview)
@@ -2487,6 +2490,7 @@
           <button type="button" class="rating-star-btn" role="radio" aria-checked="false" data-star="4" onclick="setRatingScore(4)" aria-label="4 stars"><svg class="i i-lg" aria-hidden="true"><use href="#i-star"/></svg></button>
           <button type="button" class="rating-star-btn" role="radio" aria-checked="false" data-star="5" onclick="setRatingScore(5)" aria-label="5 stars"><svg class="i i-lg" aria-hidden="true"><use href="#i-star"/></svg></button>
         </div>
+        <p class="field-hint rating-hint" id="ratingHint">Tap a star to choose your rating, then Send.</p>
         <div class="field" id="ratingFeedbackArea" style="display:none">
           <label class="field-label" for="ratingFeedbackText">What could we improve?</label>
           <textarea class="textarea" id="ratingFeedbackText" rows="3" maxlength="1000"></textarea>

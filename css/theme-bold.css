@@ -491,8 +491,8 @@ h1, h2, h3,
 .compare-levels th, .compare-levels td { padding-left: 4px; padding-right: 4px; text-align: center; font-size: var(--fs-sm); }
 .compare-levels th[scope="row"] { text-align: left; }
 
-.header-btn-boost { color: #a78bfa; gap: 2px; width: auto; min-width: 40px; padding: 0 8px; }
-.header-btn-boost.is-active { color: #fff; background: linear-gradient(135deg, #7c3aed, #c026d3); border-radius: 999px; }
+.header-btn-boost { color: var(--primary-text); gap: 2px; width: auto; min-width: 40px; padding: 0 8px; }
+.header-btn-boost.is-active { color: #fff; background: var(--glow); border-radius: 999px; }
 .boost-time { font-size: 12px; font-weight: 800; }
 .boost-time:empty { display: none; }
 
@@ -768,7 +768,7 @@ body, .app-shell { background-color: var(--bg); }
 }
 .btn:active:not(:disabled), .circ-btn:active, .header-btn:active,
 .chat-send-btn:active, .chat-mic-btn:active { transform: scale(0.94); }
-.circ-btn, .header-btn, .chat-send-btn, .chat-mic-btn { transition: transform 160ms cubic-bezier(.3,1.5,.5,1), background var(--dur-1), box-shadow var(--dur-1); }
+.circ-btn, .header-btn, .chat-send-btn, .chat-mic-btn { transition: transform 160ms var(--ease-out), background var(--dur-1), box-shadow var(--dur-1); }
 .header-btn { background: var(--surface); border: 1px solid var(--border); }
 
 /* ---------- Bottom tabs: a floating dock ---------- */
@@ -783,7 +783,7 @@ body, .app-shell { background-color: var(--bg); }
   box-shadow: 0 10px 30px rgba(0,0,0,.28);
 }
 .nav-tab { padding: 6px 0 4px; border-radius: 22px; gap: 3px; color: var(--text-3); }
-.nav-tab .nav-icon-wrap { width: 52px; height: 32px; display: grid; place-items: center; border-radius: 16px; background: transparent !important; transition: background 200ms var(--ease-out), transform 200ms cubic-bezier(.3,1.5,.5,1); }
+.nav-tab .nav-icon-wrap { width: 52px; height: 32px; display: grid; place-items: center; border-radius: 16px; background: transparent !important; transition: background 200ms var(--ease-out), transform 200ms var(--ease-out); }
 .nav-tab.active { color: var(--text); }
 .nav-tab.active .nav-icon-wrap { background: var(--glow) !important; color: #fff !important; box-shadow: var(--glow-shadow); transform: translateY(-1px); }
 .nav-tab.active .nav-label { color: var(--text); font-weight: 800; }
@@ -1140,7 +1140,7 @@ html[data-scene] .acct-gold > .i:first-child { color: #FFD27A !important; }
   margin: 22px 6px 0; padding-top: 16px; border-top: 1px solid rgba(255,255,255,.14);
   font-family: var(--font-heading); font-size: 1.6rem; font-weight: 800; line-height: 1.12; letter-spacing: -.025em; color: #fff;
 }
-#loginScreen .lp-lede b { display: block; background: linear-gradient(90deg, var(--lp-hot), #FF8A3D 60%, var(--lp-gold)); -webkit-background-clip: text; background-clip: text; color: transparent; }
+#loginScreen .lp-lede b { display: block; color: var(--lp-hot); }
 
 /* Email / Phone switch */
 #loginScreen.login-poster .seg.auth-methods { background: rgba(255,255,255,.06); border: 1px solid rgba(255,255,255,.1); }
@@ -1150,6 +1150,9 @@ html[data-scene] .acct-gold > .i:first-child { color: #FFD27A !important; }
 #loginScreen.login-poster .auth-form .field-label { color: rgba(255,255,255,.75); font-size: 12.5px; font-weight: 700; letter-spacing: .02em; }
 #loginScreen.login-poster .input-wrap, #loginScreen.login-poster .phone-field { background: transparent !important; border: 0 !important; border-bottom: 1.5px solid rgba(255,255,255,.22) !important; border-radius: 0 !important; box-shadow: none !important; }
 #loginScreen.login-poster .input-wrap:focus-within, #loginScreen.login-poster .phone-field:focus-within { border-bottom-color: #fff !important; }
+/* Errors on the dark sign-in poster: a light red that is easy to read, on the text and on the box to fix. */
+#loginScreen.login-poster .auth-error { color: #FF9A9A; }
+#loginScreen.login-poster .input-wrap:has(.input[aria-invalid="true"]) { border-bottom-color: #FF9A9A !important; }
 #loginScreen.login-poster .input-wrap .input, #loginScreen.login-poster .phone-field .input, #loginScreen.login-poster .input-code { background: transparent !important; border: 0 !important; box-shadow: none !important; color: #fff; font-size: 1.0625rem; }
 #loginScreen.login-poster .input::placeholder { color: rgba(255,255,255,.55); }
 /* The sign-in poster stays dark in the light theme too, so its labels must stay light.
@@ -1249,6 +1252,18 @@ html[data-palette="onyx"] { --read-tick: #062A5E; }
 .screen.active.nav-in-back { animation: navInBack .24s cubic-bezier(.2, .8, .2, 1) both; }
 .screen.active.nav-in-tab { animation: navInTab .16s ease-out both; }
 @media (prefers-reduced-motion: reduce) { .screen.active.nav-in-fwd, .screen.active.nav-in-back, .screen.active.nav-in-tab { animation: none; } }
+/* Tab switch: the first rows of a list come in one after another (35ms apart), short and calm. */
+.screen.rows-in .convo-list > *,
+.screen.rows-in .likes-you-row > * { animation: row-in 240ms var(--ease-out) both; }
+.screen.rows-in .convo-list > :nth-child(2), .screen.rows-in .likes-you-row > :nth-child(2) { animation-delay: 35ms; }
+.screen.rows-in .convo-list > :nth-child(3), .screen.rows-in .likes-you-row > :nth-child(3) { animation-delay: 70ms; }
+.screen.rows-in .convo-list > :nth-child(4), .screen.rows-in .likes-you-row > :nth-child(4) { animation-delay: 105ms; }
+.screen.rows-in .convo-list > :nth-child(5), .screen.rows-in .likes-you-row > :nth-child(5) { animation-delay: 140ms; }
+.screen.rows-in .convo-list > :nth-child(6), .screen.rows-in .likes-you-row > :nth-child(6) { animation-delay: 175ms; }
+.screen.rows-in .convo-list > :nth-child(7), .screen.rows-in .likes-you-row > :nth-child(7) { animation-delay: 210ms; }
+.screen.rows-in .convo-list > :nth-child(n+8), .screen.rows-in .likes-you-row > :nth-child(n+8) { animation-delay: 245ms; }
+@keyframes row-in { from { opacity: 0; transform: translateY(6px); } }
+@media (prefers-reduced-motion: reduce) { .screen.rows-in .convo-list > *, .screen.rows-in .likes-you-row > * { animation: none; } }
 /* ---------- Discover: profile tip, card line, "no one left", first-time how-to ---------- */
 .profile-nudge { display: flex; align-items: center; gap: 10px; margin: 0 0 10px; padding: 10px 10px 10px 12px; border-radius: 16px; background: var(--surface-raised); border: 1px solid var(--border); }
 .profile-nudge[hidden] { display: none; }
@@ -1371,14 +1386,14 @@ html[data-scene] .stack-empty { background: color-mix(in srgb, var(--bg) 72%, tr
   .bottom-nav.has-pill .nav-pill {
     display: block; position: absolute; left: 0; top: 0; z-index: 0; pointer-events: none;
     border-radius: 16px; background: var(--glow); box-shadow: var(--glow-shadow);
-    transition: transform 380ms cubic-bezier(.3, 1.25, .45, 1);
+    transition: transform 320ms var(--ease-in-out);
     will-change: transform;
   }
   .bottom-nav.has-pill.pill-instant .nav-pill { transition: none; }
   .bottom-nav.has-pill .nav-tab { z-index: 1; }
   .bottom-nav.has-pill .nav-tab.active .nav-icon-wrap { background: transparent !important; box-shadow: none; }
   /* the icon turns light as the pill arrives, and dark again as soon as it leaves */
-  .bottom-nav.has-pill .nav-tab .nav-icon-wrap { transition: transform 200ms cubic-bezier(.3,1.5,.5,1), color 160ms ease; }
+  .bottom-nav.has-pill .nav-tab .nav-icon-wrap { transition: transform 200ms var(--ease-out), color 160ms ease; }
   .bottom-nav.has-pill .nav-tab.active .nav-icon-wrap { transition-delay: 0s, 120ms; }
 }
 

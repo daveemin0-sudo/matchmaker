@@ -140,6 +140,9 @@
 
 /* ---------- Settings: footer and actions ---------- */
 .acct-actions { display: flex; flex-direction: column; gap: var(--s-2); padding: var(--s-6) var(--s-4) 0; }
+/* Delete sits apart from Sign out, with a plain line on what it does, so it is never tapped by mistake. */
+.acct-danger-zone { display: flex; flex-direction: column; gap: var(--s-2); margin-top: var(--s-6); padding-top: var(--s-4); border-top: 1px solid var(--border); }
+.acct-danger-note { margin: 0; text-align: center; font-size: var(--fs-xs); color: var(--text-3); line-height: var(--lh-body); }
 .acct-foot { padding: var(--s-6) var(--s-4) 0; text-align: center; font-size: var(--fs-xs); color: var(--text-3); line-height: var(--lh-body); }
 .acct-foot p { margin: var(--s-1) 0 0; }
 .acct-foot-links { display: flex; flex-wrap: wrap; justify-content: center; gap: var(--s-1) var(--s-4); margin-bottom: var(--s-2); }

@@ -1630,8 +1630,17 @@ function navAnimate(el, screenId) {
   void el.offsetWidth;
   el.classList.add('nav-in-' + dir);
   const done = () => el.classList.remove('nav-in-fwd', 'nav-in-back', 'nav-in-tab');
-  el.addEventListener('animationend', done, { once: true });
-  setTimeout(done, 450);
+  // Only the screen's own animation ends the transition. Rows inside it animate too
+  // (see rows-in below) and their animationend bubbles up here.
+  const onEnd = (e) => { if (e.target !== el) return; el.removeEventListener('animationend', onEnd); done(); };
+  el.addEventListener('animationend', onEnd);
+  setTimeout(() => { el.removeEventListener('animationend', onEnd); done(); }, 450);
+  // On a tab switch, list rows (chats, likes) fade in one after another.
+  if (dir === 'tab') {
+    clearTimeout(el._rowsInTimer);
+    el.classList.add('rows-in');
+    el._rowsInTimer = setTimeout(() => el.classList.remove('rows-in'), 700);
+  }
 }
 function navBack() {
   if (closeAnyOpenModal()) return true;
@@ -2865,20 +2874,35 @@ async function handleLogin() {
   }
   const errorEl = document.getElementById('loginError');
   if (errorEl) errorEl.textContent = '';
+  ['loginEmail', 'loginPassword'].forEach(id => document.getElementById(id)?.removeAttribute('aria-invalid'));
   const googleErrEl = document.getElementById('googleLoginError');
   if (googleErrEl) googleErrEl.textContent = '';
 
   const emailRegex = /^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}$/;
-  if (!email || !password) {
-    if (errorEl) errorEl.textContent = 'Please fill in all fields.';
+  // Say which box needs fixing, mark it and put the cursor there.
+  const loginFieldError = (id, message) => {
+    if (errorEl) errorEl.textContent = message;
+    const f = document.getElementById(id);
+    if (f) {
+      f.setAttribute('aria-invalid', 'true');
+      f.addEventListener('input', () => f.removeAttribute('aria-invalid'), { once: true });
+      f.focus();
+    }
+  };
+  if (!email) {
+    loginFieldError('loginEmail', 'Enter the email address you signed up with.');
+    return;
+  }
+  if (!password) {
+    loginFieldError('loginPassword', 'Enter your password.');
     return;
   }
   if (!emailRegex.test(email)) {
-    if (errorEl) errorEl.textContent = 'Please enter a valid email address (e.g. name@domain.com).';
+    loginFieldError('loginEmail', 'That email address looks incomplete. Check it looks like name@gmail.com.');
     return;
   }
   if (password.length < 8) {
-    if (errorEl) errorEl.textContent = 'Password must be at least 8 characters.';
+    loginFieldError('loginPassword', 'Passwords here are at least 8 characters. Check yours, or tap Forgot password?');
     return;
   }
 
@@ -2890,7 +2914,7 @@ async function handleLogin() {
   }
 
   // Generic error message for security (prevents user account enumeration)
-  const genericErrorMessage = 'Invalid email or password. Please check your credentials and try again.';
+  const genericErrorMessage = 'That email and password don’t match an account. Check both, or tap Forgot password? to reset it.';
 
   // ---- FIREBASE LIVE MODE ----
   if (typeof fbAuth !== 'undefined' && fbAuth) {
@@ -3712,27 +3736,60 @@ function renderSignupStep() {
   if (screen) screen.scrollTop = 0;
 }
 
+// Shows a form error right under the field it is about, marks that field and puts the
+// cursor in it, instead of leaving the message at the bottom of the step.
+// The error box goes back to its usual place before the next check, so other messages
+// (a server answer, for example) still show where they always did.
+function _formErrorHome(errorEl) {
+  if (!errorEl) return;
+  if (errorEl._homeMarker && errorEl._homeMarker.parentNode) errorEl._homeMarker.after(errorEl);
+  const screen = errorEl.closest('.screen') || document;
+  screen.querySelectorAll('[aria-invalid="true"]').forEach(f => f.removeAttribute('aria-invalid'));
+}
+function _formFieldError(errorEl, message, target) {
+  if (!errorEl) return;
+  errorEl.textContent = message;
+  const el = typeof target === 'string' ? document.getElementById(target) : target;
+  if (!el) return;
+  const field = el.closest('.field');
+  if (field && errorEl.parentNode !== field) {
+    if (!errorEl._homeMarker) {
+      errorEl._homeMarker = document.createComment('form error home');
+      errorEl.before(errorEl._homeMarker);
+    }
+    field.appendChild(errorEl);
+  }
+  if (el.matches('input, textarea, select')) {
+    el.setAttribute('aria-invalid', 'true');
+    el.addEventListener('input', () => el.removeAttribute('aria-invalid'), { once: true });
+    try { el.focus({ preventScroll: true }); } catch (_) { el.focus(); }
+  }
+  try { (field || el).scrollIntoView({ block: 'center', behavior: 'smooth' }); } catch (_) {}
+}
+window._formFieldError = _formFieldError;
+
 function nextSignupStep() {
   const errorEl = document.getElementById(`signupError${appState.signupStep}`);
   if (errorEl) errorEl.textContent = '';
+  _formErrorHome(errorEl);
 
   if (appState.signupStep === 1) {
     const name = document.getElementById('signupName').value.trim();
     const age = parseInt(document.getElementById('signupAge').value);
     if (!name || name.length < 2) {
-      if (errorEl) errorEl.textContent = 'Please enter your first name.';
+      _formFieldError(errorEl, 'Enter your first name (at least 2 letters).', 'signupName');
       return;
     }
     if (isNaN(age) || age < 18 || age > 99) {
-      if (errorEl) errorEl.textContent = 'Enter an age from 18 to 99.';
+      _formFieldError(errorEl, 'Enter an age from 18 to 99.', 'signupAge');
       return;
     }
     if (!appState.signupGender) {
-      if (errorEl) errorEl.textContent = 'Please choose how you identify.';
+      _formFieldError(errorEl, 'Please choose how you identify.', document.getElementById('genderLabel'));
       return;
     }
     if (!appState.signupInterestedIn) {
-      if (errorEl) errorEl.textContent = 'Choose who you want to meet.';
+      _formFieldError(errorEl, 'Choose who you want to meet.', document.getElementById('signupMeetLabel'));
       return;
     }
     currentUser.interestedIn = appState.signupInterestedIn;
@@ -3749,11 +3806,11 @@ function nextSignupStep() {
     const bio = document.getElementById('signupBio').value.trim();
     const location = document.getElementById('signupLocation').value.trim();
     if (!bio || bio.length < 10) {
-      if (errorEl) errorEl.textContent = 'Write a short bio (at least 10 characters).';
+      _formFieldError(errorEl, 'Write a short bio of at least 10 characters.', 'signupBio');
       return;
     }
     if (!currentUser.image && !currentUser.avatar) {
-      if (errorEl) errorEl.textContent = 'Add a photo of yourself to continue. Every profile needs a real photo.';
+      _formFieldError(errorEl, 'Add a photo of yourself to continue. Every profile needs a real photo.', 'signupPhotoGrid');
       return;
     }
     currentUser.bio = bio;
@@ -3812,36 +3869,37 @@ async function completeSignup() {
     return;
   }
   if (errorEl) errorEl.textContent = '';
+  _formErrorHome(errorEl);
 
   const emailRegex = /^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}$/;
   if (!email || !emailRegex.test(email)) {
-    if (errorEl) errorEl.textContent = 'Enter a valid email address, e.g. name@gmail.com.';
+    _formFieldError(errorEl, 'Enter a valid email address, e.g. name@gmail.com.', 'signupEmail');
     return;
   }
 
   // Reject keyboard mashing or junk emails (e.g., hhhhhhwhw@gmail.com with repeated letters)
   const usernamePart = email.split('@')[0];
   if (/(.)\1{3,}/i.test(usernamePart)) {
-    if (errorEl) errorEl.textContent = 'That email doesn’t look real. Please use an address you can open.';
+    _formFieldError(errorEl, 'That email doesn’t look real. Please use an address you can open.', 'signupEmail');
     return;
   }
 
   // The phone number is optional until text-message codes are switched on; if one is given
   // it must still look like a Nigerian number.
   if (phone && phone.length !== 10) {
-    if (errorEl) errorEl.textContent = 'Enter a 10-digit Nigerian number after +234, or leave it blank.';
+    _formFieldError(errorEl, 'Enter a 10-digit Nigerian number after +234, or leave it blank.', 'signupPhone');
     return;
   }
 
   const isStrong = evaluatePasswordStrength(password);
   if (!isStrong) {
-    if (errorEl) errorEl.textContent = 'Use 8+ characters with a capital letter, a number and a symbol.';
+    _formFieldError(errorEl, 'Use 8+ characters with a capital letter, a number and a symbol.', 'signupPassword');
     return;
   }
 
   const confirmPassword = document.getElementById('signupConfirmPassword')?.value || '';
   if (password !== confirmPassword) {
-    if (errorEl) errorEl.textContent = 'The two passwords don’t match.';
+    _formFieldError(errorEl, 'The two passwords don’t match. Type the same password in both boxes.', 'signupConfirmPassword');
     return;
   }
 
@@ -4169,7 +4227,7 @@ function playProfileVoiceIntro(profileId, event) {
       const audio = new Audio(url);
       _introAudio = audio;
       audio.onended = done;
-      audio.onerror = () => { done(); showToast('Could not play this voice intro', 'error'); };
+      audio.onerror = () => { done(); showToast('This voice intro won’t play right now. Check your connection and try again.', 'error'); };
       return audio.play();
     }).then(() => { if (typeof haptic === 'function') haptic('light'); }).catch(() => {
       done();
@@ -9494,7 +9552,7 @@ async function retryFailedMessage(partnerId, msgId) {
           delete msg._uploading;
           renderChatThread();
           saveToStorage();
-          showToast('Failed to send voice note. Tap to retry.', 'error', 4500);
+          showToast('Your voice note didn’t send. Check your connection, then tap it to try again.', 'error', 4500);
           return;
         }
       } else {
@@ -9582,7 +9640,7 @@ async function retryFailedMessage(partnerId, msgId) {
     delete msg._uploading;
     renderChatThread();
     saveToStorage();
-    showToast('Send error. Please try again.', 'error');
+    showToast('That didn’t send. Check your connection, then tap it to try again.', 'error');
   }
 }
 window.retryFailedMessage = retryFailedMessage;
@@ -13302,7 +13360,7 @@ async function flipCamera() {
         showToast('Back camera not available on this device', 'warning');
       } catch (err) {
         console.error('Camera recovery failed:', err);
-        showToast('Could not access camera', 'error');
+        showToast('Couldn’t open your camera. Allow camera access for Hook Me in your phone settings, then try again.', 'error');
         return;
       }
     } else {
@@ -14843,7 +14901,7 @@ async function sendVoiceNote() {
               // Real partner but Cloud Storage failed: audio remains playable locally
               newMsg._uploadFailed = true;
               saveToStorage();
-              showToast('Voice note saved locally. Cloud upload failed.', 'info', 5000);
+              showToast('Your voice note is saved on this phone but didn’t upload. Tap it to try again.', 'info', 5000);
             }
           }
         } else {
@@ -22050,6 +22108,9 @@ function setRatingScore(score) {
   }
   const sendBtn = document.getElementById('ratingSubmitBtn');
   if (sendBtn) sendBtn.disabled = !(score >= 1);
+  // Send stays off until a star is picked, so say why until then.
+  const hint = document.getElementById('ratingHint');
+  if (hint) hint.hidden = score >= 1;
 }
 window.setRatingScore = setRatingScore;
 
@@ -22259,7 +22320,7 @@ async function toggleEditVoiceRecord() {
         } catch (err) {
           console.warn('Voice intro upload failed:', err.message);
           if (status) status.textContent = err.message || "Couldn't save your voice intro. Check your connection and try again.";
-          showToast("Couldn't save your voice intro.", 'error');
+          showToast("Couldn't save your voice intro. Check your connection and try again.", 'error');
         }
       };
 
@@ -22361,7 +22422,7 @@ async function playMyVoiceIntro() {
     await new Audio(url).play();
   } catch (e) {
     console.warn('Audio play error:', e);
-    showToast('Could not play your voice intro', 'error');
+    showToast('Your voice intro won’t play right now. Check your connection and try again.', 'error');
   }
 }
 window.playMyVoiceIntro = playMyVoiceIntro;
