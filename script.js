@@ -1512,6 +1512,8 @@ function saveToStorage() {
 // ==========================================================
 
 function showScreen(screenId, { fromHistory = false } = {}) {
+  // A voice note in progress stays with its own chat: leaving that chat throws it away.
+  try { cancelVoiceNoteIfLeftChat(screenId, appState.currentChatId); } catch (_) {}
   // Dismiss any open action sheets, reaction pickers, lightboxes, or dropdowns when changing screens
   if (typeof closeReactionPicker === 'function') closeReactionPicker();
   if (typeof closeReactionSheet === 'function') closeReactionSheet();
@@ -13621,6 +13623,10 @@ let mediaRecorder = null;
 let audioChunks = [];
 let voiceRecTimerInterval = null;
 let voiceRecSeconds = 0;
+// A voice note belongs to the chat it was started in. Leaving that chat throws it away,
+// so it can never be sent to someone else.
+let _voiceRecChatId = null;   // chat the recording (or the mic request) was started in
+let _voiceRecToken = 0;       // bumped on every cancel, so a mic request that finishes late is dropped
 
 let _currentPlayingVoiceMsgId = null;
 let _currentVoiceAudio = null;
@@ -14107,6 +14113,7 @@ function handleMicPointerDown(e) {
   _startVoiceWindowTracking();
 
   _micPressTimer = setTimeout(async () => {
+    _micPressTimer = null;
     _isMicHolding = true;
     _isVoiceLocked = false;
     if (typeof haptic === 'function') haptic('medium');
@@ -14258,8 +14265,18 @@ function _stopLiveAudioVisualizer() {
 }
 
 async function startVoiceRecording() {
+  const chatId = appState.currentChatId;
+  if (!chatId) return;
+  const token = ++_voiceRecToken;
+  _voiceRecChatId = chatId;
   try {
     const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+    // The mic took a moment: if they left this chat (or cancelled) meanwhile, don't start.
+    if (token !== _voiceRecToken || appState.currentChatId !== chatId || appState.currentScreen !== 'chat') {
+      try { stream.getTracks().forEach(t => t.stop()); } catch (_) {}
+      if (token === _voiceRecToken) _voiceRecChatId = null;
+      return;
+    }
     audioChunks = [];
 
     let mimeType = '';
@@ -14303,6 +14320,7 @@ async function startVoiceRecording() {
     }, 1000);
 
   } catch (err) {
+    if (token === _voiceRecToken) _voiceRecChatId = null;
     console.warn('Microphone access error:', err);
     showToast('Microphone access denied. Please allow mic access.', 'error');
   }
@@ -14311,6 +14329,10 @@ window.startVoiceRecording = startVoiceRecording;
 
 async function sendVoiceNote() {
   if (!mediaRecorder || mediaRecorder.state === 'inactive') return;
+  // Only ever send to the chat the note was recorded in, and only while that chat is open.
+  const partnerId = _voiceRecChatId;
+  if (!partnerId || appState.currentChatId !== partnerId) { cancelVoiceRecording(); return; }
+  _voiceRecChatId = null;   // sent: it goes to partnerId even if they leave the chat right after
   clearInterval(voiceRecTimerInterval);
   _stopLiveAudioVisualizer();
 
@@ -14333,9 +14355,6 @@ async function sendVoiceNote() {
       const recordBar = document.getElementById('voiceRecordBar');
       if (inputBar) inputBar.style.display = 'flex';
       if (recordBar) recordBar.style.display = 'none';
-
-      const partnerId = appState.currentChatId;
-      if (!partnerId) { resolve(); return; }
 
       const mimeType = mediaRecorder.mimeType || 'audio/webm';
       const audioBlob = new Blob(audioChunks, { type: mimeType });
@@ -14459,8 +14478,13 @@ async function sendVoiceNote() {
 window.sendVoiceNote = sendVoiceNote;
 
 function cancelVoiceRecording() {
+  _voiceRecToken++;
+  _voiceRecChatId = null;
   clearInterval(voiceRecTimerInterval);
   _stopLiveAudioVisualizer();
+  if (_micPressTimer) { clearTimeout(_micPressTimer); _micPressTimer = null; }
+  _voiceDrag = null;
+  _stopVoiceWindowTracking();
 
   const lockEl = document.getElementById('voiceFloatingLock');
   if (lockEl) lockEl.style.display = 'none';
@@ -14485,6 +14509,24 @@ function cancelVoiceRecording() {
   audioChunks = [];
 }
 window.cancelVoiceRecording = cancelVoiceRecording;
+
+// Leaving the chat a voice note was started in (back, another chat, another screen or tab)
+// throws the note away and turns the mic off.
+function cancelVoiceNoteIfLeftChat(nextScreen, nextChatId) {
+  if (_voiceRecChatId === null && _micPressTimer === null) return false;
+  if (nextScreen === 'chat' && nextChatId && nextChatId === _voiceRecChatId) return false;
+  cancelVoiceRecording();
+  return true;
+}
+window.cancelVoiceNoteIfLeftChat = cancelVoiceNoteIfLeftChat;
+
+// The app going to the background (home button, switching apps, screen off) also throws it away.
+// Only once the mic is really recording: the phone's own "Allow microphone?" prompt can hide the page.
+function _cancelVoiceNoteOnHide() {
+  if (appState.isRecording && _voiceRecChatId !== null) cancelVoiceRecording();
+}
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') _cancelVoiceNoteOnHide(); });
+window.addEventListener('pagehide', _cancelVoiceNoteOnHide);
 
 // ==========================================================
 // PROFILE SCREEN
