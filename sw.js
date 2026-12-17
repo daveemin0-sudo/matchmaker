@@ -8,7 +8,7 @@
    - Images, fonts, icons: from the phone first, the network only when missing.
    - Everything else (Firebase, the backend, other sites): never touched here.
    ------------------------------------------------------------------ */
-const SW_VERSION = "v166.0";
+const SW_VERSION = "v167.0";
 const CACHE_NAME = `hmbs-${SW_VERSION}`;
 const V = SW_VERSION.slice(1);
 
