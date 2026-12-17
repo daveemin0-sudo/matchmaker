@@ -189,6 +189,24 @@ public class HookPushPlugin extends Plugin {
         });
     }
 
+    /**
+     * The phone's ring setting, so the app's own ringing and message sound stay quiet when the
+     * phone is on silent ("silent"), only buzz on vibrate ("vibrate"), and sound otherwise ("normal").
+     */
+    @PluginMethod
+    public void getRingerMode(PluginCall call) {
+        String mode = "normal";
+        try {
+            android.media.AudioManager am = (android.media.AudioManager) getContext().getSystemService(android.content.Context.AUDIO_SERVICE);
+            int m = am == null ? android.media.AudioManager.RINGER_MODE_NORMAL : am.getRingerMode();
+            if (m == android.media.AudioManager.RINGER_MODE_SILENT) mode = "silent";
+            else if (m == android.media.AudioManager.RINGER_MODE_VIBRATE) mode = "vibrate";
+        } catch (Exception ignored) {}
+        com.getcapacitor.JSObject o = new com.getcapacitor.JSObject();
+        o.put("mode", mode);
+        call.resolve(o);
+    }
+
     /** Unread chats when the app goes to the background, for the app icon's number. */
     @PluginMethod
     public void syncUnread(PluginCall call) {

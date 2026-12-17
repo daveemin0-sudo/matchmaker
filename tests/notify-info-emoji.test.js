@@ -10,10 +10,10 @@ const pick = (name) => app.match(new RegExp(`function ${name}\\([\\s\\S]*?\\n}`)
 
 test('Android: messages use a new high-importance channel so they pop up; the old one is removed', () => {
   const helper = read('android/app/src/main/java/com/hookmebysam/app/NotificationHelper.java');
-  assert.match(helper, /CH_MESSAGES = "hmbs_messages_v2"/);
+  assert.match(helper, /CH_MESSAGES = "hmbs_messages_v3"/);
   assert.match(helper, /new NotificationChannel\(CH_MESSAGES, "Messages", NotificationManager\.IMPORTANCE_HIGH\)/);
-  assert.match(helper, /deleteNotificationChannel\(CH_MESSAGES_OLD\)/);
-  assert.match(read('android/app/src/main/AndroidManifest.xml'), /android:value="hmbs_messages_v2"/);
+  assert.match(helper, /new String\[\]\{CH_MESSAGES_OLD, CH_MESSAGES_V2, CH_CALLS_OLD, CH_CALLS_V2\}[\s\S]*deleteNotificationChannel\(old\)/);
+  assert.match(read('android/app/src/main/AndroidManifest.xml'), /android:value="hmbs_messages_v3"/);
 });
 
 test('opening a chat clears its notifications (Android app and browser)', () => {

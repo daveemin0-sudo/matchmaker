@@ -1,6 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- Incoming call, like a phone call: the caller's photo fills the screen (blurred and darkened),
-     with their round photo, name and the call type in the middle, and Decline / Answer below. -->
+     with their round photo, name and the call type in the middle, and Decline / Answer below.
+     On a video call your own front camera fills the screen instead, before you answer. -->
 <FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
@@ -14,7 +15,14 @@
         android:scaleType="centerCrop"
         android:alpha="0" />
 
+    <TextureView
+        android:id="@+id/call_self_preview"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:alpha="0" />
+
     <View
+        android:id="@+id/call_scrim"
         android:layout_width="match_parent"
         android:layout_height="match_parent"
         android:background="@drawable/bg_call_scrim" />
@@ -68,6 +76,17 @@
                     android:contentDescription="@null"
                     android:scaleType="centerCrop"
                     android:src="@drawable/ic_launcher_foreground" />
+
+                <!-- The caller's first letter, shown while their photo loads or if they have none. -->
+                <TextView
+                    android:id="@+id/call_initial"
+                    android:layout_width="match_parent"
+                    android:layout_height="match_parent"
+                    android:gravity="center"
+                    android:textColor="@color/brand_crimson"
+                    android:textSize="64sp"
+                    android:textStyle="bold"
+                    android:visibility="gone" />
             </FrameLayout>
         </FrameLayout>
 

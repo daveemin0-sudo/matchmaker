@@ -70,7 +70,7 @@
             android:resource="@color/brand_crimson" />
         <meta-data
             android:name="com.google.firebase.messaging.default_notification_channel_id"
-            android:value="hmbs_messages_v2" />
+            android:value="hmbs_messages_v3" />
 
         <provider
             android:name="androidx.core.content.FileProvider"
