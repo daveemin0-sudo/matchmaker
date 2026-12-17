@@ -232,7 +232,14 @@
       if (act === 'wallpaper') return pickWallpaper(id);
       if (act === 'starters') { closeContactInfo(); if (typeof toggleChatAiAssistant === 'function') toggleChatAiAssistant(); return; }
       if (act === 'safety') { closeContactInfo(); if (typeof openShareMyDate === 'function') openShareMyDate(); return; }
-      if (act === 'block') { if (window.confirm('Block ' + name + '? They won’t be able to message or call you.')) { closeContactInfo(); if (typeof blockUser === 'function') blockUser(id, name); } return; }
+      if (act === 'block') {
+        var doBlock = function () { closeContactInfo(); if (typeof blockUser === 'function') blockUser(id, name); };
+        if (typeof confirmDialog === 'function') {
+          confirmDialog({ title: 'Block ' + name + '?', message: 'They won’t be able to message or call you.', confirmLabel: 'Hold to block', danger: true, hold: true })
+            .then(function (ok) { if (ok) doBlock(); });
+        } else if (window.confirm('Block ' + name + '? They won’t be able to message or call you.')) doBlock();
+        return;
+      }
       if (act === 'report') { closeContactInfo(); if (typeof reportUser === 'function') reportUser(); return; }
       if (act === 'unmatch') { closeContactInfo(); if (typeof openGentleUnmatchModal === 'function') openGentleUnmatchModal(id); }
     });
