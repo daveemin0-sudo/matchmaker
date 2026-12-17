@@ -52,7 +52,7 @@
   --on-primary:      #FFFFFF;
   /* The signature: coral-red → crimson → berry. White text passes 4.5:1 on every stop. */
   --glow: linear-gradient(135deg, #D63A4C 0%, #C42A50 48%, #B8287A 100%);
-  --glow-shadow: 0 8px 22px rgba(196, 42, 80, 0.38);
+  --glow-shadow: 0 4px 12px rgba(196, 42, 80, 0.26);   /* a soft lift, not a neon glow */
   --glow-soft: radial-gradient(120% 55% at 50% -12%, rgba(196, 42, 80, 0.20), rgba(184, 40, 122, 0.06) 45%, transparent 70%);
 
   --gold:      #FFD27A;         /* highlights: premium, things in common, super like */
@@ -137,7 +137,7 @@ html[data-theme="light"],
   --surface-sunken: #F8ECEF;
   --border:         rgba(60, 20, 35, 0.10);
   --border-strong:  rgba(60, 20, 35, 0.20);
-  --glow-shadow: 0 8px 20px rgba(196, 42, 80, 0.26);
+  --glow-shadow: 0 4px 12px rgba(196, 42, 80, 0.18);
   --glow-soft: radial-gradient(120% 55% at 50% -12%, rgba(196, 42, 80, 0.10), rgba(184, 40, 122, 0.03) 45%, transparent 70%);
 
   --text:   #1E1519;
