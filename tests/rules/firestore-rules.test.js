@@ -55,6 +55,16 @@ test('sign-up may write only safe values for protected fields', async () => {
   await assertFails(setDoc(doc(as('fay'), 'users/fay'), { name: 'Fay', suspended: false }));
 });
 
+test('the app cannot write a phone number to an account or read who owns a number', async () => {
+  await assertFails(setDoc(doc(as('gus'), 'users/gus'), { name: 'Gus', phone: '+2348000000001' }));
+  await assertFails(updateDoc(doc(as('bob'), 'users/bob'), { phone: '+2348000000001' }));
+  await assertFails(updateDoc(doc(as('alice'), 'users/alice'), { phone: '+2348000000002' }));
+  // Saving other fields leaves an existing number alone and still works.
+  await assertSucceeds(updateDoc(doc(as('alice'), 'users/alice'), { bio: 'Hello' }));
+  await assertFails(getDoc(doc(as('alice'), 'phone_numbers/+2348000000001')));
+  await assertFails(setDoc(doc(as('bob'), 'phone_numbers/+2348000000003'), { uid: 'bob' }));
+});
+
 test('nobody can rewrite the other person\'s message or change its sender', async () => {
   const bob = as('bob');
   await assertFails(updateDoc(doc(bob, `matches/${MATCH}/messages/m1`), { text: 'I never said this' }));

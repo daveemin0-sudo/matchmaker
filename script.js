@@ -3840,6 +3840,19 @@ async function completeSignup() {
   const btn = document.getElementById('signupCompleteBtn');
   if (btn) { btn.disabled = true; btn.textContent = 'Creating account…'; }
 
+  // One phone number, one account: a number already on another account can't open a new one.
+  // Checked before the account is made, so the person can fix it right here.
+  if (phone && typeof fbAuth !== 'undefined' && fbAuth && typeof checkPhoneAvailable === 'function') {
+    const check = await checkPhoneAvailable('+234' + phone);
+    if (!check.ok) {
+      if (errorEl) errorEl.textContent = check.taken
+        ? (check.error || 'This phone number is already used on another Hook Me by Sam account. Sign in to that account, or use a different number.')
+        : 'We couldn’t check your phone number just now. Try again, or leave it blank for now.';
+      if (btn) { btn.disabled = false; btn.textContent = 'Create account'; }
+      return;
+    }
+  }
+
   const signupName = (currentUser.name || document.getElementById('signupName')?.value || '').trim();
   const finalSignupAge = (Number.isFinite(signupAge) && signupAge >= 18) ? signupAge : (parseInt(document.getElementById('signupAge')?.value) || 18);
   const signupGender = currentUser.gender || appState.signupGender || '';
@@ -3883,7 +3896,8 @@ async function completeSignup() {
         const profileData = {
           id: user.uid,
           email: email,
-          phone: phone ? '+234' + phone : '',
+          // The phone number is saved by the server (claimAccountPhone below), which makes sure
+          // no other account has it. The app can't write it to the account itself.
           phoneVerified: false,
           name: userName,
           displayName: userName,
@@ -3907,6 +3921,20 @@ async function completeSignup() {
         if (typeof fbDb !== 'undefined' && fbDb) {
           await fbDb.collection('users').doc(user.uid).set(profileData);
           await syncPublicProfileToFirestore(profileData);
+        }
+
+        // After the account record exists (a later full write would otherwise drop the number).
+        if (phone && typeof claimAccountPhone === 'function') {
+          const claim = await claimAccountPhone('+234' + phone);
+          if (claim.ok) {
+            profileData.phone = '+234' + phone;
+          } else {
+            phone = '';
+            currentUser.phone = '';
+            showToast(claim.taken
+              ? 'That phone number is already on another account, so we didn’t add it to this one.'
+              : 'We couldn’t save your phone number just now. Your account is ready without it.', 'info', 6000);
+          }
         }
 
         // Firebase Auth owns the credentials. Never keep a (base64 = recoverable) copy of the password in the browser.
@@ -19609,11 +19637,14 @@ async function verifyPhoneOtp() {
 
   const fullPhone = '+234' + _pendingPhoneNumber;
   let verified = false;
+  let failReason = '';
 
   if (typeof verifyPhoneOwnershipOnly === 'function') {
     try {
       const result = await verifyPhoneOwnershipOnly(fullPhone, otp);
       verified = result && result.success;
+      // e.g. "This phone number is already used on another Hook Me by Sam account…"
+      failReason = (result && result.error) || '';
     } catch (e) { verified = false; }
   }
 
@@ -19630,7 +19661,7 @@ async function verifyPhoneOtp() {
     showToast('Phone number verified!', 'gold');
     closePhoneVerificationModal();
   } else {
-    if (errEl) errEl.textContent = 'Incorrect code. Please try again.';
+    if (errEl) errEl.textContent = failReason || 'Incorrect code. Please try again.';
   }
 }
 

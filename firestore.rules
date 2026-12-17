@@ -52,7 +52,10 @@ service cloud.firestore {
         'emailVerified','phoneVerified','subscriptionStatus','paystackReference','paystackEmail','paystackAmount',
         'suspended','suspendedAt','suspensionReason','unsuspendedAt','mergedInto','mergedAt','deletedAt',
         'vipLevel','lastBoostAt','boostedUntil','isVerified','photoVerification','photoVerificationNote',
-        'referralCode','referralCount','referralDays','referredBy','vipSource'];
+        'referralCode','referralCount','referralDays','referredBy','vipSource',
+        // One phone number, one account: the server saves the number after checking no other
+        // account has it (POST /phone/claim, /auth/verify-phone).
+        'phone'];
     }
 
     // ── users ───────────────────────────────────────────────────────────────
@@ -74,6 +77,12 @@ service cloud.firestore {
       allow update: if owner(userId)
         && !request.resource.data.diff(resource.data).affectedKeys().hasAny(serverOnlyUserFields());
       allow delete: if owner(userId);
+    }
+
+    // ── phone_numbers: which account owns each phone number. Server only, so nobody can
+    // look up whose number it is or take one for themselves.
+    match /phone_numbers/{phone} {
+      allow read, write: if false;
     }
 
     // ── public_profiles (fallback collection if used) ───────────────────────
