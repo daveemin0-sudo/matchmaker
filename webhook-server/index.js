@@ -3793,8 +3793,8 @@ app.post('/account/delete', requireAuth, async (req, res) => {
     await Promise.all([
       db.collection('users').doc(uid).delete().catch(err => { if (err.code !== 5) throw err; }),
       db.collection('public_profiles').doc(uid).delete().catch(err => { if (err.code !== 5) throw err; }),
-      db.collection('voice_intros').doc(uid).delete().catch(err => { if (err.code !== 5) throw err; }),
       db.collection('user_geo').doc(uid).delete().catch(err => { if (err.code !== 5) throw err; }),
+      db.collection('voice_intros').doc(uid).delete().catch(err => { if (err.code !== 5) throw err; }),
       deleteStoragePrefixes([`stories/${uid}/`, `voicenotes/${uid}/`, `voice_intros/${uid}/`, ...matchMediaPrefixes])
     ]);
 
