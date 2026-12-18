@@ -19,6 +19,7 @@
             android:label="@string/title_activity_main"
             android:theme="@style/AppTheme.NoActionBarLaunch"
             android:launchMode="singleTask"
+            android:supportsPictureInPicture="true"
             android:exported="true">
 
             <intent-filter>
@@ -49,6 +50,11 @@
             android:name=".CallActionReceiver"
             android:exported="false" />
 
+        <!-- Mute and Hang up on the floating call box -->
+        <receiver
+            android:name=".CallBoxActionReceiver"
+            android:exported="false" />
+
         <!-- Reply / Mark as read on message notifications -->
         <receiver
             android:name=".MessageActionReceiver"
@@ -59,6 +65,17 @@
             android:exported="false">
             <intent-filter>
                 <action android:name="com.google.firebase.MESSAGING_EVENT" />
+            </intent-filter>
+        </service>
+
+        <!-- Calls are registered with Android as real calls, like WhatsApp: another app's call
+             goes on hold when a Hook Me by Sam call starts, and ours goes on hold for another. -->
+        <service
+            android:name=".HookConnectionService"
+            android:permission="android.permission.BIND_TELECOM_CONNECTION_SERVICE"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.telecom.ConnectionService" />
             </intent-filter>
         </service>
 
@@ -89,6 +106,8 @@
     <uses-permission android:name="android.permission.USE_FULL_SCREEN_INTENT" />
     <uses-permission android:name="android.permission.VIBRATE" />
     <uses-permission android:name="android.permission.WAKE_LOCK" />
+    <!-- Register our own calls with Android (no access to the phone's calls or call log). -->
+    <uses-permission android:name="android.permission.MANAGE_OWN_CALLS" />
     <!-- Voice notes, voice intros, voice and video calls, profile photos -->
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
     <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />

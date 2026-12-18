@@ -11,6 +11,7 @@ import android.view.ViewGroup;
 import android.widget.TextView;
 
 import com.getcapacitor.BridgeActivity;
+import com.getcapacitor.JSObject;
 
 import java.lang.ref.WeakReference;
 import java.util.Map;
@@ -63,6 +64,93 @@ public class MainActivity extends BridgeActivity {
                 a.setTurnScreenOn(false);
             }
         });
+    }
+
+    // ---- The floating call box (picture-in-picture), like WhatsApp ----
+    // During a video call, leaving the app (Home, Recents, another app) shrinks the call into a
+    // small box over everything else that can be dragged around. A tap on it opens the full call
+    // again. The box is tall (9:16, a phone held upright); Android decides its exact size, and the
+    // person can usually pinch it bigger or double-tap it on newer Android.
+
+    /** A video call is connected: leaving the app shrinks it into the floating box. */
+    static volatile boolean pipCall = false;
+
+    /** The microphone is muted: the floating box shows Unmute instead of Mute. */
+    static volatile boolean pipMuted = false;
+
+    static void setPipMuted(boolean muted) {
+        pipMuted = muted;
+        MainActivity a = current.get();
+        if (a != null) a.runOnUiThread(a::applyPipParams);
+    }
+
+    static void setPipCall(boolean on) {
+        pipCall = on;
+        if (!on) pipMuted = false;
+        MainActivity a = current.get();
+        if (a == null) return;
+        a.runOnUiThread(() -> {
+            a.applyPipParams();
+            // The call ended while it was the floating box: close the box, like WhatsApp.
+            if (!on && Build.VERSION.SDK_INT >= Build.VERSION_CODES.N && a.isInPictureInPictureMode()) a.moveTaskToBack(false);
+        });
+    }
+
+    private boolean pipSupported() {
+        return Build.VERSION.SDK_INT >= Build.VERSION_CODES.O
+                && getPackageManager().hasSystemFeature(android.content.pm.PackageManager.FEATURE_PICTURE_IN_PICTURE);
+    }
+
+    @androidx.annotation.RequiresApi(api = Build.VERSION_CODES.O)
+    private android.app.PictureInPictureParams pipParams() {
+        android.app.PictureInPictureParams.Builder b = new android.app.PictureInPictureParams.Builder()
+                .setAspectRatio(new android.util.Rational(9, 16));
+        // Tapping the box shows Android's own full-screen and close buttons, plus these two.
+        java.util.ArrayList<android.app.RemoteAction> actions = new java.util.ArrayList<>();
+        if (pipCall) {
+            actions.add(boxAction("mute", pipMuted ? R.drawable.ic_pip_mic_off : R.drawable.ic_pip_mic,
+                    pipMuted ? "Unmute" : "Mute", 1));
+            actions.add(boxAction("hangup", R.drawable.ic_call_end, "Hang up", 2));
+        }
+        b.setActions(actions);
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            b.setAutoEnterEnabled(pipCall);
+            b.setSeamlessResizeEnabled(false); // a video picture: no blurry stretch while it resizes
+        }
+        return b.build();
+    }
+
+    @androidx.annotation.RequiresApi(api = Build.VERSION_CODES.O)
+    private android.app.RemoteAction boxAction(String what, int icon, String label, int requestCode) {
+        Intent i = new Intent(CallBoxActionReceiver.ACTION)
+                .setClass(this, CallBoxActionReceiver.class)
+                .putExtra(CallBoxActionReceiver.EXTRA_WHAT, what);
+        android.app.PendingIntent pi = android.app.PendingIntent.getBroadcast(this, requestCode, i,
+                android.app.PendingIntent.FLAG_UPDATE_CURRENT | android.app.PendingIntent.FLAG_IMMUTABLE);
+        return new android.app.RemoteAction(android.graphics.drawable.Icon.createWithResource(this, icon), label, label, pi);
+    }
+
+    private void applyPipParams() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O || !pipSupported()) return;
+        try { setPictureInPictureParams(pipParams()); } catch (Throwable ignored) { }
+    }
+
+    @Override
+    protected void onUserLeaveHint() {
+        super.onUserLeaveHint();
+        // Android 12+ enters the box by itself (auto-enter). Older Android needs asking here.
+        if (!pipCall || Build.VERSION.SDK_INT < Build.VERSION_CODES.O || Build.VERSION.SDK_INT >= Build.VERSION_CODES.S || !pipSupported()) return;
+        try { enterPictureInPictureMode(pipParams()); } catch (Throwable ignored) { }
+    }
+
+    @Override
+    public void onPictureInPictureModeChanged(boolean inPip, android.content.res.Configuration newConfig) {
+        super.onPictureInPictureModeChanged(inPip, newConfig);
+        removeResumeCover(false);
+        PushLog.add(this, inPip ? "  call shrunk to the floating box" : "  call back to full screen");
+        JSObject o = new JSObject();
+        o.put("on", inPip);
+        HookPushPlugin.emit("pictureInPicture", o);
     }
 
     /** The web app's own call screen is up: remove the "Connecting…" cover. */
@@ -241,7 +329,7 @@ public class MainActivity extends BridgeActivity {
 
     private void keepLastFrame() {
         removeResumeCover(false); // leaving again straight away: picture the real screen
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O || callActive || connectingView != null) { lastFrame = null; return; }
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O || callActive || pipCall || connectingView != null) { lastFrame = null; return; }
         final android.webkit.WebView wv = webViewOrNull();
         final android.view.Window w = getWindow();
         if (wv == null || w == null || w.peekDecorView() == null || wv.getWidth() == 0 || wv.getHeight() == 0) return;
@@ -271,7 +359,8 @@ public class MainActivity extends BridgeActivity {
         final android.webkit.WebView wv = webViewOrNull();
         final android.graphics.Bitmap bmp = lastFrame;
         if (wv == null || bmp == null || bmp.isRecycled() || resumeCover != null) return;
-        if (callActive || connectingView != null || warming) return;
+        if (callActive || pipCall || connectingView != null || warming) return;
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N && isInPictureInPictureMode()) return;
         // A turned phone or a switch between light and dark: the old picture would be wrong.
         if (bmp.getWidth() != wv.getWidth() || bmp.getHeight() != wv.getHeight()
                 || lastFrameUiMode != getResources().getConfiguration().uiMode) return;

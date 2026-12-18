@@ -113,6 +113,13 @@ public class HookPushPlugin extends Plugin {
         p.getBridge().executeOnMainThread(() -> p.notifyListeners("pushReceived", o));
     }
 
+    /** A native call event (held by the phone, ended by the phone, floating box on or off) for the web app. */
+    static void emit(String event, JSObject o) {
+        HookPushPlugin p = instance;
+        if (p == null || p.getBridge() == null) return;
+        p.getBridge().executeOnMainThread(() -> p.notifyListeners(event, o));
+    }
+
     static void onNewToken(String token) {
         HookPushPlugin p = instance;
         if (p == null || p.getBridge() == null) return;
@@ -625,9 +632,39 @@ public class HookPushPlugin extends Plugin {
         call.resolve();
     }
 
+    /**
+     * The web app reports a call is connected (or turned into a video call): tell Android it is a
+     * real call (so another app's call goes on hold), take the phone's sound for it, and let a
+     * video call shrink into a floating box when you leave the app.
+     */
+    @PluginMethod
+    public void callStarted(PluginCall call) {
+        String callId = call.getString("callId", "");
+        String name = call.getString("name", "");
+        boolean video = Boolean.TRUE.equals(call.getBoolean("video", false));
+        boolean outgoing = Boolean.TRUE.equals(call.getBoolean("outgoing", false));
+        try {
+            HookCall.start(getContext(), callId, name, video, outgoing);
+        } catch (Throwable e) {
+            PushLog.add(getContext(), "  call start on the phone failed: " + e.getClass().getSimpleName());
+        }
+        MainActivity.setPipCall(video);
+        if (call.getBoolean("muted") != null) MainActivity.setPipMuted(Boolean.TRUE.equals(call.getBoolean("muted")));
+        call.resolve();
+    }
+
+    /** Mute changed in the app: the floating call box shows Mute or Unmute to match. */
+    @PluginMethod
+    public void callMuted(PluginCall call) {
+        MainActivity.setPipMuted(Boolean.TRUE.equals(call.getBoolean("muted", false)));
+        call.resolve();
+    }
+
     /** The web app reports a call has ended: hide the app behind the lock screen again. */
     @PluginMethod
     public void callEnded(PluginCall call) {
+        try { HookCall.end(getContext()); } catch (Throwable ignored) { }
+        MainActivity.setPipCall(false);
         MainActivity.callEnded();
         call.resolve();
     }
