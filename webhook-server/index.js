@@ -892,7 +892,9 @@ app.post('/profiles/sync', requireAuth, async (req, res) => {
       d = Object.assign({}, d, updates);
     }
 
-    const city = String(d.city || body.city || '').trim().slice(0,80);
+    // The app saves the town typed at sign-up or in Edit profile as `location`; older
+    // profiles may have `city`. Either is published as the city distances are worked out from.
+    const city = publicCity(d.city || d.location || body.city || body.location);
     // d.* comes from the user's own Firestore document, which the client writes directly,
     // so it is validated here too before anything is published.
     const finalImage = safePhotoUrl(d.image) || safePhotoUrl(d.avatar) || safePhotoList(d.photos)[0] || bodyImage || '';
@@ -1473,6 +1475,38 @@ function distanceFields(viewer, other) {
   return { distanceKm: km, ...(viewer.approx || other.approx ? { distanceApprox: true } : {}) };
 }
 
+// "📍 Ibadan, Oyo" as typed on a profile → "Ibadan, Oyo" for public_profiles.city.
+function publicCity(value) {
+  return String(value || '').replace(/^[\s\u{1F4CD}]+/u, '').trim().slice(0, 80);
+}
+
+/* Profiles published before the city was copied across have no city, so nobody could see how
+   far away they are. Once after each start, fill it in from the town on their own profile.
+   Only profiles still missing a city are touched, so later starts write nothing. */
+async function backfillPublicCities() {
+  let cursor = null, filled = 0;
+  for (let page = 0; page < 50; page++) {
+    let q = db.collection('public_profiles').orderBy(admin.firestore.FieldPath.documentId()).limit(200);
+    if (cursor) q = q.startAfter(cursor);
+    const snap = await q.get();
+    const missing = snap.docs.filter(doc => !String((doc.data() || {}).city || '').trim() && !doc.id.startsWith('live_'));
+    if (missing.length) {
+      const own = await db.getAll(...missing.map(doc => db.collection('users').doc(doc.id)));
+      const batch = db.batch();
+      let n = 0;
+      own.forEach((u, i) => {
+        const d = u.exists ? (u.data() || {}) : {};
+        const city = publicCity(d.city || d.location);
+        if (city) { batch.set(missing[i].ref, { city }, { merge: true }); n++; }
+      });
+      if (n) { await batch.commit(); filled += n; }
+    }
+    if (snap.size < 200) break;
+    cursor = snap.docs[snap.docs.length - 1];
+  }
+  console.log(`city backfill: ${filled} profiles got their city`);
+}
+
 // The phone sends its own location (already rounded) when the person allows it, and clears
 // it when they turn location off. Only the server reads user_geo.
 app.post('/me/location', requireAuth, async (req, res) => {
@@ -1512,7 +1546,10 @@ const GENDERS_FOR = { men: ['male', 'man'], women: ['female', 'woman'] };
 app.get('/discovery', requireAuth, async (req, res) => {
   try {
     const uid = req.user.uid;
-    if (!(await persistentRateLimit('discovery:' + uid, 30, 60 * 1000))) return res.status(429).json({success:false,error:'Too many discovery requests. Please slow down.'});
+    if (!(await persistentRateLimit('discovery:' + uid, 30, 60 * 1000))) {
+      console.log('discovery: rate limited');
+      return res.status(429).json({success:false,error:'Too many discovery requests. Please slow down.'});
+    }
     const limit = Math.min(Math.max(Number(req.query.limit) || 40, 1), 60);
     const minAge = Math.min(Math.max(Math.floor(Number(req.query.minAge)) || 18, 18), 100);
     const maxAge = Math.max(Math.min(Math.floor(Number(req.query.maxAge)) || 100, 100), minAge);
@@ -1552,9 +1589,14 @@ app.get('/discovery', requireAuth, async (req, res) => {
     });
     const priorityIds = [...priorityNotes.keys(), ...boosted.docs.map(d => d.id).filter(id => !priorityNotes.has(id))];
     const excluded = new Set([uid]);
-    outgoing.forEach(s => { const d=s.data()||{}; if(d.blockedUserId) excluded.add(String(d.blockedUserId)); });
-    incoming.forEach(s => { const d=s.data()||{}; if(d.blockedBy) excluded.add(String(d.blockedBy)); });
-    swipes.forEach(s => { const d=s.data()||{}; if(d.toUserId) excluded.add(String(d.toUserId)); });
+    const blockedIds = new Set(), swipedIds = new Set();
+    outgoing.forEach(s => { const d=s.data()||{}; if(d.blockedUserId) { excluded.add(String(d.blockedUserId)); blockedIds.add(String(d.blockedUserId)); } });
+    incoming.forEach(s => { const d=s.data()||{}; if(d.blockedBy) { excluded.add(String(d.blockedBy)); blockedIds.add(String(d.blockedBy)); } });
+    swipes.forEach(s => { const d=s.data()||{}; if(d.toUserId) { excluded.add(String(d.toUserId)); swipedIds.add(String(d.toUserId)); } });
+    // Why each active profile wasn't shown, one reason per person, so an empty Discover can
+    // say why ("you've seen everyone") and the server log shows counts (never who).
+    const skipped = new Map();
+    const skip = (id, reason) => { if (!skipped.has(id)) skipped.set(id, reason); return false; };
 
     const users = [];
     // People who fit everything but the distance limit. When everyone nearby has been seen,
@@ -1575,15 +1617,20 @@ app.get('/discovery', requireAuth, async (req, res) => {
       }
     };
     const fitsViewer = (doc) => {
-        if (excluded.has(doc.id) || doc.id.startsWith('live_')) return false;
+        if (doc.id === uid || doc.id.startsWith('live_')) return false;
+        if (swipedIds.has(doc.id)) return skip(doc.id, 'swiped');
+        if (blockedIds.has(doc.id)) return skip(doc.id, 'blocked');
+        if (excluded.has(doc.id)) return false;
         const d = doc.data() || {}, age = Number(d.age);
         const userImage = String(d.image || d.avatar || (Array.isArray(d.photos) && d.photos[0]) || '');
-        if (!userImage || !Number.isFinite(age) || age < minAge || age > maxAge || d.active !== true) return false;
+        if (d.active !== true) return skip(doc.id, 'inactive');
+        if (!userImage) return skip(doc.id, 'noPhoto');
+        if (!Number.isFinite(age) || age < minAge || age > maxAge) return skip(doc.id, 'age');
         const gender = String(d.gender || '').toLowerCase();
-        if (wantGenders && gender && !wantGenders.includes(gender)) return false;
-        if (verifiedOnly && d.verified !== true) return false;
+        if (wantGenders && gender && !wantGenders.includes(gender)) return skip(doc.id, 'gender');
+        if (verifiedOnly && d.verified !== true) return skip(doc.id, 'verified');
         // Incognito: only people they've liked see them.
-        if (incognitoOn(d) && !likedViewer.has(doc.id)) return false;
+        if (incognitoOn(d) && !likedViewer.has(doc.id)) return skip(doc.id, 'incognito');
         return true;
     };
     const pushProfile = (doc, dist) => {
@@ -1616,7 +1663,11 @@ app.get('/discovery', requireAuth, async (req, res) => {
         if (!excluded.has(f.doc.id)) pushProfile(f.doc, { ...f.dist, beyondLimit: true });
       }
     }
-    res.json({success:true,users});
+    const why = {};
+    for (const [id, reason] of skipped) if (!users.some(u => u.id === id)) why[reason] = (why[reason] || 0) + 1;
+    const pastLimit = users.filter(u => u.beyondLimit).length;
+    console.log(`discovery: ${users.length} shown (${pastLimit} past the distance limit); skipped ${JSON.stringify(why)}; limit ${maxDistance || 'none'} km; ages ${minAge}-${maxAge}; wants ${interestedIn}; viewer spot ${viewerGeo ? (viewerGeo.approx ? 'city' : 'phone') : 'unknown'}`);
+    res.json({success:true,users,why});
   } catch (err) {
     console.error('discovery error:', err.message);
     res.status(500).json({success:false,error:'Could not load discovery.'});
@@ -4167,3 +4218,4 @@ app.use((err, req, res, _next) => {
 });
 
 app.listen(PORT, () => console.log(`hookmebysam backend listening on port ${PORT}`));
+if (require.main === module) setTimeout(() => backfillPublicCities().catch(err => console.error('city backfill error:', err.message)), 15 * 1000).unref();

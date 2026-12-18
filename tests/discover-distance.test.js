@@ -239,3 +239,53 @@ test('the phone keeps the people the server added from past the limit, and drops
 function profileDistanceSrc(app) {
   return app.slice(app.indexOf('function profileDistanceKm'), app.indexOf('window.profileDistanceKm'));
 }
+
+test('the town typed on a profile is published as its city, so distances work without a phone location', async () => {
+  // The app saves the town from sign-up and Edit profile as `location`, not `city`. Only `city`
+  // used to be published, so nobody's distance could be worked out and no card showed km.
+  const me = fresh('me'), tolu = fresh('tolu');
+  store.set('users/' + tolu, { id: tolu, displayName: 'Tolu', age: 26, gender: 'Female', image: 'https://images.unsplash.com/photo-1506794778202-cad84cf45f1d', location: '📍 Ibadan', accountStatus: 'active' });
+  const sync = await h.request('POST', '/profiles/sync', {}, asUser(tolu));
+  assert.equal(sync.status, 200);
+  assert.equal(store.get('public_profiles/' + tolu).city, 'Ibadan');
+  store.set('users/' + me, { id: me, location: 'Lagos', interestedIn: 'everyone' });
+  const r = await discover(me);
+  const card = byId(r)[tolu];
+  assert.ok(card, 'shown');
+  assert.ok(card.distanceKm > 100 && card.distanceKm < 140, 'Lagos to Ibadan');
+  assert.equal(card.distanceApprox, true);
+  // Profiles published before this get their city filled in once after the server starts.
+  const server = read('webhook-server/index.js');
+  assert.match(server, /if \(require\.main === module\) setTimeout\(\(\) => backfillPublicCities\(\)/);
+  assert.match(server, /const city = publicCity\(d\.city \|\| d\.location\);/);
+});
+
+test('Discover reports how many people it left out and why, as counts only', async () => {
+  const me = fresh('me'), seen = fresh('seen'), old = fresh('old'), ok = fresh('ok');
+  profile(seen); profile(old, { age: 70 }); profile(ok);
+  store.set('swipes/s_' + seen, { fromUserId: me, toUserId: seen, action: 'pass' });
+  const r = await discover(me, 'maxAge=50');
+  assert.equal(r.status, 200);
+  assert.deepEqual(r.json.users.map(u => u.id).filter(id => [seen, old, ok].includes(id)), [ok]);
+  assert.ok(r.json.why.swiped >= 1);
+  assert.ok(r.json.why.age >= 1);
+  assert.ok(Object.values(r.json.why).every(v => typeof v === 'number'), 'no ids or names');
+});
+
+test('an empty Discover says why: the server could not be reached, a filter hides people, or everyone was seen', () => {
+  const app = read('script.js');
+  const src = app.slice(app.indexOf('function discoveryEmptyReason'), app.indexOf('window.discoveryEmptyReason'));
+  const run = (why, hidden) => {
+    const ctx = { isRealUserLoggedIn: () => true, profileStack: [] };
+    ctx.window = { _discoveryWhy: why, _discoveryHidden: hidden };
+    vm.runInNewContext(src + '; this.r = discoveryEmptyReason();', ctx);
+    return ctx.r && ctx.r.title;
+  };
+  assert.equal(run({ failed: 'error' }, {}), "Couldn't load people");
+  assert.equal(run({ failed: 'busy' }, {}), 'Discover is catching its breath');
+  assert.equal(run({ swiped: 3 }, { intent: 4 }), 'Your "Looking for" filter hides 4 people');
+  assert.equal(run({ swiped: 12 }, {}), "You've liked or passed everyone so far");
+  assert.equal(run({}, {}), null);
+  const cfg = read('firebase-config.js');
+  assert.match(cfg, /window\._discoveryWhy = data\.why && typeof data\.why === 'object' \? data\.why : \{\};/);
+});
