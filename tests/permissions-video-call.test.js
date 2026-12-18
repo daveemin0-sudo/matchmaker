@@ -139,6 +139,142 @@ test('video call: the small picture is medium with the buttons, small without, i
   assert.ok(bl.top + bl.h <= 844 - 20 - 176, 'clear of the buttons and the name');
   const blHidden = ctx.pipLayout(390, 844, 30, 20, 'bl', true);
   assert.ok(blHidden.top > bl.top, 'drops lower once the buttons hide');
+  // WhatsApp-sized and tall like WhatsApp's: about a third of the screen wide with the buttons
+  // hidden, bigger with them, upright 9:16 like the phone's camera.
+  assert.ok(hidden.w >= 110 && hidden.h >= 195, `hidden size ${hidden.w}x${hidden.h}`);
+  assert.ok(shown.w >= 130 && shown.h >= 230, `shown size ${shown.w}x${shown.h}`);
+  assert.ok(Math.abs(hidden.h / hidden.w - 16 / 9) < 0.02, 'tall, 9:16');
+  // Inside the floating box over other apps: small at the top right, the other person fills it.
+  const box = ctx.pipLayout(200, 356, 0, 0, 'bl', true, true);
+  assert.equal(box.left + box.w, 200 - 6);
+  assert.equal(box.top, 6);
+  assert.ok(box.w >= 60 && box.w <= 70, `floating box self-view ${box.w}x${box.h}`);
+});
+
+// ---- The phone's own call handling: hold for another call, floating box ----
+
+const java = (f) => fs.readFileSync(path.join(__dirname, '..', 'android/app/src/main/java/com/hookmebysam/app', f), 'utf8');
+const manifest = fs.readFileSync(path.join(__dirname, '..', 'android/app/src/main/AndroidManifest.xml'), 'utf8');
+
+test('Android: calls are registered as real calls, so another app\'s call goes on hold', () => {
+  assert.match(manifest, /android\.permission\.MANAGE_OWN_CALLS/);
+  assert.match(manifest, /android:name="\.HookConnectionService"[\s\S]*?BIND_TELECOM_CONNECTION_SERVICE[\s\S]*?android\.telecom\.ConnectionService/);
+  const call = java('HookCall.java');
+  assert.match(call, /CAPABILITY_SELF_MANAGED/);
+  assert.match(call, /PROPERTY_SELF_MANAGED/);
+  assert.match(call, /CAPABILITY_HOLD \| Connection\.CAPABILITY_SUPPORT_HOLD/);
+  assert.match(call, /addNewIncomingCall/);
+  assert.match(call, /placeCall/);
+  assert.match(call, /USAGE_VOICE_COMMUNICATION/);
+  assert.match(call, /onHold\(\)[\s\S]*?emit\("callHold"/);
+  assert.match(call, /emit\("callEndedByPhone"/);
+  // A failure never ends the call itself.
+  assert.match(call, /catch \(Exception e\) \{\s*\/\/ No harm done/);
+  const plugin = java('HookPushPlugin.java');
+  assert.match(plugin, /public void callStarted\(PluginCall call\)[\s\S]*?HookCall\.start\([\s\S]*?MainActivity\.setPipCall\(video\)/);
+  assert.match(plugin, /public void callEnded\(PluginCall call\)[\s\S]*?HookCall\.end\([\s\S]*?MainActivity\.setPipCall\(false\)/);
+  assert.match(plugin, /static void emit\(String event, JSObject o\)/);
+});
+
+test('Android: a video call shrinks into a tall floating box when you leave the app', () => {
+  assert.match(manifest, /android:name="\.MainActivity"[\s\S]*?android:supportsPictureInPicture="true"/);
+  const main = java('MainActivity.java');
+  assert.match(main, /new android\.util\.Rational\(9, 16\)/);
+  assert.match(main, /setAutoEnterEnabled\(pipCall\)/);
+  assert.match(main, /protected void onUserLeaveHint\(\)[\s\S]*?enterPictureInPictureMode/);
+  assert.match(main, /onPictureInPictureModeChanged[\s\S]*?HookPushPlugin\.emit\("pictureInPicture"/);
+  // Tapping the box: Android's own full-screen and close buttons, plus Mute and Hang up.
+  assert.match(main, /boxAction\("mute", pipMuted \? R\.drawable\.ic_pip_mic_off : R\.drawable\.ic_pip_mic,\s*pipMuted \? "Unmute" : "Mute"/);
+  assert.match(main, /boxAction\("hangup", R\.drawable\.ic_call_end, "Hang up"/);
+  assert.match(main, /b\.setActions\(actions\)/);
+  assert.match(manifest, /android:name="\.CallBoxActionReceiver"\s*android:exported="false"/);
+  assert.match(java('CallBoxActionReceiver.java'), /HookPushPlugin\.emit\("callBoxAction"/);
+  assert.match(pick(app, 'onCallBoxAction'), /action === 'mute'\) toggleCallMute\(\);\s*else if \(action === 'hangup'\) endCall\(true\)/);
+  assert.match(pick(app, 'toggleCallMute'), /nativeCallMuted\(isAudioMuted\)/);
+  // The call ended while it was the floating box: the box closes.
+  assert.match(main, /isInPictureInPictureMode\(\)\) a\.moveTaskToBack\(false\)/);
+});
+
+test('web: the app tells the phone when a call connects and follows hold and the floating box', () => {
+  assert.match(pick(app, 'startCallTimer'), /tellPhoneCallStarted\(type\)/);
+  assert.match(pick(app, 'tellPhoneCallStarted'), /nativeCallStarted\(\{ callId: String\(activeCallId\), name: name\.trim\(\), video: type === 'video', outgoing: activeCallDirection !== 'incoming', muted: Boolean\(isAudioMuted\) \}\)/);
+  assert.match(pick(app, 'switchCallToVideo'), /tellPhoneCallStarted\('video'\)/);
+  assert.match(fb, /addListener\('callHold'[\s\S]*?onPhoneCallHold/);
+  assert.match(fb, /addListener\('callEndedByPhone'[\s\S]*?onPhoneEndedCall/);
+  assert.match(fb, /addListener\('pictureInPicture'[\s\S]*?onCallFloatingBox/);
+  const css = fs.readFileSync(path.join(__dirname, '..', 'css/call.css'), 'utf8');
+  assert.match(css, /html\.in-pip \.video-call-ov \.call-controls-row/);
+});
+
+test('web: on hold, your microphone and camera pause and their voice goes quiet', () => {
+  const tracks = [{ kind: 'audio', enabled: true }, { kind: 'video', enabled: true }];
+  const remoteAudio = { muted: false };
+  const notes = [];
+  let published = 0;
+  const ctx = {
+    activePeerConnection: {}, activeCallDocRef: {}, activeCallId: 'c1',
+    activeMediaStream: { getTracks: () => tracks },
+    isAudioMuted: false, isVideoMuted: true,
+    _selfNoteText: '',
+    document: { getElementById: (id) => (id === 'remoteCallAudio' ? remoteAudio : null) },
+    setSelfCallNote: (t) => { notes.push(t); ctx._selfNoteText = t; },
+    publishMyCallState: () => { published++; },
+    window: {},
+  };
+  vm.createContext(ctx);
+  vm.runInContext('var _callHeldByPhone = false; var CALL_HOLD_NOTE = "On hold while you take another call";\n'
+    + pick(app, 'onPhoneCallHold') + '; this.onPhoneCallHold = onPhoneCallHold;', ctx);
+  ctx.onPhoneCallHold({ callId: 'other', held: true });
+  assert.equal(tracks[0].enabled, true, 'another call id is ignored');
+  ctx.onPhoneCallHold({ callId: 'c1', held: true });
+  assert.deepEqual(tracks.map(t => t.enabled), [false, false]);
+  assert.equal(remoteAudio.muted, true);
+  assert.equal(notes.at(-1), 'On hold while you take another call');
+  ctx.onPhoneCallHold({ callId: 'c1', held: false });
+  // Back: the microphone comes back, the camera stays off because it was turned off before.
+  assert.deepEqual(tracks.map(t => t.enabled), [true, false]);
+  assert.equal(remoteAudio.muted, false);
+  assert.equal(notes.at(-1), '');
+  assert.equal(published, 2);
+});
+
+test('video call: the buttons hide by themselves after a few seconds once the picture shows', () => {
+  const timers = [];
+  const cls = new Set();
+  const controls = { attrs: {}, setAttribute(k, v) { this.attrs[k] = v; }, removeAttribute(k) { delete this.attrs[k]; } };
+  const rv = { srcObject: null, videoWidth: 0 };
+  const ov = {
+    offsetWidth: 390,
+    classList: { contains: (c) => cls.has(c), toggle: (c, on) => (on ? cls.add(c) : cls.delete(c)) },
+    querySelectorAll: () => [controls],
+    contains: () => false,
+  };
+  const ctx = {
+    document: { getElementById: (id) => ({ videoCallOverlay: ov, remoteVideoStream: rv }[id]), activeElement: null, body: {},
+      documentElement: { classList: { contains: () => false } } },
+    setTimeout: (fn, ms) => { timers.push({ fn, ms }); return timers.length; },
+    clearTimeout: () => {},
+    placeVideoPip: () => {},
+    window: {},
+  };
+  vm.createContext(ctx);
+  const src = ['videoCallControlsHidden', 'videoCallShowingPicture', 'armVideoControlsAutoHide', 'setVideoCallControls']
+    .map(n => pick(app, n)).join('\n');
+  vm.runInContext('var VIDEO_CONTROLS_AUTO_HIDE_MS = 4500; var _controlsHideTimer = null;\n' + src
+    + '\nthis.setVideoCallControls = setVideoCallControls;', ctx);
+  ctx.setVideoCallControls(true);
+  assert.equal(timers.at(-1).ms, 4500);
+  timers.at(-1).fn(); // still connecting: the buttons stay and it looks again
+  assert.ok(!cls.has('controls-hidden'));
+  rv.srcObject = {}; rv.videoWidth = 640;
+  timers.at(-1).fn();
+  assert.ok(cls.has('controls-hidden'), 'hidden after the wait');
+  assert.equal(controls.attrs['aria-hidden'], 'true');
+  const wire = block(app, '(function wireCallPictureFit()', '// Window bindings');
+  assert.match(wire, /addEventListener\('pointerdown', \(\) => \{ if \(!videoCallControlsHidden\(\)\) armVideoControlsAutoHide\(\); \}\)/);
+  // A new call starts the count too; it waits until the other person's picture shows.
+  assert.match(pick(app, 'resetVideoCallLayout'), /setVideoCallControls\(true\)/);
+  assert.match(pick(app, 'armVideoControlsAutoHide'), /offsetWidth \|\| ov\.classList\.contains\('hidden'\)[\s\S]*return;/);
 });
 
 test('video call: one tap hides or shows the buttons, a double-tap still fits the picture', () => {

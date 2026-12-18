@@ -211,7 +211,7 @@ test('wiring: Busy and No answer shown to the caller, busy answer ends cleanly, 
   assert.match(end, /if \(explicitStatus === 'busy'\) \{\s*status = \(direction === 'outgoing'\) \? 'no_answer' : 'missed';/, 'the chat card stays a normal missed / no answer card');
 
   assert.match(src, /if \(!mediaEverConnected\) \{ startCallQualityWatch\(pc\); if \(typeof startMicBusyWatch === 'function'\) startMicBusyWatch\(pc\); \}/);
-  assert.match(pick('function publishMyCallState('), /micBusy, at: Date\.now\(\)/);
+  assert.match(pick('function publishMyCallState('), /micBusy, held: Boolean\(_callHeldByPhone\), at: Date\.now\(\)/);
   assert.match(pick('function showPeerState('), /st\.micBusy\) notes\.push\(`\$\{name\}’s microphone is busy with another call/);
   assert.match(src, /p\.className = 'incoming-call-busy'/);
   assert.match(fs.readFileSync(path.join(__dirname, '..', 'css', 'theme-bold.css'), 'utf8'), /\.incoming-call-busy \{/);

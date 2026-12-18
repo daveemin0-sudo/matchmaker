@@ -144,6 +144,19 @@
 .video-call-ov.controls-hidden::before,
 .video-call-ov.controls-hidden::after { opacity: 0; visibility: hidden; pointer-events: none; transition: opacity 200ms ease, visibility 0s linear 200ms; }
 .video-call-ov.controls-hidden .video-peer-note { top: calc(var(--safe-top) + 16px); }
+/* The floating box over other apps (Android picture-in-picture): just the two pictures, the
+   other person filling it and you small at the top right, with nothing else of the app. */
+html.in-pip .video-call-ov { padding: 0; z-index: 2147483000; }
+html.in-pip .video-call-ov .call-top-actions,
+html.in-pip .video-call-ov .call-controls-row,
+html.in-pip .video-call-ov .video-call-name,
+html.in-pip .video-call-ov .video-peer-note,
+html.in-pip .video-call-ov::before,
+html.in-pip .video-call-ov::after { display: none !important; }
+html.in-pip .video-pip { border-radius: 6px; border-width: 1px; transition: none; box-shadow: none; }
+html.in-pip #floatingCallBar,
+html.in-pip #toastNotification,
+html.in-pip .toast-container { display: none !important; }
 @media (prefers-reduced-motion: reduce) {
   .video-pip, .video-call-ov .call-top-actions, .video-call-ov .call-controls-row, .video-call-ov .video-call-name { transition: none; }
 }
