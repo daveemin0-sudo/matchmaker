@@ -978,7 +978,10 @@ async function loadProfilesForDiscovery() {
     if (_discoveryLoading) { _discoveryAgain = true; return _discoveryLoading; }
     _discoveryLoading = (async () => {
       if (typeof refreshSwipeAllowance === 'function') refreshSwipeAllowance().catch(() => {});
-      const realUsers = await fetchRealUsersFromFirestore();
+      const fresh = await fetchRealUsersFromFirestore();
+      // A card that already shows how far away someone is keeps it, even if this load came
+      // back without it (it went out before the phone's location was known, say).
+      const realUsers = keepKnownDistances(fresh, (window._masterDiscoveryPool || []).concat(profileStack || []));
       window._masterDiscoveryPool = realUsers && realUsers.length ? [...realUsers] : [];
       applyDiscoveryFilters({ keepTop: true });
     })().finally(() => {
@@ -1138,6 +1141,7 @@ async function purgeUserScopedData() {
   matchedUsers = [];
   blockedUsers = [];
   profileStack = [];
+  window._masterDiscoveryPool = [];
   appState.currentChatId = null;
   appState.isLoggedIn = false;
   appState.isVip = false;
@@ -16880,6 +16884,8 @@ function applyDiscoveryFilters(options = {}) {
   // Redrawing is synchronous (no blank frame). Never redraw under a finger mid-swipe; the
   // swipe itself redraws from the updated stack when it finishes.
   if (!(options.keepTop && appState.isDragging)) renderCardStack();
+  // A full profile left open gets the distance as soon as it's known.
+  if (typeof refreshOpenDetailDistance === 'function') refreshOpenDetailDistance();
 }
 window.applyDiscoveryFilters = applyDiscoveryFilters;
 
@@ -16979,10 +16985,10 @@ function openProfileDetailSheet(profileId, event, opts = {}) {
         <h1 class="detail-profile-name" id="detailSheetName">${escHtml(profile.name || 'User')}${profile.age ? `, ${escHtml(profile.age)}` : ''}</h1>
         ${isVerified ? `<span class="badge badge-verified">${icon('badge-check')}Verified</span>` : ''}
       </div>
-      <div class="detail-pills-row">
+      <div class="detail-pills-row" id="detailPillsRow">
         ${intentLabel ? `<span class="detail-meta">${icon('heart')}${escHtml(intentLabel)}</span>` : ''}
         ${location ? `<span class="detail-meta">${icon('map-pin')}${escHtml(location)}</span>` : ''}
-        ${distanceStr ? `<span class="detail-meta">${icon('compass')}${escHtml(distanceStr)}</span>` : ''}
+        ${distanceStr ? `<span class="detail-meta" data-distance="1">${icon('compass')}${escHtml(distanceStr)}</span>` : ''}
       </div>
     </div>
 
@@ -22314,9 +22320,15 @@ window.initSwipeResetTimer = initSwipeResetTimer;
 // The phone's location (when the person allows it) is rounded to about 1 km and sent to the
 // server, which works out each person's distance. Other people's coordinates never reach this
 // phone: Discover only gets a whole-km distanceKm, and distanceApprox when a city name stood in.
-const GEO_SENT_KEY = 'hmbs_geo_sent';
+const GEO_SENT_KEY = 'hmbs_geo_sent'; // older, shared by every account on the phone: no longer used
 const GEO_RESEND_MS = 24 * 60 * 60 * 1000;
 const roundGeo = (n) => Math.round(Number(n) * 100) / 100;
+// Each account on the phone saves its own spot with the server, so switching accounts doesn't
+// leave the new one without distances.
+function geoSentKey() {
+  const uid = typeof fbAuth !== 'undefined' && fbAuth?.currentUser?.uid;
+  return uid ? 'hmbs_' + uid + '_geo_sent' : null;
+}
 
 function sendMyGeoWhenSignedIn(geo, tries = 0) {
   const signedIn = typeof fbAuth !== 'undefined' && fbAuth?.currentUser;
@@ -22324,15 +22336,19 @@ function sendMyGeoWhenSignedIn(geo, tries = 0) {
     if (tries < 6) setTimeout(() => sendMyGeoWhenSignedIn(geo, tries + 1), 5000);
     return;
   }
+  const key = geoSentKey();
   let last = null;
-  try { last = JSON.parse(localStorage.getItem(GEO_SENT_KEY) || 'null'); } catch (_) {}
+  try {
+    localStorage.removeItem(GEO_SENT_KEY);
+    last = JSON.parse(localStorage.getItem(key) || 'null');
+  } catch (_) {}
   const same = last && last.lat === geo.lat && last.lng === geo.lng && Date.now() - Number(last.at || 0) < GEO_RESEND_MS;
   if (same) return;
   saveMyLocationToBackend(geo.lat, geo.lng).then(ok => {
     if (!ok) return;
-    try { localStorage.setItem(GEO_SENT_KEY, JSON.stringify({ ...geo, at: Date.now() })); } catch (_) {}
-    // First time this phone shares a spot: reload Discover so the cards get their distances.
-    if (!last && typeof loadProfilesForDiscovery === 'function') loadProfilesForDiscovery();
+    try { localStorage.setItem(key, JSON.stringify({ ...geo, at: Date.now() })); } catch (_) {}
+    // First time this account shares a spot: reload Discover so the cards get their distances.
+    if (!last) refetchDiscoveryForDistance();
   });
 }
 
@@ -22362,14 +22378,23 @@ async function initUserGeolocation() {
       const geo = { lat: roundGeo(pos.coords.latitude), lng: roundGeo(pos.coords.longitude) };
       window.__myGeo = geo;
       sendMyGeoWhenSignedIn(geo);
+      // Discover already loaded without this spot and some cards have no distance: load again.
+      const missing = (typeof profileStack !== 'undefined' ? profileStack : []).some(p => p && p.isRealUser && !Number.isFinite(p.distanceKm));
+      if (window._discoverySentGeo === false && missing) refetchDiscoveryForDistance();
     },
     err => {
       // Location turned off: forget the spot this phone shared, so distances go back to the
-      // city on the profile. (No made-up default spot: that showed wrong distances.)
-      window.__myGeo = null;
+      // city on the profile. (No made-up default spot: that showed wrong distances.) A slow or
+      // failed reading keeps the spot already known.
       if (err && err.code === 1) {
+        window.__myGeo = null;
         let had = false;
-        try { had = Boolean(localStorage.getItem(GEO_SENT_KEY)); localStorage.removeItem(GEO_SENT_KEY); } catch (_) {}
+        try {
+          const key = geoSentKey();
+          had = Boolean(localStorage.getItem(GEO_SENT_KEY) || (key && localStorage.getItem(key)));
+          localStorage.removeItem(GEO_SENT_KEY);
+          if (key) localStorage.removeItem(key);
+        } catch (_) {}
         if (had && typeof clearMyLocationInBackend === 'function') clearMyLocationInBackend();
       }
     },
@@ -22408,6 +22433,36 @@ function getDynamicProfileDistance(profile, opts = {}) {
   return profile.distance || '';
 }
 window.getDynamicProfileDistance = getDynamicProfileDistance;
+
+/* A fresh Discover load that came back without someone's distance keeps the one already known
+   for them, so a card never flips from "111 km away" back to the town. */
+function keepKnownDistances(fresh, before) {
+  const known = new Map();
+  (before || []).forEach(p => { if (p && p.id && Number.isFinite(p.distanceKm)) known.set(p.id, p); });
+  return (fresh || []).map(p => {
+    if (!p || Number.isFinite(p.distanceKm)) return p;
+    const k = known.get(p.id);
+    return k ? { ...p, distanceKm: k.distanceKm, distanceApprox: Boolean(k.distanceApprox) } : p;
+  });
+}
+window.keepKnownDistances = keepKnownDistances;
+
+// The full profile, if open, shows the distance once it arrives, without being opened again.
+function refreshOpenDetailDistance() {
+  const id = typeof appState !== 'undefined' ? appState.activeDetailProfileId : null;
+  const row = id ? document.getElementById('detailPillsRow') : null;
+  if (!row || row.querySelector('[data-distance]')) return;
+  const p = (typeof profileStack !== 'undefined' ? profileStack : []).find(x => x && x.id === id);
+  const text = p ? getDynamicProfileDistance(p, { noCity: true }) : '';
+  if (!text) return;
+  const pill = document.createElement('span');
+  pill.className = 'detail-meta';
+  pill.dataset.distance = '1';
+  pill.innerHTML = '<svg class="i i-sm" aria-hidden="true"><use href="#i-compass"/></svg>';
+  pill.appendChild(document.createTextNode(text));
+  row.appendChild(pill);
+}
+window.refreshOpenDetailDistance = refreshOpenDetailDistance;
 
 // After the distance limit changes, ask the server again: it pages past people who are too far.
 let _distanceRefetchTimer = null;
