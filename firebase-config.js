@@ -778,7 +778,10 @@ async function searchUsersInFirestore(queryText) {
   if (q.length < 2) return [];
   try {
     const token = await fbAuth.currentUser.getIdToken();
-    const res = await fetch(BACKEND_URL + '/profiles/search?q=' + encodeURIComponent(q), {
+    // This phone's rough spot (about 1 km), so results show how far away each person is.
+    const myGeo = window.__myGeo;
+    const near = myGeo && Number.isFinite(myGeo.lat) && Number.isFinite(myGeo.lng) ? `&lat=${myGeo.lat}&lng=${myGeo.lng}` : '';
+    const res = await fetch(BACKEND_URL + '/profiles/search?q=' + encodeURIComponent(q) + near, {
       headers: { Authorization: 'Bearer ' + token }
     });
     if (!res.ok) return [];
