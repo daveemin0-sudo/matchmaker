@@ -133,3 +133,66 @@ test('the phone sends its rounded spot, never keeps raw coordinates, and has no 
   const manifest = read('android/app/src/main/AndroidManifest.xml');
   assert.match(manifest, /android\.permission\.ACCESS_COARSE_LOCATION"/);
 });
+
+test('people search results carry the same distance, and never coordinates', async () => {
+  const me = fresh('me'), amaka = fresh('amaka');
+  store.set('user_geo/' + me, { lat: 7.38, lng: 3.95 });       // Ibadan
+  store.set('user_geo/' + amaka, { lat: 7.44, lng: 3.9 });     // about 9 km away
+  profile(amaka, { displayName: 'Amaka Obi', searchKeys: ['amaka', 'obi'] });
+  const r = await h.request('GET', '/profiles/search?q=amaka', undefined, asUser(me));
+  assert.equal(r.status, 200);
+  const hit = r.json.users.find(u => u.id === amaka);
+  assert.ok(hit, 'found');
+  assert.equal(hit.distanceKm, 9);
+  assert.ok(!('lat' in hit) && !('lng' in hit));
+  // The phone's own spot, sent with the search, comes first.
+  const r2 = await h.request('GET', '/profiles/search?q=amaka&lat=7.44&lng=3.9', undefined, asUser(fresh('me')));
+  assert.equal(r2.json.users.find(u => u.id === amaka).distanceKm, 0);
+  const app = read('script.js');
+  const row = app.slice(app.indexOf('function userSearchRowHtml'), app.indexOf('async function handleUserSearchInput'));
+  assert.match(row, /getDynamicProfileDistance\(u, \{ noCity: true \}\)/, 'the search row shows it');
+  assert.match(read('firebase-config.js'), /'\/profiles\/search\?q=' \+ encodeURIComponent\(q\) \+ near/);
+});
+
+test('the Discover filters use the saved distance limit, not the defaults', () => {
+  const app = read('script.js');
+  // Saved settings are merged into the same object, so window.settings can't keep the defaults
+  // (it did, and a 200 km choice was still filtered at 50 km on the phone).
+  assert.match(app, /Object\.assign\(settings, JSON\.parse\(savedSettings\)\)/);
+  assert.doesNotMatch(app, /settings = \{ \.\.\.settings, \.\.\.JSON\.parse\(savedSettings\) \}/);
+  const filters = app.slice(app.indexOf('function applyDiscoveryFilters(options'), app.indexOf('function applyDiscoveryFilters(options') + 400);
+  assert.match(filters, /const curSettings = settings \|\| window\.settings;/);
+  // A change made while Discover is loading gets one more load with the new choice.
+  const load = app.slice(app.indexOf('async function loadProfilesForDiscovery'), app.indexOf('function checkProfileCompletenessAndAlert'));
+  assert.match(load, /if \(_discoveryLoading\) \{ _discoveryAgain = true; return _discoveryLoading; \}/);
+  assert.match(load, /if \(_discoveryAgain\) \{ _discoveryAgain = false; loadProfilesForDiscovery\(\); \}/);
+});
+
+test('with saved settings, the filter keeps people inside the chosen limit', () => {
+  // Runs the real settings load and filter against a saved 200 km choice.
+  const app = read('script.js');
+  const filters = app.slice(app.indexOf('function applyDiscoveryFilters(options'), app.indexOf('// Fresh cards arriving'));
+  const ctx = {
+    localStorage: { getItem: () => JSON.stringify({ maxDistance: 200, minAge: 18, maxAge: 60 }) },
+    isRealUserLoggedIn: () => true, normalizeIntent: (x) => x, profileStack: [], fbAuth: { currentUser: { uid: 'me' } },
+  };
+  ctx.window = ctx;
+  vm.runInNewContext(`
+    const DISCOVERY_DEFAULTS = { maxDistance: 50, minAge: 18, maxAge: 50 };
+    let settings = { maxDistance: DISCOVERY_DEFAULTS.maxDistance, minAge: 18, maxAge: 50 };
+    window.settings = settings;
+    const savedSettings = localStorage.getItem('hmbs_settings');
+    Object.assign(settings, JSON.parse(savedSettings));
+    const currentUser = {};
+    window._masterDiscoveryPool = [{ id: 'lagos', age: 27, isRealUser: true, distanceKm: 118 }];
+    ${profileDistanceSrc(app)}
+    ${filters} }
+    applyDiscoveryFilters();
+    this.shown = profileStack.map(p => p.id);
+  `, ctx);
+  assert.deepEqual([...ctx.shown], ['lagos']);
+});
+
+function profileDistanceSrc(app) {
+  return app.slice(app.indexOf('function profileDistanceKm'), app.indexOf('window.profileDistanceKm'));
+}

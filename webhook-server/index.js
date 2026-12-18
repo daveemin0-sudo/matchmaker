@@ -1223,6 +1223,11 @@ app.get('/profiles/search', requireAuth, async (req, res) => {
       const likedMe = await db.collection('swipes').where('toUserId', '==', uid).get();
       likedMe.forEach(s => { const d = s.data() || {}; if (d.fromUserId && d.action !== 'pass') likedViewer.add(String(d.fromUserId)); });
     }
+    // Each result gets its distance too, the same way Discover cards do.
+    const viewerGeo = cleanCoords(req.query.lat, req.query.lng)
+      || (await storedGeoFor([uid])).get(uid)
+      || await db.collection('users').doc(uid).get().then(me => { const md = (me.exists && me.data()) || {}; return cityCoords(md.city || md.location); }).catch(() => null);
+    const geo = viewerGeo && profiles.size ? await storedGeoFor(profiles.docs.map(doc => doc.id)) : new Map();
     const users = [];
     profiles.forEach(doc => {
       if (users.length >= 20 || excluded.has(doc.id) || doc.id.startsWith('live_')) return;
@@ -1241,6 +1246,7 @@ app.get('/profiles/search', requireAuth, async (req, res) => {
         image: String(d.image || d.avatar || (Array.isArray(d.photos) && d.photos[0]) || ''),
         tags: Array.isArray(d.interests) ? d.interests : [],
         city: d.city || '',
+        ...(viewerGeo ? distanceFields(viewerGeo, geo.get(doc.id) || cityCoords(d.city)) : {}),
         isRealUser: true
       });
     });

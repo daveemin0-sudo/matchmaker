@@ -964,6 +964,7 @@ window.saveDiscoveryCache = saveDiscoveryCache;
 window.restoreDiscoveryCache = restoreDiscoveryCache;
 
 let _discoveryLoading = null;
+let _discoveryAgain = false;
 async function loadProfilesForDiscovery() {
   if (isRealUserLoggedIn()) {
     // REAL LOGGED IN USER: ONLY fetch from Firestore, never fall back to dummy AI users
@@ -972,13 +973,18 @@ async function loadProfilesForDiscovery() {
       // this runs again once signed in, so there's no "nobody here" flash in between.
       return;
     }
-    if (_discoveryLoading) return _discoveryLoading;
+    // A load already running used the old settings: run once more when it ends (a new
+    // distance limit, say), so the cards match what the person just chose.
+    if (_discoveryLoading) { _discoveryAgain = true; return _discoveryLoading; }
     _discoveryLoading = (async () => {
       if (typeof refreshSwipeAllowance === 'function') refreshSwipeAllowance().catch(() => {});
       const realUsers = await fetchRealUsersFromFirestore();
       window._masterDiscoveryPool = realUsers && realUsers.length ? [...realUsers] : [];
       applyDiscoveryFilters({ keepTop: true });
-    })().finally(() => { _discoveryLoading = null; });
+    })().finally(() => {
+      _discoveryLoading = null;
+      if (_discoveryAgain) { _discoveryAgain = false; loadProfilesForDiscovery(); }
+    });
     return _discoveryLoading;
   }
   // GUEST DEMO MODE: load mock profiles into master discovery pool
@@ -1391,7 +1397,9 @@ function loadFromStorage(scopedUid) {
     }
     const savedSettings = localStorage.getItem('hmbs_settings');
     if (savedSettings) {
-      settings = { ...settings, ...JSON.parse(savedSettings) };
+      // Merged into the same object, so window.settings (read by the Discover filters) never
+      // keeps the defaults while the rest of the app uses the saved choices.
+      Object.assign(settings, JSON.parse(savedSettings));
     }
     const savedMatches = localStorage.getItem(matchesKey);
     if (savedMatches) {
@@ -16772,7 +16780,7 @@ function updateEmptyStateFeedback() {
 }
 
 function applyDiscoveryFilters(options = {}) {
-  const curSettings = window.settings || settings;
+  const curSettings = settings || window.settings;
   const minAge = parseInt(curSettings.minAge || DISCOVERY_DEFAULTS.minAge, 10);
   const maxAge = parseInt(curSettings.maxAge || DISCOVERY_DEFAULTS.maxAge, 10);
   const maxDistance = parseInt(curSettings.maxDistance || DISCOVERY_DEFAULTS.maxDistance, 10);
@@ -19571,7 +19579,9 @@ function userSearchRowHtml(u, closeFirst) {
   window.__searchHits = window.__searchHits || {};
   window.__searchHits[u.id] = u;
   const a = (v) => escHtml(JSON.stringify(String(v == null ? '' : v)));
-  const sub = u.bio || u.location || '';
+  // How far away they are (from the server), then their bio.
+  const away = typeof getDynamicProfileDistance === 'function' && u.isRealUser ? getDynamicProfileDistance(u, { noCity: true }) : '';
+  const sub = [away, u.bio || u.location || ''].filter(Boolean).join(' · ');
   return `
     <div class="row search-hit">
       <span class="avatar">${img ? `<img src="${escHtml(mediaUrl(img, 'thumb'))}" alt="" loading="lazy">` : ''}</span>
