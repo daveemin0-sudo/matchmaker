@@ -1723,6 +1723,7 @@ function updateHeader(screenId) {
   if (screenId === 'matches') { refreshLikesYou(); if (typeof renderDailyPicks === 'function') renderDailyPicks(); }
   // Settings live under Profile (four tabs): a gear in Profile's top bar.
   setHeaderBtnVisible(settingsBtn, screenId === 'profile');
+  syncHeaderScrollLine();
 
   // Demo (guest) mode is always labelled, on every main screen.
   const demoBanner = document.getElementById('demoModeBanner');
@@ -2311,6 +2312,44 @@ function applyFontPreference() {
   try { localStorage.removeItem('hmbs_font_pref'); } catch (_) {}
 }
 window.applyFontPreference = applyFontPreference;
+
+// The top bar has no background of its own (the page's background runs up behind it).
+// Pages scroll below it, never under it, so a faint line under the bar shows only while the
+// open page is scrolled down.
+function headerScrolledIn(el) {
+  return !!el && el.nodeType === 1 && el.scrollTop > 4 && el.scrollHeight > el.clientHeight + 1;
+}
+function syncHeaderScrollLine() {
+  const header = document.getElementById('appHeader');
+  if (!header) return;
+  const active = document.querySelector('.screens-container .screen.active');
+  let scrolled = false;
+  if (active) {
+    scrolled = headerScrolledIn(active);
+    if (!scrolled) {
+      const nodes = active.querySelectorAll('*');
+      for (let i = 0; i < nodes.length && !scrolled; i++) scrolled = headerScrolledIn(nodes[i]);
+    }
+  }
+  header.classList.toggle('is-scrolled', scrolled);
+}
+(function initHeaderScrollLine() {
+  const container = document.querySelector('.screens-container');
+  const header = document.getElementById('appHeader');
+  if (!container || !header) return;
+  let frame = 0;
+  container.addEventListener('scroll', (e) => {
+    const el = e.target;
+    // Only up-and-down scrolling on the open page (not a sideways photo strip).
+    if (!el || el.nodeType !== 1 || el.scrollHeight <= el.clientHeight + 1) return;
+    if (!el.closest('.screen.active')) return;
+    if (frame) return;
+    frame = requestAnimationFrame(() => {
+      frame = 0;
+      header.classList.toggle('is-scrolled', el.scrollTop > 4);
+    });
+  }, { capture: true, passive: true });
+})();
 
 function updateHeaderForAuth() {
   const header = document.getElementById('appHeader');
