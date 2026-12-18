@@ -986,11 +986,20 @@ html[data-palette="ink"][data-theme="light"], html[data-palette="ink"] [data-the
    behind lists, which breaks into strips); the full picture is the chat background. */
 /* The art fills the whole app (like Snapchat themes), under a wash of the theme's own
    background colour so names and messages stay readable; rows and cards become see-through. */
+/* The picture sits on its own layer, as tall as the screen with the keyboard closed
+   (--stable-h, set in script.js). The page itself gets shorter when the keyboard opens, so a
+   picture sized to the page slid up and back down; this layer keeps its size and stays put. */
 html[data-scene] .app-shell {
   background-color: var(--bg) !important;
-  background-image: linear-gradient(var(--scene-dim), var(--scene-dim)), var(--scene-img) !important;
-  background-size: cover !important; background-position: center !important; background-repeat: no-repeat !important;
-  background-attachment: fixed !important;
+  background-image: none !important;
+  isolation: isolate;
+}
+html[data-scene] .app-shell::before,
+html[data-scene] #chatScreen::before {
+  content: ""; position: absolute; top: 0; left: 0; right: 0; z-index: -1;
+  height: var(--stable-h, 100lvh); pointer-events: none;
+  background-image: linear-gradient(var(--scene-dim), var(--scene-dim)), var(--scene-img);
+  background-size: cover; background-position: center; background-repeat: no-repeat;
 }
 html[data-scene] :is(.screen, .app-header, .screen-header, .inbox-search, .inbox-new, .convo-swipe-wrapper, .convo-item, .matches-grid, .settings-body) { background-color: transparent !important; }
 html[data-scene] .convo-item.convo-official { background-color: color-mix(in srgb, var(--primary) 10%, transparent) !important; }
@@ -1000,9 +1009,10 @@ html[data-scene] :is(.acct-card, .acct-me, .match-card) {
   -webkit-backdrop-filter: blur(14px) saturate(1.2); backdrop-filter: blur(14px) saturate(1.2);
 }
 html[data-scene] .convo-name, html[data-scene] .screen-header-title, html[data-scene] .sec-title, html[data-scene] .app-header .main-header-logo { text-shadow: 0 1px 8px var(--scene-dim); }
-html[data-scene] #chatScreen {
-  background-image: linear-gradient(var(--scene-chat-dim), var(--scene-chat-dim)), var(--scene-img) !important;
-  background-size: cover !important; background-position: center bottom !important; background-repeat: no-repeat !important;
+html[data-scene] #chatScreen { background-image: none !important; isolation: isolate; }
+html[data-scene] #chatScreen::before {
+  background-image: linear-gradient(var(--scene-chat-dim), var(--scene-chat-dim)), var(--scene-img);
+  background-position: center bottom;
 }
 html[data-scene] .chat-date-separator > span, html[data-scene] .msg-call-card { -webkit-backdrop-filter: blur(10px); backdrop-filter: blur(10px); }
 
