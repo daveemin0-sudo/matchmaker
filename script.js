@@ -936,7 +936,7 @@ function saveDiscoveryCache() {
       const web = (u) => typeof u === 'string' && /^https:\/\//.test(u);
       const keep = (profileStack || []).filter(p => p && p.id && !DUMMY_USER_IDS.includes(p.id)).slice(0, DISCOVERY_CACHE_MAX).map(p => {
         const out = {};
-        ['id', 'name', 'displayName', 'age', 'gender', 'city', 'bio', 'intent', 'isVerified', 'isRealUser', 'distance', 'distanceKm', 'distanceApprox', 'job', 'education', 'height', 'zodiac', 'lastActive'].forEach(k => { if (p[k] !== undefined && typeof p[k] !== 'object') out[k] = typeof p[k] === 'string' ? p[k].slice(0, 600) : p[k]; });
+        ['id', 'name', 'displayName', 'age', 'gender', 'city', 'bio', 'intent', 'isVerified', 'isRealUser', 'distance', 'distanceKm', 'distanceApprox', 'beyondLimit', 'job', 'education', 'height', 'zodiac', 'lastActive'].forEach(k => { if (p[k] !== undefined && typeof p[k] !== 'object') out[k] = typeof p[k] === 'string' ? p[k].slice(0, 600) : p[k]; });
         if (Array.isArray(p.tags)) out.tags = p.tags.slice(0, 12);
         if (Array.isArray(p.interests)) out.interests = p.interests.slice(0, 12);
         out.image = web(p.image) ? p.image : '';
@@ -16815,8 +16815,10 @@ function applyDiscoveryFilters(options = {}) {
     }
 
     // The distance the card shows (from the server for real people). Unknown: still shown.
+    // beyondLimit: the server added the nearest people past the limit once everyone inside it
+    // had been seen, so Discover isn't empty.
     const dist = profileDistanceKm(p);
-    if (!isNaN(dist) && dist > maxDistance) return false;
+    if (!isNaN(dist) && dist > maxDistance && !p.beyondLimit) return false;
 
     if (intent && intent !== 'all') {
       const pIntent = normalizeIntent(p.intent);

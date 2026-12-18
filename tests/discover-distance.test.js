@@ -90,9 +90,29 @@ test('Settings > Distance is applied on the server; people with no known distanc
   store.set('user_geo/' + me, { lat: 7.38, lng: 3.95 });
   store.set('user_geo/' + close, { lat: 7.42, lng: 3.92 });
   profile(close); profile(lagos, { city: 'Lagos' }); profile(unknown);
-  const ids = (r) => r.json.users.map(x => x.id).sort();
-  assert.deepEqual(ids(await discover(me, 'maxDistance=50')), [close, unknown].sort());
-  assert.deepEqual(ids(await discover(me, 'maxDistance=200')), [close, lagos, unknown].sort());
+  const ids = (r) => r.json.users.map(x => x.id);
+  // Everyone inside 50 km comes first; Lagos only after them, marked as past the limit.
+  const at50 = await discover(me, 'maxDistance=50');
+  assert.deepEqual(ids(at50).slice(0, 2).sort(), [close, unknown].sort());
+  assert.equal(ids(at50)[2], lagos);
+  assert.equal(byId(at50)[lagos].beyondLimit, true);
+  assert.equal(byId(at50)[close].beyondLimit, undefined);
+  const at200 = await discover(me, 'maxDistance=200');
+  assert.deepEqual(ids(at200).sort(), [close, lagos, unknown].sort());
+  assert.equal(byId(at200)[lagos].beyondLimit, undefined, 'inside 200 km: not past the limit');
+});
+
+test('once everyone inside the limit is shown, the nearest people further away follow, nearest first', async () => {
+  const me = fresh('me'), close = fresh('close'), abuja = fresh('abuja'), lagos = fresh('lagos');
+  store.set('user_geo/' + me, { lat: 7.38, lng: 3.95 });   // Ibadan
+  store.set('user_geo/' + close, { lat: 7.42, lng: 3.92 });
+  profile(close); profile(abuja, { city: 'Abuja' }); profile(lagos, { city: 'Lagos' });
+  const r = await discover(me, 'maxDistance=20');
+  assert.deepEqual(r.json.users.map(x => x.id), [close, lagos, abuja]);
+  assert.ok(r.json.users.slice(1).every(x => x.beyondLimit === true && x.distanceKm > 20));
+  // A full page from inside the limit needs nobody from further away.
+  const one = await discover(me, 'maxDistance=20&limit=1');
+  assert.deepEqual(one.json.users.map(x => x.id), [close]);
 });
 
 test('locations are server-only and go with the account', () => {
@@ -191,6 +211,29 @@ test('with saved settings, the filter keeps people inside the chosen limit', () 
     this.shown = profileStack.map(p => p.id);
   `, ctx);
   assert.deepEqual([...ctx.shown], ['lagos']);
+});
+
+test('the phone keeps the people the server added from past the limit, and drops others past it', () => {
+  const app = read('script.js');
+  const filters = app.slice(app.indexOf('function applyDiscoveryFilters(options'), app.indexOf('// Fresh cards arriving'));
+  const ctx = { isRealUserLoggedIn: () => true, normalizeIntent: (x) => x, profileStack: [], fbAuth: { currentUser: { uid: 'me' } } };
+  ctx.window = ctx;
+  vm.runInNewContext(`
+    const DISCOVERY_DEFAULTS = { maxDistance: 50, minAge: 18, maxAge: 50 };
+    let settings = { maxDistance: 50, minAge: 18, maxAge: 50 };
+    const currentUser = {};
+    window._masterDiscoveryPool = [
+      { id: 'near', age: 27, isRealUser: true, distanceKm: 9 },
+      { id: 'stale', age: 27, isRealUser: true, distanceKm: 300 },
+      { id: 'further', age: 27, isRealUser: true, distanceKm: 450, beyondLimit: true },
+    ];
+    ${profileDistanceSrc(app)}
+    ${filters} }
+    applyDiscoveryFilters();
+    this.shown = profileStack.map(p => p.id);
+  `, ctx);
+  assert.deepEqual([...ctx.shown], ['near', 'further']);
+  assert.match(app, /'distanceApprox', 'beyondLimit'/, 'kept in the saved cards too');
 });
 
 function profileDistanceSrc(app) {
