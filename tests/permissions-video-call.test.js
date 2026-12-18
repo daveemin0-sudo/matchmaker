@@ -165,6 +165,8 @@ test('Android: calls are registered as real calls, so another app\'s call goes o
   assert.match(call, /CAPABILITY_HOLD \| Connection\.CAPABILITY_SUPPORT_HOLD/);
   assert.match(call, /addNewIncomingCall/);
   assert.match(call, /placeCall/);
+  // Android lint fails the build unless the call permission is checked before placing the call.
+  assert.match(call, /checkSelfPermission\(Manifest\.permission\.MANAGE_OWN_CALLS\) != PackageManager\.PERMISSION_GRANTED\) return;[\s\S]*?tm\.placeCall/);
   assert.match(call, /USAGE_VOICE_COMMUNICATION/);
   assert.match(call, /onHold\(\)[\s\S]*?emit\("callHold"/);
   assert.match(call, /emit\("callEndedByPhone"/);
