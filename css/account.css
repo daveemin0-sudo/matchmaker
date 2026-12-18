@@ -9,6 +9,11 @@
   padding: 0 0 var(--s-8);
 }
 .acct > * + * { margin-top: var(--s-2); }
+/* The Profile screen is a centring flex column (style.css / premium.css), so without this the
+   column took the width of its content: narrow on a profile with a short bio and no photos,
+   wider than the phone (cut off on both sides) with a long photo strip. Always full width. */
+#profileScreen > .acct { align-self: stretch; width: 100%; max-width: 100%; min-width: 0; box-sizing: border-box; }
+#profileScreen .acct-photos { min-width: 0; max-width: 100%; }
 
 /* ---------- Profile: identity ---------- */
 .acct-hero {

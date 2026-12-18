@@ -40,23 +40,23 @@
   <link rel="preconnect" href="https://www.gstatic.com" crossorigin>
   <link rel="preconnect" href="https://firestore.googleapis.com" crossorigin>
   <link rel="preconnect" href="https://matchmaker-ohio.onrender.com" crossorigin>
-  <link rel="stylesheet" href="style.css?v=183.0">
-  <link rel="stylesheet" href="premium.css?v=183.0">
+  <link rel="stylesheet" href="style.css?v=184.0">
+  <link rel="stylesheet" href="premium.css?v=184.0">
   <link rel="preload" href="fonts/plus-jakarta-sans-latin-wght-normal.woff2" as="font" type="font/woff2" crossorigin>
-  <link rel="stylesheet" href="css/tokens.css?v=183.0">
-  <link rel="stylesheet" href="css/base.css?v=183.0">
-  <link rel="stylesheet" href="css/components.css?v=183.0">
-  <link rel="stylesheet" href="css/shell.css?v=183.0">
-  <link rel="stylesheet" href="css/auth.css?v=183.0">
-  <link rel="stylesheet" href="css/discovery.css?v=183.0">
-  <link rel="stylesheet" href="css/matches.css?v=183.0">
-  <link rel="stylesheet" href="css/paywall.css?v=183.0">
-  <link rel="stylesheet" href="css/inbox.css?v=183.0">
-  <link rel="stylesheet" href="css/chat.css?v=183.0">
-  <link rel="stylesheet" href="css/call.css?v=183.0">
-  <link rel="stylesheet" href="css/account.css?v=183.0">
-  <link rel="stylesheet" href="css/social.css?v=183.0">
-  <link rel="stylesheet" href="css/theme-bold.css?v=183.0">
+  <link rel="stylesheet" href="css/tokens.css?v=184.0">
+  <link rel="stylesheet" href="css/base.css?v=184.0">
+  <link rel="stylesheet" href="css/components.css?v=184.0">
+  <link rel="stylesheet" href="css/shell.css?v=184.0">
+  <link rel="stylesheet" href="css/auth.css?v=184.0">
+  <link rel="stylesheet" href="css/discovery.css?v=184.0">
+  <link rel="stylesheet" href="css/matches.css?v=184.0">
+  <link rel="stylesheet" href="css/paywall.css?v=184.0">
+  <link rel="stylesheet" href="css/inbox.css?v=184.0">
+  <link rel="stylesheet" href="css/chat.css?v=184.0">
+  <link rel="stylesheet" href="css/call.css?v=184.0">
+  <link rel="stylesheet" href="css/account.css?v=184.0">
+  <link rel="stylesheet" href="css/social.css?v=184.0">
+  <link rel="stylesheet" href="css/theme-bold.css?v=184.0">
   <meta name="theme-color" content="#0A0710" id="metaThemeColor">
   <!-- No automatic reload when an app update arrives: the service worker fetches the page,
        scripts and styles from the network first, so the app already opened on the newest code.
@@ -608,10 +608,11 @@
 
             <div class="field">
               <label class="field-label" for="signupCodeInput">6-digit code</label>
-              <input class="input input-otp" id="signupCodeInput" type="text" placeholder="000000" maxlength="6" inputmode="numeric" autocomplete="one-time-code" enterkeyhint="done" oninput="onEmailCodeInput(this, nextSignupStep)">
+              <input class="input input-otp" id="signupCodeInput" type="text" placeholder="000000" inputmode="numeric" autocomplete="one-time-code" enterkeyhint="done" oninput="onEmailCodeInput(this, nextSignupStep)">
               <div class="otp-meta">
                 <span>Works for 10 minutes.</span>
                 <span class="otp-actions">
+                  <button type="button" class="btn btn-ghost btn-sm" onclick="pasteEmailCode('signupCodeInput', nextSignupStep)">Paste code</button>
                   <button type="button" class="btn btn-ghost btn-sm" onclick="changeSignupEmail()">Change email</button>
                   <button type="button" class="btn btn-ghost btn-sm" id="signupCodeResendBtn" onclick="resendSignupCode()" disabled>Resend</button>
                 </span>
@@ -2192,10 +2193,11 @@
           <p class="dlg-text" id="emailCodeModalText">Enter the 6-digit code we sent to <strong id="emailCodeModalTo"></strong> to finish your account. Check your spam folder too.</p>
           <div class="field">
             <label class="field-label" for="emailCodeModalInput">6-digit code</label>
-            <input class="input input-otp" id="emailCodeModalInput" type="text" placeholder="000000" maxlength="6" inputmode="numeric" autocomplete="one-time-code" enterkeyhint="done" oninput="onEmailCodeInput(this, submitEmailCodeModal)">
+            <input class="input input-otp" id="emailCodeModalInput" type="text" placeholder="000000" inputmode="numeric" autocomplete="one-time-code" enterkeyhint="done" oninput="onEmailCodeInput(this, submitEmailCodeModal)">
             <div class="otp-meta">
               <span>Works for 10 minutes.</span>
               <span class="otp-actions">
+                <button type="button" class="btn btn-ghost btn-sm" onclick="pasteEmailCode('emailCodeModalInput', submitEmailCodeModal)">Paste code</button>
                 <button type="button" class="btn btn-ghost btn-sm" id="emailCodeModalResendBtn" onclick="sendEmailCodeModal(true)" disabled>Resend</button>
               </span>
             </div>
@@ -2287,7 +2289,7 @@
   <!-- Paystack Inline Payment Gateway SDK -->
 
   <!-- Firebase v9 Compat SDKs (Auth, Firestore, Storage) -->
-  <script src="legal-content.js?v=183.0" defer></script>
+  <script src="legal-content.js?v=184.0" defer></script>
   <script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-app-compat.js"></script>
   <script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-auth-compat.js"></script>
   <script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-firestore-compat.js"></script>
@@ -2295,13 +2297,13 @@
   <script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-storage-compat.js"></script>
 
   <!-- Firebase & Paystack Adapter Module -->
-  <script src="firebase-config.js?v=183.0"></script>
+  <script src="firebase-config.js?v=184.0"></script>
 
   <!-- Main Application Logic -->
-  <script src="script.js?v=183.0"></script>
-  <script src="photo-editor.js?v=183.0"></script>
-  <script src="stickers.js?v=183.0"></script>
-  <script src="profile-view.js?v=183.0"></script>
+  <script src="script.js?v=184.0"></script>
+  <script src="photo-editor.js?v=184.0"></script>
+  <script src="stickers.js?v=184.0"></script>
+  <script src="profile-view.js?v=184.0"></script>
 
     <!-- =====================================================
          MODAL: PREVIEW AS MATCH (Interactive Discovery Card Preview)

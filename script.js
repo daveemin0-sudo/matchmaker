@@ -3974,7 +3974,10 @@ function _resendCountdown(btn, seconds) {
 
 // Digits only; the 6th digit sends it, so a code pasted from the email goes straight through.
 function onEmailCodeInput(input, submit) {
-  const digits = String(input.value || '').replace(/\D/g, '').slice(0, 6);
+  const raw = String(input.value || '');
+  // A whole line pasted from the email ("Your code is 482913 ...") still gives the code.
+  const found = raw.match(/(?:^|\D)(\d{6})(?:\D|$)/);
+  const digits = found ? found[1] : raw.replace(/\D/g, '').slice(0, 6);
   if (input.value !== digits) input.value = digits;
   input.removeAttribute('aria-invalid');
   if (digits.length === 6 && !input._submitted) {
@@ -3984,6 +3987,23 @@ function onEmailCodeInput(input, submit) {
   }
 }
 window.onEmailCodeInput = onEmailCodeInput;
+
+// "Paste code": reads the code copied from the email. Some phones don't let an app read what
+// was copied; then the box gets the cursor and a short tip says how to paste.
+async function pasteEmailCode(inputId, submit) {
+  const input = document.getElementById(inputId);
+  if (!input) return;
+  let text = '';
+  try { if (navigator.clipboard && navigator.clipboard.readText) text = await navigator.clipboard.readText(); } catch (_) {}
+  if (/\d{6}/.test(String(text || '').replace(/\s/g, ''))) {
+    input.value = String(text).trim();
+    onEmailCodeInput(input, submit);
+    return;
+  }
+  try { input.focus({ preventScroll: true }); } catch (_) { input.focus(); }
+  showToast('Press and hold the code box, then tap Paste.', 'info');
+}
+window.pasteEmailCode = pasteEmailCode;
 
 // Sign-up: send the code and show step 5. Answers true, false (error shown) or 'off'
 // (the server has codes switched off: sign-up carries on the old way).
@@ -4055,13 +4075,32 @@ async function submitSignupCode() {
 }
 window.submitSignupCode = submitSignupCode;
 
+// The new account's own record. Written as a new record; if the server has already added to it
+// (it marks the email confirmed there), the profile fields are merged in instead, without the
+// fields only the server may set.
+async function saveNewUserRecord(uid, data) {
+  const ref = fbDb.collection('users').doc(uid);
+  try {
+    await ref.set(data);
+  } catch (err) {
+    if (!err || err.code !== 'permission-denied') throw err;
+    const { isVip, phoneVerified, emailVerified, ...rest } = data;
+    await ref.set(rest, { merge: true });
+  }
+}
+window.saveNewUserRecord = saveNewUserRecord;
+
 // After the account is made: hand back the proof so the server marks the email confirmed.
 // Tried a few times on a bad connection. False leaves it to the sheet the app shows later.
 async function finishSignupEmailProof(proof) {
   for (let i = 0; i < 3; i++) {
     const res = await claimEmailProof(proof);
     if (res.ok) {
-      try { await fbAuth.currentUser.reload(); await fbAuth.currentUser.getIdToken(true); } catch (_) {}
+      // Both at once: the fresh sign-in token and the account's new "confirmed" state.
+      await Promise.all([
+        fbAuth.currentUser.reload().catch(() => {}),
+        fbAuth.currentUser.getIdToken(true).catch(() => {})
+      ]);
       currentUser.emailVerified = true;
       return true;
     }
@@ -4205,12 +4244,20 @@ async function completeSignup() {
     return;
   }
 
+  // Email codes: the email is confirmed with a 6-digit code before the account is made.
+  const emailLower = email.toLowerCase();
+  const proof = appState.signupEmailProof;
+  const haveProof = Boolean(proof && proof.email === emailLower && Date.now() - proof.at < 25 * 60 * 1000);
+  const sendingCode = !haveProof && typeof fbAuth !== 'undefined' && fbAuth && emailCodesOn();
+
   const btn = document.getElementById('signupCompleteBtn');
-  if (btn) { btn.disabled = true; btn.textContent = 'Creating account…'; }
+  if (btn) { btn.disabled = true; btn.textContent = sendingCode ? 'Sending code…' : 'Creating account…'; }
 
   // One phone number, one account: a number already on another account can't open a new one.
-  // Checked before the account is made, so the person can fix it right here.
-  if (phone && typeof fbAuth !== 'undefined' && fbAuth && typeof checkPhoneAvailable === 'function') {
+  // Checked before the account is made, so the person can fix it right here. Checked once:
+  // after the email code it isn't asked again (that was one more wait for nothing).
+  const phoneChecked = phone && appState.signupPhoneChecked === '+234' + phone;
+  if (phone && !phoneChecked && typeof fbAuth !== 'undefined' && fbAuth && typeof checkPhoneAvailable === 'function') {
     const check = await checkPhoneAvailable('+234' + phone);
     if (!check.ok) {
       if (errorEl) errorEl.textContent = check.taken
@@ -4219,19 +4266,17 @@ async function completeSignup() {
       if (btn) { btn.disabled = false; btn.textContent = 'Create account'; }
       return;
     }
+    appState.signupPhoneChecked = '+234' + phone;
   }
 
-  // Email codes: the email is confirmed with a 6-digit code before the account is made.
-  const emailLower = email.toLowerCase();
-  const proof = appState.signupEmailProof;
-  const haveProof = Boolean(proof && proof.email === emailLower && Date.now() - proof.at < 25 * 60 * 1000);
-  if (!haveProof && typeof fbAuth !== 'undefined' && fbAuth && emailCodesOn()) {
+  if (sendingCode) {
     const started = await startSignupEmailCode(emailLower);
     if (started !== 'off') {
       if (btn) btn.disabled = false;
       renderSignupStep();
       return;
     }
+    if (btn) btn.textContent = 'Creating account…';
   }
 
   const signupName = (currentUser.name || document.getElementById('signupName')?.value || '').trim();
@@ -4251,72 +4296,95 @@ async function completeSignup() {
   if (typeof fbAuth !== 'undefined' && fbAuth) {
     // Until the code is handed back, don't ask this new account for another one.
     if (haveProof) window.__emailProofPending = true;
-    fbAuth.createUserWithEmailAndPassword(email, password)
-      .then(async (userCredential) => {
-        const user = userCredential.user;
-        const userName = signupName || currentUser.name || currentUser.displayName || email.split('@')[0];
-        currentUser.id = user.uid;
-        currentUser.name = userName;
-        currentUser.displayName = userName;
-        currentUser.age = finalSignupAge;
-        currentUser.gender = signupGender;
-        currentUser.bio = signupBio;
-        currentUser.interests = signupInterests;
-        currentUser.location = signupLocation;
-        currentUser.image = userPhoto;
-        currentUser.avatar = userPhoto;
-        currentUser.photos = signupPhotos;
-        appState.isLoggedIn = true;
+    let userCredential;
+    try {
+      userCredential = await fbAuth.createUserWithEmailAndPassword(email, password);
+    } catch (err) {
+      window.__emailProofPending = false;
+      console.warn("Signup error code:", err.code, err.message);
+      const msgs = {
+        'auth/email-already-in-use': 'An account with this email address already exists. Sign in instead.',
+        'auth/weak-password': 'Password is too weak. Please use at least 8 characters with uppercase, numbers, and symbols.',
+        'auth/invalid-email': 'Please enter a valid, real email address.',
+        'auth/network-request-failed': 'Connection problem. Check your internet and try again.'
+      };
+      // From the code step, go back to the login form, where the message makes sense.
+      if (appState.signupStep === 5) { appState.signupStep = 4; renderSignupStep(); }
+      if (errorEl) errorEl.textContent = msgs[err.code] || 'Signup failed. Please try again.';
+      if (btn) { btn.disabled = false; btn.textContent = 'Create account'; }
+      return;
+    }
 
-        // The code they entered confirms this account's email. Without codes (or if that
-        // didn't go through) Firebase's confirm-by-link email goes out as before.
-        // (If the proof didn't go through, the app asks for a new code once signed in.)
-        if (haveProof) {
-          window.__emailProofPending = true;
-          try { await finishSignupEmailProof(proof.proof); }
-          finally { window.__emailProofPending = false; appState.signupEmailProof = null; }
-        } else {
-          try {
-            await user.sendEmailVerification();
-            showToast('Verification email sent. Check your inbox and spam folder.', 'info');
-          } catch (e) {
-            console.warn("Could not dispatch email verification:", e);
-          }
-        }
+    // From here the account exists. Nothing below sends the person back to the form: a step
+    // that fails is retried or finished later, and they carry on into the app.
+    const user = userCredential.user;
+    const userName = signupName || currentUser.name || currentUser.displayName || email.split('@')[0];
+    currentUser.id = user.uid;
+    currentUser.name = userName;
+    currentUser.displayName = userName;
+    currentUser.age = finalSignupAge;
+    currentUser.gender = signupGender;
+    currentUser.bio = signupBio;
+    currentUser.interests = signupInterests;
+    currentUser.location = signupLocation;
+    currentUser.image = userPhoto;
+    currentUser.avatar = userPhoto;
+    currentUser.photos = signupPhotos;
+    appState.isLoggedIn = true;
+    if (btn) btn.textContent = 'Setting up your profile…';
 
-        const profileData = {
-          id: user.uid,
-          email: email,
-          // The phone number is saved by the server (claimAccountPhone below), which makes sure
-          // no other account has it. The app can't write it to the account itself.
-          phoneVerified: false,
-          name: userName,
-          displayName: userName,
-          username: currentUser.username || makeStarterUsername(userName),
-          age: finalSignupAge,
-          bio: signupBio,
-          gender: signupGender,
-          interests: signupInterests,
-          location: signupLocation,
-          // Who they want to meet and what they are looking for are saved to the account, so
-          // Discover and matching use them on every phone, not only this one.
-          interestedIn: normalizeInterestedIn(currentUser.interestedIn || appState.signupInterestedIn) || 'everyone',
-          intent: normalizeIntent(currentUser.intent || appState.signupIntent) || '',
-          image: userPhoto,
-          avatar: userPhoto,
-          photos: signupPhotos,
-          isVip: false,
-          createdAt: firebase.firestore.FieldValue.serverTimestamp()
-        };
+    const profileData = {
+      id: user.uid,
+      email: email,
+      // The phone number is saved by the server (claimAccountPhone below), which makes sure
+      // no other account has it. The app can't write it to the account itself.
+      phoneVerified: false,
+      name: userName,
+      displayName: userName,
+      username: currentUser.username || makeStarterUsername(userName),
+      age: finalSignupAge,
+      bio: signupBio,
+      gender: signupGender,
+      interests: signupInterests,
+      location: signupLocation,
+      // Who they want to meet and what they are looking for are saved to the account, so
+      // Discover and matching use them on every phone, not only this one.
+      interestedIn: normalizeInterestedIn(currentUser.interestedIn || appState.signupInterestedIn) || 'everyone',
+      intent: normalizeIntent(currentUser.intent || appState.signupIntent) || '',
+      image: userPhoto,
+      avatar: userPhoto,
+      photos: signupPhotos,
+      isVip: false,
+      createdAt: firebase.firestore.FieldValue.serverTimestamp()
+    };
 
-        if (typeof fbDb !== 'undefined' && fbDb) {
-          await fbDb.collection('users').doc(user.uid).set(profileData);
-          await syncPublicProfileToFirestore(profileData);
-        }
+    // 1. The account record is written FIRST, while it is new. The server marks the email
+    //    confirmed on this same record; writing the whole record after that was refused
+    //    ("Missing or insufficient permissions", the red line under the form) and left the
+    //    account without its name, photos and age.
+    try {
+      if (typeof fbDb !== 'undefined' && fbDb) await saveNewUserRecord(user.uid, profileData);
+    } catch (e) {
+      console.warn('Saving the new account record failed:', e && (e.code || e.message));
+    }
 
-        // After the account record exists (a later full write would otherwise drop the number).
-        if (phone && typeof claimAccountPhone === 'function') {
-          const claim = await claimAccountPhone('+234' + phone);
+    // 2. The code they entered confirms this account's email. Without codes Firebase's
+    //    confirm-by-link email goes out as before. (If the proof didn't go through, the app
+    //    asks for a new code once signed in.)
+    if (haveProof) {
+      window.__emailProofPending = true;
+      try { await finishSignupEmailProof(proof.proof); }
+      finally { window.__emailProofPending = false; appState.signupEmailProof = null; }
+    } else {
+      user.sendEmailVerification()
+        .then(() => showToast('Verification email sent. Check your inbox and spam folder.', 'info'))
+        .catch(e => console.warn("Could not dispatch email verification:", e));
+    }
+
+    // 3. Publish the profile and save the phone number at the same time.
+    const publish = syncPublicProfileToFirestore(profileData).catch(e => console.warn('Profile publish failed:', e && e.message));
+    const phoneSave = (phone && typeof claimAccountPhone === 'function')
+      ? claimAccountPhone('+234' + phone).then(claim => {
           if (claim.ok) {
             profileData.phone = '+234' + phone;
           } else {
@@ -4326,35 +4394,27 @@ async function completeSignup() {
               ? 'That phone number is already on another account, so we didn’t add it to this one.'
               : 'We couldn’t save your phone number just now. Your account is ready without it.', 'info', 6000);
           }
-        }
+        }).catch(() => { phone = ''; currentUser.phone = ''; })
+      : Promise.resolve();
+    await Promise.all([publish, phoneSave]);
 
-        // Firebase Auth owns the credentials. Never keep a (base64 = recoverable) copy of the password in the browser.
-        saveRegisteredUser({
-          ...profileData,
-          email: email.toLowerCase(),
-          phone: phone,
-          uid: user.uid,
-          createdAt: Date.now()
-        });
+    // Firebase Auth owns the credentials. Never keep a (base64 = recoverable) copy of the password in the browser.
+    saveRegisteredUser({
+      ...profileData,
+      email: email.toLowerCase(),
+      phone: phone,
+      uid: user.uid,
+      createdAt: Date.now()
+    });
 
-        saveToStorage();
-        if (btn) { btn.disabled = false; btn.textContent = 'Create account'; }
-        showScreen('signupSuccess');
-        initMainApp();
-      })
-      .catch((err) => {
-        window.__emailProofPending = false;
-        console.warn("Signup error code:", err.code, err.message);
-        const msgs = {
-          'auth/email-already-in-use': 'An account with this email address already exists. Sign in instead.',
-          'auth/weak-password': 'Password is too weak. Please use at least 8 characters with uppercase, numbers, and symbols.',
-          'auth/invalid-email': 'Please enter a valid, real email address.'
-        };
-        // From the code step, go back to the login form, where the message makes sense.
-        if (appState.signupStep === 5) { appState.signupStep = 4; renderSignupStep(); }
-        if (errorEl) errorEl.textContent = msgs[err.code] || err.message || 'Signup failed. Please try again.';
-        if (btn) { btn.disabled = false; btn.textContent = 'Create account'; }
-      });
+    saveToStorage();
+    appState.signupPhoneChecked = null;
+    if (btn) { btn.disabled = false; btn.textContent = 'Create account'; }
+    if (errorEl) errorEl.textContent = '';
+    const err5 = document.getElementById('signupError5');
+    if (err5) err5.textContent = '';
+    showScreen('signupSuccess');
+    initMainApp();
     return;
   }
 
@@ -4745,6 +4805,11 @@ function openTopPickDetail(event) {
 }
 window.openTopPickDetail = openTopPickDetail;
 
+// Only the top few cards exist on the page. Every card is a full-screen photo on its own
+// graphics layer; drawing the whole pile (sometimes dozens) ran phones out of graphics memory,
+// so cards showed half drawn, overlapped the one behind and the swipe stuttered.
+const CARDS_ON_PAGE = 3;
+
 function renderCardStack() {
   const stack = document.getElementById('cardStack');
   const emptyState = document.getElementById('stackEmpty');
@@ -4754,9 +4819,18 @@ function renderCardStack() {
   if (!stack) return;
   // Grey placeholder cards still showing: keep them for a moment and fade them off the real cards.
   const leavingSkeletons = motionAllowed() ? Array.from(stack.querySelectorAll('.skeleton-card:not(.sk-leaving)')) : [];
-  stack.innerHTML = '';
+
+  // Cards already drawn for people still in front are kept as they are (their photo is already
+  // decoded), so the next card doesn't flash empty when the top one leaves. A card that was
+  // swiped away is never reused.
+  const kept = new Map();
+  stack.querySelectorAll('.profile-card').forEach(c => {
+    if (!c._swiped && c._profileId) kept.set(c._profileId, c);
+  });
 
   if (profileStack.length === 0) {
+    stack.innerHTML = '';
+    appState.activeCard = null;
     if (emptyState) emptyState.style.display = 'flex';
     renderDiscoverEmptyNext();
     if (controls) { controls.style.opacity = '0.25'; controls.style.pointerEvents = 'none'; }
@@ -4767,28 +4841,76 @@ function renderCardStack() {
   if (emptyState) emptyState.style.display = 'none';
   if (controls) { controls.style.opacity = '1'; controls.style.pointerEvents = 'auto'; }
 
-  for (let i = profileStack.length - 1; i >= 0; i--) {
-    const p = profileStack[i];
-    const card = buildProfileCard(p, i);
+  const shown = profileStack.slice(0, CARDS_ON_PAGE).filter(p => p && p.id);
+  const wanted = new Set(shown.map(p => p.id));
+  // Everything else goes: swiped cards, cards further back, old placeholders.
+  Array.from(stack.children).forEach(el => {
+    if (!(el._profileId && wanted.has(el._profileId) && kept.get(el._profileId) === el)) el.remove();
+  });
 
+  // Bottom card first; the last one in the page is on top.
+  for (let i = shown.length - 1; i >= 0; i--) {
+    const p = shown[i];
+    let card = kept.get(p.id);
+    if (!card) {
+      card = buildProfileCard(p, i);
+      card._profileId = p.id;
+    }
+    // The top card may be mid-swipe when fresh people arrive: leave it moving.
+    const moving = i === 0 && card._leaving;
+    if (!moving) {
+      card.style.transition = '';
+      card.style.opacity = '';
+    }
     if (i === 0) {
+      card.classList.add('is-top');
+      if (!moving) card.style.transform = '';
       card.style.zIndex = '10';
+      card.style.pointerEvents = '';
+      card.removeAttribute('aria-hidden');
       appState.activeCard = card;
       attachDragListeners(card);
     } else {
       const depth = Math.min(i, 2);
+      card.classList.remove('is-top');
       card.style.transform = `scale(${1 - depth * 0.04}) translateY(${-depth * 10}px)`;
       card.style.zIndex = String(10 - depth);
       card.style.pointerEvents = 'none';
+      card.setAttribute('aria-hidden', 'true');
     }
-
-    stack.appendChild(card);
+    // Put it in its place only when it isn't there already (moving a card redraws it).
+    const want = stack.children[shown.length - 1 - i];
+    if (want !== card) stack.insertBefore(card, want || null);
   }
   handOffSkeletons(stack, leavingSkeletons);
+  preloadDiscoverPhotos(CARDS_ON_PAGE + 3);
 
   if (typeof renderTodayTopPick === 'function') {
     renderTodayTopPick();
   }
+}
+
+// The next few people's first photo is fetched and decoded ahead, so a card that moves up is
+// drawn at once instead of appearing piece by piece.
+const _discoverPreloaded = new Map();
+function preloadDiscoverPhotos(count) {
+  try {
+    const urls = [];
+    profileStack.slice(0, count).forEach(p => {
+      const first = (Array.isArray(p?.photos) && p.photos.find(Boolean)) || p?.image || p?.avatar;
+      if (first) urls.push(mediaUrl(first, 'card'));
+    });
+    urls.forEach(u => {
+      if (!u || _discoverPreloaded.has(u)) return;
+      const img = new Image();
+      img.decoding = 'async';
+      img.src = u;
+      if (typeof img.decode === 'function') img.decode().catch(() => {});
+      _discoverPreloaded.set(u, img);
+    });
+    // Keep only the most recent few in memory.
+    while (_discoverPreloaded.size > 12) _discoverPreloaded.delete(_discoverPreloaded.keys().next().value);
+  } catch (_) {}
 }
 
 // Skeleton handoff: the placeholders sit on top of the real cards and fade away,
@@ -5069,6 +5191,8 @@ function attachDragListeners(card) {
 }
 
 function onDragStart(e) {
+  // A card that's already on its way out can't be grabbed again.
+  if (!appState.activeCard || appState.activeCard._leaving) return;
   appState.isDragging = true;
   const pt = e.touches ? e.touches[0] : e;
   appState.startX = pt.clientX;
@@ -5126,9 +5250,11 @@ function onDragEnd() {
   const dx = appState.currentX - appState.startX;
 
   if (dx > 110) {
+    appState.activeCard._leaving = true;
     playLiquidHeart(document.querySelector('#actionRow .btn-like'));
     doSwipe('right');
   } else if (dx < -110) {
+    appState.activeCard._leaving = true;
     doSwipe('left');
   } else {
     appState.activeCard.style.transition = 'transform 0.35s cubic-bezier(0.175, 0.885, 0.32, 1.275)';
@@ -5443,7 +5569,10 @@ function setupHoldToConfirm(btn, onConfirm, ms = HOLD_CONFIRM_MS) {
 window.setupHoldToConfirm = setupHoldToConfirm;
 
 function triggerManualSwipe(dir) {
-  if (!appState.activeCard) return;
+  // One swipe per card: a second tap while it's flying off did the same person twice and then
+  // skipped the next one.
+  if (!appState.activeCard || appState.activeCard._leaving || appState.isDragging) return;
+  appState.activeCard._leaving = true;
   if (dir === 'right') playLiquidHeart(document.querySelector('#actionRow .btn-like'));
   appState.activeCard.style.transition = 'transform 0.45s ease-in-out, opacity 0.4s';
   const stamp = appState.activeCard.querySelector(dir === 'right' ? '.stamp-like' : '.stamp-nope');
@@ -5457,6 +5586,12 @@ function triggerManualSwipe(dir) {
 async function doSwipe(dir, opts = {}) {
   if (profileStack.length === 0) return;
   const profile = profileStack[0];
+  const swipedCard = appState.activeCard;
+  if (swipedCard) {
+    if (swipedCard._swiped) return; // already done
+    swipedCard._swiped = true;
+    swipedCard._leaving = true;
+  }
   const superLike = Boolean(opts.superLike) && dir === 'right';
   const lastAction = { profile, dir, done: null };
   appState.lastAction = lastAction;
@@ -5465,7 +5600,7 @@ async function doSwipe(dir, opts = {}) {
   const cardStack = document.getElementById('cardStack');
   if (cardStack) {
     const cards = cardStack.querySelectorAll('.profile-card');
-    const topCard = appState.activeCard || cards[cards.length - 1];
+    const topCard = swipedCard || cards[cards.length - 1];
     const nextCard = cards.length > 1 ? cards[cards.length - 2] : null;
 
     if (topCard) {
@@ -5482,11 +5617,13 @@ async function doSwipe(dir, opts = {}) {
   setTimeout(() => {
     if (!window._swipedProfileIds) window._swipedProfileIds = new Set();
     if (profile?.id) window._swipedProfileIds.add(profile.id);
-    profileStack.shift();
+    // Take off the person this swipe was for (the pile may have been refreshed meanwhile).
+    const at = profileStack.findIndex(p => p && p.id === profile.id);
+    if (at >= 0) profileStack.splice(at, 1);
     if (typeof updateEmptyStateFeedback === 'function') updateEmptyStateFeedback();
     renderCardStack();
     saveDiscoveryCache();
-  }, 260);
+  }, 330); // just as the fly-off (0.34 s) ends, so the next card isn't cut off mid-move
 
   // Record swipe through the authenticated backend so limits and blocks are enforced server-side.
   // (A swipe in the first second after opening waits for the session to be restored.)
@@ -23020,8 +23157,9 @@ window.refetchDiscoveryForDistance = refetchDiscoveryForDistance;
 // ==========================================================
 const _origTriggerSuperLike = window.triggerSuperLike;
 window.triggerSuperLike = function() {
-  haptic('medium');
   if (!profileStack.length) return;
+  if (appState.activeCard && (appState.activeCard._leaving || appState.isDragging)) return;
+  haptic('medium');
   // Everyone gets Super Likes each week (more on each paid level); the server keeps count.
   if (appState.superLikesLeft === 0) { superLikesUsedUp(); return; }
 
@@ -23049,6 +23187,7 @@ window.triggerSuperLike = function() {
   // Card animation
   const card = appState.activeCard || document.querySelector('.profile-card');
   if (card) {
+    card._leaving = true;
     const stamp = document.createElement('div');
     stamp.className = 'stamp stamp-super';
     stamp.textContent = 'SUPER LIKE';

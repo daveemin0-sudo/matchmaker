@@ -170,7 +170,11 @@ test('sign-up asks for the code before the account is made, and hands back the p
   const cs = js.slice(js.indexOf('async function completeSignup()'));
   assert.ok(cs.indexOf('startSignupEmailCode(emailLower)') > 0);
   assert.ok(cs.indexOf('startSignupEmailCode(emailLower)') < cs.indexOf('createUserWithEmailAndPassword'));
-  assert.ok(cs.indexOf('finishSignupEmailProof(') < cs.indexOf(".collection('users').doc(user.uid).set(profileData)"));
+  // The account record is written while it is new, BEFORE the proof is handed back: the
+  // server marks the email confirmed on that record, and a whole-record write after that is
+  // refused by the rules (the red "Missing or insufficient permissions" after Create account).
+  assert.ok(cs.indexOf('saveNewUserRecord(user.uid, profileData)') > 0);
+  assert.ok(cs.indexOf('saveNewUserRecord(user.uid, profileData)') < cs.indexOf('finishSignupEmailProof('));
   const fc = read('firebase-config.js');
   assert.match(fc, /handleEmailUnverified\(res\.status, data\)/);
 });
