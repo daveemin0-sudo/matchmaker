@@ -724,6 +724,8 @@ async function fetchRealUsersFromFirestore() {
       params.set('lat', String(myGeo.lat));
       params.set('lng', String(myGeo.lng));
     }
+    // Whether this load had the phone's spot, so Discover loads again once it's known.
+    window._discoverySentGeo = params.has('lat');
     const res = await fetch(BACKEND_URL + '/discovery?' + params.toString(), { headers });
     const data = await res.json().catch(() => ({}));
     if (!res.ok || !data.success) {

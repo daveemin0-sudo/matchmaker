@@ -307,3 +307,53 @@ test('people you passed come back to Discover after a week; people you liked, un
   assert.ok(!ids.includes(unmatched), 'unmatched: hidden');
   assert.equal(r.json.why.swiped, 3);
 });
+
+test('a card that shows a distance keeps it when a later load comes back without one', () => {
+  const app = read('script.js');
+  const src = app.slice(app.indexOf('function keepKnownDistances'), app.indexOf('window.keepKnownDistances'));
+  const ctx = {};
+  vm.runInNewContext(src + '; this.f = keepKnownDistances;', ctx);
+  const before = [{ id: 'lagos', city: 'Lagos', distanceKm: 111, distanceApprox: true }, { id: 'ibadan', distanceKm: 4 }];
+  const fresh = [{ id: 'lagos', city: 'Lagos', isRealUser: true }, { id: 'ibadan', distanceKm: 6 }, { id: 'new', city: 'Abuja' }];
+  const out = ctx.f(fresh, before);
+  assert.equal(out[0].distanceKm, 111);
+  assert.equal(out[0].distanceApprox, true);
+  assert.equal(out[1].distanceKm, 6, 'a fresh distance wins');
+  assert.equal(out[2].distanceKm, undefined, 'nothing is made up for someone not seen before');
+  assert.match(app, /const realUsers = keepKnownDistances\(fresh, /);
+});
+
+test('each account on the phone saves its own spot, and Discover loads again once the spot is known', () => {
+  const app = read('script.js');
+  const send = app.slice(app.indexOf('function sendMyGeoWhenSignedIn'), app.indexOf('function afterPhoneSetup'));
+  assert.match(app, /return uid \? 'hmbs_' \+ uid \+ '_geo_sent' : null;/);
+  assert.match(send, /localStorage\.getItem\(key\)/);
+  assert.match(send, /localStorage\.setItem\(key, /);
+  assert.doesNotMatch(send, /localStorage\.(get|set)Item\(GEO_SENT_KEY/, 'the old shared record is only removed');
+  const geo = app.slice(app.indexOf('async function initUserGeolocation'), app.indexOf('window.initUserGeolocation'));
+  assert.match(geo, /window\._discoverySentGeo === false && missing\) refetchDiscoveryForDistance\(\)/);
+  assert.match(geo, /if \(err && err\.code === 1\) \{\s*window\.__myGeo = null;/, 'a slow reading keeps the known spot');
+  assert.match(read('firebase-config.js'), /window\._discoverySentGeo = params\.has\('lat'\);/);
+});
+
+test('an open full profile gets the distance as soon as it arrives', () => {
+  const app = read('script.js');
+  const src = app.slice(app.indexOf('function refreshOpenDetailDistance'), app.indexOf('window.refreshOpenDetailDistance'));
+  const dist = app.slice(app.indexOf('function getDynamicProfileDistance'), app.indexOf('window.getDynamicProfileDistance'));
+  const kids = [];
+  const row = { querySelector: () => kids.find(k => k.dataset.distance) || null, appendChild: (k) => kids.push(k) };
+  const ctx = {
+    appState: { activeDetailProfileId: 'lagos' },
+    profileStack: [{ id: 'lagos', isRealUser: true, city: 'Lagos', distanceKm: 111, distanceApprox: true }],
+    document: {
+      getElementById: (id) => (id === 'detailPillsRow' ? row : null),
+      createElement: () => { const el = { dataset: {}, children: [], appendChild(c) { this.children.push(c); } }; return el; },
+      createTextNode: (t) => ({ text: t }),
+    },
+  };
+  vm.runInNewContext(dist + src + '; refreshOpenDetailDistance(); refreshOpenDetailDistance();', ctx);
+  assert.equal(kids.length, 1, 'added once');
+  assert.equal(kids[0].children[0].text, 'About 111 km away');
+  assert.match(app, /<div class="detail-pills-row" id="detailPillsRow">/);
+  assert.match(app, /if \(typeof refreshOpenDetailDistance === 'function'\) refreshOpenDetailDistance\(\);/);
+});
