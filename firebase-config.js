@@ -165,6 +165,7 @@ async function syncPublicProfileToBackend(payload) {
       headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + token },
       ...(body ? { body } : {})
     });
+    if (res.status === 403) handleEmailUnverified(403, await res.json().catch(() => ({})));
     return res.ok;
   } catch (err) {
     console.warn('Public profile sync failed:', err.message);
@@ -729,6 +730,8 @@ async function fetchRealUsersFromFirestore() {
     const res = await fetch(BACKEND_URL + '/discovery?' + params.toString(), { headers });
     const data = await res.json().catch(() => ({}));
     if (!res.ok || !data.success) {
+      // A new account that hasn't entered its email code yet: ask for it.
+      if (handleEmailUnverified(res.status, data)) { window._discoveryWhy = { failed: 'email' }; return []; }
       window._discoveryWhy = { failed: res.status === 429 ? 'busy' : 'error' };
       throw new Error(data.error || 'Discovery request failed.');
     }
@@ -1855,6 +1858,44 @@ async function claimAccountPhone(phoneNumber) {
 }
 window.checkPhoneAvailable = checkPhoneAvailable;
 window.claimAccountPhone = claimAccountPhone;
+
+// ----------------------------------------------------------
+// EMAIL CODES — a 6-digit code (sent by Termii from hookmebysam.com) confirms the email.
+// Sign-up: requestEmailCode({ email }) -> verifyEmailCode({ email, code }) gives a proof the
+// new account hands back with claimEmailProof(proof). Signed in: { authed: true } sends to and
+// confirms the account's own email. Each answers { ok, code, error, ... }.
+// ----------------------------------------------------------
+async function _emailCodePost(path, body, authed) {
+  try {
+    const headers = authed ? await getBackendAuthHeaders() : { 'Content-Type': 'application/json' };
+    const res = await fetch(BACKEND_URL + path, { method: 'POST', headers, body: JSON.stringify(body || {}) });
+    const data = await res.json().catch(() => ({}));
+    return { ok: Boolean(res.ok && data.success), status: res.status, ...data, error: data.error || '' };
+  } catch (err) {
+    console.warn('Email code request failed:', err.message);
+    return { ok: false, status: 0, code: 'network', error: 'Connection problem. Check your internet and try again.' };
+  }
+}
+function requestEmailCode({ email = '', authed = false } = {}) {
+  return _emailCodePost('/auth/email-code/send', authed ? {} : { email }, authed);
+}
+function verifyEmailCode({ email = '', code = '', authed = false } = {}) {
+  return _emailCodePost('/auth/email-code/verify', authed ? { code } : { email, code }, authed);
+}
+function claimEmailProof(proof) {
+  return _emailCodePost('/auth/email-code/claim', { proof }, true);
+}
+// The server answers 403 { code: 'email_unverified' } to a new email account that hasn't
+// entered its code yet (Discover, publishing the profile). The app then asks for the code.
+function handleEmailUnverified(status, data) {
+  if (status !== 403 || !data || data.code !== 'email_unverified') return false;
+  if (typeof window.openEmailCodeModal === 'function') window.openEmailCodeModal({ auto: true });
+  return true;
+}
+window.requestEmailCode = requestEmailCode;
+window.verifyEmailCode = verifyEmailCode;
+window.claimEmailProof = claimEmailProof;
+window.handleEmailUnverified = handleEmailUnverified;
 
 // ----------------------------------------------------------
 // VIP STATUS VERIFIER — Re-check from Firestore on app load

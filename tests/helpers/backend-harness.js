@@ -15,6 +15,8 @@ function createHarness({ port, env = {} }) {
     faceJobs: [], faceCheck: null, photoJobs: [], explicitUrls: null,
     paystackVerifyResponse: null,
     fetchUrls: [],
+    fetchBodies: [],       // [{ url, body }] parsed JSON bodies sent out
+    termiiEmail: null,     // { status, json } for Termii's email code API; default: sent
     playSubscription: null, playStatus: 200, playAcks: [],
     authUsers: {},   // uid -> user record
     idTokens: {},    // bearer token -> decoded token ({ uid, email, ... })
@@ -188,6 +190,11 @@ function createHarness({ port, env = {} }) {
       if (request === 'firebase-admin') return adminStub;
       if (request === 'node-fetch') return async (url, opts = {}) => {
         state.fetchUrls.push(String(url));
+        try { state.fetchBodies.push({ url: String(url), body: opts.body ? JSON.parse(opts.body) : null }); } catch (_) { state.fetchBodies.push({ url: String(url), body: opts.body }); }
+        if (String(url).includes('/api/email/otp/send')) {
+          const t = state.termiiEmail || { status: 200, json: { code: 'ok', message: 'Successfully Sent' } };
+          return { ok: t.status >= 200 && t.status < 300, status: t.status, json: async () => t.json };
+        }
         // Google Play's subscription API: tests set state.playSubscription (or a status to fail with).
         if (String(url).includes('androidpublisher.googleapis.com')) {
           if (String(url).includes(':acknowledge')) { state.playAcks.push(String(url)); return { ok: true, status: 200, json: async () => ({}) }; }
@@ -229,7 +236,7 @@ function createHarness({ port, env = {} }) {
     });
   }
 
-  const reset = () => { state.faceJobs = []; state.faceCheck = null; state.photoJobs = []; state.explicitUrls = null; store.clear(); state.paystackVerifyResponse = null; state.fetchUrls = []; state.playSubscription = null; state.playStatus = 200; state.playAcks = []; state.authUsers = {}; state.idTokens = {}; state.authCalls = []; state.storageSaves = []; state.pushes = []; state.pushFail = null; state.defaultBucketConfigured = false; state.bucketMissing = false; };
+  const reset = () => { state.faceJobs = []; state.faceCheck = null; state.photoJobs = []; state.explicitUrls = null; store.clear(); state.paystackVerifyResponse = null; state.fetchUrls = []; state.fetchBodies = []; state.termiiEmail = null; state.playSubscription = null; state.playStatus = 200; state.playAcks = []; state.authUsers = {}; state.idTokens = {}; state.authCalls = []; state.storageSaves = []; state.pushes = []; state.pushFail = null; state.defaultBucketConfigured = false; state.bucketMissing = false; };
   const stop = () => setTimeout(() => process.exit(0), 50).unref();
 
   return { store, state, start, request, reset, stop };

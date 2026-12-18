@@ -57,6 +57,7 @@ const CONFIG_CHECKS = [
   ['FIREBASE_SERVICE_ACCOUNT_JSON / _BASE64', Boolean(process.env.FIREBASE_SERVICE_ACCOUNT_JSON || process.env.FIREBASE_SERVICE_ACCOUNT_BASE64 || process.env.FIREBASE_SERVICE_ACCOUNT), 'required: nothing works without it'],
   ['PAYSTACK_SECRET_KEY', Boolean(PAYSTACK_SECRET_KEY), 'payments and webhook refused'],
   ['TERMII_API_KEY', Boolean(TERMII_API_KEY), 'phone sign-in unavailable'],
+  ['TERMII_EMAIL_CONFIG_ID', Boolean(process.env.TERMII_EMAIL_CONFIG_ID), 'sign-up confirms email by link, not by code'],
   ['METERED_API_KEY + METERED_DOMAIN', Boolean(METERED_API_KEY && METERED_DOMAIN), 'calls across networks may carry no audio'],
   ['CLEANUP_SECRET', Boolean(CLEANUP_SECRET), 'story cleanup job refused'],
   ['CLOUDINARY_URL (or FIREBASE_STORAGE_BUCKET)', Boolean(process.env.CLOUDINARY_URL || process.env.CLOUDINARY_API_SECRET || process.env.FIREBASE_STORAGE_BUCKET), 'videos cannot be sent'],
@@ -213,6 +214,8 @@ const SECURITY_RULES = {
   otp_sent:             { severity: 'info',     threshold: 15, windowMs: 60 * 60 * 1000, by: 'ip' },
   otp_send_burst:       { severity: 'high',     threshold: 60, windowMs: 60 * 60 * 1000, by: 'global' },
   otp_verify_failed:    { severity: 'medium',   threshold: 5,  windowMs: 10 * 60 * 1000, by: 'target' },
+  email_code_sent:      { severity: 'info',     threshold: 15, windowMs: 60 * 60 * 1000, by: 'ip' },
+  email_code_failed:    { severity: 'medium',   threshold: 5,  windowMs: 10 * 60 * 1000, by: 'target' },
   // Someone tried to put a number that is already on another account on a new one.
   phone_taken:          { severity: 'low',      threshold: 3,  windowMs: 24 * 60 * 60 * 1000, by: 'target' },
   webhook_bad_signature:{ severity: 'high',     threshold: 3,  windowMs: 10 * 60 * 1000, by: 'ip' },
@@ -376,6 +379,7 @@ async function requireAuth(req, res, next) {
       return res.status(403).json({ error: 'This account has been suspended.' });
     }
     req.user = decoded;
+    req.userRecord = userRecord;
     next();
   } catch (err) {
     if (err?.code === 'auth/user-disabled') {
@@ -852,6 +856,8 @@ app.post('/profiles/sync', requireAuth, async (req, res) => {
   try {
     const uid = req.user.uid;
     if (!(await persistentRateLimit('profile-sync:' + uid, 20, 10 * 60 * 1000))) return res.status(429).json({ success:false, error:'Too many profile sync requests.' });
+    // A new email account shows in Discover only once its email is confirmed with a code.
+    if (await needsEmailCode(req.userRecord)) return emailUnverified(res);
     const snap = await db.collection('users').doc(uid).get();
     let d = snap.exists ? (snap.data() || {}) : {};
     const body = (req.body && typeof req.body === 'object') ? req.body : {};
@@ -1562,6 +1568,7 @@ app.get('/discovery', requireAuth, async (req, res) => {
       console.log('discovery: rate limited');
       return res.status(429).json({success:false,error:'Too many discovery requests. Please slow down.'});
     }
+    if (await needsEmailCode(req.userRecord)) return emailUnverified(res);
     const limit = Math.min(Math.max(Number(req.query.limit) || 40, 1), 60);
     const minAge = Math.min(Math.max(Math.floor(Number(req.query.minAge)) || 18, 18), 100);
     const maxAge = Math.max(Math.min(Math.floor(Number(req.query.maxAge)) || 100, 100), minAge);
@@ -2142,6 +2149,259 @@ app.post('/auth/verify-phone', requireAuth, async (req, res) => {
   } catch (err) {
     console.error('Phone verification error:', err.message);
     return res.status(502).json({ success: false, error: 'Verification service is temporarily unavailable.' });
+  }
+});
+
+/* Email codes. A new email account is confirmed with a 6-digit code before it is made, so
+ * every new account has an inbox someone can open. Termii delivers the email from the
+ * hookmebysam.com sender set up in its dashboard; this server makes the code, keeps only a
+ * hash of it and checks it (Termii's email OTP can't be checked with its Verify Token API).
+ *
+ * Switched on by TERMII_API_KEY + TERMII_EMAIL_CONFIG_ID (Termii dashboard > Email OTP config).
+ * Without them the app keeps the old confirm-by-link email and nothing is required.
+ *
+ * Sign-up:   /auth/email-code/send {email}  ->  /auth/email-code/verify {email, code} -> proof
+ *            account made in the app, then /auth/email-code/claim {proof} marks it confirmed.
+ * Signed in: the same send and verify with the account's token confirm its own email.
+ *
+ * Accounts made before codes were switched on are left as they are. Email accounts made after
+ * that and never confirmed can't publish a profile or browse Discover until they enter a code.
+ *
+ * Only email is sent today. Voice codes (Termii voice token) can be another channel in
+ * deliverCode() once Termii turns them on for the account. */
+const TERMII_EMAIL_CONFIG_ID = (process.env.TERMII_EMAIL_CONFIG_ID || '').trim().replace(/[\r\n\t]/g, '');
+const EMAIL_CODES_ON = Boolean(TERMII_API_KEY && TERMII_EMAIL_CONFIG_ID) &&
+  String(process.env.EMAIL_CODES || '').trim().toLowerCase() !== 'off';
+const EMAIL_CODE_TTL_MS = 10 * 60 * 1000;       // a code works for 10 minutes
+const EMAIL_CODE_RESEND_MS = 60 * 1000;         // a new code at most once a minute
+const EMAIL_CODE_MAX_TRIES = 5;                 // wrong tries before the code stops working
+const EMAIL_CODE_SENDS_PER_HOUR = 5;            // codes to one address in an hour
+const EMAIL_PROOF_TTL_MS = 30 * 60 * 1000;      // time to finish making the account after the code
+const EMAIL_RE = /^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}$/;
+
+function normalizeEmail(value) {
+  const e = String(value || '').trim().toLowerCase();
+  return e.length <= 254 && EMAIL_RE.test(e) ? e : '';
+}
+function emailKey(email) {
+  return crypto.createHash('sha256').update('email:' + email).digest('hex');
+}
+function hashCode(code, salt) {
+  return crypto.createHash('sha256').update(String(salt) + ':' + String(code)).digest('hex');
+}
+function sameHash(a, b) {
+  const x = Buffer.from(String(a || ''), 'hex');
+  const y = Buffer.from(String(b || ''), 'hex');
+  return x.length === y.length && x.length > 0 && crypto.timingSafeEqual(x, y);
+}
+const tsMillis = (v) => (v && typeof v.toMillis === 'function' ? v.toMillis() : Number(v) || 0);
+
+// The moment email codes were first switched on. Email accounts made before it are never
+// asked for a code. Saved once, so a restart or a redeploy doesn't move it.
+let _emailCodesSince = null;
+async function emailCodesSince() {
+  if (!EMAIL_CODES_ON) return null;
+  if (_emailCodesSince) return _emailCodesSince;
+  const ref = db.collection('app_config').doc('email_codes');
+  const snap = await ref.get();
+  let since = snap.exists ? tsMillis((snap.data() || {}).since) : 0;
+  if (!since) {
+    since = Date.now();
+    await ref.set({ since: admin.firestore.Timestamp.fromMillis(since) }, { merge: true });
+  }
+  _emailCodesSince = since;
+  return since;
+}
+
+// Does this signed-in account still have to confirm its email with a code?
+async function needsEmailCode(userRecord) {
+  if (!EMAIL_CODES_ON || !userRecord || userRecord.emailVerified || !userRecord.email) return false;
+  const providers = (userRecord.providerData || []).map(p => p && p.providerId).filter(Boolean);
+  if (providers.length && !providers.includes('password')) return false; // Google, phone: confirmed elsewhere
+  const created = Date.parse(userRecord.metadata && userRecord.metadata.creationTime) || 0;
+  const since = await emailCodesSince().catch(() => null);
+  return Boolean(since && created && created >= since);
+}
+const EMAIL_UNVERIFIED = { success: false, code: 'email_unverified', error: 'Confirm your email with the code we sent to finish your account.' };
+function emailUnverified(res) {
+  res.locals.securityLogged = true; // expected, not a probe
+  return res.status(403).json(EMAIL_UNVERIFIED);
+}
+
+// Sends the code. One place for every channel; only email exists today.
+async function deliverCode(channel, target, code) {
+  if (channel !== 'email') throw new Error('Unsupported code channel.');
+  const response = await fetch(`${TERMII_BASE_URL}/api/email/otp/send`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ api_key: TERMII_API_KEY, email_address: target, code, email_configuration_id: TERMII_EMAIL_CONFIG_ID })
+  });
+  const data = await response.json().catch(() => ({}));
+  if (!response.ok || !data || String(data.code || '').toLowerCase() !== 'ok') {
+    // Termii's reason goes to the server log only; never the key or the address.
+    console.error(`Termii email code failed: HTTP ${response.status} reason=${String((data && (data.message || data.error || data.code)) || '').slice(0, 200)}`);
+    return false;
+  }
+  return true;
+}
+
+async function sendEmailCode(req, res, email) {
+  const key = emailKey(email);
+  if (!rateLimit(`email-code-ip:${req.ip}`, 10, 10 * 60 * 1000) ||
+      !(await persistentRateLimit(`email-code-ip:${req.ip}`, 20, 60 * 60 * 1000))) {
+    return res.status(429).json({ success: false, error: 'Too many codes asked for. Please wait a few minutes and try again.' });
+  }
+  const ref = db.collection('email_codes').doc(key);
+  const prev = (await ref.get()).data() || {};
+  const now = Date.now();
+  const lastSent = tsMillis(prev.sentAt);
+  if (lastSent && now - lastSent < EMAIL_CODE_RESEND_MS) {
+    const retryAfter = Math.ceil((EMAIL_CODE_RESEND_MS - (now - lastSent)) / 1000);
+    return res.status(429).json({ success: false, code: 'resend_wait', retryAfter, error: `You can ask for a new code in ${retryAfter} s.` });
+  }
+  const hourStart = tsMillis(prev.hourStart);
+  const inHour = hourStart && now - hourStart < 60 * 60 * 1000 ? Number(prev.hourSends || 0) : 0;
+  if (inHour >= EMAIL_CODE_SENDS_PER_HOUR) {
+    return res.status(429).json({ success: false, error: 'Too many codes sent to this email. Please try again in an hour.' });
+  }
+  const code = String(crypto.randomInt(0, 1000000)).padStart(6, '0');
+  const salt = crypto.randomBytes(16).toString('hex');
+  if (!(await deliverCode('email', email, code))) {
+    return res.status(502).json({ success: false, error: 'We couldn’t send the code just now. Please try again in a minute.' });
+  }
+  await ref.set({
+    codeHash: hashCode(code, salt), salt, tries: 0,
+    sentAt: admin.firestore.Timestamp.fromMillis(now),
+    expiresAt: admin.firestore.Timestamp.fromMillis(now + EMAIL_CODE_TTL_MS),
+    hourStart: admin.firestore.Timestamp.fromMillis(inHour ? hourStart : now),
+    hourSends: inHour + 1,
+  });
+  securityEvent('email_code_sent', { req, target: email });
+  return res.json({ success: true, resendAfter: Math.round(EMAIL_CODE_RESEND_MS / 1000), expiresIn: Math.round(EMAIL_CODE_TTL_MS / 1000) });
+}
+
+// Checks a code. Answers { ok } or { ok:false, status, body }. A right code is used up.
+async function checkEmailCode(req, email, code) {
+  const ref = db.collection('email_codes').doc(emailKey(email));
+  const snap = await ref.get();
+  const d = snap.exists ? (snap.data() || {}) : null;
+  const expired = { ok: false, status: 400, body: { success: false, code: 'code_expired', error: 'That code has expired. Tap Resend for a new one.' } };
+  if (!d || !d.codeHash) return expired;
+  if (Date.now() > tsMillis(d.expiresAt)) { await ref.set({ codeHash: '' }, { merge: true }); return expired; }
+  if (Number(d.tries || 0) >= EMAIL_CODE_MAX_TRIES) {
+    return { ok: false, status: 429, body: { success: false, code: 'too_many_tries', error: 'Too many wrong tries. Tap Resend for a new code.' } };
+  }
+  if (!sameHash(hashCode(code, d.salt), d.codeHash)) {
+    const tries = Number(d.tries || 0) + 1;
+    await ref.set({ tries }, { merge: true });
+    securityEvent('email_code_failed', { req, target: email });
+    const left = EMAIL_CODE_MAX_TRIES - tries;
+    return { ok: false, status: 400, body: left > 0
+      ? { success: false, code: 'wrong_code', triesLeft: left, error: `That code isn’t right. ${left} ${left === 1 ? 'try' : 'tries'} left.` }
+      : { success: false, code: 'too_many_tries', error: 'Too many wrong tries. Tap Resend for a new code.' } };
+  }
+  // Used up. sentAt stays so the resend wait still counts.
+  await ref.set({ codeHash: '', tries: 0 }, { merge: true });
+  return { ok: true };
+}
+
+async function markEmailConfirmed(uid) {
+  await admin.auth().updateUser(uid, { emailVerified: true });
+  await db.collection('users').doc(uid).set({
+    emailVerified: true,
+    emailVerifiedAt: admin.firestore.FieldValue.serverTimestamp()
+  }, { merge: true });
+}
+
+// Optional sign-in on the two public routes: with a token, the code goes to (and confirms)
+// that account's own email instead of the one in the body.
+async function optionalUser(req) {
+  const header = req.headers.authorization || '';
+  if (!header.startsWith('Bearer ')) return null;
+  try {
+    const decoded = await admin.auth().verifyIdToken(header.slice(7));
+    const record = await admin.auth().getUser(decoded.uid);
+    return record.disabled ? null : record;
+  } catch (_) { return null; }
+}
+
+app.post('/auth/email-code/send', async (req, res) => {
+  if (!EMAIL_CODES_ON) return res.status(503).json({ success: false, code: 'email_codes_off', error: 'Email codes aren’t switched on.' });
+  try {
+    const me = await optionalUser(req);
+    if (me) {
+      const email = normalizeEmail(me.email);
+      if (!email) return res.status(400).json({ success: false, error: 'This account has no email address.' });
+      if (me.emailVerified) return res.json({ success: true, alreadyVerified: true });
+      return await sendEmailCode(req, res, email);
+    }
+    const email = normalizeEmail(req.body?.email);
+    if (!email) return res.status(400).json({ success: false, error: 'Enter a valid email address, e.g. name@gmail.com.' });
+    // Sign-up: an address that already has an account signs in instead.
+    let existing = null;
+    try { existing = await admin.auth().getUserByEmail(email); }
+    catch (err) { if (err.code !== 'auth/user-not-found') throw err; }
+    if (existing) return res.status(409).json({ success: false, code: 'email_in_use', error: 'An account with this email address already exists. Sign in instead.' });
+    return await sendEmailCode(req, res, email);
+  } catch (err) {
+    console.error('Email code send error:', err.message);
+    return res.status(503).json({ success: false, error: 'We couldn’t send the code just now. Please try again.' });
+  }
+});
+
+app.post('/auth/email-code/verify', async (req, res) => {
+  if (!EMAIL_CODES_ON) return res.status(503).json({ success: false, code: 'email_codes_off', error: 'Email codes aren’t switched on.' });
+  const code = String(req.body?.code || '').replace(/\s/g, '');
+  if (!/^\d{6}$/.test(code)) return res.status(400).json({ success: false, error: 'Enter the 6-digit code.' });
+  if (!rateLimit(`email-verify-ip:${req.ip}`, 30, 10 * 60 * 1000)) {
+    return res.status(429).json({ success: false, error: 'Too many tries. Please wait a few minutes and try again.' });
+  }
+  try {
+    const me = await optionalUser(req);
+    const email = me ? normalizeEmail(me.email) : normalizeEmail(req.body?.email);
+    if (!email) return res.status(400).json({ success: false, error: 'Enter a valid email address.' });
+    const result = await checkEmailCode(req, email, code);
+    if (!result.ok) return res.status(result.status).json(result.body);
+    if (me) {
+      await markEmailConfirmed(me.uid);
+      return res.json({ success: true, verified: true });
+    }
+    // Sign-up: a one-time proof the app hands back once the account exists.
+    const proof = crypto.randomBytes(24).toString('hex');
+    await db.collection('email_proofs').doc(emailKey(email)).set({
+      proofHash: hashCode(proof, 'proof'),
+      expiresAt: admin.firestore.Timestamp.fromMillis(Date.now() + EMAIL_PROOF_TTL_MS),
+      createdAt: admin.firestore.FieldValue.serverTimestamp()
+    });
+    return res.json({ success: true, proof, proofExpiresIn: Math.round(EMAIL_PROOF_TTL_MS / 1000) });
+  } catch (err) {
+    console.error('Email code verify error:', err.message);
+    return res.status(503).json({ success: false, error: 'We couldn’t check the code just now. Please try again.' });
+  }
+});
+
+// After sign-up: the new account hands back the proof for its own email.
+app.post('/auth/email-code/claim', requireAuth, async (req, res) => {
+  try {
+    const record = req.userRecord || await admin.auth().getUser(req.user.uid);
+    if (record.emailVerified) return res.json({ success: true, verified: true });
+    const email = normalizeEmail(record.email);
+    const proof = String(req.body?.proof || '');
+    if (!email || !/^[a-f0-9]{48}$/.test(proof)) return res.status(400).json({ success: false, code: 'bad_proof', error: 'Enter the code from your email again.' });
+    if (!rateLimit(`email-claim:${req.user.uid}`, 10, 10 * 60 * 1000)) {
+      return res.status(429).json({ success: false, error: 'Too many tries. Please wait a few minutes and try again.' });
+    }
+    const ref = db.collection('email_proofs').doc(emailKey(email));
+    const d = (await ref.get()).data() || null;
+    if (!d || Date.now() > tsMillis(d.expiresAt) || !sameHash(hashCode(proof, 'proof'), d.proofHash)) {
+      return res.status(400).json({ success: false, code: 'bad_proof', error: 'That confirmation has expired. We’ll send you a new code.' });
+    }
+    await ref.delete();
+    await markEmailConfirmed(req.user.uid);
+    return res.json({ success: true, verified: true });
+  } catch (err) {
+    console.error('Email code claim error:', err.message);
+    return res.status(503).json({ success: false, error: 'We couldn’t confirm your email just now. Please try again.' });
   }
 });
 
@@ -4208,6 +4468,7 @@ app.get('/health', async (req, res) => {
         paystack: Boolean(PAYSTACK_SECRET_KEY),
         termii: Boolean(TERMII_API_KEY),
         sms: Boolean(TERMII_API_KEY) && SMS_SIGNIN_ON,
+        emailCodes: EMAIL_CODES_ON,
         termiiChannel: TERMII_CHANNEL,
         storage: Boolean(FIREBASE_STORAGE_BUCKET),
         mediaHost: FIREBASE_STORAGE_BUCKET ? 'firebase' : (CLOUDINARY ? 'cloudinary' : 'none'),
@@ -4242,4 +4503,6 @@ app.use((err, req, res, _next) => {
 });
 
 app.listen(PORT, () => console.log(`hookmebysam backend listening on port ${PORT}`));
+// Records when email codes were first switched on, so accounts made before then are never asked.
+if (require.main === module && EMAIL_CODES_ON) setTimeout(() => emailCodesSince().catch(err => console.error('email codes start error:', err.message)), 5 * 1000).unref();
 if (require.main === module) setTimeout(() => backfillPublicCities().catch(err => console.error('city backfill error:', err.message)), 15 * 1000).unref();
