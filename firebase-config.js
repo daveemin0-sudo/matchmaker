@@ -727,8 +727,11 @@ async function fetchRealUsersFromFirestore() {
     const res = await fetch(BACKEND_URL + '/discovery?' + params.toString(), { headers });
     const data = await res.json().catch(() => ({}));
     if (!res.ok || !data.success) {
+      window._discoveryWhy = { failed: res.status === 429 ? 'busy' : 'error' };
       throw new Error(data.error || 'Discovery request failed.');
     }
+    // How many active people the server left out, by reason, so an empty Discover can say why.
+    window._discoveryWhy = data.why && typeof data.why === 'object' ? data.why : {};
     if (typeof data.isVip === 'boolean' && typeof appState !== 'undefined') {
       appState.isVip = data.isVip;
       if (typeof updateLimitBadges === 'function') updateLimitBadges();
@@ -742,6 +745,7 @@ async function fetchRealUsersFromFirestore() {
     })) : [];
   } catch (err) {
     console.warn('Error fetching discovery feed:', err.message);
+    if (!window._discoveryWhy || !window._discoveryWhy.failed) window._discoveryWhy = { failed: 'offline' };
     return [];
   }
 }

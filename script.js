@@ -16754,6 +16754,27 @@ function updateFilterActiveDot() {
   dot.style.display = isCustom ? 'block' : 'none';
 }
 
+/* The plain reason Discover is empty for a signed-in member, from what the server left out
+   (window._discoveryWhy) and what this phone's own filters hid (window._discoveryHidden).
+   Counts only, never who. Null when there's nothing more specific to say. */
+function discoveryEmptyReason() {
+  if (!isRealUserLoggedIn() || (profileStack && profileStack.length)) return null;
+  const why = window._discoveryWhy || {};
+  const hidden = window._discoveryHidden || {};
+  const people = (n) => (n === 1 ? '1 person' : `${n} people`);
+  if (why.failed === 'busy') return { title: 'Discover is catching its breath', sub: 'Too many refreshes in a minute. Wait a moment, then tap Refresh to try again.' };
+  if (why.failed) return { title: "Couldn't load people", sub: 'Check your connection, then tap Refresh to try again.' };
+  if (hidden.intent) return { title: `Your "Looking for" filter hides ${people(hidden.intent)}`, sub: 'Set it to Open to all in Filters to see them.' };
+  if (hidden.age) return { title: `Your age range hides ${people(hidden.age)}`, sub: 'Widen the age range in Filters to see them.' };
+  if (hidden.distance) return { title: `${people(hidden.distance)} are past your distance`, sub: 'Raise the distance in Filters to see them.' };
+  if (why.age) return { title: `Your age range hides ${people(why.age)}`, sub: 'Widen the age range in Filters to see them.' };
+  if (why.gender) return { title: `${people(why.gender)} aren't who you're interested in`, sub: 'You can change who you want to meet in Edit profile.' };
+  if (why.verified) return { title: 'No verified profiles here yet', sub: `${people(why.verified)} aren't verified yet. Show everyone in Filters to see them.` };
+  if (why.swiped) return { title: "You've liked or passed everyone so far", sub: `That's ${people(why.swiped)}. New people join every day, and they'll show up here.` };
+  return null;
+}
+window.discoveryEmptyReason = discoveryEmptyReason;
+
 function updateEmptyStateFeedback() {
   const emptyEl = document.getElementById('stackEmpty');
   const titleEl = document.getElementById('emptyTitle') || emptyEl?.querySelector('h3');
@@ -16767,7 +16788,11 @@ function updateEmptyStateFeedback() {
     (settings.intent && settings.intent !== 'all')
   );
 
-  if (settings.verifiedOnly) {
+  const reason = discoveryEmptyReason();
+  if (reason) {
+    if (titleEl) titleEl.textContent = reason.title;
+    if (subEl) subEl.textContent = reason.sub;
+  } else if (settings.verifiedOnly) {
     if (titleEl) titleEl.textContent = 'No verified profiles here yet';
     if (subEl) subEl.textContent = 'Verified people are still few. Show everyone, or check back soon.';
   } else if (isCustom) {
@@ -16799,6 +16824,9 @@ function applyDiscoveryFilters(options = {}) {
   const currentUid = (typeof fbAuth !== 'undefined' && fbAuth?.currentUser?.uid) || curUser.id || window.__currentAuthUid;
   const shownBefore = (profileStack || []).slice(0, 3).map(p => p && p.id);
 
+  // Why people the server sent aren't shown here, so an empty Discover can say so.
+  const hidden = { swiped: 0, age: 0, distance: 0, intent: 0, verified: 0, gender: 0 };
+  const hide = (why) => { hidden[why]++; return false; };
   profileStack = pool.filter(p => {
     // Current user must NEVER see their own profile
     if (p.id === currentUid || p.id === curUser.id || (window.__currentAuthUid && p.id === window.__currentAuthUid)) {
@@ -16806,37 +16834,38 @@ function applyDiscoveryFilters(options = {}) {
     }
 
     if (!options.includeSwiped && window._swipedProfileIds.has(p.id)) {
-      return false;
+      return hide('swiped');
     }
 
     const age = parseInt(p.age, 10);
     if (!isNaN(age)) {
-      if (age < minAge || age > maxAge) return false;
+      if (age < minAge || age > maxAge) return hide('age');
     }
 
     // The distance the card shows (from the server for real people). Unknown: still shown.
     // beyondLimit: the server added the nearest people past the limit once everyone inside it
     // had been seen, so Discover isn't empty.
     const dist = profileDistanceKm(p);
-    if (!isNaN(dist) && dist > maxDistance && !p.beyondLimit) return false;
+    if (!isNaN(dist) && dist > maxDistance && !p.beyondLimit) return hide('distance');
 
     if (intent && intent !== 'all') {
       const pIntent = normalizeIntent(p.intent);
-      if (pIntent && pIntent !== normalizeIntent(intent)) return false;
+      if (pIntent && pIntent !== normalizeIntent(intent)) return hide('intent');
     }
-    if (curSettings.verifiedOnly && !(p.isVerified || p.verified)) return false;
+    if (curSettings.verifiedOnly && !(p.isVerified || p.verified)) return hide('verified');
 
     // Legitimate gender preference matching:
     const myInterest = (curUser.interestedIn || '').toLowerCase();
     const pGender = (p.gender || '').toLowerCase();
     if (myInterest === 'men' || myInterest === 'man') {
-      if (pGender && pGender !== 'male' && pGender !== 'man') return false;
+      if (pGender && pGender !== 'male' && pGender !== 'man') return hide('gender');
     } else if (myInterest === 'women' || myInterest === 'woman') {
-      if (pGender && pGender !== 'female' && pGender !== 'woman') return false;
+      if (pGender && pGender !== 'female' && pGender !== 'woman') return hide('gender');
     }
 
     return true;
   });
+  window._discoveryHidden = hidden;
   // Fresh cards arriving: keep the cards already on screen in front, in the same order, so
   // nothing changes under the member's finger. If those are unchanged, don't redraw at all.
   if (options.keepTop && shownBefore.length) {
