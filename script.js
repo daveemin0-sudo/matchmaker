@@ -12266,7 +12266,17 @@ function resetCallTimerUi() {
   if (fcbTimer) fcbTimer.textContent = '0:00';
 }
 
+// The call is connected: tell the phone it is a real call (so another app's call goes on hold,
+// and a video call can shrink into a floating box when you leave the app).
+function tellPhoneCallStarted(type) {
+  if (typeof window.nativeCallStarted !== 'function' || !activeCallId) return;
+  const name = document.getElementById(type === 'video' ? 'videoCallName' : 'callName')?.textContent
+    || document.getElementById('callName')?.textContent || '';
+  window.nativeCallStarted({ callId: String(activeCallId), name: name.trim(), video: type === 'video', outgoing: activeCallDirection !== 'incoming', muted: Boolean(isAudioMuted) });
+}
+
 function startCallTimer(type) {
+  tellPhoneCallStarted(type);
   clearInterval(activeCallTimerInterval);
   activeCallSeconds = 0;
   activeCallTimerInterval = setInterval(() => {
@@ -12447,6 +12457,7 @@ async function wireCallPeerConnection(type, pc, callRef, streamPromise) {
       // They switched the voice call to video.
       activeCallType = 'video';
       showVideoCallUi();
+      if (activeCallTimerInterval) tellPhoneCallStarted('video');
       const name = document.getElementById('callName')?.textContent || 'They';
       showToast(`${name} turned on their camera. Tap Camera to turn on yours.`, 'info', 5000);
     }
@@ -13664,6 +13675,8 @@ function endCall(showToastMessage = true, explicitStatus = null) {
   isSpeakerOn = false;
   if (typeof updateSpeakerButton === 'function') updateSpeakerButton();
   _pipSwapped = false;
+  _callHeldByPhone = false;
+  if (typeof onCallFloatingBox === 'function' && document.documentElement.classList.contains('in-pip')) onCallFloatingBox(false);
   if (typeof setPeerNote === 'function') { setSelfCallNote(''); setPeerNote(''); }
   document.getElementById('videoRemoteBg')?.classList.remove('remote-cam-off');
   const rv = document.getElementById('remoteVideoStream'); if (rv) rv.__remote = null;
@@ -13743,6 +13756,7 @@ function toggleCallMute() {
 
   const fcbMute = document.getElementById('fcbMuteBtn');
   if (fcbMute) { fcbMute.classList.toggle('muted', isAudioMuted); fcbMute.setAttribute('aria-pressed', String(isAudioMuted)); }
+  if (typeof window.nativeCallMuted === 'function') window.nativeCallMuted(isAudioMuted);
   publishMyCallState();
 }
 
@@ -14158,18 +14172,71 @@ async function handleCallDocUpdate(data) {
 }
 
 // Tell the other person when you mute or turn your camera off, so they know it isn't the network.
+// ---- The phone's own call handling (Android app) ----
+// Another call was answered (WhatsApp, a phone call): the phone holds ours. Your microphone and
+// camera pause and their voice goes quiet until you come back, and they see that you're on hold.
+let _callHeldByPhone = false;
+const CALL_HOLD_NOTE = 'On hold while you take another call';
+function onPhoneCallHold(e) {
+  if (!activePeerConnection && !activeCallDocRef) return;
+  if (e && e.callId && activeCallId && String(e.callId) !== String(activeCallId)) return;
+  _callHeldByPhone = Boolean(e && e.held);
+  const tracks = activeMediaStream ? activeMediaStream.getTracks() : [];
+  tracks.forEach(t => { t.enabled = !_callHeldByPhone && !(t.kind === 'audio' ? isAudioMuted : isVideoMuted); });
+  const remoteAudio = document.getElementById('remoteCallAudio');
+  if (remoteAudio) remoteAudio.muted = _callHeldByPhone;
+  if (_callHeldByPhone) setSelfCallNote(CALL_HOLD_NOTE);
+  else if (_selfNoteText === CALL_HOLD_NOTE) setSelfCallNote('');
+  publishMyCallState();
+}
+window.onPhoneCallHold = onPhoneCallHold;
+
+// The phone ended our call (a headset button, or another call that could not wait).
+function onPhoneEndedCall(e) {
+  if (!activePeerConnection && !activeCallDocRef) return;
+  if (e && e.callId && activeCallId && String(e.callId) !== String(activeCallId)) return;
+  endCall(true);
+}
+window.onPhoneEndedCall = onPhoneEndedCall;
+
+// You left the app during a video call: it shrank into a floating box over other apps (the other
+// person filling it, your own picture small in the corner, no buttons). A tap on the box brings
+// the full call back.
+function onCallFloatingBox(on) {
+  const root = document.documentElement;
+  root.classList.toggle('in-pip', Boolean(on));
+  if (on) {
+    if (isCallMinimized && activeCallType === 'video') expandCall();
+    clearTimeout(_controlsHideTimer);
+  } else {
+    // Back to full screen: show the buttons for a moment, then they hide by themselves.
+    if (typeof setVideoCallControls === 'function') setVideoCallControls(true);
+  }
+  if (typeof placeVideoPip === 'function') placeVideoPip();
+}
+window.onCallFloatingBox = onCallFloatingBox;
+
+// Mute or Hang up tapped on the floating box: the same as the call screen's own buttons.
+function onCallBoxAction(action) {
+  if (!activePeerConnection && !activeCallDocRef) return;
+  if (action === 'mute') toggleCallMute();
+  else if (action === 'hangup') endCall(true);
+}
+window.onCallBoxAction = onCallBoxAction;
+
 function publishMyCallState() {
   const ref = activeCallDocRef, uid = fbAuth?.currentUser?.uid;
   if (!ref || !uid) return;
   const camOff = activeCallType === 'video' && (isVideoMuted || !(activeMediaStream && activeMediaStream.getVideoTracks().length));
   const micBusy = Boolean(activePeerConnection && activePeerConnection.__micBusy);
-  ref.update({ [`peerState.${uid}`]: { muted: Boolean(isAudioMuted), camOff: Boolean(camOff), micBusy, at: Date.now() } }).catch(() => {});
+  ref.update({ [`peerState.${uid}`]: { muted: Boolean(isAudioMuted), camOff: Boolean(camOff), micBusy, held: Boolean(_callHeldByPhone), at: Date.now() } }).catch(() => {});
 }
 
 function showPeerState(st) {
   const name = (document.getElementById(activeCallType === 'video' ? 'videoCallName' : 'callName')?.textContent || 'They').split(' ')[0];
   const notes = [];
-  if (st.muted) notes.push(`${name} muted their microphone`);
+  if (st.held) notes.push(`${name} is taking another call, so you’re on hold`);
+  else if (st.muted) notes.push(`${name} muted their microphone`);
   else if (st.micBusy) notes.push(`${name}’s microphone is busy with another call, so they can’t talk yet`);
   if (st.camOff && activeCallType === 'video') notes.push(`${name} turned their camera off`);
   setPeerNote(notes.join(' · '));
@@ -14237,6 +14304,7 @@ async function switchCallToVideo() {
   isVideoMuted = false;
   activeCallType = 'video';
   showVideoCallUi();
+  if (activeCallTimerInterval) tellPhoneCallStarted('video');
   publishMyCallState();
   try { await renegotiateCall('video'); } catch (err) { console.warn('Switch to video failed:', err && err.message); }
 }
@@ -14268,9 +14336,9 @@ function swapCallVideos() {
 }
 window.swapCallVideos = swapCallVideos;
 
-// The video call screen works like WhatsApp's: tap the picture to hide the buttons, so the
-// other person fills the screen and the small picture shrinks; tap again to bring the buttons
-// back, with the small picture a bit bigger. Tap the small picture to swap the two, drag it to
+// The video call screen works like WhatsApp's: tap the picture to hide the buttons (they also
+// hide by themselves after a few seconds), so the other person fills the screen and the small
+// picture shrinks a little; tap again to bring the buttons back, with the small picture bigger. Tap the small picture to swap the two, drag it to
 // any corner. Double-tap the big picture to see all of it (see below).
 var _pipCorner = 'tr';
 function videoCallControlsHidden() {
@@ -14279,9 +14347,17 @@ function videoCallControlsHidden() {
 }
 // Size and place of the small picture: medium with the buttons showing, small without, in the
 // chosen corner, clear of the top bar and the buttons when they show.
-function pipLayout(ovW, ovH, safeTop, safeBottom, corner, hidden) {
-  const w = Math.round(hidden ? Math.min(112, Math.max(84, ovW * 0.24)) : Math.min(168, Math.max(116, ovW * 0.33)));
-  const h = Math.round(w * 4 / 3);
+function pipLayout(ovW, ovH, safeTop, safeBottom, corner, hidden, floating) {
+  // Tall like WhatsApp's (a phone camera held upright is 9:16, so nothing is cut off): about a
+  // third of the screen wide with the buttons hidden, and bigger again with them showing.
+  if (floating) {
+    // Inside the floating box over other apps: small, top right, so the other person fills it.
+    const fw = Math.round(Math.max(36, ovW * 0.32));
+    const fh = Math.round(fw * 16 / 9);
+    return { w: fw, h: fh, left: ovW - fw - 6, top: 6 };
+  }
+  const w = Math.round(hidden ? Math.min(170, Math.max(110, ovW * 0.30)) : Math.min(210, Math.max(130, ovW * 0.36)));
+  const h = Math.round(w * 16 / 9);
   const m = 12;
   const topY = safeTop + (hidden ? 16 : 76);
   const bottomY = ovH - safeBottom - h - (hidden ? 24 : 176);
@@ -14296,8 +14372,9 @@ function placeVideoPip() {
   const ov = document.getElementById('videoCallOverlay');
   if (!pip || !ov || !ov.offsetWidth) return;
   const cs = getComputedStyle(ov);
-  const l = pipLayout(ov.clientWidth, ov.clientHeight, parseFloat(cs.paddingTop) || 0, parseFloat(cs.paddingBottom) || 0,
-    _pipCorner, ov.classList.contains('controls-hidden'));
+  const floating = document.documentElement.classList.contains('in-pip');
+  const l = pipLayout(ov.clientWidth, ov.clientHeight, floating ? 0 : (parseFloat(cs.paddingTop) || 0), floating ? 0 : (parseFloat(cs.paddingBottom) || 0),
+    _pipCorner, ov.classList.contains('controls-hidden'), floating);
   pip.style.width = l.w + 'px'; pip.style.height = l.h + 'px';
   pip.style.left = l.left + 'px'; pip.style.top = l.top + 'px';
   pip.style.right = 'auto'; pip.style.bottom = 'auto';
@@ -14309,6 +14386,7 @@ function setVideoCallControls(show) {
   const ov = document.getElementById('videoCallOverlay');
   if (!ov) return;
   ov.classList.toggle('controls-hidden', !show);
+  if (show) armVideoControlsAutoHide(); else clearTimeout(_controlsHideTimer);
   ov.querySelectorAll('.call-top-actions, .call-controls-row').forEach(el => {
     if (show) el.removeAttribute('aria-hidden'); else el.setAttribute('aria-hidden', 'true');
     if ('inert' in el) el.inert = !show;
@@ -14316,12 +14394,39 @@ function setVideoCallControls(show) {
   placeVideoPip();
 }
 function toggleVideoCallControls() { setVideoCallControls(videoCallControlsHidden()); }
+
+// Like WhatsApp, the buttons go away by themselves when nobody touches the screen for a few
+// seconds, once the other person's picture is on screen. Any touch starts the count again, and
+// a keyboard or screen reader inside the buttons keeps them.
+var VIDEO_CONTROLS_AUTO_HIDE_MS = 4500;
+var _controlsHideTimer = null;
+function videoCallShowingPicture() {
+  const ov = document.getElementById('videoCallOverlay');
+  const rv = document.getElementById('remoteVideoStream');
+  if (!ov || !ov.offsetWidth || ov.classList.contains('hidden')) return false;
+  return Boolean(rv && rv.srcObject && rv.videoWidth > 0);
+}
+function armVideoControlsAutoHide() {
+  clearTimeout(_controlsHideTimer);
+  _controlsHideTimer = setTimeout(() => {
+    _controlsHideTimer = null;
+    const ov = document.getElementById('videoCallOverlay');
+    if (!ov || !ov.offsetWidth || ov.classList.contains('hidden') || videoCallControlsHidden()) return;
+    if (document.documentElement.classList.contains('in-pip')) return;
+    const active = document.activeElement;
+    const usingButtons = active && active !== document.body && ov.contains(active) && active.closest('.call-top-actions, .call-controls-row');
+    // Not connected yet, or someone is on the buttons with a keyboard: look again shortly.
+    if (!videoCallShowingPicture() || usingButtons) { armVideoControlsAutoHide(); return; }
+    setVideoCallControls(false);
+  }, VIDEO_CONTROLS_AUTO_HIDE_MS);
+}
+window.armVideoControlsAutoHide = armVideoControlsAutoHide;
 window.toggleVideoCallControls = toggleVideoCallControls;
 
 // A new call starts with the buttons showing and the small picture at the top right.
 function resetVideoCallLayout() {
   _pipCorner = 'tr';
-  setVideoCallControls(true);
+  setVideoCallControls(true); // also starts the auto-hide count, which waits for the picture
 }
 window.resetVideoCallLayout = resetVideoCallLayout;
 
@@ -14391,6 +14496,8 @@ window.resetVideoCallLayout = resetVideoCallLayout;
     if (!ov || !bg || bg.__fit) return;
     bg.__fit = true;
     ov.style.touchAction = 'manipulation';
+    // Any touch while the buttons show (a button press too) starts the auto-hide count again.
+    ov.addEventListener('pointerdown', () => { if (!videoCallControlsHidden()) armVideoControlsAutoHide(); });
     let lastTap = 0, single = null;
     ov.addEventListener('pointerup', (e) => {
       // Buttons and the small picture do their own thing.

@@ -2364,6 +2364,21 @@ function nativeCallEnded() {
 }
 window.nativeCallEnded = nativeCallEnded;
 
+// The call is connected (or just turned into a video call): Android treats it as a real call, so
+// another app's call goes on hold, and a video call shrinks into a floating box when you leave.
+function nativeCallStarted(info) {
+  const plugin = nativePushPlugin();
+  if (plugin && typeof plugin.callStarted === 'function') plugin.callStarted(info || {}).catch(() => {});
+}
+window.nativeCallStarted = nativeCallStarted;
+
+// Mute changed: the floating call box shows Mute or Unmute to match.
+function nativeCallMuted(muted) {
+  const plugin = nativePushPlugin();
+  if (plugin && typeof plugin.callMuted === 'function') plugin.callMuted({ muted: Boolean(muted) }).catch(() => {});
+}
+window.nativeCallMuted = nativeCallMuted;
+
 // The app's call screen is showing: remove the phone's instant "Connecting…" cover.
 function nativeHideConnecting() {
   const plugin = nativePushPlugin();
@@ -2486,6 +2501,14 @@ function setupNativeApp() {
     plugin.takePendingAction().then((r) => { if (r && r.action) handleNativeNotificationAction(r.action); }).catch(() => {});
   }
   plugin.addListener('pushReceived', (d) => { handleNativeForegroundPush(d); });
+  // The phone put the call on hold for another call, or took it off hold.
+  plugin.addListener('callHold', (e) => { if (typeof window.onPhoneCallHold === 'function') window.onPhoneCallHold(e || {}); });
+  // The phone ended the call (a headset button, or another call that could not wait).
+  plugin.addListener('callEndedByPhone', (e) => { if (typeof window.onPhoneEndedCall === 'function') window.onPhoneEndedCall(e || {}); });
+  // The call shrank into the floating box, or came back to full screen.
+  // Mute or Hang up tapped on the floating call box.
+  plugin.addListener('callBoxAction', (e) => { if (typeof window.onCallBoxAction === 'function') window.onCallBoxAction(e && e.action); });
+  plugin.addListener('pictureInPicture', (e) => { if (typeof window.onCallFloatingBox === 'function') window.onCallFloatingBox(Boolean(e && e.on)); });
   plugin.addListener('tokenRefreshed', (e) => {
     if (e?.token && fbAuth?.currentUser) { window._fcmToken = e.token; saveFcmToken(e.token, 'android'); }
   });

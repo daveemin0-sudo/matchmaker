@@ -100,7 +100,7 @@ test('coming back to the app: the last screen shows at once, then the real one',
   assert.match(main, /if \(stoppedSinceFrame\) showResumeCover\(\);/);
   assert.match(main, /wv\.postVisualStateCallback\(/);
   assert.match(main, /COVER_MAX_MS = 1_500L/);
-  assert.match(main, /if \(callActive \|\| connectingView != null \|\| warming\) return;/, 'never over a call');
+  assert.match(main, /if \(callActive \|\| pipCall \|\| connectingView != null \|\| warming\) return;/, 'never over a call');
   assert.match(main, /lastFrameUiMode != getResources\(\)\.getConfiguration\(\)\.uiMode/, 'not after a light/dark switch');
   assert.match(main, /dispatchTouchEvent[\s\S]*removeResumeCover\(false\)/, 'a tap always reaches the real screen');
   // One sync on return, after the screen is back (both "visible" and "focus" fire).
