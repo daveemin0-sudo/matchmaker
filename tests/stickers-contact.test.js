@@ -313,7 +313,7 @@ test('verified only: a Discover filter (app and server) and "Only verified peopl
   assert.match(html, /id="toggleOnlyVerified" onchange="setPrivacy\(\{ onlyVerified: this\.checked \}\)"/);
   assert.match(src, /if \(curSettings\.verifiedOnly && !\(p\.isVerified \|\| p\.verified\)\) return false;/);
   assert.match(read('firebase-config.js'), /if \(prefs\.verifiedOnly\) params\.set\('verifiedOnly', '1'\);/);
-  assert.match(read('webhook-server/index.js'), /if \(verifiedOnly && d\.verified !== true\) return;/);
+  assert.match(read('webhook-server/index.js'), /if \(verifiedOnly && d\.verified !== true\) return(?: false)?;/);
   const rules = read('firestore.rules');
   assert.match(rules, /&& notBlocked\(matchId\)\n          && verifiedGateOk\(matchId\)/);
   assert.match(rules, /get\(theirPath\)\.data\.get\('privacy', \{\}\)\.get\('onlyVerified', false\) != true/);

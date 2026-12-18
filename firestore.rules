@@ -92,6 +92,12 @@ service cloud.firestore {
       allow create, update, delete: if false;
     }
 
+    // ── user_geo: each person's rough location (about 1 km). Server-only: other people only get
+    // a whole-km distance in Discover, never the coordinates.
+    match /user_geo/{userId} {
+      allow read, write: if false;
+    }
+
     // ── view_once: links to view-once photos/videos. Server-only: the recipient gets the
     // link once through POST /viewonce/open, the sender never again.
     match /view_once/{id} {
