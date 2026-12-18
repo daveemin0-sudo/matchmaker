@@ -40,23 +40,23 @@
   <link rel="preconnect" href="https://www.gstatic.com" crossorigin>
   <link rel="preconnect" href="https://firestore.googleapis.com" crossorigin>
   <link rel="preconnect" href="https://matchmaker-ohio.onrender.com" crossorigin>
-  <link rel="stylesheet" href="style.css?v=182.0">
-  <link rel="stylesheet" href="premium.css?v=182.0">
+  <link rel="stylesheet" href="style.css?v=183.0">
+  <link rel="stylesheet" href="premium.css?v=183.0">
   <link rel="preload" href="fonts/plus-jakarta-sans-latin-wght-normal.woff2" as="font" type="font/woff2" crossorigin>
-  <link rel="stylesheet" href="css/tokens.css?v=182.0">
-  <link rel="stylesheet" href="css/base.css?v=182.0">
-  <link rel="stylesheet" href="css/components.css?v=182.0">
-  <link rel="stylesheet" href="css/shell.css?v=182.0">
-  <link rel="stylesheet" href="css/auth.css?v=182.0">
-  <link rel="stylesheet" href="css/discovery.css?v=182.0">
-  <link rel="stylesheet" href="css/matches.css?v=182.0">
-  <link rel="stylesheet" href="css/paywall.css?v=182.0">
-  <link rel="stylesheet" href="css/inbox.css?v=182.0">
-  <link rel="stylesheet" href="css/chat.css?v=182.0">
-  <link rel="stylesheet" href="css/call.css?v=182.0">
-  <link rel="stylesheet" href="css/account.css?v=182.0">
-  <link rel="stylesheet" href="css/social.css?v=182.0">
-  <link rel="stylesheet" href="css/theme-bold.css?v=182.0">
+  <link rel="stylesheet" href="css/tokens.css?v=183.0">
+  <link rel="stylesheet" href="css/base.css?v=183.0">
+  <link rel="stylesheet" href="css/components.css?v=183.0">
+  <link rel="stylesheet" href="css/shell.css?v=183.0">
+  <link rel="stylesheet" href="css/auth.css?v=183.0">
+  <link rel="stylesheet" href="css/discovery.css?v=183.0">
+  <link rel="stylesheet" href="css/matches.css?v=183.0">
+  <link rel="stylesheet" href="css/paywall.css?v=183.0">
+  <link rel="stylesheet" href="css/inbox.css?v=183.0">
+  <link rel="stylesheet" href="css/chat.css?v=183.0">
+  <link rel="stylesheet" href="css/call.css?v=183.0">
+  <link rel="stylesheet" href="css/account.css?v=183.0">
+  <link rel="stylesheet" href="css/social.css?v=183.0">
+  <link rel="stylesheet" href="css/theme-bold.css?v=183.0">
   <meta name="theme-color" content="#0A0710" id="metaThemeColor">
   <!-- No automatic reload when an app update arrives: the service worker fetches the page,
        scripts and styles from the network first, so the app already opened on the newest code.
@@ -536,7 +536,7 @@
           <!-- Step 4: Account -->
           <div class="signup-step" id="signupStep4">
             <h1 class="signup-step-title">Create your login</h1>
-            <p class="signup-step-sub">Use an email you can open. We send you a link to confirm it.</p>
+            <p class="signup-step-sub" id="signupStep4Sub">Use an email you can open. We send you a link to confirm it.</p>
 
             <div class="field">
               <label class="field-label" for="signupEmail">Email</label>
@@ -599,6 +599,26 @@
             </p>
 
             <div class="field-error auth-error" id="signupError4" role="alert"></div>
+          </div>
+
+          <!-- Step 5: Email code. Shown only when email codes are on; the account is made once the code is right. -->
+          <div class="signup-step" id="signupStep5">
+            <h1 class="signup-step-title">Check your email</h1>
+            <p class="signup-step-sub">We sent a 6-digit code to <strong id="signupCodeEmail"></strong>. It can take a minute to arrive, so check your spam folder too.</p>
+
+            <div class="field">
+              <label class="field-label" for="signupCodeInput">6-digit code</label>
+              <input class="input input-otp" id="signupCodeInput" type="text" placeholder="000000" maxlength="6" inputmode="numeric" autocomplete="one-time-code" enterkeyhint="done" oninput="onEmailCodeInput(this, nextSignupStep)">
+              <div class="otp-meta">
+                <span>Works for 10 minutes.</span>
+                <span class="otp-actions">
+                  <button type="button" class="btn btn-ghost btn-sm" onclick="changeSignupEmail()">Change email</button>
+                  <button type="button" class="btn btn-ghost btn-sm" id="signupCodeResendBtn" onclick="resendSignupCode()" disabled>Resend</button>
+                </span>
+              </div>
+            </div>
+
+            <div class="field-error auth-error" id="signupError5" role="alert"></div>
           </div>
 
           <div class="signup-actions">
@@ -2160,6 +2180,33 @@
     </div>
   </div>
 
+  <div class="sheet-overlay" id="emailCodeModal" style="display:none" onclick="if(event.target===this)closeEmailCodeModal()">
+    <div class="sheet" role="dialog" aria-modal="true" aria-labelledby="emailCodeTitle">
+      <div class="sheet-grabber" aria-hidden="true"></div>
+      <div class="sheet-head">
+        <h2 class="sheet-title" id="emailCodeTitle">Confirm your email</h2>
+        <button type="button" class="btn btn-icon btn-ghost" onclick="closeEmailCodeModal()" aria-label="Close"><svg class="i" aria-hidden="true"><use href="#i-x"/></svg></button>
+      </div>
+      <div class="sheet-body">
+        <div class="dlg-stack">
+          <p class="dlg-text" id="emailCodeModalText">Enter the 6-digit code we sent to <strong id="emailCodeModalTo"></strong> to finish your account. Check your spam folder too.</p>
+          <div class="field">
+            <label class="field-label" for="emailCodeModalInput">6-digit code</label>
+            <input class="input input-otp" id="emailCodeModalInput" type="text" placeholder="000000" maxlength="6" inputmode="numeric" autocomplete="one-time-code" enterkeyhint="done" oninput="onEmailCodeInput(this, submitEmailCodeModal)">
+            <div class="otp-meta">
+              <span>Works for 10 minutes.</span>
+              <span class="otp-actions">
+                <button type="button" class="btn btn-ghost btn-sm" id="emailCodeModalResendBtn" onclick="sendEmailCodeModal(true)" disabled>Resend</button>
+              </span>
+            </div>
+          </div>
+          <p class="field-error" id="emailCodeModalError" role="alert"></p>
+          <button type="button" class="btn btn-primary btn-block" id="emailCodeModalBtn" onclick="submitEmailCodeModal()">Confirm email</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
   <div class="sheet-overlay" id="phoneVerifyModal" style="display:none" onclick="if(event.target===this)closePhoneVerificationModal()">
     <div class="sheet">
       <div class="sheet-grabber" aria-hidden="true"></div>
@@ -2240,7 +2287,7 @@
   <!-- Paystack Inline Payment Gateway SDK -->
 
   <!-- Firebase v9 Compat SDKs (Auth, Firestore, Storage) -->
-  <script src="legal-content.js?v=182.0" defer></script>
+  <script src="legal-content.js?v=183.0" defer></script>
   <script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-app-compat.js"></script>
   <script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-auth-compat.js"></script>
   <script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-firestore-compat.js"></script>
@@ -2248,13 +2295,13 @@
   <script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-storage-compat.js"></script>
 
   <!-- Firebase & Paystack Adapter Module -->
-  <script src="firebase-config.js?v=182.0"></script>
+  <script src="firebase-config.js?v=183.0"></script>
 
   <!-- Main Application Logic -->
-  <script src="script.js?v=182.0"></script>
-  <script src="photo-editor.js?v=182.0"></script>
-  <script src="stickers.js?v=182.0"></script>
-  <script src="profile-view.js?v=182.0"></script>
+  <script src="script.js?v=183.0"></script>
+  <script src="photo-editor.js?v=183.0"></script>
+  <script src="stickers.js?v=183.0"></script>
+  <script src="profile-view.js?v=183.0"></script>
 
     <!-- =====================================================
          MODAL: PREVIEW AS MATCH (Interactive Discovery Card Preview)

@@ -2518,6 +2518,13 @@ function closeAnyOpenModal() {
     return true;
   }
 
+  // Email code sheet
+  const emailCodeModal = document.getElementById('emailCodeModal');
+  if (emailCodeModal && emailCodeModal.style.display !== 'none' && emailCodeModal.style.display !== '') {
+    closeEmailCodeModal();
+    return true;
+  }
+
   // 7. Phone verification modal
   const phoneModal = document.getElementById('phoneVerifyModal');
   if (phoneModal && phoneModal.style.display !== 'none' && phoneModal.style.display !== '') {
@@ -3259,6 +3266,7 @@ async function checkSmsAvailability() {
     if (!res.ok) return; // unknown: keep the last known answer
     const data = await res.json();
     const ok = Boolean(data && data.dependencies && data.dependencies.sms);
+    _setEmailCodesOn(Boolean(data && data.dependencies && data.dependencies.emailCodes));
     _applySmsReady(ok);
     try { localStorage.setItem(SMS_READY_KEY, ok ? '1' : '0'); } catch (_) {}
   } catch (_) { /* offline or asleep: keep the last known answer */ }
@@ -3785,10 +3793,19 @@ function renderSignupStep() {
   });
 
   const count = document.getElementById('signupStepCount');
-  if (count) count.textContent = `Step ${appState.signupStep} of 4`;
+  // Step 5 is the email code: it belongs to step 4 ("Create your login"), so it adds no dot.
+  if (count) count.textContent = appState.signupStep === 5 ? 'Confirm email' : `Step ${appState.signupStep} of 4`;
   // The last step creates the account, so the button must say so.
+  const codesOn = emailCodesOn();
   const nextBtn = document.getElementById('signupCompleteBtn');
-  if (nextBtn && !nextBtn.disabled) nextBtn.textContent = appState.signupStep === 4 ? 'Create account' : 'Continue';
+  if (nextBtn && !nextBtn.disabled) {
+    nextBtn.textContent = appState.signupStep === 5 ? 'Confirm and create account'
+      : appState.signupStep === 4 ? (codesOn ? 'Send code' : 'Create account') : 'Continue';
+  }
+  const sub4 = document.getElementById('signupStep4Sub');
+  if (sub4) sub4.textContent = codesOn
+    ? 'Use an email you can open. We send a 6-digit code to it to confirm it’s yours.'
+    : 'Use an email you can open. We send you a link to confirm it.';
   const screen = document.getElementById('signupScreen');
   if (screen) screen.scrollTop = 0;
 }
@@ -3829,6 +3846,11 @@ function nextSignupStep() {
   const errorEl = document.getElementById(`signupError${appState.signupStep}`);
   if (errorEl) errorEl.textContent = '';
   _formErrorHome(errorEl);
+
+  if (appState.signupStep === 5) {
+    submitSignupCode().catch(err => console.warn('Sign-up code failed:', err));
+    return;
+  }
 
   if (appState.signupStep === 1) {
     const name = document.getElementById('signupName').value.trim();
@@ -3888,6 +3910,7 @@ function nextSignupStep() {
 }
 
 function prevSignupStep() {
+  if (appState.signupStep === 5) { changeSignupEmail(); return; }
   if (appState.signupStep > 1) {
     appState.signupStep--;
     renderSignupStep();
@@ -3913,6 +3936,222 @@ function makeStarterUsername(name) {
   return `${base}_${digits}`;
 }
 window.makeStarterUsername = makeStarterUsername;
+
+// ==========================================================
+// EMAIL CODES — confirm the email with a 6-digit code
+// ==========================================================
+// The server says in /health whether email codes are on (Termii set up for hookmebysam.com).
+// Remembered on this phone so sign-up knows straight away next time. Off until it says so.
+const EMAIL_CODES_KEY = 'hm_email_codes_on';
+let _emailCodesOn = null;
+function _setEmailCodesOn(on) {
+  _emailCodesOn = Boolean(on);
+  try { localStorage.setItem(EMAIL_CODES_KEY, _emailCodesOn ? '1' : '0'); } catch (_) {}
+  if (typeof appState !== 'undefined' && appState.signupStep === 4 && document.getElementById('signupScreen')?.classList.contains('active')) renderSignupStep();
+}
+function emailCodesOn() {
+  if (_emailCodesOn === null) {
+    try { _emailCodesOn = localStorage.getItem(EMAIL_CODES_KEY) === '1'; } catch (_) { _emailCodesOn = false; }
+  }
+  return _emailCodesOn;
+}
+window.emailCodesOn = emailCodesOn;
+
+// "Resend in 42 s", then "Resend" once it can be pressed again.
+function _resendCountdown(btn, seconds) {
+  if (!btn) return;
+  clearInterval(btn._countdown);
+  let left = Math.max(0, Math.round(Number(seconds) || 0));
+  const tick = () => {
+    if (left <= 0) { clearInterval(btn._countdown); btn.disabled = false; btn.textContent = 'Resend'; return; }
+    btn.disabled = true;
+    btn.textContent = `Resend in ${left} s`;
+    left -= 1;
+  };
+  tick();
+  btn._countdown = setInterval(tick, 1000);
+}
+
+// Digits only; the 6th digit sends it, so a code pasted from the email goes straight through.
+function onEmailCodeInput(input, submit) {
+  const digits = String(input.value || '').replace(/\D/g, '').slice(0, 6);
+  if (input.value !== digits) input.value = digits;
+  input.removeAttribute('aria-invalid');
+  if (digits.length === 6 && !input._submitted) {
+    input._submitted = true;
+    setTimeout(() => { input._submitted = false; }, 1500);
+    submit();
+  }
+}
+window.onEmailCodeInput = onEmailCodeInput;
+
+// Sign-up: send the code and show step 5. Answers true, false (error shown) or 'off'
+// (the server has codes switched off: sign-up carries on the old way).
+async function startSignupEmailCode(email, { resend = false } = {}) {
+  const errorEl = document.getElementById(resend ? 'signupError5' : 'signupError4');
+  if (errorEl) errorEl.textContent = '';
+  const res = await requestEmailCode({ email });
+  if (!res.ok && res.code === 'email_codes_off') { _setEmailCodesOn(false); return 'off'; }
+  // A code already went to this address less than a minute ago: use that one.
+  const recent = !res.ok && res.code === 'resend_wait' && appState.signupCodeEmail === email;
+  if (!res.ok && !recent) {
+    if (resend) { if (errorEl) errorEl.textContent = res.error || 'We couldn’t send a new code. Please try again.'; }
+    else _formFieldError(errorEl, res.error || 'We couldn’t send the code. Please try again.', 'signupEmail');
+    if (res.code === 'resend_wait') _resendCountdown(document.getElementById('signupCodeResendBtn'), res.retryAfter);
+    return false;
+  }
+  appState.signupCodeEmail = email;
+  const to = document.getElementById('signupCodeEmail');
+  if (to) to.textContent = email;
+  const input = document.getElementById('signupCodeInput');
+  if (input && !resend) input.value = '';
+  if (appState.signupStep !== 5) { appState.signupStep = 5; renderSignupStep(); }
+  _resendCountdown(document.getElementById('signupCodeResendBtn'), recent ? res.retryAfter : (res.resendAfter || 60));
+  if (resend) showToast(`New code sent to ${email}.`, 'info');
+  if (input) setTimeout(() => { try { input.focus({ preventScroll: true }); } catch (_) { input.focus(); } }, 150);
+  return true;
+}
+
+async function resendSignupCode() {
+  if (!appState.signupCodeEmail) return changeSignupEmail();
+  const btn = document.getElementById('signupCodeResendBtn');
+  if (btn) btn.disabled = true;
+  await startSignupEmailCode(appState.signupCodeEmail, { resend: true });
+}
+window.resendSignupCode = resendSignupCode;
+
+function changeSignupEmail() {
+  appState.signupStep = 4;
+  appState.signupEmailProof = null;
+  renderSignupStep();
+  const input = document.getElementById('signupEmail');
+  if (input) setTimeout(() => { try { input.focus({ preventScroll: true }); } catch (_) { input.focus(); } }, 150);
+}
+window.changeSignupEmail = changeSignupEmail;
+
+// Step 5's button: check the code, then make the account.
+async function submitSignupCode() {
+  const input = document.getElementById('signupCodeInput');
+  const errorEl = document.getElementById('signupError5');
+  const btn = document.getElementById('signupCompleteBtn');
+  const code = String(input?.value || '').replace(/\D/g, '');
+  if (errorEl) errorEl.textContent = '';
+  _formErrorHome(errorEl);
+  if (code.length !== 6) { _formFieldError(errorEl, 'Enter the 6-digit code from the email.', 'signupCodeInput'); return; }
+  if (btn) { if (btn.disabled) return; btn.disabled = true; btn.textContent = 'Checking code…'; }
+  const res = await verifyEmailCode({ email: appState.signupCodeEmail, code });
+  if (!res.ok || !res.proof) {
+    if (btn) { btn.disabled = false; renderSignupStep(); }
+    _formFieldError(errorEl, res.error || 'We couldn’t check the code. Please try again.', 'signupCodeInput');
+    if (res.code === 'code_expired' || res.code === 'too_many_tries') {
+      const rb = document.getElementById('signupCodeResendBtn');
+      if (rb) { clearInterval(rb._countdown); rb.disabled = false; rb.textContent = 'Resend'; }
+    }
+    return;
+  }
+  appState.signupEmailProof = { email: appState.signupCodeEmail, proof: res.proof, at: Date.now() };
+  if (btn) btn.disabled = false;
+  await completeSignup();
+}
+window.submitSignupCode = submitSignupCode;
+
+// After the account is made: hand back the proof so the server marks the email confirmed.
+// Tried a few times on a bad connection. False leaves it to the sheet the app shows later.
+async function finishSignupEmailProof(proof) {
+  for (let i = 0; i < 3; i++) {
+    const res = await claimEmailProof(proof);
+    if (res.ok) {
+      try { await fbAuth.currentUser.reload(); await fbAuth.currentUser.getIdToken(true); } catch (_) {}
+      currentUser.emailVerified = true;
+      return true;
+    }
+    if (res.status && res.status < 500 && res.code !== 'network') return false;
+    await new Promise(r => setTimeout(r, 1200 * (i + 1)));
+  }
+  return false;
+}
+
+// Signed in: the sheet that asks for the code (an account that hasn't confirmed its email yet).
+let _emailCodeModalOpenedAt = 0;
+function openEmailCodeModal({ auto = false } = {}) {
+  const modal = document.getElementById('emailCodeModal');
+  if (!modal || typeof fbAuth === 'undefined' || !fbAuth?.currentUser) return;
+  if (modal.style.display === 'flex') return;
+  // Sign-up is still handing back its code: the account is confirmed in a moment.
+  if (auto && (window.__emailProofPending || fbAuth.currentUser.emailVerified)) return;
+  // Shown by itself at most once a minute, so closing it isn't undone straight away.
+  if (auto && Date.now() - _emailCodeModalOpenedAt < 60 * 1000) return;
+  _emailCodeModalOpenedAt = Date.now();
+  const to = document.getElementById('emailCodeModalTo');
+  if (to) to.textContent = fbAuth.currentUser.email || currentUser.email || 'your email';
+  const input = document.getElementById('emailCodeModalInput');
+  if (input) input.value = '';
+  const err = document.getElementById('emailCodeModalError');
+  if (err) err.textContent = '';
+  modal.style.display = 'flex';
+  sendEmailCodeModal(false);
+  if (input) setTimeout(() => input.focus(), 200);
+}
+window.openEmailCodeModal = openEmailCodeModal;
+
+function closeEmailCodeModal() {
+  const modal = document.getElementById('emailCodeModal');
+  if (modal) modal.style.display = 'none';
+}
+window.closeEmailCodeModal = closeEmailCodeModal;
+
+async function sendEmailCodeModal(resend) {
+  const btn = document.getElementById('emailCodeModalResendBtn');
+  const err = document.getElementById('emailCodeModalError');
+  if (btn) btn.disabled = true;
+  const res = await requestEmailCode({ authed: true });
+  if (res.ok && res.alreadyVerified) return _emailConfirmedDone();
+  if (res.ok) {
+    _resendCountdown(btn, res.resendAfter || 60);
+    if (resend) showToast('New code sent. Check your email.', 'info');
+    return;
+  }
+  if (res.code === 'resend_wait') { _resendCountdown(btn, res.retryAfter); if (!resend) return; }
+  else if (btn) { btn.disabled = false; btn.textContent = 'Resend'; }
+  if (err) err.textContent = res.error || 'We couldn’t send the code. Please try again.';
+}
+window.sendEmailCodeModal = sendEmailCodeModal;
+
+async function submitEmailCodeModal() {
+  const input = document.getElementById('emailCodeModalInput');
+  const err = document.getElementById('emailCodeModalError');
+  const btn = document.getElementById('emailCodeModalBtn');
+  const code = String(input?.value || '').replace(/\D/g, '');
+  if (err) err.textContent = '';
+  if (code.length !== 6) { if (err) err.textContent = 'Enter the 6-digit code from the email.'; input?.focus(); return; }
+  if (btn) { if (btn.disabled) return; btn.disabled = true; btn.textContent = 'Checking…'; }
+  const res = await verifyEmailCode({ code, authed: true });
+  if (btn) { btn.disabled = false; btn.textContent = 'Confirm email'; }
+  if (!res.ok) {
+    if (err) err.textContent = res.error || 'We couldn’t check the code. Please try again.';
+    if (input) input.setAttribute('aria-invalid', 'true');
+    if (res.code === 'code_expired' || res.code === 'too_many_tries') {
+      const rb = document.getElementById('emailCodeModalResendBtn');
+      if (rb) { clearInterval(rb._countdown); rb.disabled = false; rb.textContent = 'Resend'; }
+    }
+    return;
+  }
+  await _emailConfirmedDone();
+}
+window.submitEmailCodeModal = submitEmailCodeModal;
+
+async function _emailConfirmedDone() {
+  try { await fbAuth.currentUser.reload(); await fbAuth.currentUser.getIdToken(true); } catch (_) {}
+  currentUser.emailVerified = true;
+  if (typeof saveToStorage === 'function') saveToStorage();
+  closeEmailCodeModal();
+  showToast('Email confirmed. You’re all set.', 'gold');
+  // Now the profile can show in Discover, and Discover can load.
+  if (typeof syncPublicProfileToFirestore === 'function') syncPublicProfileToFirestore({}).catch(() => {});
+  window._discoveryWhy = {};
+  if (typeof loadProfilesForDiscovery === 'function') loadProfilesForDiscovery();
+  if (typeof renderSettingsScreen === 'function' && document.getElementById('settingsScreen')?.classList.contains('active')) renderSettingsScreen();
+}
 
 async function completeSignup() {
   const email = (document.getElementById('signupEmail')?.value || '').trim();
@@ -3982,6 +4221,19 @@ async function completeSignup() {
     }
   }
 
+  // Email codes: the email is confirmed with a 6-digit code before the account is made.
+  const emailLower = email.toLowerCase();
+  const proof = appState.signupEmailProof;
+  const haveProof = Boolean(proof && proof.email === emailLower && Date.now() - proof.at < 25 * 60 * 1000);
+  if (!haveProof && typeof fbAuth !== 'undefined' && fbAuth && emailCodesOn()) {
+    const started = await startSignupEmailCode(emailLower);
+    if (started !== 'off') {
+      if (btn) btn.disabled = false;
+      renderSignupStep();
+      return;
+    }
+  }
+
   const signupName = (currentUser.name || document.getElementById('signupName')?.value || '').trim();
   const finalSignupAge = (Number.isFinite(signupAge) && signupAge >= 18) ? signupAge : (parseInt(document.getElementById('signupAge')?.value) || 18);
   const signupGender = currentUser.gender || appState.signupGender || '';
@@ -3997,6 +4249,8 @@ async function completeSignup() {
 
   // ---- FIREBASE LIVE SIGNUP ----
   if (typeof fbAuth !== 'undefined' && fbAuth) {
+    // Until the code is handed back, don't ask this new account for another one.
+    if (haveProof) window.__emailProofPending = true;
     fbAuth.createUserWithEmailAndPassword(email, password)
       .then(async (userCredential) => {
         const user = userCredential.user;
@@ -4014,12 +4268,20 @@ async function completeSignup() {
         currentUser.photos = signupPhotos;
         appState.isLoggedIn = true;
 
-        // Dispatch real Firebase email verification
-        try {
-          await user.sendEmailVerification();
-          showToast('Verification email sent. Check your inbox and spam folder.', 'info');
-        } catch (e) {
-          console.warn("Could not dispatch email verification:", e);
+        // The code they entered confirms this account's email. Without codes (or if that
+        // didn't go through) Firebase's confirm-by-link email goes out as before.
+        // (If the proof didn't go through, the app asks for a new code once signed in.)
+        if (haveProof) {
+          window.__emailProofPending = true;
+          try { await finishSignupEmailProof(proof.proof); }
+          finally { window.__emailProofPending = false; appState.signupEmailProof = null; }
+        } else {
+          try {
+            await user.sendEmailVerification();
+            showToast('Verification email sent. Check your inbox and spam folder.', 'info');
+          } catch (e) {
+            console.warn("Could not dispatch email verification:", e);
+          }
         }
 
         const profileData = {
@@ -4081,12 +4343,15 @@ async function completeSignup() {
         initMainApp();
       })
       .catch((err) => {
+        window.__emailProofPending = false;
         console.warn("Signup error code:", err.code, err.message);
         const msgs = {
           'auth/email-already-in-use': 'An account with this email address already exists. Sign in instead.',
           'auth/weak-password': 'Password is too weak. Please use at least 8 characters with uppercase, numbers, and symbols.',
           'auth/invalid-email': 'Please enter a valid, real email address.'
         };
+        // From the code step, go back to the login form, where the message makes sense.
+        if (appState.signupStep === 5) { appState.signupStep = 4; renderSignupStep(); }
         if (errorEl) errorEl.textContent = msgs[err.code] || err.message || 'Signup failed. Please try again.';
         if (btn) { btn.disabled = false; btn.textContent = 'Create account'; }
       });
@@ -16556,6 +16821,7 @@ async function handleResendEmailVerification() {
       showToast('Your email address is verified!', 'gold');
       return;
     }
+    if (emailCodesOn()) { openEmailCodeModal(); return; }
     await user.sendEmailVerification();
     showToast(`Verification link sent to ${user.email}. Check inbox & spam folder!`, 'info');
   } catch (err) {
@@ -16951,6 +17217,7 @@ function discoveryEmptyReason() {
   const why = window._discoveryWhy || {};
   const hidden = window._discoveryHidden || {};
   const people = (n) => (n === 1 ? '1 person' : `${n} people`);
+  if (why.failed === 'email') return { title: 'Confirm your email to start', sub: 'Enter the 6-digit code we emailed you. Then tap Refresh to see people.' };
   if (why.failed === 'busy') return { title: 'Discover is catching its breath', sub: 'Too many refreshes in a minute. Wait a moment, then tap Refresh to try again.' };
   if (why.failed) return { title: "Couldn't load people", sub: 'Check your connection, then tap Refresh to try again.' };
   if (hidden.intent) return { title: `Your "Looking for" filter hides ${people(hidden.intent)}`, sub: 'Set it to Open to all in Filters to see them.' };
