@@ -1,0 +1,13 @@
+[
+  {
+    "relation": ["delegate_permission/common.handle_all_urls"],
+    "target": {
+      "namespace": "android_app",
+      "package_name": "com.hookmebysam.app",
+      "sha256_cert_fingerprints": [
+        "8B:41:9F:55:89:D0:48:6A:9B:D7:75:DB:91:99:37:D5:55:63:B6:1D:3E:B9:98:05:B6:0B:88:B6:6B:39:FA:8C",
+        "FD:34:A1:B3:23:B1:4F:2C:21:0F:67:CD:12:FB:F6:B9:A7:24:FF:2C:0D:A0:72:CC:28:8F:6B:E2:B9:98:D1:3B"
+      ]
+    }
+  }
+]

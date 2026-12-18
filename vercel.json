@@ -2,6 +2,19 @@
   "version": 2,
   "name": "hookmebysam",
   "cleanUrls": true,
+  "redirects": [
+    {
+      "source": "/((?!\\.well-known/).*)",
+      "has": [
+        {
+          "type": "host",
+          "value": "www.hookmebysam.com"
+        }
+      ],
+      "destination": "https://hookmebysam.com/$1",
+      "permanent": true
+    }
+  ],
   "buildCommand": "echo \"Static frontend: no build step required\"",
   "outputDirectory": ".",
   "headers": [
@@ -89,6 +102,19 @@
         {
           "key": "Cache-Control",
           "value": "no-cache"
+        }
+      ]
+    },
+    {
+      "source": "/.well-known/assetlinks.json",
+      "headers": [
+        {
+          "key": "Content-Type",
+          "value": "application/json"
+        },
+        {
+          "key": "Cache-Control",
+          "value": "public, max-age=3600"
         }
       ]
     }
