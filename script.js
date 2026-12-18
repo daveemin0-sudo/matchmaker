@@ -21023,6 +21023,26 @@ if (document.readyState === 'loading') {
   initNavigationHistory();
 }
 
+// Backgrounds stay still while the keyboard opens and closes. The page gets shorter with the
+// keyboard, so a picture sized to the page moved. Picture layers use --stable-h instead: the
+// tallest the screen has been at this width (a new width, like turning the phone, starts over).
+(function initStableBackgroundHeight() {
+  const root = document.documentElement;
+  let width = 0, tallest = 0;
+  function update() {
+    const w = window.innerWidth;
+    const h = Math.max(window.innerHeight || 0, root.clientHeight || 0);
+    if (w !== width) { width = w; tallest = 0; }
+    if (h > tallest) {
+      tallest = h;
+      root.style.setProperty('--stable-h', tallest + 'px');
+    }
+  }
+  update();
+  window.addEventListener('resize', update, { passive: true });
+  window.addEventListener('orientationchange', () => setTimeout(update, 300), { passive: true });
+})();
+
 // Mobile Keyboard Behavior: Lock chat header at top (WhatsApp style), adjust safe area, and handle dismissals
 (function initMobileKeyboardHandler() {
   const chatInputEl = document.getElementById('chatInput');
