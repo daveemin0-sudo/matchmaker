@@ -1,0 +1,135 @@
+/* Discover cards show how far away each person is ("9 km away"). The server works it out from
+   each person's rough location (rounded to about 1 km, kept where only the server reads it) or,
+   without one, from the city on the profile. Other people never get coordinates. */
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const vm = require('node:vm');
+const { createHarness } = require('./helpers/backend-harness');
+
+const h = createHarness({ port: 3263 });
+const { store, state } = h;
+const read = (f) => fs.readFileSync(path.join(__dirname, '..', f), 'utf8');
+
+function asUser(uid) {
+  state.idTokens['tok_' + uid] = { uid, email: `${uid}@example.com` };
+  state.authUsers[uid] = { uid, email: `${uid}@example.com`, disabled: false };
+  return { Authorization: 'Bearer tok_' + uid };
+}
+function profile(id, extra = {}) {
+  store.set('public_profiles/' + id, { id, displayName: id, age: 27, gender: 'Female', image: 'https://e/p.jpg', active: true, ...extra });
+}
+const discover = (uid, qs = '') => h.request('GET', '/discovery?' + qs, undefined, asUser(uid));
+const byId = (r) => Object.fromEntries(r.json.users.map(u => [u.id, u]));
+
+// The server keeps saved locations for a few minutes, so each test uses its own people.
+let n = 0;
+const fresh = (p) => `${p}${++n}`;
+
+test.before(() => h.start());
+test.beforeEach(() => h.reset());
+test.after(() => h.stop());
+
+test('the phone saves its location rounded to about 1 km, and can clear it', async () => {
+  const me = fresh('me');
+  const ok = await h.request('POST', '/me/location', { lat: 7.387654, lng: 3.896321 }, asUser(me));
+  assert.equal(ok.status, 200);
+  assert.deepEqual({ lat: store.get('user_geo/' + me).lat, lng: store.get('user_geo/' + me).lng }, { lat: 7.39, lng: 3.9 });
+  for (const bad of [{}, { lat: 'x', lng: 3 }, { lat: 91, lng: 3 }, { lat: 7, lng: 181 }, { lat: 0, lng: 0 }]) {
+    const r = await h.request('POST', '/me/location', bad, asUser(me));
+    assert.equal(r.status, 400, JSON.stringify(bad));
+  }
+  const del = await h.request('DELETE', '/me/location', undefined, asUser(me));
+  assert.equal(del.status, 200);
+  assert.equal(store.has('user_geo/' + me), false);
+});
+
+test('Discover cards get a whole-km distance and never anyone\'s coordinates', async () => {
+  const me = fresh('me'), near = fresh('near'), far = fresh('far');
+  store.set('user_geo/' + me, { lat: 7.38, lng: 3.95 });   // Ibadan
+  store.set('user_geo/' + near, { lat: 7.44, lng: 3.9 });  // about 9 km away
+  store.set('user_geo/' + far, { lat: 6.52, lng: 3.38 });  // Lagos
+  profile(near); profile(far);
+  const r = await discover(me, 'maxDistance=500');
+  assert.equal(r.status, 200);
+  const u = byId(r);
+  assert.equal(u[near].distanceKm, 9);
+  assert.ok(u[far].distanceKm > 100 && u[far].distanceKm < 130, String(u[far].distanceKm));
+  assert.equal(u[near].distanceApprox, undefined, 'both from phones: exact km');
+  for (const x of r.json.users) {
+    assert.ok(Number.isInteger(x.distanceKm));
+    assert.doesNotMatch(JSON.stringify(x), /"(lat|lng|coords|latitude|longitude)"/);
+  }
+});
+
+test('the phone\'s own spot in the request is used straight away; under 1 km is 0', async () => {
+  const me = fresh('me'), next = fresh('next');
+  store.set('user_geo/' + next, { lat: 6.45, lng: 3.42 });
+  profile(next);
+  const r = await discover(me, 'lat=6.4512&lng=3.4231');
+  assert.equal(byId(r)[next].distanceKm, 0);
+});
+
+test('without a phone location the city stands in, marked approximate; unknown stays without a distance', async () => {
+  const me = fresh('me'), ijebu = fresh('ijebu'), nowhere = fresh('nowhere'), sameTown = fresh('town');
+  store.set('users/' + me, { city: 'Bodija, Ibadan' });
+  profile(ijebu, { city: 'Ijebu Ode' });
+  profile(sameTown, { city: 'Ibadan, Oyo' });
+  profile(nowhere, { city: 'Kota' }); // no whole-word match for "ota"
+  const u = byId(await discover(me, 'maxDistance=200'));
+  assert.ok(u[ijebu].distanceKm > 60 && u[ijebu].distanceKm < 90, String(u[ijebu].distanceKm));
+  assert.equal(u[ijebu].distanceApprox, true);
+  assert.equal(u[sameTown].distanceKm, 0);
+  assert.equal(u[nowhere].distanceKm, undefined, 'unknown city: no distance');
+  assert.ok(u[nowhere], 'but still shown');
+});
+
+test('Settings > Distance is applied on the server; people with no known distance still show', async () => {
+  const me = fresh('me'), close = fresh('close'), lagos = fresh('lagos'), unknown = fresh('unknown');
+  store.set('user_geo/' + me, { lat: 7.38, lng: 3.95 });
+  store.set('user_geo/' + close, { lat: 7.42, lng: 3.92 });
+  profile(close); profile(lagos, { city: 'Lagos' }); profile(unknown);
+  const ids = (r) => r.json.users.map(x => x.id).sort();
+  assert.deepEqual(ids(await discover(me, 'maxDistance=50')), [close, unknown].sort());
+  assert.deepEqual(ids(await discover(me, 'maxDistance=200')), [close, lagos, unknown].sort());
+});
+
+test('locations are server-only and go with the account', () => {
+  const rules = read('firestore.rules');
+  assert.match(rules, /match \/user_geo\/\{userId\} \{\s*allow read, write: if false;/);
+  const server = read('webhook-server/index.js');
+  const del = server.slice(server.indexOf("db.collection('public_profiles').doc(uid).delete()"), server.indexOf('// Delete the Auth account last'));
+  assert.match(del, /db\.collection\('user_geo'\)\.doc\(uid\)\.delete\(\)/);
+});
+
+test('the card reads "9 km away", "Less than 1 km away", "About 120 km away", or the city', () => {
+  const app = read('script.js');
+  const src = app.slice(app.indexOf('function getDynamicProfileDistance'), app.indexOf('window.getDynamicProfileDistance'));
+  const ctx = {};
+  vm.runInNewContext(src + '; this.f = getDynamicProfileDistance;', ctx);
+  const f = ctx.f;
+  assert.equal(f({ isRealUser: true, distanceKm: 9 }), '9 km away');
+  assert.equal(f({ isRealUser: true, distanceKm: 0 }), 'Less than 1 km away');
+  assert.equal(f({ isRealUser: true, distanceKm: 118, distanceApprox: true }), 'About 118 km away');
+  assert.equal(f({ isRealUser: true, distanceKm: 0, distanceApprox: true, city: 'Ibadan, Oyo' }), 'Ibadan');
+  assert.equal(f({ isRealUser: true, city: 'Ijebu Ode' }), 'Ijebu Ode');
+  assert.equal(f({ isRealUser: true }), '');
+  assert.equal(f({ isRealUser: true, city: 'Ibadan' }, { noCity: true }), '', 'the full profile already shows the city');
+  assert.equal(f({ distance: '3 km' }), '3 km', 'sample profiles keep their text');
+});
+
+test('the phone sends its rounded spot, never keeps raw coordinates, and has no made-up default', () => {
+  const app = read('script.js');
+  const geo = app.slice(app.indexOf('async function initUserGeolocation'), app.indexOf('window.initUserGeolocation'));
+  assert.match(geo, /roundGeo\(pos\.coords\.latitude\)/);
+  assert.match(geo, /localStorage\.removeItem\('hmbs_user_coords'\)/);
+  assert.match(geo, /clearMyLocationInBackend\(\)/, 'location turned off clears the saved spot');
+  assert.doesNotMatch(app, /6\.4281, lng: 3\.4219/, 'no Victoria Island fallback');
+  assert.match(geo, /await afterPhoneSetup\(\)/, 'waits for the first-time permission walk-through');
+  const cfg = read('firebase-config.js');
+  assert.match(cfg, /params\.set\('maxDistance'/);
+  assert.match(cfg, /fetch\(BACKEND_URL \+ '\/me\/location', \{ method: 'POST'/);
+  const manifest = read('android/app/src/main/AndroidManifest.xml');
+  assert.match(manifest, /android\.permission\.ACCESS_COARSE_LOCATION"/);
+});

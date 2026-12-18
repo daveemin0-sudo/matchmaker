@@ -93,6 +93,12 @@
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
     <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />
     <uses-permission android:name="android.permission.CAMERA" />
+    <!-- Distance on Discover cards ("9 km away") and the date-safety "I need help" message.
+         The app rounds the spot to about 1 km before sending it; other people only see a
+         whole-km distance. (Fine is needed for the prompt to work before Android 12, where
+         there is no "approximate" choice.) -->
+    <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
+    <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
     <!-- Only asked when someone picks a message tone or ringtone they downloaded themselves,
          so the phone can play it (Settings, Notifications). -->
     <uses-permission android:name="android.permission.READ_MEDIA_AUDIO" />

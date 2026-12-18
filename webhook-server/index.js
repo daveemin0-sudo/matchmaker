@@ -1365,6 +1365,137 @@ app.get('/profiles/:uid/voice-intro', requireAuth, async (req, res) => {
   }
 });
 
+// ── Distance on Discover cards ─────────────────────────────────────────────────────────────
+// Each person's rough spot is kept in user_geo/{uid}, a server-only collection, rounded to two
+// decimals (about 1 km). Other people only ever get a whole-km distance, never coordinates.
+// Without a phone location, the city on the profile stands in, and the distance is marked as
+// approximate ("about 120 km away", or just the city when it's the same town).
+const CITY_COORDS = {
+  // Lagos
+  'victoria island': [6.4281, 3.4219], 'ikoyi': [6.4549, 3.4358], 'lekki': [6.4474, 3.4849],
+  'ajah': [6.4698, 3.5852], 'ikeja': [6.5954, 3.3364], 'yaba': [6.5095, 3.3711],
+  'surulere': [6.4969, 3.3515], 'gbagada': [6.554, 3.385], 'ikorodu': [6.6194, 3.5105],
+  'festac': [6.467, 3.283], 'apapa': [6.4489, 3.359], 'oshodi': [6.555, 3.3436],
+  'maryland': [6.57, 3.367], 'agege': [6.618, 3.3209], 'badagry': [6.4153, 2.8813],
+  'epe': [6.5841, 3.9834], 'lagos': [6.5244, 3.3792],
+  // South West
+  'abeokuta': [7.1475, 3.3619], 'ijebu ode': [6.8194, 3.9173], 'ijebu': [6.8194, 3.9173],
+  'sagamu': [6.8322, 3.6319], 'shagamu': [6.8322, 3.6319], 'sango ota': [6.6918, 3.23],
+  'ota': [6.6918, 3.23], 'mowe': [6.8, 3.43],
+  'ibadan': [7.3775, 3.947], 'ogbomoso': [8.1333, 4.25], 'ogbomosho': [8.1333, 4.25],
+  'oyo': [7.85, 3.9333], 'iseyin': [7.9667, 3.6], 'saki': [8.6667, 3.3833],
+  'osogbo': [7.7827, 4.5418], 'oshogbo': [7.7827, 4.5418], 'ile ife': [7.4824, 4.5603],
+  'ife': [7.4824, 4.5603], 'ilesa': [7.6167, 4.7333], 'ilesha': [7.6167, 4.7333], 'ede': [7.7333, 4.4333],
+  'akure': [7.2571, 5.2058], 'ondo': [7.1, 4.8333], 'owo': [7.1962, 5.5868],
+  'ado ekiti': [7.6211, 5.2214], 'ekiti': [7.6211, 5.2214],
+  'ilorin': [8.4966, 4.5421], 'offa': [8.15, 4.7167],
+  // South South and South East
+  'benin city': [6.335, 5.6037], 'benin': [6.335, 5.6037], 'auchi': [7.0667, 6.2667], 'ekpoma': [6.743, 6.1399],
+  'warri': [5.5167, 5.75], 'asaba': [6.1985, 6.735], 'sapele': [5.8941, 5.6767], 'ughelli': [5.4899, 5.993],
+  'onitsha': [6.1667, 6.7833], 'awka': [6.2104, 7.0719], 'nnewi': [6.0177, 6.917],
+  'enugu': [6.4584, 7.5464], 'nsukka': [6.8567, 7.3958], 'owerri': [5.4836, 7.0333],
+  'aba': [5.1066, 7.3667], 'umuahia': [5.532, 7.486], 'abakaliki': [6.3249, 8.1137],
+  'port harcourt': [4.8156, 7.0498], 'uyo': [5.0377, 7.9128], 'eket': [4.65, 7.9333],
+  'calabar': [4.9757, 8.3417], 'yenagoa': [4.9267, 6.2676],
+  // North
+  'abuja': [9.0765, 7.3986], 'kaduna': [10.5105, 7.4165], 'zaria': [11.0855, 7.7199],
+  'kano': [12.0022, 8.592], 'jos': [9.8965, 8.8583], 'minna': [9.6139, 6.5569],
+  'lokoja': [7.8023, 6.7333], 'makurdi': [7.7322, 8.5391], 'lafia': [8.4939, 8.515],
+  'bauchi': [10.3158, 9.8442], 'gombe': [10.2897, 11.1673], 'maiduguri': [11.8333, 13.15],
+  'yola': [9.2035, 12.4954], 'jalingo': [8.8833, 11.3667], 'damaturu': [11.747, 11.9608],
+  'sokoto': [13.0059, 5.2476], 'birnin kebbi': [12.4539, 4.1975], 'gusau': [12.1704, 6.6641],
+  'katsina': [12.9908, 7.6018], 'dutse': [11.7562, 9.3388]
+};
+const CITY_KEYS = Object.keys(CITY_COORDS).sort((a, b) => b.length - a.length);
+
+/* "Bodija, Ibadan" → Ibadan's centre. Parts are tried in order and whole words only, so
+   "Ibadan, Oyo" is Ibadan and "Kota" never matches "ota". */
+function cityCoords(city) {
+  for (const part of String(city || '').toLowerCase().split(',')) {
+    const words = ' ' + part.replace(/[^a-z]+/g, ' ').trim() + ' ';
+    if (words.trim() === '') continue;
+    const key = CITY_KEYS.find(k => words.includes(' ' + k + ' '));
+    if (key) return { lat: CITY_COORDS[key][0], lng: CITY_COORDS[key][1], approx: true };
+  }
+  return null;
+}
+
+const roundCoord = (n) => Math.round(n * 100) / 100;
+function cleanCoords(lat, lng) {
+  const a = Number(lat), b = Number(lng);
+  if (!Number.isFinite(a) || !Number.isFinite(b) || Math.abs(a) > 90 || Math.abs(b) > 180) return null;
+  if (a === 0 && b === 0) return null;
+  return { lat: roundCoord(a), lng: roundCoord(b), approx: false };
+}
+
+function distanceKmBetween(a, b) {
+  const R = 6371, rad = Math.PI / 180;
+  const dLat = (b.lat - a.lat) * rad, dLng = (b.lng - a.lng) * rad;
+  const h = Math.sin(dLat / 2) ** 2 + Math.cos(a.lat * rad) * Math.cos(b.lat * rad) * Math.sin(dLng / 2) ** 2;
+  return 2 * R * Math.atan2(Math.sqrt(h), Math.sqrt(1 - h));
+}
+
+// Phone locations, kept a few minutes so a Discover page doesn't re-read 200 docs each time.
+const geoCache = new Map();
+const GEO_CACHE_MS = 10 * 60 * 1000;
+async function storedGeoFor(uids) {
+  const now = Date.now(), out = new Map(), missing = [];
+  for (const id of uids) {
+    const hit = geoCache.get(id);
+    if (hit && now - hit.at < GEO_CACHE_MS) { if (hit.geo) out.set(id, hit.geo); }
+    else missing.push(id);
+  }
+  for (let i = 0; i < missing.length; i += 100) {
+    const chunk = missing.slice(i, i + 100);
+    const snaps = await db.getAll(...chunk.map(id => db.collection('user_geo').doc(id))).catch(() => []);
+    snaps.forEach((s, j) => {
+      const d = s && s.exists ? (s.data() || {}) : null;
+      const geo = d ? cleanCoords(d.lat, d.lng) : null;
+      geoCache.set(chunk[j], { geo, at: now });
+      if (geo) out.set(chunk[j], geo);
+    });
+  }
+  if (geoCache.size > 20000) geoCache.clear();
+  return out;
+}
+
+/* { distanceKm } as a whole number (0 = under 1 km), plus distanceApprox when a city name
+   stood in for either person's phone location. Nothing when either spot is unknown. */
+function distanceFields(viewer, other) {
+  if (!viewer || !other) return {};
+  const km = Math.round(distanceKmBetween(viewer, other));
+  return { distanceKm: km, ...(viewer.approx || other.approx ? { distanceApprox: true } : {}) };
+}
+
+// The phone sends its own location (already rounded) when the person allows it, and clears
+// it when they turn location off. Only the server reads user_geo.
+app.post('/me/location', requireAuth, async (req, res) => {
+  try {
+    const uid = req.user.uid;
+    const geo = cleanCoords((req.body || {}).lat, (req.body || {}).lng);
+    if (!geo) return res.status(400).json({ success: false, error: 'A valid location is required.' });
+    if (!(await persistentRateLimit('location:' + uid, 30, 60 * 60 * 1000))) return res.status(429).json({ success: false, error: 'Too many location updates.' });
+    await db.collection('user_geo').doc(uid).set({ lat: geo.lat, lng: geo.lng, updatedAt: admin.firestore.FieldValue.serverTimestamp() });
+    geoCache.set(uid, { geo, at: Date.now() });
+    return res.json({ success: true });
+  } catch (err) {
+    console.error('location save error:', err.message);
+    return res.status(500).json({ success: false, error: 'Could not save your location.' });
+  }
+});
+
+app.delete('/me/location', requireAuth, async (req, res) => {
+  try {
+    const uid = req.user.uid;
+    await db.collection('user_geo').doc(uid).delete().catch(err => { if (err.code !== 5) throw err; });
+    geoCache.set(uid, { geo: null, at: Date.now() });
+    return res.json({ success: true });
+  } catch (err) {
+    console.error('location delete error:', err.message);
+    return res.status(500).json({ success: false, error: 'Could not clear your location.' });
+  }
+});
+
 // Discovery applies the viewer's preferences here and pages through every active profile.
 // It used to take the first 200 active profiles only and leave filtering to the phone, so
 // once someone had swiped through those 200, Discovery stayed empty however many people joined.
@@ -1380,10 +1511,18 @@ app.get('/discovery', requireAuth, async (req, res) => {
     const minAge = Math.min(Math.max(Math.floor(Number(req.query.minAge)) || 18, 18), 100);
     const maxAge = Math.max(Math.min(Math.floor(Number(req.query.maxAge)) || 100, 100), minAge);
     let interestedIn = String(req.query.interestedIn || '').trim().toLowerCase();
-    if (!['men', 'women', 'everyone'].includes(interestedIn)) {
+    // The viewer's spot: the phone's own (sent with the request), else the one it saved, else
+    // the city on their profile. Their own doc is only read when it's needed.
+    let viewerGeo = cleanCoords(req.query.lat, req.query.lng);
+    if (!viewerGeo) viewerGeo = (await storedGeoFor([uid])).get(uid) || null;
+    if (!['men', 'women', 'everyone'].includes(interestedIn) || !viewerGeo) {
       const me = await db.collection('users').doc(uid).get();
-      interestedIn = String((me.exists && (me.data() || {}).interestedIn) || 'everyone').toLowerCase();
+      const md = (me.exists && me.data()) || {};
+      if (!['men', 'women', 'everyone'].includes(interestedIn)) interestedIn = String(md.interestedIn || 'everyone').toLowerCase();
+      if (!viewerGeo) viewerGeo = cityCoords(md.city || md.location);
     }
+    // Settings > Distance. People whose distance isn't known are still shown.
+    const maxDistance = Number(req.query.maxDistance) >= 1 ? Math.min(Math.floor(Number(req.query.maxDistance)), 20000) : null;
     const wantGenders = GENDERS_FOR[interestedIn] || null;
     const verifiedOnly = req.query.verifiedOnly === '1';
 
@@ -1412,25 +1551,43 @@ app.get('/discovery', requireAuth, async (req, res) => {
     swipes.forEach(s => { const d=s.data()||{}; if(d.toUserId) excluded.add(String(d.toUserId)); });
 
     const users = [];
-    const pushProfile = (doc) => {
-        if (users.length >= limit || excluded.has(doc.id) || doc.id.startsWith('live_')) return;
+    // Profiles that pass the other filters, then their distance from the viewer is added (and
+    // the distance limit applied) in one read of their saved locations per page.
+    const pushProfiles = async (docs) => {
+      const fits = docs.filter(fitsViewer);
+      const geo = viewerGeo && fits.length ? await storedGeoFor(fits.map(d => d.id)) : new Map();
+      for (const doc of fits) {
+        if (users.length >= limit || excluded.has(doc.id)) continue;
+        const d = doc.data() || {};
+        const dist = viewerGeo ? distanceFields(viewerGeo, geo.get(doc.id) || cityCoords(d.city)) : {};
+        if (maxDistance && dist.distanceKm !== undefined && dist.distanceKm > maxDistance) continue;
+        pushProfile(doc, dist);
+      }
+    };
+    const fitsViewer = (doc) => {
+        if (excluded.has(doc.id) || doc.id.startsWith('live_')) return false;
         const d = doc.data() || {}, age = Number(d.age);
         const userImage = String(d.image || d.avatar || (Array.isArray(d.photos) && d.photos[0]) || '');
-        if (!userImage || !Number.isFinite(age) || age < minAge || age > maxAge || d.active !== true) return;
+        if (!userImage || !Number.isFinite(age) || age < minAge || age > maxAge || d.active !== true) return false;
         const gender = String(d.gender || '').toLowerCase();
-        if (wantGenders && gender && !wantGenders.includes(gender)) return;
-        if (verifiedOnly && d.verified !== true) return;
+        if (wantGenders && gender && !wantGenders.includes(gender)) return false;
+        if (verifiedOnly && d.verified !== true) return false;
         // Incognito: only people they've liked see them.
-        if (incognitoOn(d) && !likedViewer.has(doc.id)) return;
+        if (incognitoOn(d) && !likedViewer.has(doc.id)) return false;
+        return true;
+    };
+    const pushProfile = (doc, dist) => {
+        const d = doc.data() || {}, age = Number(d.age);
+        const userImage = String(d.image || d.avatar || (Array.isArray(d.photos) && d.photos[0]) || '');
         const userPhotos = Array.isArray(d.photos) && d.photos.length > 0 ? d.photos : (userImage ? [userImage] : []);
         excluded.add(doc.id);
         const priority = priorityNotes.has(doc.id);
-        users.push({id:doc.id,name:d.displayName||'User',age:Math.floor(age),bio:d.bio||'',gender:d.gender||'',image:userImage,photos:userPhotos,tags:Array.isArray(d.interests)?d.interests:[],city:d.city||'',...profileAnswersForList(d),...(d.voiceIntro&&d.voiceIntro.durationSeconds?{voiceIntro:{duration:d.voiceIntro.duration,hasAudio:true}}:{}),...(priority?{priorityLike:true,likeNote:priorityNotes.get(doc.id)||''}:{}),...(superLikers.has(doc.id)?{superLiked:true}:{}),...(d.verified===true?{isVerified:true}:{}),isRealUser:true});
+        users.push({id:doc.id,name:d.displayName||'User',age:Math.floor(age),bio:d.bio||'',gender:d.gender||'',image:userImage,photos:userPhotos,tags:Array.isArray(d.interests)?d.interests:[],city:d.city||'',...profileAnswersForList(d),...(d.voiceIntro&&d.voiceIntro.durationSeconds?{voiceIntro:{duration:d.voiceIntro.duration,hasAudio:true}}:{}),...(priority?{priorityLike:true,likeNote:priorityNotes.get(doc.id)||''}:{}),...(superLikers.has(doc.id)?{superLiked:true}:{}),...(d.verified===true?{isVerified:true}:{}),...dist,isRealUser:true});
     };
     if (priorityIds.length) {
       const refs = priorityIds.slice(0, 30).map(id => db.collection('public_profiles').doc(id));
       const snaps = await db.getAll(...refs);
-      snaps.filter(s => s.exists).forEach(pushProfile);
+      await pushProfiles(snaps.filter(s => s.exists));
     }
     let cursor = null;
     for (let page = 0; page < DISCOVERY_MAX_PAGES && users.length < limit; page++) {
@@ -1438,7 +1595,7 @@ app.get('/discovery', requireAuth, async (req, res) => {
         .orderBy(admin.firestore.FieldPath.documentId()).limit(DISCOVERY_PAGE);
       if (cursor) q = q.startAfter(cursor);
       const snap = await q.get();
-      snap.forEach(pushProfile);
+      await pushProfiles(snap.docs);
       if (snap.size < DISCOVERY_PAGE) break;
       cursor = snap.docs[snap.docs.length - 1];
     }
@@ -3637,6 +3794,7 @@ app.post('/account/delete', requireAuth, async (req, res) => {
       db.collection('users').doc(uid).delete().catch(err => { if (err.code !== 5) throw err; }),
       db.collection('public_profiles').doc(uid).delete().catch(err => { if (err.code !== 5) throw err; }),
       db.collection('voice_intros').doc(uid).delete().catch(err => { if (err.code !== 5) throw err; }),
+      db.collection('user_geo').doc(uid).delete().catch(err => { if (err.code !== 5) throw err; }),
       deleteStoragePrefixes([`stories/${uid}/`, `voicenotes/${uid}/`, `voice_intros/${uid}/`, ...matchMediaPrefixes])
     ]);
 
