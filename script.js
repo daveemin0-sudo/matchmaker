@@ -16770,7 +16770,7 @@ function discoveryEmptyReason() {
   if (why.age) return { title: `Your age range hides ${people(why.age)}`, sub: 'Widen the age range in Filters to see them.' };
   if (why.gender) return { title: `${people(why.gender)} aren't who you're interested in`, sub: 'You can change who you want to meet in Edit profile.' };
   if (why.verified) return { title: 'No verified profiles here yet', sub: `${people(why.verified)} aren't verified yet. Show everyone in Filters to see them.` };
-  if (why.swiped) return { title: "You've liked or passed everyone so far", sub: `That's ${people(why.swiped)}. New people join every day, and they'll show up here.` };
+  if (why.swiped) return { title: "You've liked or passed everyone so far", sub: `That's ${people(why.swiped)}. People you passed come back after a week, and new people join every day.` };
   return null;
 }
 window.discoveryEmptyReason = discoveryEmptyReason;

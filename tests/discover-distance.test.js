@@ -289,3 +289,21 @@ test('an empty Discover says why: the server could not be reached, a filter hide
   const cfg = read('firebase-config.js');
   assert.match(cfg, /window\._discoveryWhy = data\.why && typeof data\.why === 'object' \? data\.why : \{\};/);
 });
+
+test('people you passed come back to Discover after a week; people you liked, unmatched or blocked do not', async () => {
+  const me = fresh('me');
+  const oldPass = fresh('oldpass'), newPass = fresh('newpass'), liked = fresh('liked'), unmatched = fresh('unmatched');
+  [oldPass, newPass, liked, unmatched].forEach(id => profile(id));
+  const daysAgo = (d) => new Date(Date.now() - d * 24 * 3600 * 1000);
+  store.set('swipes/a_' + oldPass, { fromUserId: me, toUserId: oldPass, action: 'pass', timestamp: daysAgo(8) });
+  store.set('swipes/b_' + newPass, { fromUserId: me, toUserId: newPass, action: 'pass', timestamp: daysAgo(2) });
+  store.set('swipes/c_' + liked, { fromUserId: me, toUserId: liked, action: 'like', timestamp: daysAgo(30) });
+  store.set('swipes/d_' + unmatched, { fromUserId: me, toUserId: unmatched, action: 'pass', unmatched: true, createdAt: daysAgo(30) });
+  const r = await discover(me);
+  const ids = r.json.users.map(u => u.id);
+  assert.ok(ids.includes(oldPass), 'passed 8 days ago: back');
+  assert.ok(!ids.includes(newPass), 'passed 2 days ago: still hidden');
+  assert.ok(!ids.includes(liked), 'liked: hidden');
+  assert.ok(!ids.includes(unmatched), 'unmatched: hidden');
+  assert.equal(r.json.why.swiped, 3);
+});
