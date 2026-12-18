@@ -76,8 +76,12 @@
   box-shadow: var(--shadow-2);
   touch-action: pan-y;
   user-select: none; -webkit-user-select: none;
-  will-change: transform;
+  contain: paint;
 }
+/* Only the card under the finger gets its own graphics layer ahead of time; the ones behind
+   share memory. Their deep shadow is hidden too (it was drawn three times, one over another). */
+.profile-card.is-top { will-change: transform; }
+.profile-card:not(.is-top) { box-shadow: none !important; }
 .card-photo-area {
   position: absolute; inset: 0;
   background: var(--surface-raised) center / cover no-repeat;

@@ -2229,13 +2229,26 @@ function emailUnverified(res) {
 }
 
 // Sends the code. One place for every channel; only email exists today.
+// Termii gets at most EMAIL_SEND_TIMEOUT_MS to take the email; a hung request used to keep
+// the app's "Sending code" spinner going for as long as the connection stayed open.
+const EMAIL_SEND_TIMEOUT_MS = 15 * 1000;
 async function deliverCode(channel, target, code) {
   if (channel !== 'email') throw new Error('Unsupported code channel.');
-  const response = await fetch(`${TERMII_BASE_URL}/api/email/otp/send`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ api_key: TERMII_API_KEY, email_address: target, code, email_configuration_id: TERMII_EMAIL_CONFIG_ID })
-  });
+  const started = Date.now();
+  let response;
+  try {
+    response = await fetch(`${TERMII_BASE_URL}/api/email/otp/send`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ api_key: TERMII_API_KEY, email_address: target, code, email_configuration_id: TERMII_EMAIL_CONFIG_ID }),
+      signal: AbortSignal.timeout(EMAIL_SEND_TIMEOUT_MS)
+    });
+  } catch (err) {
+    console.error(`Termii email code failed: ${err && (err.name === 'TimeoutError' || err.name === 'AbortError') ? 'no answer in ' + EMAIL_SEND_TIMEOUT_MS / 1000 + ' s' : 'network ' + String(err && err.message || '').slice(0, 120)}`);
+    return false;
+  }
+  const took = Date.now() - started;
+  if (took > 4000) console.log(`Termii email code: slow answer, ${took} ms`);
   const data = await response.json().catch(() => ({}));
   if (!response.ok || !data || String(data.code || '').toLowerCase() !== 'ok') {
     // Termii's reason goes to the server log only; never the key or the address.
@@ -2245,14 +2258,27 @@ async function deliverCode(channel, target, code) {
   return true;
 }
 
-async function sendEmailCode(req, res, email) {
+// mustBeNew (sign-up): an address that already has an account signs in instead.
+// The checks before sending run side by side, not one after another, so the code goes out
+// sooner.
+async function sendEmailCode(req, res, email, { mustBeNew = false } = {}) {
   const key = emailKey(email);
-  if (!rateLimit(`email-code-ip:${req.ip}`, 10, 10 * 60 * 1000) ||
-      !(await persistentRateLimit(`email-code-ip:${req.ip}`, 20, 60 * 60 * 1000))) {
+  if (!rateLimit(`email-code-ip:${req.ip}`, 10, 10 * 60 * 1000)) {
     return res.status(429).json({ success: false, error: 'Too many codes asked for. Please wait a few minutes and try again.' });
   }
   const ref = db.collection('email_codes').doc(key);
-  const prev = (await ref.get()).data() || {};
+  const [existing, allowed, prevSnap] = await Promise.all([
+    mustBeNew
+      ? admin.auth().getUserByEmail(email).catch(err => { if (err.code === 'auth/user-not-found') return null; throw err; })
+      : Promise.resolve(null),
+    persistentRateLimit(`email-code-ip:${req.ip}`, 20, 60 * 60 * 1000),
+    ref.get()
+  ]);
+  if (existing) return res.status(409).json({ success: false, code: 'email_in_use', error: 'An account with this email address already exists. Sign in instead.' });
+  if (!allowed) {
+    return res.status(429).json({ success: false, error: 'Too many codes asked for. Please wait a few minutes and try again.' });
+  }
+  const prev = prevSnap.data() || {};
   const now = Date.now();
   const lastSent = tsMillis(prev.sentAt);
   if (lastSent && now - lastSent < EMAIL_CODE_RESEND_MS) {
@@ -2266,16 +2292,20 @@ async function sendEmailCode(req, res, email) {
   }
   const code = String(crypto.randomInt(0, 1000000)).padStart(6, '0');
   const salt = crypto.randomBytes(16).toString('hex');
-  if (!(await deliverCode('email', email, code))) {
-    return res.status(502).json({ success: false, error: 'We couldn’t send the code just now. Please try again in a minute.' });
-  }
-  await ref.set({
+  // The code is saved while Termii sends it (not after), and put back as it was if the
+  // email couldn't be sent.
+  const saved = ref.set({
     codeHash: hashCode(code, salt), salt, tries: 0,
     sentAt: admin.firestore.Timestamp.fromMillis(now),
     expiresAt: admin.firestore.Timestamp.fromMillis(now + EMAIL_CODE_TTL_MS),
     hourStart: admin.firestore.Timestamp.fromMillis(inHour ? hourStart : now),
     hourSends: inHour + 1,
   });
+  const [sent] = await Promise.all([deliverCode('email', email, code), saved]);
+  if (!sent) {
+    await (prevSnap.exists ? ref.set(prev) : ref.delete()).catch(err => console.error('Email code undo error:', err.message));
+    return res.status(502).json({ success: false, error: 'We couldn’t send the code just now. Please try again in a minute.' });
+  }
   securityEvent('email_code_sent', { req, target: email });
   return res.json({ success: true, resendAfter: Math.round(EMAIL_CODE_RESEND_MS / 1000), expiresIn: Math.round(EMAIL_CODE_TTL_MS / 1000) });
 }
@@ -2300,17 +2330,19 @@ async function checkEmailCode(req, email, code) {
       ? { success: false, code: 'wrong_code', triesLeft: left, error: `That code isn’t right. ${left} ${left === 1 ? 'try' : 'tries'} left.` }
       : { success: false, code: 'too_many_tries', error: 'Too many wrong tries. Tap Resend for a new code.' } };
   }
-  // Used up. sentAt stays so the resend wait still counts.
-  await ref.set({ codeHash: '', tries: 0 }, { merge: true });
-  return { ok: true };
+  // Used up. sentAt stays so the resend wait still counts. The caller waits for this write
+  // together with its own, so the right code is answered a little sooner.
+  return { ok: true, usedUp: ref.set({ codeHash: '', tries: 0 }, { merge: true }) };
 }
 
 async function markEmailConfirmed(uid) {
-  await admin.auth().updateUser(uid, { emailVerified: true });
-  await db.collection('users').doc(uid).set({
-    emailVerified: true,
-    emailVerifiedAt: admin.firestore.FieldValue.serverTimestamp()
-  }, { merge: true });
+  await Promise.all([
+    admin.auth().updateUser(uid, { emailVerified: true }),
+    db.collection('users').doc(uid).set({
+      emailVerified: true,
+      emailVerifiedAt: admin.firestore.FieldValue.serverTimestamp()
+    }, { merge: true })
+  ]);
 }
 
 // Optional sign-in on the two public routes: with a token, the code goes to (and confirms)
@@ -2338,11 +2370,7 @@ app.post('/auth/email-code/send', async (req, res) => {
     const email = normalizeEmail(req.body?.email);
     if (!email) return res.status(400).json({ success: false, error: 'Enter a valid email address, e.g. name@gmail.com.' });
     // Sign-up: an address that already has an account signs in instead.
-    let existing = null;
-    try { existing = await admin.auth().getUserByEmail(email); }
-    catch (err) { if (err.code !== 'auth/user-not-found') throw err; }
-    if (existing) return res.status(409).json({ success: false, code: 'email_in_use', error: 'An account with this email address already exists. Sign in instead.' });
-    return await sendEmailCode(req, res, email);
+    return await sendEmailCode(req, res, email, { mustBeNew: true });
   } catch (err) {
     console.error('Email code send error:', err.message);
     return res.status(503).json({ success: false, error: 'We couldn’t send the code just now. Please try again.' });
@@ -2363,16 +2391,19 @@ app.post('/auth/email-code/verify', async (req, res) => {
     const result = await checkEmailCode(req, email, code);
     if (!result.ok) return res.status(result.status).json(result.body);
     if (me) {
-      await markEmailConfirmed(me.uid);
+      await Promise.all([result.usedUp, markEmailConfirmed(me.uid)]);
       return res.json({ success: true, verified: true });
     }
     // Sign-up: a one-time proof the app hands back once the account exists.
     const proof = crypto.randomBytes(24).toString('hex');
-    await db.collection('email_proofs').doc(emailKey(email)).set({
-      proofHash: hashCode(proof, 'proof'),
-      expiresAt: admin.firestore.Timestamp.fromMillis(Date.now() + EMAIL_PROOF_TTL_MS),
-      createdAt: admin.firestore.FieldValue.serverTimestamp()
-    });
+    await Promise.all([
+      result.usedUp,
+      db.collection('email_proofs').doc(emailKey(email)).set({
+        proofHash: hashCode(proof, 'proof'),
+        expiresAt: admin.firestore.Timestamp.fromMillis(Date.now() + EMAIL_PROOF_TTL_MS),
+        createdAt: admin.firestore.FieldValue.serverTimestamp()
+      })
+    ]);
     return res.json({ success: true, proof, proofExpiresIn: Math.round(EMAIL_PROOF_TTL_MS / 1000) });
   } catch (err) {
     console.error('Email code verify error:', err.message);
@@ -2396,8 +2427,7 @@ app.post('/auth/email-code/claim', requireAuth, async (req, res) => {
     if (!d || Date.now() > tsMillis(d.expiresAt) || !sameHash(hashCode(proof, 'proof'), d.proofHash)) {
       return res.status(400).json({ success: false, code: 'bad_proof', error: 'That confirmation has expired. We’ll send you a new code.' });
     }
-    await ref.delete();
-    await markEmailConfirmed(req.user.uid);
+    await Promise.all([ref.delete(), markEmailConfirmed(req.user.uid)]);
     return res.json({ success: true, verified: true });
   } catch (err) {
     console.error('Email code claim error:', err.message);
