@@ -2232,70 +2232,54 @@ async function openCallCheck() {
   try { d = await plugin.getDiagnostics(); } catch (err) { d = { error: err?.message || String(err) }; }
   setNativeNotifStatus(d);
   const items = [
-    { ok: d.display === 'granted' && d.enabled !== false, title: 'Notifications allowed', fix: 'openNotificationSettings',
-      sub: 'Needed for calls and messages.' },
-    { ok: d.callsChannel === 'on', title: 'Calls ring out loud', fix: 'openNotificationSettings',
-      sub: d.callsChannel === 'on' ? 'The "Calls" notifications ring and pop up.' : 'Turn on sound and pop-up for "Calls".' },
+    { ok: d.display === 'granted' && d.enabled !== false, title: 'Notifications', fix: 'openNotificationSettings',
+      sub: 'For new messages and calls.' },
+    { ok: d.callsChannel === 'on', title: 'Ringtone', fix: 'openNotificationSettings',
+      sub: d.callsChannel === 'on' ? 'Calls ring out loud and pop up.' : 'Turn on sound and pop-up for "Calls".' },
     { ok: d.fullScreen !== false, title: 'Full screen calls', fix: 'openFullScreenSettings',
       sub: 'Calls fill the screen when the phone is locked.' },
-    { ok: d.microphone !== false, title: 'Microphone allowed', fix: 'requestCallPermissions',
-      sub: d.microphone === false ? 'Needed to answer calls. Tap Fix and allow it.' : 'Calls can use your microphone.' },
+    { ok: d.microphone !== false, title: 'Microphone', fix: 'requestCallPermissions',
+      sub: d.microphone === false ? 'Needed to talk on calls.' : 'Used to talk on calls.' },
     { ok: d.backgroundRestricted !== true, title: 'Battery', fix: 'openAppSettings',
       sub: d.backgroundRestricted === true
         ? 'Set to Restricted, so calls can’t ring. Tap Fix, then Battery, and choose Optimized.'
         : (d.batteryUnrestricted ? 'Unrestricted. Optimized also works and uses less battery.' : 'Optimized. Calls still ring when the app is closed.') },
   ];
-  document.getElementById('callCheckSheet')?.remove();
-  const ov = document.createElement('div');
-  ov.id = 'callCheckSheet';
-  ov.className = 'sheet-overlay open';
-  ov.style.display = 'flex';
-  ov.innerHTML = `
-    <div class="sheet" role="dialog" aria-modal="true" aria-labelledby="callCheckTitle">
-      <div class="sheet-body">
-        <h2 class="sheet-title" id="callCheckTitle">Calls on this phone</h2>
-        <ul class="call-check-list"></ul>
-        <p class="call-check-summary"></p>
-      </div>
-      <div class="sheet-foot"><button type="button" class="btn btn-primary" data-close>Done</button></div>
-    </div>`;
-  const list = ov.querySelector('.call-check-list');
-  for (const it of items) {
-    const li = document.createElement('li');
-    li.innerHTML = `<span aria-hidden="true">${it.ok ? '✅' : '⚠️'}</span><span class="cc-text"><span class="cc-title"></span><br><span class="cc-sub"></span></span>`;
-    li.querySelector('.cc-title').textContent = it.title;
-    li.querySelector('.cc-sub').textContent = it.sub;
-    if (!it.ok) {
-      const b = document.createElement('button');
-      b.type = 'button';
-      b.className = 'btn btn-secondary btn-sm';
-      b.textContent = 'Fix';
-      b.addEventListener('click', () => {
-        Promise.resolve(plugin[it.fix]()).then((r) => {
-          // Microphone refused for good: only the app's settings can turn it back on.
-          if (it.fix === 'requestCallPermissions' && r && r.microphone === false) plugin.openAppSettings().catch(() => {});
-        }).catch(() => {});
-        close();
-      });
-      li.appendChild(b);
-    }
-    list.appendChild(li);
-  }
-  // One plain line on how quickly the last answered call connected (no names, no raw log).
-  const speed = describeLastAnswer(d.log);
-  if (speed) {
-    const p = document.createElement('p');
-    p.className = 'call-check-speed';
-    p.textContent = speed;
-    ov.querySelector('.sheet-body').appendChild(p);
-  }
-  ov.querySelector('.call-check-summary').textContent = items.every(it => it.ok)
-    ? 'All set. Calls will ring on this phone, even when the app is closed.'
-    : 'Tap Fix next to each item above so calls always reach you.';
-  const close = () => { if (typeof dialogClosed === 'function') dialogClosed(ov); ov.remove(); };
-  ov.addEventListener('click', (e) => { if (e.target === ov || e.target.closest('[data-close]')) close(); });
-  document.body.appendChild(ov);
-  if (typeof dialogOpened === 'function') dialogOpened(ov, { close, focus: '[data-close]' });
+  const icons = ['bell', 'bell-ring', 'phone-call', 'mic', 'zap'];
+  const rows = items.map((it, i) => `
+    <div class="row">
+      <span class="row-icon"><svg class="i" aria-hidden="true"><use href="#i-${icons[i]}"/></svg></span>
+      <span class="row-body">
+        <span class="row-title"></span>
+        <span class="row-sub"></span>
+        <span class="perm-status${it.ok ? ' is-ok' : ' is-bad'}">${it.ok ? 'Ready' : 'Needs a change'}</span>
+      </span>
+      ${it.ok ? '' : `<button type="button" class="btn btn-secondary btn-sm" data-fix="${i}">Fix</button>`}
+    </div>`).join('');
+  const allOk = items.every(it => it.ok);
+  const { overlay: ov, close } = openSheetDialog({
+    id: 'callCheckSheet',
+    title: 'Calls on this phone',
+    sub: allOk
+      ? 'All set. Calls will ring on this phone, even when the app is closed.'
+      : 'Tap Fix next to each item so calls always reach you.',
+    body: `<div class="list call-check-list">${rows}</div>`,
+    foot: '<button type="button" class="btn btn-primary btn-block" data-sheet-close>Done</button>'
+  });
+  ov.querySelectorAll('.call-check-list .row').forEach((row, i) => {
+    row.querySelector('.row-title').textContent = items[i].title;
+    row.querySelector('.row-sub').textContent = items[i].sub;
+  });
+  ov.addEventListener('click', (e) => {
+    const b = e.target.closest('[data-fix]');
+    if (!b) return;
+    const it = items[Number(b.getAttribute('data-fix'))];
+    Promise.resolve(plugin[it.fix]()).then((r) => {
+      // Microphone refused for good: only the app's settings can turn it back on.
+      if (it.fix === 'requestCallPermissions' && r && r.microphone === false) plugin.openAppSettings().catch(() => {});
+    }).catch(() => {});
+    close();
+  });
 }
 window.openCallCheck = openCallCheck;
 
@@ -2321,33 +2305,6 @@ function firstTimeNativeAction(a) {
   _handledNativeActions.set(key, now);
   return true;
 }
-
-// The last answered call's steps, in plain words, from the phone's call log (newest first).
-// Says which step a slow answer spent its time on.
-function describeLastAnswer(log) {
-  const lines = String(log || '').split('\n');
-  const end = lines.findIndex(l => /answer: connected after /.test(l));
-  if (end === -1) return '';
-  const steps = {};
-  for (let i = end; i < lines.length; i++) {
-    if (i > end && /answer: connected after /.test(lines[i])) break; // an earlier call
-    const m = /answer: (.+?) (?:after|for) ([\d.]+ s)\s*$/.exec(lines[i]);
-    if (!m) continue;
-    if (!(m[1] in steps)) steps[m[1]] = m[2];
-    if (m[1] === 'app open') break; // the start of that answer
-  }
-  const parts = [];
-  if (steps['call taken']) parts.push('taken after ' + steps['call taken']);
-  if (steps['camera and microphone ready']) parts.push('camera and microphone ready after ' + steps['camera and microphone ready']);
-  if (steps['connection ready']) parts.push('connection ready after ' + steps['connection ready']);
-  let text = 'Your last answered call connected ' + steps['connected'] + ' after you tapped Answer';
-  text += parts.length ? ' (' + parts.join(', ') + ').' : '.';
-  if (steps['app open'] && parseFloat(steps['app open']) < 60) {
-    text += ' The app had only been open ' + steps['app open'] + ' when the call was answered.';
-  }
-  return text;
-}
-window.describeLastAnswer = describeLastAnswer;
 
 // A call is coming in: open the connection to the server now, so answering doesn't wait for it.
 function warmBackendConnection() {

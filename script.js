@@ -13402,7 +13402,7 @@ function endCall(showToastMessage = true, explicitStatus = null) {
   if (typeof setPeerNote === 'function') { setSelfCallNote(''); setPeerNote(''); }
   document.getElementById('videoRemoteBg')?.classList.remove('remote-cam-off');
   const rv = document.getElementById('remoteVideoStream'); if (rv) rv.__remote = null;
-  const pipEl = document.getElementById('myVideoPip'); if (pipEl) { pipEl.style.left = ''; pipEl.style.top = ''; pipEl.style.right = ''; pipEl.style.bottom = ''; }
+  resetVideoCallLayout();
 
   const callMuteBtn = document.getElementById('callMuteBtn');
   if (callMuteBtn) {
@@ -14003,6 +14003,63 @@ function swapCallVideos() {
 }
 window.swapCallVideos = swapCallVideos;
 
+// The video call screen works like WhatsApp's: tap the picture to hide the buttons, so the
+// other person fills the screen and the small picture shrinks; tap again to bring the buttons
+// back, with the small picture a bit bigger. Tap the small picture to swap the two, drag it to
+// any corner. Double-tap the big picture to see all of it (see below).
+var _pipCorner = 'tr';
+function videoCallControlsHidden() {
+  const ov = document.getElementById('videoCallOverlay');
+  return Boolean(ov && ov.classList.contains('controls-hidden'));
+}
+// Size and place of the small picture: medium with the buttons showing, small without, in the
+// chosen corner, clear of the top bar and the buttons when they show.
+function pipLayout(ovW, ovH, safeTop, safeBottom, corner, hidden) {
+  const w = Math.round(hidden ? Math.min(112, Math.max(84, ovW * 0.24)) : Math.min(168, Math.max(116, ovW * 0.33)));
+  const h = Math.round(w * 4 / 3);
+  const m = 12;
+  const topY = safeTop + (hidden ? 16 : 76);
+  const bottomY = ovH - safeBottom - h - (hidden ? 24 : 176);
+  const left = corner[1] === 'l' ? m : ovW - w - m;
+  const top = corner[0] === 't' ? topY : Math.max(topY, bottomY);
+  return { w, h, left, top };
+}
+window.pipLayout = pipLayout;
+
+function placeVideoPip() {
+  const pip = document.getElementById('myVideoPip');
+  const ov = document.getElementById('videoCallOverlay');
+  if (!pip || !ov || !ov.offsetWidth) return;
+  const cs = getComputedStyle(ov);
+  const l = pipLayout(ov.clientWidth, ov.clientHeight, parseFloat(cs.paddingTop) || 0, parseFloat(cs.paddingBottom) || 0,
+    _pipCorner, ov.classList.contains('controls-hidden'));
+  pip.style.width = l.w + 'px'; pip.style.height = l.h + 'px';
+  pip.style.left = l.left + 'px'; pip.style.top = l.top + 'px';
+  pip.style.right = 'auto'; pip.style.bottom = 'auto';
+  ov.style.setProperty('--pip-w', l.w + 'px');
+}
+window.placeVideoPip = placeVideoPip;
+
+function setVideoCallControls(show) {
+  const ov = document.getElementById('videoCallOverlay');
+  if (!ov) return;
+  ov.classList.toggle('controls-hidden', !show);
+  ov.querySelectorAll('.call-top-actions, .call-controls-row').forEach(el => {
+    if (show) el.removeAttribute('aria-hidden'); else el.setAttribute('aria-hidden', 'true');
+    if ('inert' in el) el.inert = !show;
+  });
+  placeVideoPip();
+}
+function toggleVideoCallControls() { setVideoCallControls(videoCallControlsHidden()); }
+window.toggleVideoCallControls = toggleVideoCallControls;
+
+// A new call starts with the buttons showing and the small picture at the top right.
+function resetVideoCallLayout() {
+  _pipCorner = 'tr';
+  setVideoCallControls(true);
+}
+window.resetVideoCallLayout = resetVideoCallLayout;
+
 (function wirePipDrag() {
   const start = () => {
     const pip = document.getElementById('myVideoPip');
@@ -14025,42 +14082,63 @@ window.swapCallVideos = swapCallVideos;
       const o = ov.getBoundingClientRect();
       const x = Math.max(8, Math.min(o.width - pip.offsetWidth - 8, ox + dx));
       const y = Math.max(8, Math.min(o.height - pip.offsetHeight - 8, oy + dy));
-      pip.style.left = x + 'px'; pip.style.top = y + 'px'; pip.style.right = 'auto'; pip.style.bottom = 'auto';
+      pip.style.left = x + 'px'; pip.style.top = y + 'px';
     });
-    const end = () => {
+    const end = (e) => {
       if (!dragging) return;
       dragging = false;
       pip.classList.remove('dragging');
+      if (e) e.stopPropagation(); // a tap here swaps the pictures; it doesn't hide the buttons
       if (!moved) { swapCallVideos(); return; }
       // Snap to the nearest corner, clear of the top bar and the buttons.
       const o = ov.getBoundingClientRect(), r = pip.getBoundingClientRect();
       const left = (r.left - o.left + r.width / 2) < o.width / 2;
       const top = (r.top - o.top + r.height / 2) < o.height / 2;
-      pip.style.left = left ? '12px' : (o.width - r.width - 12) + 'px';
-      pip.style.top = top ? '84px' : (o.height - r.height - 170) + 'px';
+      _pipCorner = (top ? 't' : 'b') + (left ? 'l' : 'r');
+      placeVideoPip();
     };
     pip.addEventListener('pointerup', end);
     pip.addEventListener('pointercancel', end);
+    pip.addEventListener('click', (e) => e.stopPropagation());
+    // Shown, rotated or resized: put the small picture back in its corner.
+    if (typeof ResizeObserver === 'function') new ResizeObserver(() => placeVideoPip()).observe(ov);
+    window.addEventListener('resize', placeVideoPip);
+    // Moving through the buttons with a keyboard or screen reader brings them back.
+    ov.addEventListener('focusin', (e) => {
+      if (videoCallControlsHidden() && e.target.closest('.call-top-actions, .call-controls-row')) setVideoCallControls(true);
+    });
+    placeVideoPip();
   };
   if (typeof document !== 'undefined') {
     if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', start); else setTimeout(start, 0);
   }
 })();
 
-// Double-tap the big picture to switch between filling the screen and seeing the whole
-// picture. A laptop camera is wide: filling a tall phone screen crops it and enlarges what's
-// left about three times, which looks soft. The first time that happens, a note says so.
+// One tap on the picture hides or shows the buttons; a double-tap switches between filling the
+// screen and seeing the whole picture. A laptop camera is wide: filling a tall phone screen
+// crops it and enlarges what's left about three times, which looks soft. The first time that
+// happens, a note says so.
 (function wireCallPictureFit() {
   const start = () => {
+    const ov = document.getElementById('videoCallOverlay');
     const bg = document.getElementById('videoRemoteBg');
     const big = document.getElementById('remoteVideoStream');
-    if (!bg || bg.__fit) return;
+    if (!ov || !bg || bg.__fit) return;
     bg.__fit = true;
-    bg.style.touchAction = 'manipulation';
-    let lastTap = 0;
-    bg.addEventListener('pointerup', () => {
+    ov.style.touchAction = 'manipulation';
+    let lastTap = 0, single = null;
+    ov.addEventListener('pointerup', (e) => {
+      // Buttons and the small picture do their own thing.
+      if (e.target.closest('button, a, input, .video-pip, .call-ctrl-item')) return;
       const now = Date.now();
-      if (now - lastTap < 350) { bg.classList.toggle('fit-whole'); lastTap = 0; } else lastTap = now;
+      if (now - lastTap < 350) {
+        clearTimeout(single); single = null; lastTap = 0;
+        bg.classList.toggle('fit-whole');
+        return;
+      }
+      lastTap = now;
+      clearTimeout(single);
+      single = setTimeout(() => { single = null; toggleVideoCallControls(); }, 300);
     });
     if (big) big.addEventListener('resize', () => {
       const wide = big.videoWidth > big.videoHeight * 1.2;
@@ -21371,18 +21449,17 @@ window.closeSafetyToolkitModal = closeSafetyToolkitModal;
 
 function updateDevicePermissionsSubtext(el) {
   if (!el) return;
-  if (!navigator.permissions) {
+  if (!navigator.permissions && !isNativeApp()) {
     el.textContent = 'Manage camera, microphone and location';
     return;
   }
-  Promise.all([
-    navigator.permissions.query({ name: 'camera' }).catch(() => null),
-    navigator.permissions.query({ name: 'microphone' }).catch(() => null)
-  ]).then(([cam, mic]) => {
-    if (cam?.state === 'granted' && mic?.state === 'granted') {
+  // Same source as the sheet itself (in the app, the phone's own answer).
+  devicePermissionStates().then((st) => {
+    const cam = st.camera, mic = st.microphone;
+    if (cam === 'granted' && mic === 'granted') {
       el.textContent = 'Camera and microphone are allowed';
-    } else if (cam?.state === 'denied' || mic?.state === 'denied') {
-      el.textContent = isNativeApp() ? 'Blocked. Allow them in your phone settings.' : 'Blocked. Allow them in your browser settings.';
+    } else if (cam === 'denied' || mic === 'denied') {
+      el.textContent = isNativeApp() ? 'Turned off. Tap to turn them on.' : 'Blocked. Allow them in your browser settings.';
     } else {
       el.textContent = 'Tap to check and allow';
     }
@@ -21432,69 +21509,160 @@ function closeDevicePermissionsModal() {
 }
 window.closeDevicePermissionsModal = closeDevicePermissionsModal;
 
+// The real state of each permission. In the Android app the page can't tell (its WebView always
+// says "prompt" for the camera, microphone and location, even once the phone allows them), so
+// the app itself is asked. Apps from before 1.1.5 don't have that, so the page goes by what it
+// learned: the microphone from the calls check, and anything that worked when Allow was tapped.
+const PERM_OK_KEY = 'hmbs_perm_ok';
+function permRemembered() {
+  try { return JSON.parse(localStorage.getItem(PERM_OK_KEY) || '{}') || {}; } catch (_) { return {}; }
+}
+function rememberPerm(type, ok) {
+  try {
+    const m = permRemembered();
+    if (ok) m[type] = 1; else delete m[type];
+    localStorage.setItem(PERM_OK_KEY, JSON.stringify(m));
+  } catch (_) {}
+}
+
+async function devicePermissionStates() {
+  const states = {};
+  const plugin = typeof nativePushPlugin === 'function' ? nativePushPlugin() : null;
+  if (plugin && typeof plugin.getDevicePermissions === 'function') {
+    try {
+      const r = await plugin.getDevicePermissions();
+      if (r && r.camera) {
+        ['camera', 'microphone', 'location'].forEach(k => { states[k] = r[k]; rememberPerm(k, r[k] === 'granted'); });
+        return states;
+      }
+    } catch (_) { /* older app: falls through */ }
+  }
+  if (plugin) {
+    const known = permRemembered();
+    let mic = null;
+    try { const d = await plugin.getDiagnostics(); if (d && typeof d.microphone === 'boolean') mic = d.microphone; } catch (_) {}
+    states.camera = known.camera ? 'granted' : 'prompt';
+    states.microphone = mic === true || (mic === null && known.microphone) ? 'granted' : 'prompt';
+    states.location = known.location ? 'granted' : 'prompt';
+    return states;
+  }
+  for (const p of DEVICE_PERMS) {
+    if (!p.query) continue;
+    let state = 'prompt';
+    if (navigator.permissions) {
+      try { state = (await navigator.permissions.query({ name: p.query })).state; } catch (_) { state = 'prompt'; }
+    }
+    if (state === 'prompt' && permRemembered()[p.key]) state = 'granted';
+    states[p.key] = state;
+  }
+  return states;
+}
+window.devicePermissionStates = devicePermissionStates;
+
 async function refreshDevicePermissionsUI() {
+  const native = isNativeApp();
   const apply = (key, state) => {
     const status = document.getElementById(`perm-${key}-status`);
     const btn = document.getElementById(`perm-${key}-btn`);
     if (!status || !btn) return;
     status.className = 'perm-status' + (state === 'granted' ? ' is-ok' : state === 'denied' ? ' is-bad' : '');
+    btn.textContent = 'Allow';
     if (state === 'granted') { status.textContent = 'Allowed'; btn.hidden = true; }
-    else if (state === 'denied' && key === 'notifications' && isNativeApp()) { status.textContent = 'Blocked. Tap to turn them on in your phone settings.'; btn.hidden = false; }
+    else if (state === 'denied' && native) { status.textContent = 'Turned off in your phone settings'; btn.textContent = 'Open settings'; btn.hidden = false; }
     else if (state === 'denied') { status.textContent = 'Blocked. Change this in your browser’s site settings.'; btn.hidden = true; }
     else if (state === 'unsupported') { status.textContent = 'Not available on this device'; btn.hidden = true; }
     else { status.textContent = 'Not allowed yet'; btn.hidden = false; }
   };
+  const states = await devicePermissionStates();
   for (const p of DEVICE_PERMS) {
     if (p.key === 'notifications') {
+      if (native && typeof refreshNativeNotifPermission === 'function') await refreshNativeNotifPermission();
       const np = notifPermission();
       apply(p.key, np === 'default' ? 'prompt' : np);
       continue;
     }
-    let state = 'prompt';
-    if (navigator.permissions) {
-      try { state = (await navigator.permissions.query({ name: p.query })).state; } catch (_) { state = 'prompt'; }
-    }
-    apply(p.key, state);
+    apply(p.key, states[p.key] || 'prompt');
   }
+  const allBtn = document.querySelector('#devicePermissionsModalOverlay [data-perm-all]');
+  if (allBtn) allBtn.hidden = DEVICE_PERMS.every(p => {
+    const s = p.key === 'notifications' ? notifPermission() : states[p.key];
+    return s === 'granted' || s === 'unsupported';
+  });
+}
+
+// Android won't show its question again: send the person to the app's page in phone settings,
+// and check again when they come back.
+function sendToPhoneSettingsFor(type) {
+  const plugin = typeof nativePushPlugin === 'function' ? nativePushPlugin() : null;
+  if (!plugin) return false;
+  const label = (DEVICE_PERMS.find(p => p.key === type) || {}).label || 'it';
+  showToast(`Tap Permissions, then ${label}, and allow it. Then come back.`, 'info', 6000);
+  if (type === 'notifications') plugin.openNotificationSettings().catch(() => {});
+  else plugin.openAppSettings().catch(() => {});
+  return true;
+}
+
+function deniedByPhone(err) {
+  const name = err && err.name;
+  return name === 'NotAllowedError' || name === 'PermissionDeniedError' || name === 'SecurityError' || (err && err.code === 1);
 }
 
 async function requestDevicePermission(type) {
+  const native = isNativeApp();
+  const plugin = native && typeof nativePushPlugin === 'function' ? nativePushPlugin() : null;
   try {
-    if (type === 'camera') {
-      const s = await navigator.mediaDevices.getUserMedia({ video: true });
-      s.getTracks().forEach(t => t.stop());
-    } else if (type === 'microphone') {
-      const s = await navigator.mediaDevices.getUserMedia({ audio: true });
-      s.getTracks().forEach(t => t.stop());
-    } else if (type === 'location') {
-      await new Promise((res, rej) => navigator.geolocation.getCurrentPosition(res, rej, { timeout: 10000 }));
-    } else if (type === 'notifications') {
+    if (type === 'notifications') {
       if (notifPermission() === 'denied' && openAppNotificationSettings()) return;
       await requestNotifPermission();
       if (notifPermission() === 'granted' && typeof initPushNotifications === 'function') initPushNotifications();
+    } else if (plugin && typeof plugin.requestDevicePermission === 'function') {
+      // The app shows Android's own question. "denied" means Android didn't (refused before).
+      const r = await plugin.requestDevicePermission({ type });
+      if (r && r.state === 'denied') sendToPhoneSettingsFor(type);
+      if (r && r.state === 'granted') {
+        rememberPerm(type, true);
+        if (type === 'location' && typeof initUserGeolocation === 'function') initUserGeolocation();
+      }
+    } else if (type === 'camera' || type === 'microphone') {
+      const s = await navigator.mediaDevices.getUserMedia(type === 'camera' ? { video: true } : { audio: true });
+      s.getTracks().forEach(t => t.stop());
+      rememberPerm(type, true);
+    } else if (type === 'location') {
+      await new Promise((res, rej) => navigator.geolocation.getCurrentPosition(res, rej, { timeout: 10000 }));
+      rememberPerm(type, true);
+      if (typeof initUserGeolocation === 'function') initUserGeolocation();
     }
   } catch (err) {
     console.warn(`Permission request for ${type} failed:`, err);
-    showToast(`Could not turn on ${type}. Check your browser’s site settings.`, 'warning');
+    rememberPerm(type, false);
+    if (!(native && deniedByPhone(err) && sendToPhoneSettingsFor(type))) {
+      const label = ((DEVICE_PERMS.find(p => p.key === type) || {}).label || type).toLowerCase();
+      showToast(native ? `Couldn’t turn on the ${label}. Allow it in your phone settings.` : `Couldn’t turn on the ${label}. Check your browser’s site settings.`, 'warning');
+    }
   }
-  refreshDevicePermissionsUI();
+  await refreshDevicePermissionsUI();
 }
 window.requestDevicePermission = requestDevicePermission;
 
 async function requestAllDevicePermissions() {
-  try {
-    const s = await navigator.mediaDevices.getUserMedia({ video: true, audio: true });
-    s.getTracks().forEach(t => t.stop());
-  } catch (_) {}
-  try {
-    await new Promise((res, rej) => navigator.geolocation.getCurrentPosition(res, rej, { timeout: 6000 }));
-  } catch (_) {}
-  try {
-    if (notifPermission() === 'default') await requestNotifPermission();
-  } catch (_) {}
-  refreshDevicePermissionsUI();
+  const states = await devicePermissionStates();
+  for (const p of DEVICE_PERMS) {
+    const s = p.key === 'notifications' ? notifPermission() : states[p.key];
+    if (s === 'granted' || s === 'unsupported') continue;
+    if (p.key === 'notifications' && s === 'denied') continue;
+    if (s === 'denied') continue; // only phone settings can change these; their rows say so
+    await requestDevicePermission(p.key);
+  }
+  await refreshDevicePermissionsUI();
 }
 window.requestAllDevicePermissions = requestAllDevicePermissions;
+
+// Back from the phone's settings with the sheet open: show what changed.
+if (typeof document !== 'undefined') {
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible' && document.getElementById('devicePermissionsModalOverlay')) refreshDevicePermissionsUI();
+  });
+}
 
 // Video Call Quality Selection Modal
 function openVideoQualityModal() {

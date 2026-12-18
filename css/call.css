@@ -47,7 +47,7 @@
 .video-pip {
   position: absolute; z-index: 3;
   top: calc(var(--safe-top) + 72px); right: var(--s-3);
-  width: 96px; height: 136px; overflow: hidden;
+  width: 128px; height: 171px; overflow: hidden;
   border: 2px solid rgba(255, 255, 255, 0.5); border-radius: var(--r-md); background: #1d1a22;
 }
 .video-pip video { width: 100%; height: 100%; object-fit: cover; transform: scaleX(-1); }
@@ -118,12 +118,32 @@
 @media (prefers-reduced-motion: reduce) { .call-ctrl-btn { transition: none; } }
 
 /* Switch, swap, move, notes */
-.video-pip { touch-action: none; cursor: grab; transition: left 200ms ease, top 200ms ease; }
+.video-pip { touch-action: none; cursor: grab;
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.45);
+  transition: left 220ms ease, top 220ms ease, width 220ms ease, height 220ms ease;
+}
 .video-pip.dragging { transition: none; cursor: grabbing; }
 .video-pip video { transform: none; }
 .call-ctrl-btn.is-on { background: #fff; color: #111; }
 .call-peer-note { margin: var(--s-2) 0 0; padding: 6px 12px; border-radius: var(--r-pill); background: rgba(0,0,0,0.62); color: #fff !important; font-size: var(--fs-sm); font-weight: 600; }
 .call-peer-note[hidden] { display: none; }
-.video-peer-note { position: absolute; z-index: 3; left: 50%; transform: translateX(-50%); top: calc(var(--safe-top) + 64px); white-space: nowrap; max-width: calc(100% - 140px); overflow: hidden; text-overflow: ellipsis; }
+.video-peer-note { position: absolute; z-index: 3; left: 50%; transform: translateX(-50%); top: calc(var(--safe-top) + 64px); white-space: nowrap; max-width: max(120px, calc(100% - 2 * var(--pip-w, 128px) - 48px)); overflow: hidden; text-overflow: ellipsis; }
 .video-remote-bg.remote-cam-off::after { content: "Camera off"; position: absolute; inset: 0; display: grid; place-items: center; color: rgba(255,255,255,0.75); font-weight: 700; background: #111; }
 .video-call-ov .call-controls-row { gap: var(--s-4); }
+
+/* Tap the picture: the buttons, name and shading fade away so the other person fills the
+   screen (the small picture shrinks, see placeVideoPip). Tap again to bring them back. */
+.video-call-ov .call-top-actions,
+.video-call-ov .call-controls-row,
+.video-call-ov .video-call-name,
+.video-call-ov::before,
+.video-call-ov::after { transition: opacity 200ms ease, visibility 0s linear 0s; }
+.video-call-ov.controls-hidden .call-top-actions,
+.video-call-ov.controls-hidden .call-controls-row,
+.video-call-ov.controls-hidden .video-call-name,
+.video-call-ov.controls-hidden::before,
+.video-call-ov.controls-hidden::after { opacity: 0; visibility: hidden; pointer-events: none; transition: opacity 200ms ease, visibility 0s linear 200ms; }
+.video-call-ov.controls-hidden .video-peer-note { top: calc(var(--safe-top) + 16px); }
+@media (prefers-reduced-motion: reduce) {
+  .video-pip, .video-call-ov .call-top-actions, .video-call-ov .call-controls-row, .video-call-ov .video-call-name { transition: none; }
+}
