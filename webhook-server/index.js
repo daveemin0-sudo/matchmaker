@@ -1557,6 +1557,10 @@ app.get('/discovery', requireAuth, async (req, res) => {
     swipes.forEach(s => { const d=s.data()||{}; if(d.toUserId) excluded.add(String(d.toUserId)); });
 
     const users = [];
+    // People who fit everything but the distance limit. When everyone nearby has been seen,
+    // the nearest of these come after them (marked beyondLimit), so Discover isn't left
+    // empty while members are still few and far apart.
+    const further = [];
     // Profiles that pass the other filters, then their distance from the viewer is added (and
     // the distance limit applied) in one read of their saved locations per page.
     const pushProfiles = async (docs) => {
@@ -1566,7 +1570,7 @@ app.get('/discovery', requireAuth, async (req, res) => {
         if (users.length >= limit || excluded.has(doc.id)) continue;
         const d = doc.data() || {};
         const dist = viewerGeo ? distanceFields(viewerGeo, geo.get(doc.id) || cityCoords(d.city)) : {};
-        if (maxDistance && dist.distanceKm !== undefined && dist.distanceKm > maxDistance) continue;
+        if (maxDistance && dist.distanceKm !== undefined && dist.distanceKm > maxDistance) { further.push({ doc, dist }); continue; }
         pushProfile(doc, dist);
       }
     };
@@ -1604,6 +1608,13 @@ app.get('/discovery', requireAuth, async (req, res) => {
       await pushProfiles(snap.docs);
       if (snap.size < DISCOVERY_PAGE) break;
       cursor = snap.docs[snap.docs.length - 1];
+    }
+    if (users.length < limit && further.length) {
+      further.sort((a, b) => a.dist.distanceKm - b.dist.distanceKm);
+      for (const f of further) {
+        if (users.length >= limit) break;
+        if (!excluded.has(f.doc.id)) pushProfile(f.doc, { ...f.dist, beyondLimit: true });
+      }
     }
     res.json({success:true,users});
   } catch (err) {
