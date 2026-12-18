@@ -1,7 +1,10 @@
 package com.hookmebysam.app;
 
+import android.Manifest;
+import android.annotation.SuppressLint;
 import android.content.ComponentName;
 import android.content.Context;
+import android.content.pm.PackageManager;
 import android.media.AudioAttributes;
 import android.media.AudioFocusRequest;
 import android.media.AudioManager;
@@ -50,10 +53,12 @@ final class HookCall {
     }
 
     /** The call connected (or turned into a video call). Safe to call more than once per call. */
+    @SuppressLint("MissingPermission") // checked just below; MANAGE_OWN_CALLS is granted at install
     static void start(Context ctx, String callId, String name, boolean video, boolean outgoing) {
         final Context app = ctx.getApplicationContext();
         requestFocus(app);
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return;
+        if (app.checkSelfPermission(Manifest.permission.MANAGE_OWN_CALLS) != PackageManager.PERMISSION_GRANTED) return;
         if (callId == null || callId.isEmpty()) callId = "call";
         synchronized (HookCall.class) {
             if (callId.equals(currentCallId)) {

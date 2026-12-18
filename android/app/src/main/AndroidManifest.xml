@@ -72,6 +72,7 @@
              goes on hold when a Hook Me by Sam call starts, and ours goes on hold for another. -->
         <service
             android:name=".HookConnectionService"
+            tools:targetApi="o"
             android:permission="android.permission.BIND_TELECOM_CONNECTION_SERVICE"
             android:exported="true">
             <intent-filter>
