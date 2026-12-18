@@ -159,6 +159,8 @@ const manifest = fs.readFileSync(path.join(__dirname, '..', 'android/app/src/mai
 test('Android: calls are registered as real calls, so another app\'s call goes on hold', () => {
   assert.match(manifest, /android\.permission\.MANAGE_OWN_CALLS/);
   assert.match(manifest, /android:name="\.HookConnectionService"[\s\S]*?BIND_TELECOM_CONNECTION_SERVICE[\s\S]*?android\.telecom\.ConnectionService/);
+  // The service class is Android 8+ only (the app supports Android 7): lint needs this marker.
+  assert.match(manifest, /android:name="\.HookConnectionService"\s+tools:targetApi="o"/);
   const call = java('HookCall.java');
   assert.match(call, /CAPABILITY_SELF_MANAGED/);
   assert.match(call, /PROPERTY_SELF_MANAGED/);
