@@ -14003,9 +14003,9 @@ function swapCallVideos() {
 }
 window.swapCallVideos = swapCallVideos;
 
-// The video call screen works like WhatsApp's: tap the picture to hide the buttons, so the
-// other person fills the screen and the small picture shrinks; tap again to bring the buttons
-// back, with the small picture a bit bigger. Tap the small picture to swap the two, drag it to
+// The video call screen works like WhatsApp's: tap the picture to hide the buttons (they also
+// hide by themselves after a few seconds), so the other person fills the screen and the small
+// picture shrinks a little; tap again to bring the buttons back, with the small picture bigger. Tap the small picture to swap the two, drag it to
 // any corner. Double-tap the big picture to see all of it (see below).
 var _pipCorner = 'tr';
 function videoCallControlsHidden() {
@@ -14015,7 +14015,8 @@ function videoCallControlsHidden() {
 // Size and place of the small picture: medium with the buttons showing, small without, in the
 // chosen corner, clear of the top bar and the buttons when they show.
 function pipLayout(ovW, ovH, safeTop, safeBottom, corner, hidden) {
-  const w = Math.round(hidden ? Math.min(112, Math.max(84, ovW * 0.24)) : Math.min(168, Math.max(116, ovW * 0.33)));
+  // About a third of the screen wide with the buttons hidden, and bigger again with them showing.
+  const w = Math.round(hidden ? Math.min(180, Math.max(120, ovW * 0.34)) : Math.min(230, Math.max(150, ovW * 0.42)));
   const h = Math.round(w * 4 / 3);
   const m = 12;
   const topY = safeTop + (hidden ? 16 : 76);
@@ -14044,6 +14045,7 @@ function setVideoCallControls(show) {
   const ov = document.getElementById('videoCallOverlay');
   if (!ov) return;
   ov.classList.toggle('controls-hidden', !show);
+  if (show) armVideoControlsAutoHide(); else clearTimeout(_controlsHideTimer);
   ov.querySelectorAll('.call-top-actions, .call-controls-row').forEach(el => {
     if (show) el.removeAttribute('aria-hidden'); else el.setAttribute('aria-hidden', 'true');
     if ('inert' in el) el.inert = !show;
@@ -14051,12 +14053,38 @@ function setVideoCallControls(show) {
   placeVideoPip();
 }
 function toggleVideoCallControls() { setVideoCallControls(videoCallControlsHidden()); }
+
+// Like WhatsApp, the buttons go away by themselves when nobody touches the screen for a few
+// seconds, once the other person's picture is on screen. Any touch starts the count again, and
+// a keyboard or screen reader inside the buttons keeps them.
+var VIDEO_CONTROLS_AUTO_HIDE_MS = 4500;
+var _controlsHideTimer = null;
+function videoCallShowingPicture() {
+  const ov = document.getElementById('videoCallOverlay');
+  const rv = document.getElementById('remoteVideoStream');
+  if (!ov || !ov.offsetWidth || ov.classList.contains('hidden')) return false;
+  return Boolean(rv && rv.srcObject && rv.videoWidth > 0);
+}
+function armVideoControlsAutoHide() {
+  clearTimeout(_controlsHideTimer);
+  _controlsHideTimer = setTimeout(() => {
+    _controlsHideTimer = null;
+    const ov = document.getElementById('videoCallOverlay');
+    if (!ov || !ov.offsetWidth || ov.classList.contains('hidden') || videoCallControlsHidden()) return;
+    const active = document.activeElement;
+    const usingButtons = active && active !== document.body && ov.contains(active) && active.closest('.call-top-actions, .call-controls-row');
+    // Not connected yet, or someone is on the buttons with a keyboard: look again shortly.
+    if (!videoCallShowingPicture() || usingButtons) { armVideoControlsAutoHide(); return; }
+    setVideoCallControls(false);
+  }, VIDEO_CONTROLS_AUTO_HIDE_MS);
+}
+window.armVideoControlsAutoHide = armVideoControlsAutoHide;
 window.toggleVideoCallControls = toggleVideoCallControls;
 
 // A new call starts with the buttons showing and the small picture at the top right.
 function resetVideoCallLayout() {
   _pipCorner = 'tr';
-  setVideoCallControls(true);
+  setVideoCallControls(true); // also starts the auto-hide count, which waits for the picture
 }
 window.resetVideoCallLayout = resetVideoCallLayout;
 
@@ -14126,6 +14154,8 @@ window.resetVideoCallLayout = resetVideoCallLayout;
     if (!ov || !bg || bg.__fit) return;
     bg.__fit = true;
     ov.style.touchAction = 'manipulation';
+    // Any touch while the buttons show (a button press too) starts the auto-hide count again.
+    ov.addEventListener('pointerdown', () => { if (!videoCallControlsHidden()) armVideoControlsAutoHide(); });
     let lastTap = 0, single = null;
     ov.addEventListener('pointerup', (e) => {
       // Buttons and the small picture do their own thing.

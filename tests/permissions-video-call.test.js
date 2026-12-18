@@ -139,6 +139,47 @@ test('video call: the small picture is medium with the buttons, small without, i
   assert.ok(bl.top + bl.h <= 844 - 20 - 176, 'clear of the buttons and the name');
   const blHidden = ctx.pipLayout(390, 844, 30, 20, 'bl', true);
   assert.ok(blHidden.top > bl.top, 'drops lower once the buttons hide');
+  // WhatsApp-sized: about a third of the screen with the buttons hidden, bigger with them.
+  assert.ok(hidden.w >= 130 && hidden.h >= 170, `hidden size ${hidden.w}x${hidden.h}`);
+  assert.ok(shown.w >= 160 && shown.h >= 210, `shown size ${shown.w}x${shown.h}`);
+});
+
+test('video call: the buttons hide by themselves after a few seconds once the picture shows', () => {
+  const timers = [];
+  const cls = new Set();
+  const controls = { attrs: {}, setAttribute(k, v) { this.attrs[k] = v; }, removeAttribute(k) { delete this.attrs[k]; } };
+  const rv = { srcObject: null, videoWidth: 0 };
+  const ov = {
+    offsetWidth: 390,
+    classList: { contains: (c) => cls.has(c), toggle: (c, on) => (on ? cls.add(c) : cls.delete(c)) },
+    querySelectorAll: () => [controls],
+    contains: () => false,
+  };
+  const ctx = {
+    document: { getElementById: (id) => ({ videoCallOverlay: ov, remoteVideoStream: rv }[id]), activeElement: null, body: {} },
+    setTimeout: (fn, ms) => { timers.push({ fn, ms }); return timers.length; },
+    clearTimeout: () => {},
+    placeVideoPip: () => {},
+    window: {},
+  };
+  vm.createContext(ctx);
+  const src = ['videoCallControlsHidden', 'videoCallShowingPicture', 'armVideoControlsAutoHide', 'setVideoCallControls']
+    .map(n => pick(app, n)).join('\n');
+  vm.runInContext('var VIDEO_CONTROLS_AUTO_HIDE_MS = 4500; var _controlsHideTimer = null;\n' + src
+    + '\nthis.setVideoCallControls = setVideoCallControls;', ctx);
+  ctx.setVideoCallControls(true);
+  assert.equal(timers.at(-1).ms, 4500);
+  timers.at(-1).fn(); // still connecting: the buttons stay and it looks again
+  assert.ok(!cls.has('controls-hidden'));
+  rv.srcObject = {}; rv.videoWidth = 640;
+  timers.at(-1).fn();
+  assert.ok(cls.has('controls-hidden'), 'hidden after the wait');
+  assert.equal(controls.attrs['aria-hidden'], 'true');
+  const wire = block(app, '(function wireCallPictureFit()', '// Window bindings');
+  assert.match(wire, /addEventListener\('pointerdown', \(\) => \{ if \(!videoCallControlsHidden\(\)\) armVideoControlsAutoHide\(\); \}\)/);
+  // A new call starts the count too; it waits until the other person's picture shows.
+  assert.match(pick(app, 'resetVideoCallLayout'), /setVideoCallControls\(true\)/);
+  assert.match(pick(app, 'armVideoControlsAutoHide'), /offsetWidth \|\| ov\.classList\.contains\('hidden'\)[\s\S]*return;/);
 });
 
 test('video call: one tap hides or shows the buttons, a double-tap still fits the picture', () => {
