@@ -44,6 +44,10 @@ import java.util.Map;
         permissions = {
                 @Permission(strings = {Manifest.permission.POST_NOTIFICATIONS}, alias = "notifications"),
                 @Permission(strings = {Manifest.permission.RECORD_AUDIO, Manifest.permission.CAMERA}, alias = "calls"),
+                // One at a time, for Settings → "Camera, microphone and more".
+                @Permission(strings = {Manifest.permission.CAMERA}, alias = "camera"),
+                @Permission(strings = {Manifest.permission.RECORD_AUDIO}, alias = "microphone"),
+                @Permission(strings = {Manifest.permission.ACCESS_COARSE_LOCATION, Manifest.permission.ACCESS_FINE_LOCATION}, alias = "location"),
                 // Only asked when someone picks a tone they downloaded themselves (the phone
                 // plays its default instead of a sound the app isn't allowed to read).
                 @Permission(strings = {Manifest.permission.READ_MEDIA_AUDIO}, alias = "audio"),
@@ -172,6 +176,85 @@ public class HookPushPlugin extends Plugin {
         JSObject r = new JSObject();
         r.put("microphone", micGranted());
         PushLog.add(getContext(), "microphone " + (micGranted() ? "allowed" : "NOT allowed"));
+        call.resolve(r);
+    }
+
+    // ---- Settings → "Camera, microphone and more" ----
+    // The page inside the app can't see these: Android's WebView always reports "prompt" for the
+    // camera, microphone and location, even once the phone allows them, so the app asks here.
+
+    private static final String PERM_PREFS = "hook_device_perms";
+
+    private static String[] devicePermsFor(String type) {
+        switch (type) {
+            case "camera": return new String[]{Manifest.permission.CAMERA};
+            case "microphone": return new String[]{Manifest.permission.RECORD_AUDIO};
+            case "location": return new String[]{Manifest.permission.ACCESS_COARSE_LOCATION, Manifest.permission.ACCESS_FINE_LOCATION};
+            default: return null;
+        }
+    }
+
+    private boolean anyGranted(String[] perms) {
+        for (String p : perms) {
+            if (androidx.core.content.ContextCompat.checkSelfPermission(getContext(), p)
+                    == android.content.pm.PackageManager.PERMISSION_GRANTED) return true;
+        }
+        return false;
+    }
+
+    /**
+     * "granted", "prompt" (Android will show its question), or "denied" (asked before and
+     * refused, and Android won't ask again: only the app's page in phone settings can turn it on).
+     */
+    private String deviceState(String type) {
+        String[] perms = devicePermsFor(type);
+        if (perms == null) return "unsupported";
+        if (anyGranted(perms)) return "granted";
+        Activity a = getActivity();
+        boolean asked = getContext().getSharedPreferences(PERM_PREFS, android.content.Context.MODE_PRIVATE).getBoolean(type, false);
+        if (!asked || a == null) return "prompt";
+        for (String p : perms) {
+            if (androidx.core.app.ActivityCompat.shouldShowRequestPermissionRationale(a, p)) return "prompt";
+        }
+        return "denied";
+    }
+
+    private JSObject deviceStates() {
+        JSObject o = new JSObject();
+        o.put("camera", deviceState("camera"));
+        o.put("microphone", deviceState("microphone"));
+        o.put("location", deviceState("location"));
+        return o;
+    }
+
+    @PluginMethod
+    public void getDevicePermissions(PluginCall call) {
+        call.resolve(deviceStates());
+    }
+
+    /** Shows Android's question for one of them; the result says if Android wouldn't ask. */
+    @PluginMethod
+    public void requestDevicePermission(PluginCall call) {
+        String type = call.getString("type", "");
+        if (devicePermsFor(type) == null) {
+            call.reject("Unknown permission");
+            return;
+        }
+        if ("granted".equals(deviceState(type))) {
+            devicePermissionCallback(call);
+            return;
+        }
+        getContext().getSharedPreferences(PERM_PREFS, android.content.Context.MODE_PRIVATE).edit().putBoolean(type, true).apply();
+        requestPermissionForAlias(type, call, "devicePermissionCallback");
+    }
+
+    @PermissionCallback
+    private void devicePermissionCallback(PluginCall call) {
+        String type = call.getString("type", "");
+        JSObject r = deviceStates();
+        r.put("type", type);
+        r.put("state", deviceState(type));
+        PushLog.add(getContext(), type + " " + deviceState(type));
         call.resolve(r);
     }
 

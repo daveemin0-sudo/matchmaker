@@ -329,7 +329,7 @@ test('answering never hangs on "Connecting": microphone asked up front, request 
   assert.match(app, /Could not start your microphone\. Allow the microphone for Hook Me by Sam/);
   const cfg = read('firebase-config.js');
   assert.match(cfg, /plugin\.requestCallPermissions\(\)[\s\S]{0,80}\}[\s\S]{0,40}const saved = await saveFcmToken\(token, 'android'\)/);
-  assert.match(cfg, /title: 'Microphone allowed', fix: 'requestCallPermissions'/);
+  assert.match(cfg, /title: 'Microphone', fix: 'requestCallPermissions'/);
   const dir = 'android/app/src/main/java/com/hookmebysam/app/';
   assert.match(read(dir + 'HookPushPlugin.java'), /Manifest\.permission\.RECORD_AUDIO, Manifest\.permission\.CAMERA\}, alias = "calls"/);
   assert.match(read(dir + 'MainActivity.java'), /requestDismissKeyguard/);
