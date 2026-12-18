@@ -9211,6 +9211,7 @@ function renderChatThread() {
   const _sameChat = container.dataset.chatFor === String(partnerId);
   const _fromBottom = _sameChat ? container.scrollHeight - container.scrollTop - container.clientHeight : 0;
   const _theirsBefore = _sameChat ? Number(container.dataset.theirs || 0) : -1;
+  const _mineBefore = _sameChat ? Number(container.dataset.mine || 0) : -1;
   if (!_sameChat) _chatWindow[partnerId] = CHAT_PAGE;
   container.dataset.chatFor = String(partnerId);
   applyChatCustomBackground(partnerId);
@@ -9511,9 +9512,13 @@ function renderChatThread() {
   hydrateLinkPreviews(container);
   if (_selectMode) _applySelection();
   const _theirsNow = hist.filter(m => m.sender === 'them').length;
-  const _lastMine = hist.length && hist[hist.length - 1].sender === 'me';
+  const _mineNow = hist.length - _theirsNow;
+  // Only a message you just sent takes you down to the bottom; a redraw for anything else
+  // (a reaction, a read tick, a message from them) leaves you where you were reading.
+  const _sentNow = _mineBefore >= 0 && _mineNow > _mineBefore;
   container.dataset.theirs = String(_theirsNow);
-  if (_sameChat && _fromBottom > 160 && !_lastMine) {
+  container.dataset.mine = String(_mineNow);
+  if (_sameChat && _fromBottom > CHAT_AT_BOTTOM_PX && !_sentNow) {
     container.scrollTop = container.scrollHeight - container.clientHeight - _fromBottom;
     if (_theirsBefore >= 0 && _theirsNow > _theirsBefore) _chatNewBelow += _theirsNow - _theirsBefore;
   } else {
@@ -9524,14 +9529,25 @@ function renderChatThread() {
 }
 
 // The ↓ button over a chat: back to the newest message, with how many arrived meanwhile.
+// Within this distance of the newest message counts as "at the bottom".
+var CHAT_AT_BOTTOM_PX = 120;
 var _chatNewBelow = 0;
 function updateScrollDownButton() {
   const c = document.getElementById('chatMessages');
   const btn = document.getElementById('chatScrollDownBtn');
   if (!c || !btn) return;
-  const far = c.scrollHeight - c.scrollTop - c.clientHeight > 260;
+  const far = c.scrollHeight - c.scrollTop - c.clientHeight > CHAT_AT_BOTTOM_PX;
   if (!far) _chatNewBelow = 0;
   btn.hidden = !far;
+  if (far) {
+    // Sit just above whatever is under the messages (the typing bar, a reply bar, starters),
+    // so the button is never covered, keyboard open or not.
+    const screen = document.getElementById('chatScreen');
+    if (screen) {
+      const gap = Math.round(screen.getBoundingClientRect().bottom - c.getBoundingClientRect().bottom);
+      btn.style.bottom = Math.max(gap, 0) + 12 + 'px';
+    }
+  }
   const n = btn.querySelector('.scroll-down-count');
   if (n) { n.hidden = _chatNewBelow <= 0; n.textContent = _chatNewBelow > 99 ? '99+' : String(_chatNewBelow); }
   btn.setAttribute('aria-label', _chatNewBelow > 0 ? `${_chatNewBelow} new message${_chatNewBelow === 1 ? '' : 's'}. Go to the latest` : 'Go to the latest message');
@@ -18622,8 +18638,10 @@ function showTypingIndicator() {
     <div class="typing-dot"></div>
     <div class="typing-dot"></div>
   `;
+  // Keep the dots in view only for someone already at the bottom; reading older messages stays put.
+  const nearBottom = container.scrollHeight - container.scrollTop - container.clientHeight < 120;
   container.appendChild(typingEl);
-  container.scrollTop = container.scrollHeight;
+  if (nearBottom) container.scrollTop = container.scrollHeight;
 }
 
 function removeTypingIndicator() {
@@ -21106,17 +21124,44 @@ if (document.readyState === 'loading') {
     kbCheckTimer = setTimeout(measureKeyboard, 950);
   }
 
-  let scrollRaf = null;
+  // The chat stays where you are reading when the keyboard opens or closes, like WhatsApp.
+  // The messages area gets shorter or taller from its bottom edge, so we keep the same
+  // distance from the newest message: at the bottom you stay at the bottom, and reading
+  // older messages the ones just above the typing bar stay just above it.
+  let chatFromBottom = 0;
+  let chatViewH = chatMessagesEl ? chatMessagesEl.clientHeight : 0;
+  function rememberChatPlace() {
+    // A scroll that comes from the box changing size (the keyboard) isn't you scrolling.
+    if (!chatMessagesEl || chatMessagesEl.clientHeight !== chatViewH) return;
+    chatFromBottom = Math.max(0, chatMessagesEl.scrollHeight - chatMessagesEl.scrollTop - chatMessagesEl.clientHeight);
+  }
+  function keepChatPlace() {
+    if (!chatMessagesEl) return;
+    const h = chatMessagesEl.clientHeight;
+    if (h === chatViewH) return;
+    const wasHidden = !chatViewH || !h;
+    chatViewH = h;
+    if (wasHidden) { rememberChatPlace(); return; } // chat just opened or closed: its own code places it
+    chatMessagesEl.scrollTop = chatMessagesEl.scrollHeight - h - chatFromBottom;
+    if (typeof updateScrollDownButton === 'function') updateScrollDownButton();
+  }
+  if (chatMessagesEl) {
+    chatMessagesEl.addEventListener('scroll', rememberChatPlace, { passive: true });
+    if (typeof ResizeObserver === 'function') new ResizeObserver(keepChatPlace).observe(chatMessagesEl);
+  }
+
+  // The phone may push the whole page up to show the typing box. The page itself never
+  // scrolls (only the messages do), so put it back: otherwise the typing bar slides off screen.
+  function unshiftPage() {
+    const shifted = [document.scrollingElement, document.body, appShell,
+      document.querySelector('.screens-container'), document.getElementById('chatScreen')];
+    shifted.forEach(el => { if (el && el.scrollTop) el.scrollTop = 0; });
+  }
 
   function alignViewport() {
     measureKeyboard();
-
-    if (appState.currentScreen === 'chat' && chatMessagesEl) {
-      if (scrollRaf) cancelAnimationFrame(scrollRaf);
-      scrollRaf = requestAnimationFrame(() => {
-        chatMessagesEl.scrollTop = chatMessagesEl.scrollHeight;
-      });
-    }
+    keepChatPlace();
+    if (appState.currentScreen === 'chat') requestAnimationFrame(unshiftPage);
   }
 
   measureKeyboard();
@@ -21161,17 +21206,7 @@ if (document.readyState === 'loading') {
         chatInputEl.blur();
       }
     });
-
-    let touchStartY = 0;
-    chatMessagesEl.addEventListener('touchstart', (e) => {
-      touchStartY = e.touches[0].clientY;
-    }, { passive: true });
-    chatMessagesEl.addEventListener('touchmove', (e) => {
-      const currentY = e.touches[0].clientY;
-      if (currentY - touchStartY > 35 && chatInputEl && document.activeElement === chatInputEl) {
-        chatInputEl.blur();
-      }
-    }, { passive: true });
+    // Scrolling the messages keeps the keyboard and the typing bar up, like WhatsApp.
   }
 })();
 

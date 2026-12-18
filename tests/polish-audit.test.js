@@ -104,7 +104,7 @@ test('WhatsApp basics: pin chats, mark unread, ↓ to latest, zoom photos', () =
   assert.match(src, /data-act="unread"/);
   assert.match(html, /id="chatScrollDownBtn"/);
   assert.match(src, /function updateScrollDownButton\(\)/);
-  assert.match(src, /_fromBottom > 160 && !_lastMine/, 'new messages do not yank you down while reading older ones');
+  assert.match(src, /_fromBottom > CHAT_AT_BOTTOM_PX && !_sentNow/, 'new messages do not yank you down while reading older ones');
   assert.match(src, /function initLightboxZoom\(\)/);
   // zoom keeps the pinched point fixed
   const ctx = { x: 0, s: 1 };
