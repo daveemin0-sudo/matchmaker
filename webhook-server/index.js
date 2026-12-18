@@ -1543,6 +1543,18 @@ const DISCOVERY_PAGE = 200;
 const DISCOVERY_MAX_PAGES = 5;
 const GENDERS_FOR = { men: ['male', 'man'], women: ['female', 'woman'] };
 
+// How long someone passed on stays out of Discover.
+const PASS_COMES_BACK_MS = 7 * 24 * 60 * 60 * 1000;
+// A swipe's time in ms (Firestore Timestamp, Date or number); 0 when it has none.
+function swipeMillis(t) {
+  if (!t) return 0;
+  if (typeof t.toMillis === 'function') return t.toMillis();
+  if (t instanceof Date) return t.getTime();
+  if (typeof t === 'number') return t;
+  if (typeof t._seconds === 'number') return t._seconds * 1000;
+  return 0;
+}
+
 app.get('/discovery', requireAuth, async (req, res) => {
   try {
     const uid = req.user.uid;
@@ -1592,7 +1604,19 @@ app.get('/discovery', requireAuth, async (req, res) => {
     const blockedIds = new Set(), swipedIds = new Set();
     outgoing.forEach(s => { const d=s.data()||{}; if(d.blockedUserId) { excluded.add(String(d.blockedUserId)); blockedIds.add(String(d.blockedUserId)); } });
     incoming.forEach(s => { const d=s.data()||{}; if(d.blockedBy) { excluded.add(String(d.blockedBy)); blockedIds.add(String(d.blockedBy)); } });
-    swipes.forEach(s => { const d=s.data()||{}; if(d.toUserId) { excluded.add(String(d.toUserId)); swipedIds.add(String(d.toUserId)); } });
+    // People they liked stay out of Discover. People they passed come back after a week, as in
+    // most dating apps, so a small community doesn't run dry. A pass from unmatching or blocking
+    // never comes back (those are blocks too).
+    const passBackAfter = Date.now() - PASS_COMES_BACK_MS;
+    swipes.forEach(s => {
+      const d = s.data() || {};
+      if (!d.toUserId) return;
+      const when = swipeMillis(d.timestamp || d.createdAt);
+      // A swipe with no readable time stays hidden.
+      const comesBack = d.action === 'pass' && !d.unmatched && !d.blocked && when > 0 && when < passBackAfter;
+      if (comesBack) return;
+      excluded.add(String(d.toUserId)); swipedIds.add(String(d.toUserId));
+    });
     // Why each active profile wasn't shown, one reason per person, so an empty Discover can
     // say why ("you've seen everyone") and the server log shows counts (never who).
     const skipped = new Map();
