@@ -70,7 +70,7 @@ function discoverContext(people) {
     renderTodayTopPick() {},
   };
   vm.createContext(ctx);
-  vm.runInContext(['const CARDS_ON_PAGE = 3;', pick(js, 'renderCardStack'), 'const _discoverPreloaded = new Map();', pick(js, 'preloadDiscoverPhotos'),
+  vm.runInContext(['const CARDS_ON_PAGE = 3;', pick(js, 'renderCardStack'), pick(js, 'cardSignature'), 'const _discoverPreloaded = new Map();', pick(js, 'preloadDiscoverPhotos'),
     'this.renderCardStack = renderCardStack;'].join('\n'), ctx);
   return { ctx, stack, built: () => built };
 }
@@ -99,6 +99,32 @@ test('after a swipe the cards behind are kept (their photo is already drawn), an
   assert.equal(stack.children[2], second, 'the card behind moved up; same element');
   assert.equal(stack.children[2]._profileId, 'p1');
   assert.equal(stack.children.length, 3);
+});
+
+test('a saved card without a photo is drawn again when the fresh profile with the photo arrives', () => {
+  // Discover first shows saved cards; they keep only web photo links, so a card can start
+  // without its photo. Keeping that card after the fresh profile came left it grey for good.
+  const { ctx, stack, built } = discoverContext([{ id: 'ada', name: 'Ada', photos: [] }, ...people(3)]);
+  ctx.renderCardStack();
+  const first = stack.children[2];
+  assert.equal(first._profileId, 'ada');
+  ctx.profileStack = [{ id: 'ada', name: 'Ada', photos: ['https://x/ada.jpg'] }, ...people(3)];
+  const before = built();
+  ctx.renderCardStack();
+  assert.notEqual(stack.children[2], first, 'the photo-less card was replaced');
+  assert.equal(stack.children[2]._profileId, 'ada');
+  assert.equal(built(), before + 1, 'only that card was drawn again');
+  assert.equal(stack.children.length, 3);
+});
+
+test('the top card is not swapped while it is flying off', () => {
+  const { ctx, stack } = discoverContext([{ id: 'ada', name: 'Ada', photos: [] }, ...people(3)]);
+  ctx.renderCardStack();
+  const first = stack.children[2];
+  first._leaving = true;
+  ctx.profileStack = [{ id: 'ada', name: 'Ada', photos: ['https://x/ada.jpg'] }, ...people(3)];
+  ctx.renderCardStack();
+  assert.equal(stack.children[2], first);
 });
 
 test('only the top card gets its own graphics layer and a shadow', () => {
