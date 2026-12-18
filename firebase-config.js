@@ -716,6 +716,14 @@ async function fetchRealUsersFromFirestore() {
     if (Number(prefs.maxAge) >= 18) params.set('maxAge', String(prefs.maxAge));
     if (me.interestedIn) params.set('interestedIn', String(me.interestedIn));
     if (prefs.verifiedOnly) params.set('verifiedOnly', '1');
+    // Settings > Distance, applied on the server so it can page past people who are too far.
+    if (Number(prefs.maxDistance) >= 1) params.set('maxDistance', String(Math.floor(Number(prefs.maxDistance))));
+    // This phone's own spot (already rounded to about 1 km), so distances show straight away.
+    const myGeo = window.__myGeo;
+    if (myGeo && Number.isFinite(myGeo.lat) && Number.isFinite(myGeo.lng)) {
+      params.set('lat', String(myGeo.lat));
+      params.set('lng', String(myGeo.lng));
+    }
     const res = await fetch(BACKEND_URL + '/discovery?' + params.toString(), { headers });
     const data = await res.json().catch(() => ({}));
     if (!res.ok || !data.success) {
@@ -737,6 +745,31 @@ async function fetchRealUsersFromFirestore() {
     return [];
   }
 }
+// The phone's rough location (rounded to about 1 km) for distances on Discover cards. The
+// server keeps it where only it can read it, and other people only ever see a whole-km distance.
+async function saveMyLocationToBackend(lat, lng) {
+  if (!fbAuth?.currentUser) return false;
+  try {
+    const headers = await getBackendAuthHeaders();
+    const res = await fetch(BACKEND_URL + '/me/location', { method: 'POST', headers, body: JSON.stringify({ lat, lng }) });
+    return res.ok;
+  } catch (_) {
+    return false;
+  }
+}
+async function clearMyLocationInBackend() {
+  if (!fbAuth?.currentUser) return false;
+  try {
+    const headers = await getBackendAuthHeaders();
+    const res = await fetch(BACKEND_URL + '/me/location', { method: 'DELETE', headers });
+    return res.ok;
+  } catch (_) {
+    return false;
+  }
+}
+window.saveMyLocationToBackend = saveMyLocationToBackend;
+window.clearMyLocationInBackend = clearMyLocationInBackend;
+
 // People search runs on the backend (GET /profiles/search), which queries name prefixes and
 // returns at most 20 active, unblocked people. It used to download every public profile.
 async function searchUsersInFirestore(queryText) {

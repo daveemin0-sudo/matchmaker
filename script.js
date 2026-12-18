@@ -936,7 +936,7 @@ function saveDiscoveryCache() {
       const web = (u) => typeof u === 'string' && /^https:\/\//.test(u);
       const keep = (profileStack || []).filter(p => p && p.id && !DUMMY_USER_IDS.includes(p.id)).slice(0, DISCOVERY_CACHE_MAX).map(p => {
         const out = {};
-        ['id', 'name', 'displayName', 'age', 'gender', 'city', 'bio', 'intent', 'isVerified', 'isRealUser', 'distance', 'job', 'education', 'height', 'zodiac', 'lastActive'].forEach(k => { if (p[k] !== undefined && typeof p[k] !== 'object') out[k] = typeof p[k] === 'string' ? p[k].slice(0, 600) : p[k]; });
+        ['id', 'name', 'displayName', 'age', 'gender', 'city', 'bio', 'intent', 'isVerified', 'isRealUser', 'distance', 'distanceKm', 'distanceApprox', 'job', 'education', 'height', 'zodiac', 'lastActive'].forEach(k => { if (p[k] !== undefined && typeof p[k] !== 'object') out[k] = typeof p[k] === 'string' ? p[k].slice(0, 600) : p[k]; });
         if (Array.isArray(p.tags)) out.tags = p.tags.slice(0, 12);
         if (Array.isArray(p.interests)) out.interests = p.interests.slice(0, 12);
         out.image = web(p.image) ? p.image : '';
@@ -4565,6 +4565,7 @@ function widenDiscoveryDistance() {
   showToast(`Showing people up to ${settings.maxDistance} km away`, 'info');
   if (typeof updateFilterActiveDot === 'function') updateFilterActiveDot();
   refreshStack();
+  if (typeof refetchDiscoveryForDistance === 'function') refetchDiscoveryForDistance();
 }
 window.widenDiscoveryDistance = widenDiscoveryDistance;
 
@@ -16424,6 +16425,7 @@ function updateDistanceSetting() {
   updateSliderGradient(slider);
   saveToStorage();
   if (typeof applyDiscoveryFilters === 'function') applyDiscoveryFilters();
+  if (typeof refetchDiscoveryForDistance === 'function') refetchDiscoveryForDistance();
 }
 
 function updateAgeSetting() {
@@ -16580,7 +16582,7 @@ function getMatchingProfilesCount(criteria) {
     const age = parseInt(p.age, 10);
     if (!isNaN(age) && (age < criteria.minAge || age > criteria.maxAge)) return false;
 
-    const dist = parseInt(String(p.distance || '').replace(/[^0-9]/g, ''), 10);
+    const dist = profileDistanceKm(p);
     if (!isNaN(dist) && dist > criteria.maxDistance) return false;
 
 
@@ -16788,12 +16790,9 @@ function applyDiscoveryFilters(options = {}) {
       if (age < minAge || age > maxAge) return false;
     }
 
-    // Same (city-level) distance the card shows; real profiles have no stored distance.
-    const distText = String((typeof getDynamicProfileDistance === 'function' ? getDynamicProfileDistance(p) : '') || p.distance || '');
-    const dist = /\d/.test(distText) ? parseFloat(distText.replace(/[^0-9.]/g, '')) / (/\bm away$/.test(distText) ? 1000 : 1) : NaN;
-    if (!isNaN(dist) && dist > 0) {
-      if (dist > maxDistance) return false;
-    }
+    // The distance the card shows (from the server for real people). Unknown: still shown.
+    const dist = profileDistanceKm(p);
+    if (!isNaN(dist) && dist > maxDistance) return false;
 
     if (intent && intent !== 'all') {
       const pIntent = normalizeIntent(p.intent);
@@ -16869,7 +16868,7 @@ function openProfileDetailSheet(profileId, event, opts = {}) {
 
   const intentKey = normalizeIntent(profile.intent);
   const intentLabel = INTENT_LABELS[intentKey] ? `Looking for ${INTENT_LABELS[intentKey]}` : '';
-  const distanceStr = typeof getDynamicProfileDistance === 'function' ? getDynamicProfileDistance(profile) : (profile.distance || '');
+  const distanceStr = typeof getDynamicProfileDistance === 'function' ? getDynamicProfileDistance(profile, { noCity: true }) : (profile.distance || '');
   const location = profile.location || profile.city || '';
   const isVerified = Boolean(profile.isVerified || profile.verified);
   const icon = (name, cls = 'i-sm') => `<svg class="i ${cls}" aria-hidden="true"><use href="#i-${name}"/></svg>`;
@@ -22234,88 +22233,114 @@ function initSwipeResetTimer() {
 window.initSwipeResetTimer = initSwipeResetTimer;
 
 // ==========================================================
-// REAL GPS GEOLOCATION & DYNAMIC DISTANCE
+// DISTANCE ON DISCOVER CARDS
 // ==========================================================
-const NIGERIAN_CITIES_COORDS = {
-  'victoria island': { lat: 6.4281, lng: 3.4219 },
-  'ikoyi': { lat: 6.4549, lng: 3.4358 },
-  'lekki': { lat: 6.4474, lng: 3.4849 },
-  'ikeja': { lat: 6.5954, lng: 3.3364 },
-  'yaba': { lat: 6.5095, lng: 3.3711 },
-  'surulere': { lat: 6.4969, lng: 3.3515 },
-  'gbagada': { lat: 6.5540, lng: 3.3850 },
-  'ajah': { lat: 6.4698, lng: 3.5852 },
-  'lagos': { lat: 6.4549, lng: 3.4246 },
-  'abuja': { lat: 9.0765, lng: 7.3986 },
-  'port harcourt': { lat: 4.8156, lng: 7.0498 },
-  'ibadan': { lat: 7.3775, lng: 3.9470 },
-  'enugu': { lat: 6.4584, lng: 7.5464 }
-};
+// The phone's location (when the person allows it) is rounded to about 1 km and sent to the
+// server, which works out each person's distance. Other people's coordinates never reach this
+// phone: Discover only gets a whole-km distanceKm, and distanceApprox when a city name stood in.
+const GEO_SENT_KEY = 'hmbs_geo_sent';
+const GEO_RESEND_MS = 24 * 60 * 60 * 1000;
+const roundGeo = (n) => Math.round(Number(n) * 100) / 100;
 
-let _userGeoCoords = null;
-
-function initUserGeolocation() {
-  if ('geolocation' in navigator) {
-    try {
-      const cached = localStorage.getItem('hmbs_user_coords');
-      if (cached) _userGeoCoords = JSON.parse(cached);
-    } catch (_) {}
-
-    navigator.geolocation.getCurrentPosition(
-      pos => {
-        _userGeoCoords = {
-          lat: pos.coords.latitude,
-          lng: pos.coords.longitude
-        };
-        try {
-          localStorage.setItem('hmbs_user_coords', JSON.stringify(_userGeoCoords));
-        } catch (_) {}
-      },
-      () => {
-        // Fallback default: Victoria Island, Lagos
-        if (!_userGeoCoords) _userGeoCoords = { lat: 6.4281, lng: 3.4219 };
-      },
-      { timeout: 8000, maximumAge: 3600000 }
-    );
+function sendMyGeoWhenSignedIn(geo, tries = 0) {
+  const signedIn = typeof fbAuth !== 'undefined' && fbAuth?.currentUser;
+  if (!signedIn || typeof saveMyLocationToBackend !== 'function') {
+    if (tries < 6) setTimeout(() => sendMyGeoWhenSignedIn(geo, tries + 1), 5000);
+    return;
   }
+  let last = null;
+  try { last = JSON.parse(localStorage.getItem(GEO_SENT_KEY) || 'null'); } catch (_) {}
+  const same = last && last.lat === geo.lat && last.lng === geo.lng && Date.now() - Number(last.at || 0) < GEO_RESEND_MS;
+  if (same) return;
+  saveMyLocationToBackend(geo.lat, geo.lng).then(ok => {
+    if (!ok) return;
+    try { localStorage.setItem(GEO_SENT_KEY, JSON.stringify({ ...geo, at: Date.now() })); } catch (_) {}
+    // First time this phone shares a spot: reload Discover so the cards get their distances.
+    if (!last && typeof loadProfilesForDiscovery === 'function') loadProfilesForDiscovery();
+  });
+}
+
+/* In the Android app, the location prompt waits until the first-time permission walk-through
+   (notifications, microphone and camera) has finished, so two system prompts never collide. */
+function afterPhoneSetup() {
+  const native = typeof nativePushPlugin === 'function' && nativePushPlugin();
+  if (!native) return Promise.resolve();
+  const t0 = Date.now();
+  return new Promise(resolve => {
+    const tick = () => {
+      if (document.getElementById('phoneSetup')) return setTimeout(tick, 1000);
+      if (window._pushStatus || Date.now() - t0 > 30000) return setTimeout(resolve, 1500);
+      setTimeout(tick, 1000);
+    };
+    tick();
+  });
+}
+
+async function initUserGeolocation() {
+  // Raw coordinates used to be cached here; nothing needs them on the phone any more.
+  try { localStorage.removeItem('hmbs_user_coords'); } catch (_) {}
+  if (!('geolocation' in navigator)) return;
+  await afterPhoneSetup();
+  navigator.geolocation.getCurrentPosition(
+    pos => {
+      const geo = { lat: roundGeo(pos.coords.latitude), lng: roundGeo(pos.coords.longitude) };
+      window.__myGeo = geo;
+      sendMyGeoWhenSignedIn(geo);
+    },
+    err => {
+      // Location turned off: forget the spot this phone shared, so distances go back to the
+      // city on the profile. (No made-up default spot: that showed wrong distances.)
+      window.__myGeo = null;
+      if (err && err.code === 1) {
+        let had = false;
+        try { had = Boolean(localStorage.getItem(GEO_SENT_KEY)); localStorage.removeItem(GEO_SENT_KEY); } catch (_) {}
+        if (had && typeof clearMyLocationInBackend === 'function') clearMyLocationInBackend();
+      }
+    },
+    { enableHighAccuracy: false, timeout: 10000, maximumAge: 30 * 60 * 1000 }
+  );
 }
 window.initUserGeolocation = initUserGeolocation;
 
-function calculateDistanceKm(lat1, lon1, lat2, lon2) {
-  const R = 6371; // Earth's radius in km
-  const dLat = (lat2 - lat1) * Math.PI / 180;
-  const dLon = (lon2 - lon1) * Math.PI / 180;
-  const a =
-    Math.sin(dLat / 2) * Math.sin(dLat / 2) +
-    Math.cos(lat1 * Math.PI / 180) * Math.cos(lat2 * Math.PI / 180) *
-    Math.sin(dLon / 2) * Math.sin(dLon / 2);
-  const c = 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
-  return R * c;
+/* Distance in km for filtering: the server's figure for real people, the sample text for demo
+   profiles, NaN when unknown. */
+function profileDistanceKm(p) {
+  if (!p) return NaN;
+  if (typeof p.distanceKm === 'number' && Number.isFinite(p.distanceKm)) return p.distanceKm;
+  const text = String(p.distance || '');
+  if (!/\d/.test(text)) return NaN;
+  const n = parseFloat(text.replace(/[^0-9.]/g, ''));
+  return /\bm(\s+away)?$/.test(text.trim()) ? n / 1000 : n;
 }
-window.calculateDistanceKm = calculateDistanceKm;
+window.profileDistanceKm = profileDistanceKm;
 
-function getDynamicProfileDistance(profile) {
+/* "9 km away", "Less than 1 km away", or "About 120 km away" when it comes from city names.
+   With no distance, the card shows the person's city instead (opts.noCity leaves it out, for
+   places that already show the city). */
+function getDynamicProfileDistance(profile, opts = {}) {
   if (!profile) return '';
-  if (_userGeoCoords) {
-    let targetCoords = profile.coords;
-    if (!targetCoords && (profile.location || profile.city)) {
-      const locLower = (profile.location || profile.city || '').toLowerCase();
-      for (const [cityName, coords] of Object.entries(NIGERIAN_CITIES_COORDS)) {
-        if (locLower.includes(cityName)) {
-          targetCoords = coords;
-          break;
-        }
-      }
+  const city = String(profile.city || profile.location || '').split(',')[0].trim();
+  if (typeof profile.distanceKm === 'number' && Number.isFinite(profile.distanceKm)) {
+    const km = Math.max(0, Math.round(profile.distanceKm));
+    if (profile.distanceApprox) {
+      if (km < 5) return opts.noCity ? '' : (city || 'Near you');
+      return `About ${km} km away`;
     }
-    if (targetCoords) {
-      const km = calculateDistanceKm(_userGeoCoords.lat, _userGeoCoords.lng, targetCoords.lat, targetCoords.lng);
-      if (km < 1) return `${Math.max(200, Math.round(km * 1000))} m away`;
-      return `${km.toFixed(1)} km away`;
-    }
+    return km < 1 ? 'Less than 1 km away' : `${km} km away`;
   }
+  if (profile.isRealUser) return opts.noCity ? '' : city;
   return profile.distance || '';
 }
 window.getDynamicProfileDistance = getDynamicProfileDistance;
+
+// After the distance limit changes, ask the server again: it pages past people who are too far.
+let _distanceRefetchTimer = null;
+function refetchDiscoveryForDistance() {
+  if (typeof isRealUserLoggedIn !== 'function' || !isRealUserLoggedIn()) return;
+  clearTimeout(_distanceRefetchTimer);
+  _distanceRefetchTimer = setTimeout(() => { if (typeof loadProfilesForDiscovery === 'function') loadProfilesForDiscovery(); }, 700);
+}
+window.refetchDiscoveryForDistance = refetchDiscoveryForDistance;
 
 // ==========================================================
 // POLISHED SUPER LIKE WITH STARBURST ANIMATION
