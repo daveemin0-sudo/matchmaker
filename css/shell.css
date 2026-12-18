@@ -65,10 +65,16 @@ body { height: 100dvh; }
   gap: var(--s-2);
   min-height: calc(var(--bar-h) + var(--safe-top));
   padding: var(--safe-top) var(--s-3) 0 var(--s-4);
-  background: var(--bg);
-  border-bottom: 1px solid var(--border);
+  /* No strip of its own: the page's background (glow, colour, pattern or scene) runs up
+     behind the title and buttons, under the status bar, to the top edge of the screen. */
+  background: transparent;
+  border-bottom: 1px solid transparent;
   box-sizing: border-box;
+  transition: border-color var(--dur-2);
 }
+/* Lists scroll below the bar, never under it. Once the page is scrolled, a faint line marks
+   where it ends, so the cut-off row doesn't look like a mistake. */
+.app-header.is-scrolled { border-bottom-color: var(--border); }
 .header-left { display: flex; align-items: center; gap: var(--s-1); min-width: 0; }
 .header-title-wrap { display: flex; align-items: center; gap: var(--s-2); min-width: 0; }
 .header-right { display: flex; align-items: center; gap: var(--s-1); }
