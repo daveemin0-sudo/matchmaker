@@ -6706,13 +6706,14 @@ function updateUserPresence(isOnline) {
     if (_presenceHiddenWritten) return;
     _presenceHiddenWritten = true;
     const del = firebase.firestore.FieldValue.delete();
-    fbDb.collection('presence').doc(uid).set({ hidden: true, isOnline: false, lastSeen: del, updatedAt: del }, { merge: true }).catch(() => { _presenceHiddenWritten = false; });
+    fbDb.collection('presence').doc(uid).set({ hidden: true, isOnline: false, lastSeen: del, updatedAt: del, signedIn: true }, { merge: true }).catch(() => { _presenceHiddenWritten = false; });
     fbDb.collection('users').doc(uid).set({ isOnline: false, lastSeen: del }, { merge: true }).catch(() => {});
     return;
   }
   const payload = {
     isOnline: Boolean(isOnline),
     hidden: false,
+    signedIn: true,
     lastSeen: firebase.firestore.FieldValue.serverTimestamp(),
     updatedAt: now
   };
@@ -6734,6 +6735,15 @@ function updateUserPresence(isOnline) {
     updatedAt: now
   };
 }
+
+// Logging out: offline and signed out (needs the session; never blocks sign-out for long).
+async function markSignedOutPresence() {
+  if (typeof fbDb === 'undefined' || !fbDb || typeof fbAuth === 'undefined' || !fbAuth?.currentUser) return;
+  const uid = fbAuth.currentUser.uid;
+  const write = fbDb.collection('presence').doc(uid).set({ isOnline: false, signedIn: false }, { merge: true }).catch(() => {});
+  await Promise.race([write, new Promise(r => setTimeout(r, 2500))]);
+}
+window.markSignedOutPresence = markSignedOutPresence;
 
 let _lastPresenceActivityPing = 0;
 function pingUserPresenceActivity() {
@@ -13068,7 +13078,12 @@ async function startPeerCall(type) {
           matchId: matchId
         })
       }).then(r => r && r.json ? r.json() : null).then(d => {
-        if (d && d.devices === 0 && activeCallIsRinging) {
+        if (!d || activeCallId !== callRef.id || !activeCallIsRinging) return;
+        if (d.reachable === false) {
+          // Logged out, or no device and the app isn't open anywhere: nothing can ring, so say
+          // so now instead of ringing for 45 seconds. The server has ended the call too.
+          showCallUnavailable(type, partner);
+        } else if (d.devices === 0) {
           showToast(`${partner.name || 'They'} will only see your call if the app is open: notifications are off on their phone.`, 'info', 6000);
         }
       }).catch(e => console.warn('Incoming call push notification failed:', e.message));
@@ -13107,6 +13122,8 @@ async function startPeerCall(type) {
       }
       if (data.status === 'declined') {
         endCall(true, 'declined');
+      } else if (data.status === 'ended' && data.unavailable && !pc.currentRemoteDescription) {
+        showCallUnavailable(type, partner);
       } else if (data.status === 'ended' && data.busy && !pc.currentRemoteDescription) {
         // They're on another call (WhatsApp, a phone call or another Hook Me call), or their
         // microphone was taken by one when they answered.
@@ -13252,6 +13269,12 @@ function showCallOutcomeThenEnd(type, label, toastText, logStatus) {
   updateCallUi(type, label);
   if (toastText) showToast(toastText, 'info', 4000);
   setTimeout(() => { if (activeCallId === id) endCall(false, logStatus); }, 2200);
+}
+
+// The person can't get the call at all (logged out, or no device and the app closed).
+function showCallUnavailable(type, partner) {
+  const first = String((partner && partner.name) || 'They').split(' ')[0];
+  showCallOutcomeThenEnd(type, 'Unavailable', `${first} isn’t available for calls right now. Send them a message instead.`, 'no_answer');
 }
 
 // The microphone has worked for a call on this phone or browser before, so a quick check
@@ -18090,6 +18113,9 @@ async function handleLogout(skipConfirm) {
   try {
     if (typeof unregisterThisDeviceFromPush === 'function') await unregisterThisDeviceFromPush();
   } catch (_) {}
+  // Tell the server this account isn't open here any more, so a call to it ends straight away
+  // as unavailable instead of ringing with no one there.
+  try { await markSignedOutPresence(); } catch (_) {}
 
   // Purge all user-scoped data, in-memory state, IndexedDB, and listeners
   try {
