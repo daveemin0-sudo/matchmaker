@@ -2691,8 +2691,13 @@ async function saveFcmToken(token, platform = 'web') {
 // still signed in. Never throws and never blocks sign-out for more than ~4 s.
 async function unregisterThisDeviceFromPush() {
   if (!fbAuth?.currentUser) return;
-  const token = window._fcmToken;
   const work = (async () => {
+    // The token may not have been loaded yet this session (signed out soon after opening the
+    // app): ask for it, so this device still stops ringing for the account that left.
+    let token = window._fcmToken;
+    if (!token) {
+      try { const plugin = nativePushPlugin(); if (plugin) token = (await plugin.getToken())?.token || null; } catch (_) {}
+    }
     if (token) {
       try {
         const headers = await getBackendAuthHeaders();

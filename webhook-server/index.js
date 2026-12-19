@@ -3866,6 +3866,49 @@ async function callerPhotoFor(uid, userData) {
   return url || '';
 }
 
+/*
+ * Can a call reach this person at all? With no push device (signed out everywhere, or never
+ * allowed notifications) the only way it rings is the app being open somewhere. Their presence
+ * record says that: signedIn is false once they log out, and the app writes a heartbeat while
+ * open. Hidden presence (last seen set to nobody) tells us nothing, so it counts as reachable,
+ * as before. Without this, a call to a logged-out account rang for 45 seconds with no one there.
+ */
+const CALL_PRESENCE_ONLINE_MS = 3.5 * 60 * 1000;   // same window as "Active now" in the app
+const CALL_PRESENCE_RECENT_MS = 10 * 60 * 1000;    // app open in a background tab
+const presenceMillis = (v) => (v && typeof v.toMillis === 'function' ? v.toMillis() : (typeof v === 'number' ? v : 0));
+async function callReachableWithoutPush(uid) {
+  let p = null;
+  try {
+    const snap = await db.collection('presence').doc(uid).get();
+    p = snap.exists ? (snap.data() || {}) : null;
+  } catch (_) { return true; } // can't tell: keep ringing as before
+  if (!p) return false;
+  if (p.signedIn === false) return false;
+  if (p.hidden) return true;
+  const last = Math.max(presenceMillis(p.lastSeen), presenceMillis(p.updatedAt));
+  if (!last) return false;
+  const age = Date.now() - last;
+  if (p.isOnline && age < CALL_PRESENCE_ONLINE_MS) return true;
+  return age < CALL_PRESENCE_RECENT_MS;
+}
+
+// Ends a still-ringing call as unavailable, so the caller's screen says so and the other
+// person's app doesn't ring later for a call nobody is waiting on.
+async function endCallAsUnavailable(matchId, callId, callerId, calleeId) {
+  if (!callId || !/^[A-Za-z0-9_\-]{1,200}$/.test(callId)) return;
+  const ref = db.collection('matches').doc(matchId).collection('calls').doc(callId);
+  try {
+    await db.runTransaction(async (tx) => {
+      const snap = await tx.get(ref);
+      const d = snap.exists ? (snap.data() || {}) : null;
+      if (!d || d.status !== 'ringing' || d.callerId !== callerId || d.calleeId !== calleeId) return;
+      tx.set(ref, { status: 'ended', unavailable: true, endedAt: admin.firestore.FieldValue.serverTimestamp() }, { merge: true });
+    });
+  } catch (err) {
+    console.warn('Could not end unavailable call:', err.message);
+  }
+}
+
 app.post('/fcm/incoming-call', requireAuth, async (req, res) => {
   if (!(await persistentRateLimit('call-push:' + req.user.uid, 20, 10 * 60 * 1000))) return res.status(429).json({ success: false, error: 'Too many requests. Please try again later.' });
   const { toUserId, callType, callId, matchId } = req.body || {};
@@ -3895,7 +3938,16 @@ app.post('/fcm/incoming-call', requireAuth, async (req, res) => {
         actionToken: makePushActionToken(partnerId, String(matchId))
       }
     });
-    return res.json({ success: true, devices: pushResult?.devices || 0, delivered: (pushResult?.sent || 0) > 0 });
+    const devices = pushResult?.devices || 0;
+    const delivered = (pushResult?.sent || 0) > 0;
+    // Nowhere to ring: no device took the push and the app isn't open anywhere (for example
+    // they logged out). End the call now as unavailable instead of ringing for nothing.
+    const reachable = delivered || (await callReachableWithoutPush(partnerId));
+    if (!reachable) {
+      await endCallAsUnavailable(String(matchId), String(callId || ''), req.user.uid, partnerId);
+      console.log(`[call] ${req.user.uid} -> ${partnerId}: unavailable (no device, not signed in or app not open)`);
+    }
+    return res.json({ success: true, devices, delivered, reachable });
   } catch (err) {
     console.error('Call push error:', err.message);
     return res.status(500).json({ error: 'Could not send call notification.' });
