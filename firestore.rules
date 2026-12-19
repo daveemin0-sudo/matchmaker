@@ -55,7 +55,10 @@ service cloud.firestore {
         'referralCode','referralCount','referralDays','referredBy','vipSource',
         // One phone number, one account: the server saves the number after checking no other
         // account has it (POST /phone/claim, /auth/verify-phone).
-        'phone'];
+        'phone',
+        // Usernames are unique: the server saves one after checking no other account has it
+        // (POST /usernames/claim).
+        'username','usernameUpdatedAt'];
     }
 
     // ── users ───────────────────────────────────────────────────────────────
@@ -82,6 +85,12 @@ service cloud.firestore {
     // ── phone_numbers: which account owns each phone number. Server only, so nobody can
     // look up whose number it is or take one for themselves.
     match /phone_numbers/{phone} {
+      allow read, write: if false;
+    }
+
+    // ── usernames: which account owns each username. Server only, so nobody can look up
+    // whose name it is or take one for themselves.
+    match /usernames/{name} {
       allow read, write: if false;
     }
 

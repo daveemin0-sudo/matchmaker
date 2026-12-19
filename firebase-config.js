@@ -241,7 +241,7 @@ async function backendSignUp(email, password, userData) {
       id: user.uid,
       email: email,
       name: userData.name || 'User',
-      username: (userData.username || userData.name || 'user').toLowerCase().replace(/[^a-z0-9_]/g, '') || 'user',
+      // The username is saved by the server (claimAccountUsername), which keeps it unique.
       // Only what the person entered: no made-up age, gender, town or stock photo.
       age: Math.floor(age),
       bio: userData.bio || '',
@@ -467,7 +467,10 @@ function listenToAuthChanges() {
                    cleanPayload[k] = v;
                  }
                }
-               cleanPayload.username = targetUser.username || 'user';
+               // The username is the server's to save (POST /usernames/claim), so it isn't
+               // written here; one that's missing is chosen in the profile set-up.
+               delete cleanPayload.username;
+               delete cleanPayload.usernameUpdatedAt;
                try {
                  await fbDb.collection('users').doc(user.uid).set(cleanPayload, { merge: true });
                } catch (e) {
@@ -1858,6 +1861,61 @@ async function claimAccountPhone(phoneNumber) {
 }
 window.checkPhoneAvailable = checkPhoneAvailable;
 window.claimAccountPhone = claimAccountPhone;
+
+// Usernames are unique. checkUsernameAvailable asks whether a username is free (or, with no
+// username, for free ones made from the name) and answers
+// { ok, available, taken, error, suggestions }. ok:false means the server couldn't answer.
+// claimAccountUsername saves one to the signed-in account (the app can't write it itself) and
+// answers { ok, taken, username, error, suggestions }.
+async function checkUsernameAvailable(username, name) {
+  try {
+    const res = await fetch(BACKEND_URL + '/usernames/check', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ username: username || '', name: name || '' })
+    });
+    const data = await res.json().catch(() => ({}));
+    const suggestions = Array.isArray(data.suggestions) ? data.suggestions.slice(0, 6) : [];
+    if (!res.ok) return { ok: false, available: null, taken: false, error: data.error, suggestions: [] };
+    return {
+      ok: true,
+      available: data.available === true ? true : (data.available === false ? false : null),
+      taken: data.code === 'taken' || data.code === 'reserved',
+      code: data.code || '',
+      username: data.username || '',
+      error: data.error || '',
+      suggestions
+    };
+  } catch (err) {
+    console.warn('Username check unreachable:', err.message);
+    return { ok: false, available: null, taken: false, suggestions: [] };
+  }
+}
+
+async function claimAccountUsername(username) {
+  try {
+    const headers = await getBackendAuthHeaders();
+    const res = await fetch(BACKEND_URL + '/usernames/claim', {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({ username })
+    });
+    const data = await res.json().catch(() => ({}));
+    if (res.ok && data.success) return { ok: true, taken: false, username: data.username };
+    return {
+      ok: false,
+      taken: data.code === 'taken' || data.code === 'reserved',
+      invalid: data.code === 'invalid',
+      error: data.error,
+      suggestions: Array.isArray(data.suggestions) ? data.suggestions.slice(0, 6) : []
+    };
+  } catch (err) {
+    console.warn('Username claim unreachable:', err.message);
+    return { ok: false, taken: false, suggestions: [] };
+  }
+}
+window.checkUsernameAvailable = checkUsernameAvailable;
+window.claimAccountUsername = claimAccountUsername;
 
 // ----------------------------------------------------------
 // EMAIL CODES — a 6-digit code (sent by Termii from hookmebysam.com) confirms the email.

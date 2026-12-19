@@ -172,8 +172,8 @@ test('after the code, the phone number is not checked a second time, and the but
   assert.match(cs, /appState\.signupPhoneChecked === '\+234' \+ phone/);
   assert.match(cs, /sendingCode \? 'Sending code…' : 'Creating account…'/);
   assert.match(cs, /'Setting up your profile…'/);
-  // Publishing the profile and saving the phone number go at the same time.
-  assert.match(cs, /await Promise\.all\(\[publish, phoneSave\]\)/);
+  // Publishing the profile, saving the phone number and saving the username go at the same time.
+  assert.match(cs, /await Promise\.all\(\[publish, phoneSave, usernameSave\]\)/);
 });
 
 test('once the account exists, a later step failing never sends the person back to the form', () => {
