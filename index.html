@@ -40,23 +40,23 @@
   <link rel="preconnect" href="https://www.gstatic.com" crossorigin>
   <link rel="preconnect" href="https://firestore.googleapis.com" crossorigin>
   <link rel="preconnect" href="https://matchmaker-ohio.onrender.com" crossorigin>
-  <link rel="stylesheet" href="style.css?v=185.2">
-  <link rel="stylesheet" href="premium.css?v=185.2">
+  <link rel="stylesheet" href="style.css?v=186.1">
+  <link rel="stylesheet" href="premium.css?v=186.1">
   <link rel="preload" href="fonts/plus-jakarta-sans-latin-wght-normal.woff2" as="font" type="font/woff2" crossorigin>
-  <link rel="stylesheet" href="css/tokens.css?v=185.2">
-  <link rel="stylesheet" href="css/base.css?v=185.2">
-  <link rel="stylesheet" href="css/components.css?v=185.2">
-  <link rel="stylesheet" href="css/shell.css?v=185.2">
-  <link rel="stylesheet" href="css/auth.css?v=185.2">
-  <link rel="stylesheet" href="css/discovery.css?v=185.2">
-  <link rel="stylesheet" href="css/matches.css?v=185.2">
-  <link rel="stylesheet" href="css/paywall.css?v=185.2">
-  <link rel="stylesheet" href="css/inbox.css?v=185.2">
-  <link rel="stylesheet" href="css/chat.css?v=185.2">
-  <link rel="stylesheet" href="css/call.css?v=185.2">
-  <link rel="stylesheet" href="css/account.css?v=185.2">
-  <link rel="stylesheet" href="css/social.css?v=185.2">
-  <link rel="stylesheet" href="css/theme-bold.css?v=185.2">
+  <link rel="stylesheet" href="css/tokens.css?v=186.1">
+  <link rel="stylesheet" href="css/base.css?v=186.1">
+  <link rel="stylesheet" href="css/components.css?v=186.1">
+  <link rel="stylesheet" href="css/shell.css?v=186.1">
+  <link rel="stylesheet" href="css/auth.css?v=186.1">
+  <link rel="stylesheet" href="css/discovery.css?v=186.1">
+  <link rel="stylesheet" href="css/matches.css?v=186.1">
+  <link rel="stylesheet" href="css/paywall.css?v=186.1">
+  <link rel="stylesheet" href="css/inbox.css?v=186.1">
+  <link rel="stylesheet" href="css/chat.css?v=186.1">
+  <link rel="stylesheet" href="css/call.css?v=186.1">
+  <link rel="stylesheet" href="css/account.css?v=186.1">
+  <link rel="stylesheet" href="css/social.css?v=186.1">
+  <link rel="stylesheet" href="css/theme-bold.css?v=186.1">
   <meta name="theme-color" content="#0A0710" id="metaThemeColor">
   <!-- No automatic reload when an app update arrives: the service worker fetches the page,
        scripts and styles from the network first, so the app already opened on the newest code.
@@ -401,6 +401,16 @@
                 <svg class="i" aria-hidden="true"><use href="#i-user"/></svg>
                 <input class="input" id="signupName" type="text" placeholder="Your first name" autocomplete="given-name">
               </div>
+            </div>
+
+            <div class="field username-field">
+              <label class="field-label" for="signupUsername">Username</label>
+              <div class="input-wrap">
+                <span class="input-prefix" aria-hidden="true">@</span>
+                <input class="input has-prefix-sm" id="signupUsername" type="text" placeholder="pick_a_username" maxlength="30" autocomplete="off" autocorrect="off" autocapitalize="none" spellcheck="false" aria-describedby="signupUsernameStatus">
+              </div>
+              <p class="field-hint username-status" id="signupUsernameStatus" aria-live="polite">3 to 30 letters, numbers or underscores. People find you by it.</p>
+              <div class="username-suggestions" id="signupUsernameSuggest" hidden></div>
             </div>
 
             <div class="field">
@@ -2258,12 +2268,13 @@
           <label class="field-label" for="customUsernameInput">Username</label>
           <div class="input-wrap">
             <span class="input-prefix" aria-hidden="true">@</span>
-            <input class="input has-prefix-sm" id="customUsernameInput" type="text" placeholder="your_username" maxlength="30" autocomplete="off" autocorrect="off" autocapitalize="none" spellcheck="false" aria-describedby="usernameModalError">
+            <input class="input has-prefix-sm" id="customUsernameInput" type="text" placeholder="your_username" maxlength="30" autocomplete="off" autocorrect="off" autocapitalize="none" spellcheck="false" aria-describedby="usernameModalStatus usernameModalError">
           </div>
-          <p class="field-hint">3 to 30 letters, numbers or underscores.</p>
+          <p class="field-hint username-status" id="usernameModalStatus" aria-live="polite">3 to 30 letters, numbers or underscores.</p>
+          <div class="username-suggestions" id="usernameModalSuggest" hidden></div>
         </div>
         <p class="field-error" id="usernameModalError" role="alert"></p>
-        <button type="button" class="btn btn-primary btn-block" onclick="saveCustomUsername()">Save username</button>
+        <button type="button" class="btn btn-primary btn-block" id="saveUsernameBtn" onclick="saveCustomUsername()">Save username</button>
       </div>
     </div>
   </div>
@@ -2289,7 +2300,7 @@
   <!-- Paystack Inline Payment Gateway SDK -->
 
   <!-- Firebase v9 Compat SDKs (Auth, Firestore, Storage) -->
-  <script src="legal-content.js?v=185.2" defer></script>
+  <script src="legal-content.js?v=186.1" defer></script>
   <script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-app-compat.js"></script>
   <script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-auth-compat.js"></script>
   <script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-firestore-compat.js"></script>
@@ -2297,13 +2308,13 @@
   <script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-storage-compat.js"></script>
 
   <!-- Firebase & Paystack Adapter Module -->
-  <script src="firebase-config.js?v=185.2"></script>
+  <script src="firebase-config.js?v=186.1"></script>
 
   <!-- Main Application Logic -->
-  <script src="script.js?v=185.2"></script>
-  <script src="photo-editor.js?v=185.2"></script>
-  <script src="stickers.js?v=185.2"></script>
-  <script src="profile-view.js?v=185.2"></script>
+  <script src="script.js?v=186.1"></script>
+  <script src="photo-editor.js?v=186.1"></script>
+  <script src="stickers.js?v=186.1"></script>
+  <script src="profile-view.js?v=186.1"></script>
 
     <!-- =====================================================
          MODAL: PREVIEW AS MATCH (Interactive Discovery Card Preview)
@@ -2413,8 +2424,12 @@
         </div>
         <div class="field">
           <label class="field-label" for="obUsernameInput">Username</label>
-          <input class="input" id="obUsernameInput" type="text" autocomplete="username" maxlength="30" placeholder="e.g. alex_99" aria-describedby="obUsernameHelp">
-          <p class="field-hint" id="obUsernameHelp">3-30 letters, numbers, or underscores. This is your public handle.</p>
+          <div class="input-wrap">
+            <span class="input-prefix" aria-hidden="true">@</span>
+            <input class="input has-prefix-sm" id="obUsernameInput" type="text" autocomplete="off" autocorrect="off" autocapitalize="none" spellcheck="false" maxlength="30" placeholder="e.g. alex_99" aria-describedby="obUsernameHelp">
+          </div>
+          <p class="field-hint username-status" id="obUsernameHelp" aria-live="polite">3-30 letters, numbers, or underscores. This is your public handle.</p>
+          <div class="username-suggestions" id="obUsernameSuggest" hidden></div>
           <p class="field-error" id="obUsernameError" role="alert"></p>
         </div>
         <div class="field">
