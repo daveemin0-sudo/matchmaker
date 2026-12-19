@@ -9419,8 +9419,14 @@ function openPhotoVerification() {
       renderVerificationStatus();
       result('approved', 'You’re verified!', 'Your profile now shows the Verified badge.');
       try { navigator.vibrate && navigator.vibrate([30, 60, 30]); } catch (_) {}
+    } else if (data.status === 'rejected') {
+      // Decided automatically: the photos weren't usable or didn't match. Tell them why and let them retry.
+      currentUser.photoVerification = 'rejected';
+      currentUser.photoVerificationNote = data.note || '';
+      renderVerificationStatus();
+      result('error', 'Let’s try that again', data.note || 'We couldn’t verify those photos. Please try again.');
     } else {
-      currentUser.photoVerification = data.status === 'rejected' ? 'rejected' : 'pending';
+      currentUser.photoVerification = 'pending';
       renderVerificationStatus();
       result('pending', 'A person will check it', data.note || 'Usually within a day. We’ll show the badge as soon as it’s approved.');
     }

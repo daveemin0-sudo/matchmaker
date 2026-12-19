@@ -230,8 +230,8 @@
       .mobile-bar { display: flex; align-items: center; gap: 10px; position: sticky; top: 0; z-index: 10; padding: 10px 14px; background: color-mix(in srgb, var(--bg) 88%, transparent); backdrop-filter: blur(10px); border-bottom: 1px solid var(--line); }
       .mobile-bar img { width: 30px; height: 30px; border-radius: 9px; }
       .mobile-bar b { font-family: var(--font-head); font-size: 1.05rem; flex: 1; }
-      .tabbar { position: fixed; left: 0; right: 0; bottom: 0; z-index: 10; display: grid; grid-template-columns: repeat(5, 1fr); background: var(--surface); border-top: 1px solid var(--line); padding: 6px 6px calc(6px + var(--safe-b)); }
-      .tabbar a { position: relative; display: grid; justify-items: center; gap: 3px; padding: 6px 0; text-decoration: none; color: var(--text-3); font-size: .7rem; font-weight: 700; border-radius: 12px; }
+      .tabbar { position: fixed; left: 0; right: 0; bottom: 0; z-index: 10; display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); background: var(--surface); border-top: 1px solid var(--line); padding: 6px 6px calc(6px + var(--safe-b)); }
+      .tabbar a { position: relative; display: grid; justify-items: center; gap: 3px; padding: 6px 0; text-decoration: none; color: var(--text-3); font-size: .64rem; font-weight: 700; border-radius: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
       .tabbar a svg { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
       .tabbar a[aria-current="page"] { color: var(--brand); }
       .tabbar .count { position: absolute; top: 2px; left: calc(50% + 6px); min-width: 18px; height: 18px; padding: 0 5px; border-radius: 999px; background: var(--brand); color: var(--on-brand); font-size: .66rem; display: grid; place-items: center; }
@@ -247,6 +247,37 @@
     }
     @media (min-width: 821px) { .tabbar { display: none; } }
     @media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }
+    /* Automatic */
+    .auto-panel { margin-bottom: 20px; }
+    .auto-head { display: flex; justify-content: space-between; gap: 14px; flex-wrap: wrap; align-items: flex-start; margin-bottom: 14px; }
+    .auto-grid { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 10px; }
+    .auto-tile { padding: 14px; border-radius: var(--r-md); background: var(--surface-2); display: grid; gap: 4px; text-decoration: none; color: inherit; }
+    .auto-tile b { font-family: var(--font-head); font-size: 1.6rem; line-height: 1; }
+    .auto-tile span { font-size: .8rem; color: var(--text-2); font-weight: 600; }
+    .auto-tile.green b { color: var(--green); } .auto-tile.amber b { color: var(--amber); } .auto-tile.red b { color: var(--red); } .auto-tile.blue b { color: var(--blue); }
+    .stats-3 { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+    .act { display: grid; grid-template-columns: 40px minmax(0, 1fr) auto; gap: 12px; align-items: center; padding: 12px 16px; border-top: 1px solid var(--line); }
+    .act:first-child { border-top: 0; }
+    .act .dot { width: 40px; height: 40px; border-radius: 12px; display: grid; place-items: center; background: var(--surface-2); color: var(--text-2); }
+    .act .dot svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+    .act .dot.green { background: var(--green-bg); color: var(--green); } .act .dot.amber { background: var(--amber-bg); color: var(--amber); } .act .dot.red { background: var(--red-bg); color: var(--red); } .act .dot.blue { background: var(--blue-bg); color: var(--blue); }
+    .act b { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .act .why { font-size: .82rem; color: var(--text-2); }
+    .act.undone { opacity: .55; }
+    .act .btn svg { width: 16px; height: 16px; }
+    /* Members */
+    .search-bar { display: flex; align-items: center; gap: 10px; padding: 8px 8px 8px 16px; }
+    .search-bar svg { width: 20px; height: 20px; fill: none; stroke: var(--text-3); stroke-width: 2; stroke-linecap: round; flex: none; }
+    .search-bar input { border: 0; box-shadow: none !important; padding: 8px 0; background: transparent; }
+    .mcard { padding: 16px 18px; display: grid; gap: 14px; }
+    .mtop { display: flex; gap: 14px; align-items: flex-start; flex-wrap: wrap; }
+    .mtop .who { flex: 1; min-width: 200px; display: grid; gap: 4px; }
+    .mtop .who b { font-size: 1.05rem; }
+    .mfacts { display: grid; grid-template-columns: repeat(auto-fill, minmax(160px, 1fr)); gap: 8px 16px; font-size: .84rem; }
+    .mfacts div span { display: block; color: var(--text-3); font-size: .74rem; font-weight: 700; text-transform: uppercase; letter-spacing: .04em; }
+    .mfacts div { overflow-wrap: anywhere; }
+    @media (max-width: 960px) { .auto-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+    @media (max-width: 560px) { .auto-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } .stats-3 { grid-template-columns: minmax(0, 1fr); } .act { grid-template-columns: 36px minmax(0, 1fr); } .act > .btn { grid-column: 2; justify-self: start; } }
   .evidence { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 6px; }
 .evidence video { width: 160px; max-height: 120px; border-radius: 8px; background: #000; }
 .evidence .thumb img { filter: blur(6px); }
@@ -269,6 +300,10 @@
     <symbol id="ic-out" viewBox="0 0 24 24"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><path d="m16 17 5-5-5-5"/><path d="M21 12H9"/></symbol>
     <symbol id="ic-mega" viewBox="0 0 24 24"><path d="m3 11 18-5v12L3 14v-3z"/><path d="M11.6 16.8a3 3 0 1 1-5.8-1.6"/></symbol>
     <symbol id="ic-clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></symbol>
+    <symbol id="ic-bolt" viewBox="0 0 24 24"><path d="M13 2 4 14h7l-1 8 9-12h-7z"/></symbol>
+    <symbol id="ic-users" viewBox="0 0 24 24"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></symbol>
+    <symbol id="ic-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></symbol>
+    <symbol id="ic-undo" viewBox="0 0 24 24"><path d="M9 14 4 9l5-5"/><path d="M4 9h11a5 5 0 0 1 0 10h-3"/></symbol>
   </svg>
 
   <!-- Sign in -->
@@ -293,6 +328,8 @@
         <a href="#overview" data-view="overview"><svg><use href="#ic-home"/></svg>Overview</a>
         <a href="#verify" data-view="verify"><svg><use href="#ic-badge"/></svg>Verification<span class="count" data-count="verify"></span></a>
         <a href="#reports" data-view="reports"><svg><use href="#ic-flag"/></svg>Reports<span class="count" data-count="reports"></span></a>
+        <a href="#auto" data-view="auto"><svg><use href="#ic-bolt"/></svg>Automatic</a>
+        <a href="#members" data-view="members"><svg><use href="#ic-users"/></svg>Members</a>
         <a href="#security" data-view="security"><svg><use href="#ic-shield"/></svg>Security<span class="count" data-count="security"></span></a>
         <a href="#announce" data-view="announce"><svg><use href="#ic-mega"/></svg>Announcements</a>
       </nav>
@@ -323,6 +360,16 @@
             <a class="card stat" href="#security"><span class="ico red"><svg><use href="#ic-shield"/></svg></span><span class="num" id="statAlerts">–</span><span class="lbl">Security alerts</span></a>
             <a class="card stat" href="#verify"><span class="ico green"><svg><use href="#ic-badge"/></svg></span><span class="num" id="statAuto">–</span><span class="lbl">Verified automatically</span></a>
           </div>
+          <div class="card panel auto-panel">
+            <div class="auto-head"><div><h3>Handled automatically</h3><p class="muted" style="margin:0;font-size:.88rem">What the server decided by itself, so it didn’t wait for you. Anything here can be undone on the Automatic page.</p></div>
+              <div class="seg" id="autoRange" role="group" aria-label="Period"><button type="button" data-range="day" aria-pressed="true">24 hours</button><button type="button" data-range="week">7 days</button></div></div>
+            <div class="auto-grid" id="autoGrid"><div class="faint">Loading…</div></div>
+          </div>
+          <div class="stats stats-3">
+            <div class="card stat"><span class="ico"><svg><use href="#ic-users"/></svg></span><span class="num" id="statMembers">–</span><span class="lbl">Members</span></div>
+            <div class="card stat"><span class="ico green"><svg><use href="#ic-badge"/></svg></span><span class="num" id="statVerified">–</span><span class="lbl">Verified members</span></div>
+            <div class="card stat"><span class="ico red"><svg><use href="#ic-shield"/></svg></span><span class="num" id="statSuspended">–</span><span class="lbl">Suspended accounts</span></div>
+          </div>
           <div class="card panel">
             <h3>Tools</h3>
             <p class="muted" style="margin:0 0 12px">Rebuilds the public profile cards Discover uses from existing accounts. Safe to run again.</p>
@@ -333,8 +380,8 @@
 
         <!-- Verification -->
         <section data-page="verify" hidden>
-          <div class="page-head"><div><h2 id="verifyTitle">Photo verification</h2><p>Approve when the live photos are clearly the same person as the profile photos.</p></div>
-            <div class="tools"><span id="verifyStatus" class="faint"></span><button id="verifyRefreshBtn" class="btn btn-ghost btn-sm"><svg><use href="#ic-refresh"/></svg>Refresh</button></div></div>
+          <div class="page-head"><div><h2 id="verifyTitle">Photo verification</h2><p>Clear matches are verified automatically and unusable photos are sent back to retry. Only unclear ones wait here: approve when the live photos are clearly the same person as the profile photos.</p></div>
+            <div class="tools"><span id="verifyStatus" class="faint"></span><button id="verifyRecheckBtn" class="btn btn-ghost btn-sm"><svg><use href="#ic-bolt"/></svg>Check these again automatically</button><button id="verifyRefreshBtn" class="btn btn-ghost btn-sm"><svg><use href="#ic-refresh"/></svg>Refresh</button></div></div>
           <div id="verifyList" class="list"></div>
           <div id="autoWrap" hidden>
             <div class="page-head" style="margin-top:28px"><div><h2 style="font-size:1.2rem">Verified automatically</h2><p>Spot-check these. Revoke removes the badge.</p></div></div>
@@ -352,6 +399,30 @@
               <button id="refreshBtn" class="btn btn-ghost btn-sm"><svg><use href="#ic-refresh"/></svg>Refresh</button>
             </div></div>
           <div id="reportsList" class="list"></div>
+        </section>
+
+        <!-- Automatic actions -->
+        <section data-page="auto" hidden>
+          <div class="page-head"><div><h2>Automatic actions</h2><p id="autoCount">Not loaded</p><p class="faint" style="margin:4px 0 0;font-size:.84rem">Every decision the server made by itself: verified selfies, selfies sent back to retry, profiles hidden or accounts suspended after reports, and single mild reports closed after two quiet weeks. Undo puts things back the way they were.</p></div>
+            <div class="tools">
+              <div class="seg" id="autoFilter" role="group" aria-label="Show">
+                <button type="button" data-filter="all" aria-pressed="true">All</button><button type="button" data-filter="verification">Verification</button><button type="button" data-filter="report">Reports</button>
+              </div>
+              <button id="autoRefreshBtn" class="btn btn-ghost btn-sm"><svg><use href="#ic-refresh"/></svg>Refresh</button>
+            </div></div>
+          <div id="autoActions" class="card"></div>
+        </section>
+
+        <!-- Members -->
+        <section data-page="members" hidden>
+          <div class="page-head"><div><h2>Members</h2><p>Find someone by email, phone number, name or user ID, then manage their badge or account.</p></div></div>
+          <form class="search-bar card" id="memberSearch" autocomplete="off">
+            <svg><use href="#ic-search"/></svg>
+            <input id="memberQuery" type="search" placeholder="Email, phone (0803…), name or user ID" aria-label="Search members" minlength="2" required>
+            <button class="btn btn-primary btn-sm" type="submit">Search</button>
+          </form>
+          <p id="memberStatus" class="faint" style="margin:10px 4px 14px;font-size:.86rem"></p>
+          <div id="memberList" class="list"></div>
         </section>
 
         <!-- Security -->
@@ -418,8 +489,10 @@
       <a href="#overview" data-view="overview"><svg><use href="#ic-home"/></svg>Overview</a>
       <a href="#verify" data-view="verify"><svg><use href="#ic-badge"/></svg>Verify<span class="count" data-count="verify"></span></a>
       <a href="#reports" data-view="reports"><svg><use href="#ic-flag"/></svg>Reports<span class="count" data-count="reports"></span></a>
+      <a href="#auto" data-view="auto"><svg><use href="#ic-bolt"/></svg>Auto</a>
+      <a href="#members" data-view="members"><svg><use href="#ic-users"/></svg>People</a>
       <a href="#security" data-view="security"><svg><use href="#ic-shield"/></svg>Security<span class="count" data-count="security"></span></a>
-      <a href="#announce" data-view="announce"><svg><use href="#ic-mega"/></svg>Announce</a>
+      <a href="#announce" data-view="announce"><svg><use href="#ic-mega"/></svg>News</a>
     </nav>
   </div>
 
@@ -586,7 +659,7 @@ window.matchMedia("(prefers-color-scheme: dark)").addEventListener("change", () 
 applyTheme(document.documentElement.getAttribute("data-theme-pref") || "auto");
 
 // ---------- Navigation ----------
-const VIEWS = ["overview", "verify", "reports", "security", "announce"];
+const VIEWS = ["overview", "verify", "reports", "auto", "members", "security", "announce"];
 function showView() {
   const v = VIEWS.includes(location.hash.slice(1)) ? location.hash.slice(1) : "overview";
   document.querySelectorAll("[data-page]").forEach(s => { s.hidden = s.dataset.page !== v; });
@@ -634,14 +707,15 @@ function caseCardHtml(c, i) {
       ${groups[g][0] ? `<button type="button" class="thumb case-thumb" data-group="${esc(g)}" data-index="0" aria-label="View photos"><img src="${esc(sized(groups[g][0].url, 120))}" alt="" loading="lazy"></button>` : '<span class="avatar"></span>'}
       <div class="who"><b>${esc(c.name)}</b>${c.verified ? ' <span class="chip blue">Verified</span>' : ""}
         <div class="meta"><code>${esc(c.uid)}</code><span>${esc(c.reporters)} ${c.reporters === 1 ? "person" : "people"} reported</span><span>${esc(timeAgo(c.lastReportAt))}</span></div></div>
-      ${closed ? `<span class="chip ${c.decision === "suspend" ? "red" : "green"}">${c.decision === "suspend" ? "Suspended" : "Restored"}</span>` : priorityChip(c.score)}
-      ${c.hidden && !closed ? '<span class="chip red">Hidden automatically</span>' : ""}
+      ${closed ? (c.decision === "auto_dismissed" ? "" : `<span class="chip ${c.decision === "suspend" ? "red" : "green"}">${c.decision === "suspend" ? "Suspended" : "Restored"}</span>`) : priorityChip(c.score)}
+      ${c.suspendedBy === "auto" && !closed ? '<span class="chip red">Suspended automatically</span>' : c.hidden && !closed ? '<span class="chip red">Hidden automatically</span>' : ""}
+      ${closed && c.decision === "auto_dismissed" ? '<span class="chip">Closed automatically</span>' : ""}
     </div>
     <div class="reasons">${reasons}</div>
     <div class="case-reports">${(c.reports || []).map(r => `<div class="case-report"><b>${esc(REASON_LABEL[r.reason] || r.reason)}</b>${r.details ? ` <span>“${esc(r.details)}”</span>` : ""}${evidenceHtml(r, g)}
       <div class="meta">${esc(timeAgo(r.createdAt))}${trustLabel(r.trust)}</div></div>`).join("") || '<span class="faint">No details.</span>'}</div>
     ${closed ? "" : `<div class="ractions" style="justify-content:flex-end">
-      <button class="btn btn-ghost btn-sm" data-case="restore">${c.hidden ? "Restore profile" : "Dismiss reports"}</button>
+      <button class="btn btn-ghost btn-sm" data-case="restore">${c.suspendedBy === "auto" ? "Lift suspension" : c.hidden ? "Restore profile" : "Dismiss reports"}</button>
       <button class="btn btn-danger btn-sm" data-case="suspend">Suspend account</button></div>`}
   </article>`;
 }
@@ -704,6 +778,7 @@ const EVENT_LABELS = {
   origin_blocked: "Request from a website that is not allowed",
   user_reported: "User reported",
   auto_hidden: "Profile hidden automatically after several reports",
+  auto_suspended: "Account suspended automatically after strong reports",
   suspended_access: "Suspended account tried to use the app",
   account_deleted: "Account deleted",
   server_error: "Server error",
@@ -751,14 +826,14 @@ $("secRefreshBtn").addEventListener("click", loadSecurity);
 
 // ---------- Verification ----------
 const STEP_LABEL = { center: "Front", left: "Left", right: "Right" };
-const REASON_TEXT = { no_face: "No face", more_than_one_face: "More than one face", pose_not_seen: "Turn not seen", different_person: "Different person", no_profile_face: "No face in profile photos", profile_mismatch: "Doesn’t match profile", check_failed: "Server check failed", check_unfinished: "Check didn’t finish", incomplete: "Missing photos", no_front_frame: "No clear front photo", stub: "Not checked" };
+const REASON_TEXT = { no_face: "No face", more_than_one_face: "More than one face", pose_not_seen: "Turn not seen", turns_too_small: "Turns too small", different_person: "Different person", unsure_same_person: "Maybe a different person", no_profile_face: "No face in profile photos", profile_mismatch: "Doesn’t match profile", profile_unsure: "Weak match with profile", many_tries: "Tried 3 times today", check_failed: "Server check failed", check_unfinished: "Check didn’t finish", incomplete: "Missing photos", no_front_frame: "No clear front photo", stub: "Not checked" };
 function matchChip(c) {
   if (!c) return '<span class="chip">Not checked</span>';
   if (c.verdict) {
     const m = c.scores && c.scores.profileMatch;
     if (m == null) return '<span class="chip amber">No comparison</span>';
     const pct = Math.round(m * 100);
-    return `<span class="chip ${pct >= 70 ? "green" : pct >= 50 ? "amber" : "red"}">${esc(pct)}% match</span>`;
+    return `<span class="chip ${pct >= 50 ? "green" : pct >= 40 ? "amber" : "red"}">${esc(pct)}% match</span>`;
   }
   return '<span class="chip">Older app · phone check only</span>';
 }
@@ -836,6 +911,182 @@ async function decideVerification(e) {
 $("verifyList").addEventListener("click", decideVerification);
 $("autoList").addEventListener("click", decideVerification);
 
+$("verifyRecheckBtn").addEventListener("click", async () => {
+  const b = $("verifyRecheckBtn");
+  if (!(await ask({ title: "Check these again automatically?", text: "Runs the automatic face check again on every selfie waiting here. Clear matches get the badge, unusable photos are sent back to retry, and only unclear ones stay. It can take a minute.", confirm: "Check again" }))) return;
+  b.disabled = true; $("verifyStatus").textContent = "Checking…";
+  try {
+    const r = await api("/admin/verifications/recheck", { method: "POST", body: "{}" });
+    toast(r.finished === false ? "Still checking in the background. Results will show on the Automatic page." : r.checked ? `${r.approved} verified · ${r.rejected} sent back · ${r.stillPending} still need you` : "Nothing left to re-check");
+  } catch (err) { toast(err.message); }
+  b.disabled = false; loadVerifications(); loadAutoActions(); loadOverview();
+});
+
+// ---------- Overview numbers ----------
+let overviewData = null, autoRange = "day";
+const AUTO_TILES = [
+  ["verification_approved", "Selfies verified", "green"],
+  ["verification_rejected", "Sent back to retry", "amber"],
+  ["report_hidden", "Profiles hidden", "red"],
+  ["report_suspended", "Accounts suspended", "red"],
+  ["report_dismissed", "Quiet reports closed", "blue"]
+];
+function renderAutoGrid() {
+  const counts = (overviewData && overviewData.auto && overviewData.auto[autoRange]) || {};
+  $("autoGrid").innerHTML = AUTO_TILES.map(([k, label, tone]) => `<a class="auto-tile ${tone}" href="#auto"><b>${esc(counts[k] || 0)}</b><span>${esc(label)}</span></a>`).join("");
+}
+async function loadOverview() {
+  try {
+    overviewData = await api("/admin/overview");
+    const n = (v) => (v == null ? "–" : Number(v).toLocaleString());
+    $("statMembers").textContent = n(overviewData.members);
+    $("statVerified").textContent = n(overviewData.verified);
+    $("statSuspended").textContent = n(overviewData.suspended);
+    renderAutoGrid();
+  } catch (err) { $("autoGrid").innerHTML = `<div class="faint">${esc(err.message)}</div>`; }
+}
+$("autoRange").addEventListener("click", (e) => {
+  const b = e.target.closest("[data-range]"); if (!b) return;
+  autoRange = b.dataset.range;
+  $("autoRange").querySelectorAll("button").forEach(x => x.setAttribute("aria-pressed", x === b ? "true" : "false"));
+  renderAutoGrid();
+});
+
+// ---------- Automatic actions ----------
+const AUTO_META = {
+  verification_approved: { title: "Verified automatically", icon: "ic-badge", tone: "green", undo: "Remove badge" },
+  verification_rejected: { title: "Selfie sent back to retry", icon: "ic-refresh", tone: "amber", undo: "Approve instead" },
+  report_hidden: { title: "Hidden from Discover after reports", icon: "ic-flag", tone: "red", undo: "Restore profile" },
+  report_suspended: { title: "Account suspended after strong reports", icon: "ic-shield", tone: "red", undo: "Lift suspension" },
+  report_dismissed: { title: "Single mild report closed", icon: "ic-clock", tone: "blue", undo: "Reopen" }
+};
+let autoItems = [], autoFilter = "all";
+function autoWhy(a) {
+  const d = a.detail || {};
+  if (a.type.startsWith("verification")) {
+    const parts = [];
+    if (d.profileMatch != null) parts.push(Math.round(d.profileMatch * 100) + "% match with profile photos");
+    (d.reasons || []).forEach(r => { const [k, step] = String(r).split(":"); parts.push((REASON_TEXT[k] || k) + (step ? " (" + (STEP_LABEL[step] || step).toLowerCase() + ")" : "")); });
+    return parts.join(" · ");
+  }
+  const reasons = Object.entries(d.reasons || {}).map(([k, n]) => (REASON_LABEL[k] || k) + (n > 1 ? " ×" + n : "")).join(", ");
+  return `${d.reporters || 0} ${d.reporters === 1 ? "person" : "people"} reported${reasons ? ": " + reasons : ""}`;
+}
+function renderAutoActions() {
+  const list = autoItems.filter(a => autoFilter === "all" || a.type.startsWith(autoFilter));
+  const box = $("autoActions");
+  $("autoCount").textContent = autoItems.length ? `${autoItems.length} recent ${autoItems.length === 1 ? "action" : "actions"}` : "Nothing yet";
+  box.innerHTML = list.length ? list.map(a => {
+    const m = AUTO_META[a.type] || { title: a.type, icon: "ic-bolt", tone: "", undo: "Undo" };
+    return `<div class="act ${a.undone ? "undone" : ""}" data-id="${esc(a.id)}">
+      <span class="dot ${m.tone}"><svg><use href="#${m.icon}"/></svg></span>
+      <div><b>${esc(a.name || a.uid)}</b><div class="why">${esc(m.title)}${autoWhy(a) ? " · " + esc(autoWhy(a)) : ""}</div><div class="faint" style="font-size:.76rem">${esc(timeAgo(a.at))}${a.undone ? " · undone" : ""}</div></div>
+      ${a.undone ? '<span class="chip">Undone</span>' : `<button class="btn btn-ghost btn-sm" data-undo="${esc(a.id)}"><svg><use href="#ic-undo"/></svg>${esc(m.undo)}</button>`}
+    </div>`;
+  }).join("") : '<div class="empty"><div class="big">⚡</div>No automatic actions yet. They’ll show here as the server handles things.</div>';
+}
+async function loadAutoActions() {
+  if (!$("autoActions").children.length) $("autoActions").innerHTML = '<div class="skeleton" style="height:120px"></div>';
+  try {
+    const data = await api("/admin/auto-actions?limit=100");
+    autoItems = data.items || [];
+    renderAutoActions();
+  } catch (err) { $("autoActions").innerHTML = `<div class="empty">${esc(err.message)}</div>`; }
+}
+$("autoFilter").addEventListener("click", (e) => {
+  const b = e.target.closest("[data-filter]"); if (!b) return;
+  autoFilter = b.dataset.filter;
+  $("autoFilter").querySelectorAll("button").forEach(x => x.setAttribute("aria-pressed", x === b ? "true" : "false"));
+  renderAutoActions();
+});
+$("autoRefreshBtn").addEventListener("click", loadAutoActions);
+$("autoActions").addEventListener("click", async (e) => {
+  const b = e.target.closest("[data-undo]"); if (!b) return;
+  const a = autoItems.find(x => x.id === b.dataset.undo); if (!a) return;
+  const m = AUTO_META[a.type] || { undo: "Undo" };
+  if (!(await ask({ title: `${m.undo} for ${a.name || "this member"}?`, text: "This reverses what the server did automatically.", confirm: m.undo, danger: a.type === "verification_approved" }))) return;
+  b.disabled = true;
+  try {
+    await api("/admin/auto-actions/undo", { method: "POST", body: JSON.stringify({ id: a.id }) });
+    a.undone = true; renderAutoActions(); toast("Done");
+    loadVerifications(); loadReports(); loadOverview();
+  } catch (err) { toast(err.message); b.disabled = false; }
+});
+
+// ---------- Members ----------
+const PLAN_LABEL = { free: "Free", plus: "Plus", gold: "Gold", platinum: "Platinum" };
+function dateText(ms) { return ms ? new Date(ms).toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" }) : "–"; }
+function memberCardHtml(m, i) {
+  const g = "m" + i;
+  groups[g] = (m.photos && m.photos.length ? m.photos : [m.image]).filter(Boolean).map((u, k) => ({ url: u, label: m.name + " · photo " + (k + 1) }));
+  const chips = [
+    m.role === "admin" ? '<span class="chip brand">Admin</span>' : "",
+    m.verified ? '<span class="chip blue">Verified</span>' : (m.verification === "pending" ? '<span class="chip amber">Selfie waiting</span>' : ""),
+    m.suspended ? '<span class="chip red">Suspended</span>' : (m.visible ? '<span class="chip green">Active</span>' : '<span class="chip amber">Hidden from Discover</span>'),
+    m.plan !== "free" ? `<span class="chip">${esc(PLAN_LABEL[m.plan] || m.plan)}</span>` : "",
+    m.openReports ? `<span class="chip red">${esc(m.openReports)} open ${m.openReports === 1 ? "report" : "reports"}</span>` : ""
+  ].join("");
+  return `<article class="card mcard" data-uid="${esc(m.uid)}" data-name="${esc(m.name)}">
+    <div class="mtop">
+      ${groups[g][0] ? `<button type="button" class="thumb case-thumb" data-group="${esc(g)}" data-index="0" aria-label="View photos"><img src="${esc(sized(groups[g][0].url, 120))}" alt="" loading="lazy"></button>` : '<span class="avatar"></span>'}
+      <div class="who"><b>${esc(m.name)}${m.age ? ", " + esc(m.age) : ""}</b><div class="reasons">${chips}</div></div>
+    </div>
+    <div class="mfacts">
+      <div><span>Email</span>${esc(m.email || "–")}</div>
+      <div><span>Phone</span>${esc(m.phone || "–")}</div>
+      <div><span>City</span>${esc(m.city || "–")}</div>
+      <div><span>Joined</span>${esc(dateText(m.createdAt))}</div>
+      <div><span>Last sign-in</span>${esc(m.lastSignIn ? timeAgo(m.lastSignIn) : "–")}</div>
+      <div><span>Plan</span>${esc(PLAN_LABEL[m.plan] || m.plan)}${m.planUntil && m.plan !== "free" ? " until " + esc(dateText(m.planUntil)) : ""}</div>
+      <div><span>Reports against</span>${esc(m.reportsAgainst)}</div>
+      <div><span>User ID</span><code style="font-size:.76rem">${esc(m.uid)}</code></div>
+    </div>
+    ${m.suspended && m.suspensionReason ? `<div class="note">Suspended: ${esc(m.suspensionReason)}</div>` : ""}
+    ${m.role === "admin" ? "" : `<div class="ractions" style="justify-content:flex-end">
+      ${m.openReports ? '<a class="btn btn-ghost btn-sm" href="#reports">See reports</a>' : ""}
+      <button class="btn btn-ghost btn-sm" data-member="${m.verified ? "unverify" : "verify"}">${m.verified ? "Remove badge" : "Give Verified badge"}</button>
+      ${m.suspended ? '<button class="btn btn-approve btn-sm" data-member="unsuspend">Restore account</button>' : '<button class="btn btn-danger btn-sm" data-member="suspend">Suspend account</button>'}
+    </div>`}
+  </article>`;
+}
+let lastMemberQuery = "";
+async function searchMembers(q) {
+  lastMemberQuery = q;
+  $("memberStatus").textContent = "Searching…";
+  try {
+    const data = await api("/admin/users/search?q=" + encodeURIComponent(q));
+    const ms = data.members || [];
+    $("memberStatus").textContent = ms.length ? `${ms.length} ${ms.length === 1 ? "member" : "members"} found` : "No one found. Try their email, phone number or the start of their name.";
+    $("memberList").innerHTML = ms.map(memberCardHtml).join("");
+  } catch (err) { $("memberStatus").textContent = err.message; $("memberList").innerHTML = ""; }
+}
+$("memberSearch").addEventListener("submit", (e) => { e.preventDefault(); const q = $("memberQuery").value.trim(); if (q.length >= 2) searchMembers(q); });
+$("memberList").addEventListener("click", async (e) => {
+  const b = e.target.closest("[data-member]"); if (!b) return;
+  const card = b.closest("[data-uid]");
+  const uid = card.dataset.uid, name = card.dataset.name || "this member";
+  const act = b.dataset.member;
+  let body, path;
+  if (act === "suspend") {
+    const reason = await ask({ title: `Suspend ${name}?`, text: "They’re signed out and can’t use the app until you restore them.", input: true, initial: "Community Guidelines violation", confirm: "Suspend", danger: true, choices: ["Scam or fraud", "Harassment", "Fake profile", "Sexual content", "Underage", "Violence or threats"] });
+    if (!reason) return;
+    path = "/admin/users/suspend"; body = { userId: uid, reason };
+  } else if (act === "unsuspend") {
+    if (!(await ask({ title: `Restore ${name}?`, text: "They can sign in again and show in Discover.", confirm: "Restore" }))) return;
+    path = "/admin/users/unsuspend"; body = { userId: uid };
+  } else {
+    const give = act === "verify";
+    if (!(await ask({ title: give ? `Give ${name} the Verified badge?` : `Remove ${name}’s badge?`, text: give ? "Only do this when you’re sure the profile photos are really them." : "They can verify again from the app.", confirm: give ? "Give badge" : "Remove badge", danger: !give }))) return;
+    path = "/admin/users/verify"; body = { userId: uid, verified: give };
+  }
+  b.disabled = true;
+  try {
+    await api(path, { method: "POST", body: JSON.stringify(body) });
+    toast("Saved");
+    searchMembers(lastMemberQuery);
+    loadOverview();
+  } catch (err) { toast(err.message); b.disabled = false; }
+});
 
 // ---------- Announcements ----------
 const ANN_ACTION_LABEL = { verify: "Get verified", upgrade: "See plans", invite: "Invite friends", discover: "Go to Discover", profile: "Open profile", url: "Learn more" };
@@ -922,7 +1173,7 @@ $("migrateBtn").addEventListener("click", async () => {
     $("loadStatus").textContent = "Migrated " + (data.migrated || 0) + " profiles";
   } catch (err) { $("loadStatus").textContent = err.message; }
 });
-function loadAll() { return Promise.allSettled([loadVerifications(), loadReports(), loadSecurity(), loadAnnouncements()]); }
+function loadAll() { return Promise.allSettled([loadVerifications(), loadReports(), loadSecurity(), loadAnnouncements(), loadOverview(), loadAutoActions()]); }
 document.querySelectorAll('[data-refresh="all"]').forEach(b => b.addEventListener("click", () => { loadAll().then(() => toast("Up to date")); }));
 
 $("loginBtn").addEventListener("click", async () => {

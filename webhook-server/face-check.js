@@ -42,19 +42,38 @@ const THRESHOLDS = {
   faceScore: 0.6,          // a face this sure counts
   otherFaceScore: 0.5,     // anyone else this visible means "more than one person"
   minEyeDistPx: 40,        // face big enough to judge
-  sameAcrossFrames: 0.5,   // the turned frames are the same person as the front one
-  matchProfile: 0.7        // the front frame matches a profile photo
+  // Same person in the front and turned photos. Turned faces score lower than two front
+  // faces of one person, so the bar is lower than for the profile match.
+  sameAcrossFrames: 0.45,
+  differentAcrossFrames: 0.3,  // below this, the turned photo is clearly someone else
+  // Live photo vs profile photo. Human's guide: "similarity above 50% can be considered a
+  // match". Profile photos are often filtered, older or at an angle, so 40%+ also counts
+  // when a second, independent pair agrees (another profile photo or another live photo).
+  matchProfile: 0.5,
+  matchProfileSupported: 0.4,
+  clearMismatch: 0.25      // below this for every pair: clearly not the person in the profile
 };
+// Bump when the rules change: pending checks made under older rules are run again.
+const RULES_VERSION = 2;
+
+// Problems the member fixes by simply trying again (decided automatically, no person needed).
+const RETRY_REASONS = /^(no_face|more_than_one_face|pose_not_seen|no_front_frame|turns_too_small|incomplete)/;
 
 // frames: [{ step, faces, score, eyeDist, turn, embedding }]; profile: [{ embedding }]
-// similarity(a, b) -> 0..1.  Returns { verdict: 'approve' | 'review', reasons: [], scores }.
+// similarity(a, b) -> 0..1.
+// Returns { verdict: 'approve' | 'retry' | 'reject' | 'review', reasons: [], scores, rulesVersion }.
+//   approve: verified.  retry: the photos weren't usable, try again.  reject: clearly not the
+//   person in the profile photos (or no face in them).  review: genuinely unclear, a person looks.
 function decideVerification({ steps, frames, profile, similarity }) {
   const reasons = [];
-  const scores = { frames: [], profileMatch: null, profileFaces: 0 };
+  const scores = { frames: [], profileMatch: null, profileFaces: 0, supportingPairs: 0 };
+  const out = (verdict) => ({ verdict, reasons, scores, rulesVersion: RULES_VERSION });
   if (!Array.isArray(steps) || !Array.isArray(frames) || frames.length !== steps.length) {
-    return { verdict: 'review', reasons: ['incomplete'], scores };
+    reasons.push('incomplete');
+    return out('retry');
   }
   let center = null;
+  const good = [];
   frames.forEach((f, i) => {
     const step = steps[i];
     const rule = STEP_RULES[step];
@@ -64,42 +83,65 @@ function decideVerification({ steps, frames, profile, similarity }) {
     if (!f || f.faces === 0) reasons.push(`no_face:${step}`);
     else if (f.faces > 1) reasons.push(`more_than_one_face:${step}`);
     else if (!ok) reasons.push(`pose_not_seen:${step}`);
+    if (ok) good.push(f);
     if (step === 'center' && ok) center = f;
   });
   if (!center) {
     if (!reasons.length) reasons.push('no_front_frame');
-    return { verdict: 'review', reasons, scores };
+    return out('retry');
   }
   const li = steps.indexOf('left'), ri = steps.indexOf('right');
   if (li >= 0 && ri >= 0 && frames[li] && frames[ri] && typeof frames[li].turn === 'number' && typeof frames[ri].turn === 'number' &&
       frames[li].turn - frames[ri].turn < MIN_TURN_SPREAD && !reasons.some(r => r.startsWith('pose_not_seen'))) {
     reasons.push('turns_too_small');
   }
+  // Same person in every live photo?
+  let unclearAcross = false, clearlyDifferent = false;
   frames.forEach((f, i) => {
     if (steps[i] === 'center' || !f || !Array.isArray(f.embedding)) return;
     const s = similarity(center.embedding, f.embedding);
     scores.frames[i].sameAsFront = round(s);
-    if (!(s >= THRESHOLDS.sameAcrossFrames)) reasons.push(`different_person:${steps[i]}`);
+    if (s < THRESHOLDS.differentAcrossFrames) { clearlyDifferent = true; reasons.push(`different_person:${steps[i]}`); }
+    else if (!(s >= THRESHOLDS.sameAcrossFrames)) { unclearAcross = true; reasons.push(`unsure_same_person:${steps[i]}`); }
   });
+  // The live photos weren't usable: try again (before judging the profile match).
+  if (reasons.some(r => RETRY_REASONS.test(r))) return out('retry');
+
+  // Profile match: the best of every usable live photo against every profile photo.
   const prof = (profile || []).filter(p => p && Array.isArray(p.embedding));
   scores.profileFaces = prof.length;
-  if (!prof.length) reasons.push('no_profile_face');
-  else {
-    const best = Math.max(...prof.map(p => similarity(center.embedding, p.embedding)));
-    scores.profileMatch = round(best);
-    if (!(best >= THRESHOLDS.matchProfile)) reasons.push('profile_mismatch');
-  }
-  return { verdict: reasons.length ? 'review' : 'approve', reasons, scores };
+  if (!prof.length) { reasons.push('no_profile_face'); return out('reject'); }
+  const pairs = [];
+  good.forEach((f, fi) => prof.forEach((p, pi) => pairs.push({ fi, pi, s: similarity(f.embedding, p.embedding) })));
+  pairs.sort((a, b) => b.s - a.s);
+  const best = pairs[0];
+  scores.profileMatch = round(best.s);
+  // Support: any other pair (a different profile photo, or another live photo) that also agrees.
+  const support = pairs.slice(1).filter(x => x.s >= THRESHOLDS.matchProfileSupported);
+  scores.supportingPairs = support.length;
+  const matched = best.s >= THRESHOLDS.matchProfile || (best.s >= THRESHOLDS.matchProfileSupported && support.length >= 1);
+
+  if (clearlyDifferent) return out(best.s < THRESHOLDS.clearMismatch ? 'reject' : 'review');
+  if (best.s < THRESHOLDS.clearMismatch) { reasons.push('profile_mismatch'); return out('reject'); }
+  if (!matched) { reasons.push('profile_unsure'); return out('review'); }
+  if (unclearAcross) return out(best.s >= THRESHOLDS.matchProfile ? 'approve' : 'review');
+  return out('approve');
 }
 function round(n) { return Math.round(Number(n) * 100) / 100; }
 
-// What the member sees when a person has to look instead.
-function reviewMessage(reasons = []) {
+// What the member sees when the check doesn't verify them.
+function reviewMessage(reasons = [], verdict = 'review') {
   const r = reasons.join(' ');
+  if (verdict === 'retry' || verdict === 'reject') {
+    if (/more_than_one_face/.test(r)) return 'We saw more than one face. Try again with only you in the picture.';
+    if (/no_face|no_front_frame|incomplete/.test(r)) return 'We couldn’t see your face clearly. Try again in good light with your face inside the oval.';
+    if (/pose_not_seen|turns_too_small/.test(r)) return 'We didn’t see your head turn far enough. Try again and turn a little more each way.';
+    if (/no_profile_face/.test(r)) return 'None of your profile photos shows your face clearly. Add a clear photo of your face, then try again.';
+    if (/profile_mismatch|different_person/.test(r)) return 'Your photos didn’t match the face in your profile photos. Make sure your profile photos show you, then try again.';
+    return 'That didn’t work. Please try again.';
+  }
   if (/more_than_one_face/.test(r)) return 'We saw more than one face. A person will check it.';
-  if (/no_face|pose_not_seen|no_front_frame|turns_too_small/.test(r)) return 'Some photos weren’t clear enough. A person will check it.';
-  if (/no_profile_face/.test(r)) return 'We couldn’t find your face in your profile photos. A person will check it.';
-  if (/profile_mismatch|different_person/.test(r)) return 'We couldn’t confirm it matches your profile photos. A person will check it.';
+  if (/profile_unsure|profile_mismatch|different_person|unsure_same_person/.test(r)) return 'We couldn’t fully confirm it matches your profile photos. A person will check it, usually within a day.';
   return 'A person will check it, usually within a day.';
 }
 
@@ -235,4 +277,4 @@ async function runVerification(job) {
   return decideVerification({ steps: job.steps, frames, profile, similarity });
 }
 
-module.exports = { fetchImageBytes, MIN_TURN_SPREAD, headTurn, decideVerification, reviewMessage, allowedPhotoUrl, smallImageUrl, decodeRgb, runVerification, VERIFY_STEPS, THRESHOLDS };
+module.exports = { fetchImageBytes, MIN_TURN_SPREAD, headTurn, decideVerification, reviewMessage, allowedPhotoUrl, smallImageUrl, decodeRgb, runVerification, VERIFY_STEPS, THRESHOLDS, RULES_VERSION };
