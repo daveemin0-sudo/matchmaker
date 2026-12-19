@@ -750,8 +750,10 @@ async function refreshAppData({ manual = false, background = false } = {}) {
       }
     }
 
-    // 2. Refresh discovery stack if viewing discovery
-    if (appState.currentScreen === 'discovery') {
+    // 2. Refresh discovery stack if viewing discovery. A pull to refresh always does; the
+    // background sync (every 15 s) only when the cards are getting old or running out, so
+    // Discover isn't downloaded again every 15 seconds while someone is looking at it.
+    if (appState.currentScreen === 'discovery' && (manual || discoveryNeedsRefresh())) {
       loadProfilesForDiscovery();
     }
 
@@ -770,6 +772,20 @@ async function refreshAppData({ manual = false, background = false } = {}) {
     console.warn('App refresh error:', err);
   }
 }
+
+// Discover's cards are fetched again in the background only after a few minutes, or sooner
+// (after a minute) when fewer than 3 are left. New people still arrive without a pull.
+const DISCOVERY_STALE_MS = 5 * 60 * 1000;
+const DISCOVERY_LOW_STACK_MS = 60 * 1000;
+function discoveryNeedsRefresh(now = Date.now()) {
+  const loadedAt = Number(window._discoveryLoadedAt) || 0;
+  if (!loadedAt) return true;
+  const age = now - loadedAt;
+  if (age >= DISCOVERY_STALE_MS) return true;
+  const left = Array.isArray(profileStack) ? profileStack.length : 0;
+  return left < 3 && age >= DISCOVERY_LOW_STACK_MS;
+}
+window.discoveryNeedsRefresh = discoveryNeedsRefresh;
 
 // PWA Auto-Refresh when returning to app (Instant live sync like WhatsApp)
 // Coming back to the app fires both "visible" and "focus": sync once, and a moment after the
@@ -979,6 +995,8 @@ async function loadProfilesForDiscovery() {
     _discoveryLoading = (async () => {
       if (typeof refreshSwipeAllowance === 'function') refreshSwipeAllowance().catch(() => {});
       const fresh = await fetchRealUsersFromFirestore();
+      // When the cards last came in, so the background sync doesn't download them again and again.
+      if (!(window._discoveryWhy && window._discoveryWhy.failed)) window._discoveryLoadedAt = Date.now();
       // A card that already shows how far away someone is keeps it, even if this load came
       // back without it (it went out before the phone's location was known, say).
       const realUsers = keepKnownDistances(fresh, (window._masterDiscoveryPool || []).concat(profileStack || []));

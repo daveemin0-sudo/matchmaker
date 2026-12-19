@@ -1561,40 +1561,168 @@ function swipeMillis(t) {
   return 0;
 }
 
+/*
+ * Discover photos as links, not inside the list. Profile photos are saved as data: URLs on the
+ * profile, and /discovery used to send every one of them inside its answer: about 100 KB per
+ * person, so 9 people came to about 0.9 MB, downloaded again on every refresh, before a single
+ * card could show. Now the list carries a short link per photo, and the photo itself comes from
+ * GET /profile-photo/{uid}/{hash}.jpg: the phone fetches the photos side by side, shows the
+ * first card as soon as its own photo is in, and keeps each photo in its cache for good (the
+ * link changes when the photo does). The hash comes from the photo itself, so only someone who
+ * was given the link (a signed-in member, through Discover) can ask for it.
+ */
+const PHOTO_LINK_TYPES = { jpeg: 'jpg', png: 'png', webp: 'webp' };
+const photoLinkHash = (dataUrl) => crypto.createHash('sha256').update(String(dataUrl)).digest('hex').slice(0, 24);
+function serverOrigin(req) {
+  const host = String(req.get('host') || '');
+  return host ? `${req.protocol}://${host}` : '';
+}
+// A data: URL photo becomes its link; a web link (Cloudinary, Google, …) stays as it is.
+function photoLink(origin, uid, value) {
+  const v = String(value || '');
+  const m = /^data:image\/(jpeg|png|webp);base64,/.exec(v);
+  if (!m) return v.startsWith('data:') ? '' : v;
+  return `${origin}/profile-photo/${encodeURIComponent(uid)}/${photoLinkHash(v)}.${PHOTO_LINK_TYPES[m[1]]}`;
+}
+
+// Decoded photos, by person, kept a while so a photo asked for again costs no database read.
+const profilePhotoCache = new Map();
+const PROFILE_PHOTO_CACHE_MS = 10 * 60 * 1000;
+const PROFILE_PHOTO_CACHE_BYTES = 40 * 1024 * 1024;
+let profilePhotoCacheBytes = 0;
+function forgetProfilePhotos(uid) {
+  const hit = profilePhotoCache.get(uid);
+  if (hit) { profilePhotoCacheBytes -= hit.bytes; profilePhotoCache.delete(uid); }
+}
+// A card asks for several photos of the same person at once: one read serves them all.
+const profilePhotoLoads = new Map();
+function profilePhotosFor(uid) {
+  const hit = profilePhotoCache.get(uid);
+  if (hit && Date.now() - hit.at < PROFILE_PHOTO_CACHE_MS) return Promise.resolve(hit.photos);
+  if (!profilePhotoLoads.has(uid)) {
+    profilePhotoLoads.set(uid, loadProfilePhotos(uid).finally(() => profilePhotoLoads.delete(uid)));
+  }
+  return profilePhotoLoads.get(uid);
+}
+async function loadProfilePhotos(uid) {
+  forgetProfilePhotos(uid);
+  const snap = await db.collection('public_profiles').doc(uid).get();
+  const d = snap.exists ? (snap.data() || {}) : {};
+  const photos = new Map();
+  let bytes = 0;
+  if (snap.exists && !d.mergedInto) {
+    const all = [d.image, d.avatar].concat(Array.isArray(d.photos) ? d.photos : []);
+    for (const v of all) {
+      const m = /^data:image\/(jpeg|png|webp);base64,([A-Za-z0-9+/]+=*)$/.exec(String(v || ''));
+      if (!m) continue;
+      const hash = photoLinkHash(v);
+      if (photos.has(hash)) continue;
+      const buf = Buffer.from(m[2], 'base64');
+      photos.set(hash, { buf, type: 'image/' + m[1] });
+      bytes += buf.length;
+    }
+  }
+  profilePhotoCache.set(uid, { at: Date.now(), photos, bytes });
+  profilePhotoCacheBytes += bytes;
+  // Oldest first out once the cache is full.
+  for (const key of profilePhotoCache.keys()) {
+    if (profilePhotoCacheBytes <= PROFILE_PHOTO_CACHE_BYTES || key === uid) break;
+    forgetProfilePhotos(key);
+  }
+  return photos;
+}
+
+app.get('/profile-photo/:uid/:file', async (req, res) => {
+  const uid = String(req.params.uid || '');
+  const m = /^([a-f0-9]{24})\.(jpg|png|webp)$/.exec(String(req.params.file || ''));
+  if (!/^[A-Za-z0-9_-]{1,128}$/.test(uid) || !m) return res.status(404).end();
+  // Only a photo that isn't cached costs a database read, so only those count towards the limit
+  // (many phones in Nigeria share one address through their network, so it is generous).
+  const fresh = profilePhotoCache.get(uid);
+  if (!(fresh && Date.now() - fresh.at < PROFILE_PHOTO_CACHE_MS) && !rateLimit('profile-photo:' + req.ip, 1200, 60 * 1000)) return res.status(429).end();
+  try {
+    let photo = (await profilePhotosFor(uid)).get(m[1]);
+    // A photo added since this person's photos were cached: read their profile again (at most
+    // every 20 seconds, so made-up links can't make it read over and over).
+    const cached = profilePhotoCache.get(uid);
+    if (!photo && cached && Date.now() - cached.at > 20 * 1000) {
+      forgetProfilePhotos(uid);
+      photo = (await profilePhotosFor(uid)).get(m[1]);
+    }
+    if (!photo) return res.status(404).end();
+    // The link names this exact photo, so it never changes: the phone keeps it.
+    res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+    res.setHeader('ETag', '"' + m[1] + '"');
+    res.setHeader('Cross-Origin-Resource-Policy', 'cross-origin');
+    res.setHeader('Access-Control-Allow-Origin', '*');
+    if (req.headers['if-none-match'] === '"' + m[1] + '"') return res.status(304).end();
+    res.setHeader('Content-Type', photo.type);
+    res.setHeader('Content-Length', String(photo.buf.length));
+    return res.end(photo.buf);
+  } catch (err) {
+    console.error('profile photo error:', err.message);
+    return res.status(500).end();
+  }
+});
+
 app.get('/discovery', requireAuth, async (req, res) => {
   try {
+    const startedAt = Date.now();
     const uid = req.user.uid;
-    if (!(await persistentRateLimit('discovery:' + uid, 30, 60 * 1000))) {
+    // The rate limit and the email check don't depend on each other: one wait, not two.
+    const [allowed, needsCode] = await Promise.all([
+      persistentRateLimit('discovery:' + uid, 30, 60 * 1000),
+      needsEmailCode(req.userRecord)
+    ]);
+    if (!allowed) {
       console.log('discovery: rate limited');
       return res.status(429).json({success:false,error:'Too many discovery requests. Please slow down.'});
     }
-    if (await needsEmailCode(req.userRecord)) return emailUnverified(res);
+    if (needsCode) return emailUnverified(res);
     const limit = Math.min(Math.max(Number(req.query.limit) || 40, 1), 60);
     const minAge = Math.min(Math.max(Math.floor(Number(req.query.minAge)) || 18, 18), 100);
     const maxAge = Math.max(Math.min(Math.floor(Number(req.query.maxAge)) || 100, 100), minAge);
     let interestedIn = String(req.query.interestedIn || '').trim().toLowerCase();
     // The viewer's spot: the phone's own (sent with the request), else the one it saved, else
-    // the city on their profile. Their own doc is only read when it's needed.
-    let viewerGeo = cleanCoords(req.query.lat, req.query.lng);
-    if (!viewerGeo) viewerGeo = (await storedGeoFor([uid])).get(uid) || null;
-    if (!['men', 'women', 'everyone'].includes(interestedIn) || !viewerGeo) {
-      const me = await db.collection('users').doc(uid).get();
-      const md = (me.exists && me.data()) || {};
-      if (!['men', 'women', 'everyone'].includes(interestedIn)) interestedIn = String(md.interestedIn || 'everyone').toLowerCase();
-      if (!viewerGeo) viewerGeo = cityCoords(md.city || md.location);
-    }
+    // the city on their profile. Their own doc is only read when it's needed. This runs at the
+    // same time as the reads below instead of before them.
+    const viewerReady = (async () => {
+      let geo = cleanCoords(req.query.lat, req.query.lng);
+      if (!geo) geo = (await storedGeoFor([uid])).get(uid) || null;
+      let wants = interestedIn;
+      if (!['men', 'women', 'everyone'].includes(wants) || !geo) {
+        const me = await db.collection('users').doc(uid).get();
+        const md = (me.exists && me.data()) || {};
+        if (!['men', 'women', 'everyone'].includes(wants)) wants = String(md.interestedIn || 'everyone').toLowerCase();
+        if (!geo) geo = cityCoords(md.city || md.location);
+      }
+      return { geo, wants };
+    })();
     // Settings > Distance. People whose distance isn't known are still shown.
     const maxDistance = Number(req.query.maxDistance) >= 1 ? Math.min(Math.floor(Number(req.query.maxDistance)), 20000) : null;
-    const wantGenders = GENDERS_FOR[interestedIn] || null;
     const verifiedOnly = req.query.verifiedOnly === '1';
+    const profilesPage = (cursor) => {
+      let q = db.collection('public_profiles').where('active','==',true)
+        .orderBy(admin.firestore.FieldPath.documentId()).limit(DISCOVERY_PAGE);
+      if (cursor) q = q.startAfter(cursor);
+      return q.get();
+    };
 
-    const [outgoing, incoming, swipes, likedMe, boosted] = await Promise.all([
+    // Everything Discover needs that doesn't depend on anything else, read at once: the
+    // viewer's spot, blocks, swipes, likes, boosts and the first page of profiles.
+    const [viewer, outgoing, incoming, swipes, likedMe, boosted, firstPage] = await Promise.all([
+      viewerReady,
       db.collection('blocks').where('blockedBy','==',uid).get(),
       db.collection('blocks').where('blockedUserId','==',uid).get(),
       db.collection('swipes').where('fromUserId','==',uid).get(),
       db.collection('swipes').where('toUserId','==',uid).get(),
-      db.collection('public_profiles').where('boostedUntil','>',admin.firestore.Timestamp.now()).limit(30).get().catch(() => ({ docs: [] }))
+      db.collection('public_profiles').where('boostedUntil','>',admin.firestore.Timestamp.now()).limit(30).get().catch(() => ({ docs: [] })),
+      profilesPage(null)
     ]);
+    const viewerGeo = viewer.geo;
+    interestedIn = viewer.wants;
+    const wantGenders = GENDERS_FOR[interestedIn] || null;
+    const origin = serverOrigin(req);
     // Super Likes and Platinum likes (with their note) come first, then profiles boosted right now.
     const priorityNotes = new Map();
     const superLikers = new Set();
@@ -1666,8 +1794,10 @@ app.get('/discovery', requireAuth, async (req, res) => {
     };
     const pushProfile = (doc, dist) => {
         const d = doc.data() || {}, age = Number(d.age);
-        const userImage = String(d.image || d.avatar || (Array.isArray(d.photos) && d.photos[0]) || '');
-        const userPhotos = Array.isArray(d.photos) && d.photos.length > 0 ? d.photos : (userImage ? [userImage] : []);
+        // Photos go out as links (see /profile-photo above), never inside the list.
+        const userImage = photoLink(origin, doc.id, d.image || d.avatar || (Array.isArray(d.photos) && d.photos[0]) || '');
+        const listed = (Array.isArray(d.photos) ? d.photos : []).map(v => photoLink(origin, doc.id, v)).filter(Boolean);
+        const userPhotos = listed.length > 0 ? listed : (userImage ? [userImage] : []);
         excluded.add(doc.id);
         const priority = priorityNotes.has(doc.id);
         users.push({id:doc.id,name:d.displayName||'User',age:Math.floor(age),bio:d.bio||'',gender:d.gender||'',image:userImage,photos:userPhotos,tags:Array.isArray(d.interests)?d.interests:[],city:d.city||'',...profileAnswersForList(d),...(d.voiceIntro&&d.voiceIntro.durationSeconds?{voiceIntro:{duration:d.voiceIntro.duration,hasAudio:true}}:{}),...(priority?{priorityLike:true,likeNote:priorityNotes.get(doc.id)||''}:{}),...(superLikers.has(doc.id)?{superLiked:true}:{}),...(d.verified===true?{isVerified:true}:{}),...dist,isRealUser:true});
@@ -1679,10 +1809,7 @@ app.get('/discovery', requireAuth, async (req, res) => {
     }
     let cursor = null;
     for (let page = 0; page < DISCOVERY_MAX_PAGES && users.length < limit; page++) {
-      let q = db.collection('public_profiles').where('active','==',true)
-        .orderBy(admin.firestore.FieldPath.documentId()).limit(DISCOVERY_PAGE);
-      if (cursor) q = q.startAfter(cursor);
-      const snap = await q.get();
+      const snap = page === 0 ? firstPage : await profilesPage(cursor);
       await pushProfiles(snap.docs);
       if (snap.size < DISCOVERY_PAGE) break;
       cursor = snap.docs[snap.docs.length - 1];
@@ -1697,8 +1824,10 @@ app.get('/discovery', requireAuth, async (req, res) => {
     const why = {};
     for (const [id, reason] of skipped) if (!users.some(u => u.id === id)) why[reason] = (why[reason] || 0) + 1;
     const pastLimit = users.filter(u => u.beyondLimit).length;
-    console.log(`discovery: ${users.length} shown (${pastLimit} past the distance limit); skipped ${JSON.stringify(why)}; limit ${maxDistance || 'none'} km; ages ${minAge}-${maxAge}; wants ${interestedIn}; viewer spot ${viewerGeo ? (viewerGeo.approx ? 'city' : 'phone') : 'unknown'}`);
-    res.json({success:true,users,why});
+    const body = JSON.stringify({success:true,users,why});
+    console.log(`discovery: ${users.length} shown (${pastLimit} past the distance limit); skipped ${JSON.stringify(why)}; limit ${maxDistance || 'none'} km; ages ${minAge}-${maxAge}; wants ${interestedIn}; viewer spot ${viewerGeo ? (viewerGeo.approx ? 'city' : 'phone') : 'unknown'}; ${Date.now() - startedAt} ms, ${Math.round(body.length / 1024)} KB`);
+    res.setHeader('Content-Type', 'application/json; charset=utf-8');
+    res.end(body);
   } catch (err) {
     console.error('discovery error:', err.message);
     res.status(500).json({success:false,error:'Could not load discovery.'});
@@ -2453,7 +2582,9 @@ async function otherAccountWithPhone(phone, uid) {
   const claim = await db.collection('phone_numbers').doc(phone).get();
   const owner = claim.exists ? String((claim.data() || {}).uid || '') : '';
   if (owner && owner !== uid) return owner;
-  if (owner === uid) return null;
+  // Only a real owner returns early. Before sign-up there is no account yet (uid ''), and an
+  // empty owner matched it, so numbers on older accounts read as free.
+  if (owner && owner === uid) return null;
   const authUser = await authUserForPhone(phone);
   if (authUser && authUser.uid !== uid) return authUser.uid;
   const snap = await db.collection('users').where('phone', 'in', phoneVariants(phone)).limit(10).get();
