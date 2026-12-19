@@ -2537,6 +2537,137 @@ app.post('/phone/claim', requireAuth, async (req, res) => {
   }
 });
 
+/* Usernames: one per account, unique ignoring capitals (Lagos and lagos are the same name).
+ * usernames/{name} holds which account owns each username. Accounts from before this list have
+ * no entry yet, so a name is also "taken" when another account's own record already has it.
+ * Two old accounts that already share a name keep it; nobody new can take it. The name is
+ * saved to the account only by the server (POST /usernames/claim), never by the app. */
+const USERNAME_RULE_MSG = 'Use 3 to 30 letters, numbers or underscores.';
+const USERNAME_TAKEN_MSG = 'That username is taken. Try one of these, or add a few numbers.';
+const RESERVED_USERNAMES = new Set(['admin', 'administrator', 'hookme', 'hookmebysam', 'hook_me_by_sam',
+  'support', 'help', 'official', 'moderator', 'mod', 'staff', 'system', 'security', 'team', 'root',
+  'null', 'undefined', 'user', 'username', 'me', 'settings', 'account']);
+// Lower-case, no leading @. Returns '' when it doesn't fit the rule.
+function normalizeUsername(raw) {
+  const v = String(raw == null ? '' : raw).trim().replace(/^@+/, '').toLowerCase();
+  return /^[a-z0-9_]{3,30}$/.test(v) ? v : '';
+}
+// The account that already uses this username (other than uid), or null.
+async function otherAccountWithUsername(name, uid) {
+  const claim = await db.collection('usernames').doc(name).get();
+  const owner = claim.exists ? String((claim.data() || {}).uid || '') : '';
+  if (owner && owner !== uid) return owner;
+  if (owner && owner === uid) return null;
+  const snap = await db.collection('users').where('username', '==', name).limit(10).get();
+  const other = snap.docs.find(d => d.id !== uid && !(d.data() || {}).mergedInto && !(d.data() || {}).deletedAt);
+  return other ? other.id : null;
+}
+// Of these names, the ones nobody has yet (in order). Two lookups for the whole list.
+async function freeUsernames(names, uid) {
+  if (!names.length) return [];
+  const claims = await db.getAll(...names.map(n => db.collection('usernames').doc(n)));
+  const claimed = new Set(claims.filter(s => s.exists && String((s.data() || {}).uid || '') !== uid).map(s => s.id));
+  const inUse = new Set();
+  for (let i = 0; i < names.length; i += 10) {
+    const snap = await db.collection('users').where('username', 'in', names.slice(i, i + 10)).get();
+    snap.docs.forEach(d => {
+      const data = d.data() || {};
+      if (d.id !== uid && !data.mergedInto && !data.deletedAt) inUse.add(String(data.username));
+    });
+  }
+  return names.filter(n => !claimed.has(n) && !inUse.has(n));
+}
+// Free usernames made from a name or a wanted username: the name itself, then with numbers or an
+// underscore added, like people pick on other apps (lagos, lagos_27, lagos483, lagos_ng).
+async function suggestUsernames(seed, uid, count = 4) {
+  let base = String(seed || '').toLowerCase().replace(/^@+/, '').replace(/[^a-z0-9_]/g, '').replace(/_+/g, '_').replace(/^_|_$/g, '').slice(0, 22);
+  if (!base) base = 'hookme';
+  const rnd = (min, max) => String(Math.floor(min + Math.random() * (max - min + 1)));
+  const year = String(new Date().getFullYear()).slice(2);
+  const raw = [base, `${base}_${rnd(10, 99)}`, `${base}${rnd(100, 999)}`, `${base}_ng`, `${base}${year}`,
+    `the_${base}`, `${base}_${rnd(100, 999)}`, `${base}${rnd(10, 99)}`, `its_${base}`, `${base}_${rnd(1000, 9999)}`,
+    `${base}${rnd(1000, 9999)}`, `${base}_x`];
+  const candidates = [...new Set(raw.map(c => c.slice(0, 30)))]
+    .filter(c => normalizeUsername(c) === c && !RESERVED_USERNAMES.has(c));
+  const free = await freeUsernames(candidates, uid);
+  return free.slice(0, count);
+}
+// Saves the username to the account unless another account has it. 'claimed' or 'taken'.
+// The entry is written in a transaction, so two people taking the same name at the same moment
+// can't both get it.
+async function claimUsername(uid, name) {
+  if (await otherAccountWithUsername(name, uid)) return 'taken';
+  const ref = db.collection('usernames').doc(name);
+  return db.runTransaction(async (tx) => {
+    const snap = await tx.get(ref);
+    const owner = snap.exists ? String((snap.data() || {}).uid || '') : '';
+    if (owner && owner !== uid) return 'taken';
+    if (!owner) tx.set(ref, { uid, claimedAt: admin.firestore.FieldValue.serverTimestamp() });
+    return 'claimed';
+  });
+}
+async function releaseUsername(uid, name) {
+  if (!name) return;
+  const ref = db.collection('usernames').doc(name);
+  const snap = await ref.get().catch(() => null);
+  if (snap && snap.exists && (snap.data() || {}).uid === uid) await ref.delete().catch(() => {});
+}
+
+// Is this username free? Answers as the person types (sign-up, Settings, setting up a Google
+// account), with free ones to tap. With no username, only suggestions from the name.
+// Only yes or no: it never says which account has a name.
+app.post('/usernames/check', async (req, res) => {
+  if (!rateLimit(`username-check-ip:${req.ip}`, 120, 10 * 60 * 1000)) {
+    return res.status(429).json({ error: 'Too many tries. Please wait a few minutes and try again.' });
+  }
+  const wanted = String(req.body?.username || '').trim();
+  const nameSeed = String(req.body?.name || '').slice(0, 60);
+  try {
+    if (!wanted) {
+      return res.json({ available: null, suggestions: await suggestUsernames(nameSeed, '') });
+    }
+    const name = normalizeUsername(wanted);
+    if (!name) return res.json({ available: false, code: 'invalid', error: USERNAME_RULE_MSG, suggestions: [] });
+    if (RESERVED_USERNAMES.has(name)) {
+      return res.json({ available: false, code: 'reserved', error: 'That username is reserved. Try another one.', suggestions: await suggestUsernames(nameSeed || name, '') });
+    }
+    if (await otherAccountWithUsername(name, '')) {
+      return res.json({ available: false, code: 'taken', username: name, error: USERNAME_TAKEN_MSG, suggestions: await suggestUsernames(name, '') });
+    }
+    return res.json({ available: true, username: name, suggestions: [] });
+  } catch (err) {
+    console.error('Username check error:', err.message);
+    return res.status(503).json({ error: 'We couldn’t check that username just now. Please try again.' });
+  }
+});
+
+// Gives the username to the signed-in account. Its old username is freed for someone else.
+app.post('/usernames/claim', requireAuth, async (req, res) => {
+  const uid = req.user.uid;
+  const name = normalizeUsername(req.body?.username);
+  if (!name) return res.status(400).json({ code: 'invalid', error: USERNAME_RULE_MSG });
+  if (RESERVED_USERNAMES.has(name)) return res.status(409).json({ code: 'reserved', error: 'That username is reserved. Try another one.' });
+  if (!rateLimit(`username-claim:${uid}`, 20, 10 * 60 * 1000)) {
+    return res.status(429).json({ error: 'Too many tries. Please wait a few minutes and try again.' });
+  }
+  try {
+    const userRef = db.collection('users').doc(uid);
+    const mine = (await userRef.get()).data() || {};
+    const oldName = normalizeUsername(mine.username);
+    if (await claimUsername(uid, name) === 'taken') {
+      return res.status(409).json({ code: 'taken', error: USERNAME_TAKEN_MSG, suggestions: await suggestUsernames(name, uid) });
+    }
+    if (mine.username !== name) {
+      await userRef.set({ username: name, usernameUpdatedAt: admin.firestore.FieldValue.serverTimestamp() }, { merge: true });
+    }
+    if (oldName && oldName !== name) await releaseUsername(uid, oldName);
+    return res.json({ success: true, username: name });
+  } catch (err) {
+    console.error('Username claim error:', err.message);
+    return res.status(503).json({ error: 'We couldn’t save your username just now. Please try again.' });
+  }
+});
+
 /* Swipe writes are server-authoritative. This applies abuse limits and block checks. */
 app.post('/swipes/record', requireAuth, async (req, res) => {
   const targetUserId = String(req.body?.targetUserId || '');
@@ -4192,6 +4323,8 @@ app.post('/account/delete', requireAuth, async (req, res) => {
     await deleteQueryDocs(db.collection('reports').where('reportedBy', '==', uid));
     // Their phone number is free again for a new account.
     await deleteQueryDocs(db.collection('phone_numbers').where('uid', '==', uid));
+    // So is their username.
+    await deleteQueryDocs(db.collection('usernames').where('uid', '==', uid));
     // View once media they sent or received (files go with their Cloudinary media; records too).
     for (const field of ['sender', 'recipient']) {
       const vo = await db.collection('view_once').where(field, '==', uid).limit(500).get().catch(() => ({ docs: [] }));

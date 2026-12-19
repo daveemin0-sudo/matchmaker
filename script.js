@@ -3428,7 +3428,7 @@ async function handleGoogleLoginSuccess(user, credential) {
           ? firebase.firestore.FieldValue.serverTimestamp()
           : Date.now()
       };
-      if (currentUser.username) pendingData.username = currentUser.username;
+      // The username is saved by the server (POST /usernames/claim), not here.
       if (currentUser.age) pendingData.age = currentUser.age;
       if (currentUser.gender) pendingData.gender = currentUser.gender;
       await fbDb.collection('users').doc(user.uid).set(pendingData, { merge: true });
@@ -3808,7 +3808,29 @@ function renderSignupStep() {
     : 'Use an email you can open. We send you a link to confirm it.';
   const screen = document.getElementById('signupScreen');
   if (screen) screen.scrollTop = 0;
+  if (appState.signupStep === 1) wireSignupUsername();
 }
+
+// Step 1's username box: checked as they type, with free usernames made from their first name.
+function wireSignupUsername() {
+  const input = document.getElementById('signupUsername');
+  if (!input || typeof setupUsernameField !== 'function') return;
+  if (!window._signupUsernameCtl || input._usernameCtl !== window._signupUsernameCtl) {
+    window._signupUsernameCtl = setupUsernameField({
+      inputId: 'signupUsername',
+      statusId: 'signupUsernameStatus',
+      suggestId: 'signupUsernameSuggest',
+      getName: () => (document.getElementById('signupName')?.value || '').trim()
+    });
+  }
+  const nameInput = document.getElementById('signupName');
+  if (nameInput && !nameInput._usernameHook) {
+    nameInput._usernameHook = true;
+    // Fresh suggestions when they finish typing their name (only while no username is typed).
+    nameInput.addEventListener('change', () => window._signupUsernameCtl?.refreshSuggestions());
+  }
+}
+window.wireSignupUsername = wireSignupUsername;
 
 // Shows a form error right under the field it is about, marks that field and puts the
 // cursor in it, instead of leaving the message at the bottom of the step.
@@ -3871,6 +3893,31 @@ function nextSignupStep() {
       _formFieldError(errorEl, 'Choose who you want to meet.', document.getElementById('signupMeetLabel'));
       return;
     }
+    // The username: picked here, checked live, saved by the server once the account exists.
+    const unameCtl = window._signupUsernameCtl;
+    const uname = cleanUsernameTyping(document.getElementById('signupUsername')?.value);
+    if (!uname) {
+      _formFieldError(errorEl, 'Choose a username. Tap one of the suggestions, or type your own.', 'signupUsername');
+      return;
+    }
+    if (!/^[a-z0-9_]{3,30}$/.test(uname)) {
+      _formFieldError(errorEl, 'Use 3 to 30 letters, numbers or underscores for your username.', 'signupUsername');
+      return;
+    }
+    if (unameCtl && (unameCtl.value !== uname || unameCtl.state === 'checking' || unameCtl.state === 'empty')) {
+      const btn = document.getElementById('signupCompleteBtn');
+      if (btn) btn.disabled = true;
+      unameCtl.settle().finally(() => {
+        if (btn) btn.disabled = false;
+        if (appState.signupStep === 1) nextSignupStep();
+      });
+      return;
+    }
+    if (unameCtl && unameCtl.state === 'taken') {
+      _formFieldError(errorEl, 'That username is taken. Tap a free one below, or try another.', 'signupUsername');
+      return;
+    }
+    appState.signupUsername = uname;
     currentUser.interestedIn = appState.signupInterestedIn;
     currentUser.name = name;
     currentUser.age = age;
@@ -3927,9 +3974,153 @@ async function syncPublicProfileToFirestore(fields = {}) {
   return syncPublicProfileToBackend(fields);
 }
 
-// Email sign-up does not ask for a username, so one is made from the first name plus four
-// digits (ade_4821). Many people share a first name, and a 2-letter name alone is too short.
-// They can change it any time in Settings.
+// ==========================================================
+// USERNAMES — a live "taken or free" check, with free ones to tap
+// ==========================================================
+// The same box in sign-up, Settings and the profile set-up. As the person types, the server
+// says whether the username is free; when it's taken (or the box is empty) it offers free ones
+// made from their name. The username is separate from the name: Lagos can be @lagos_vibes.
+// It's saved only by the server (claimAccountUsername), which keeps every username unique.
+function cleanUsernameTyping(raw) {
+  return String(raw || '').trim().replace(/^@+/, '').toLowerCase().replace(/\s+/g, '_').replace(/[^a-z0-9_]/g, '').slice(0, 30);
+}
+window.cleanUsernameTyping = cleanUsernameTyping;
+
+function setupUsernameField({ inputId, statusId, suggestId, getName, getOwn }) {
+  const input = document.getElementById(inputId);
+  const statusEl = document.getElementById(statusId);
+  const suggestEl = document.getElementById(suggestId);
+  const ctl = { state: 'empty', value: '', suggestions: [], _seq: 0, _timer: null, _pending: null };
+  if (!input) return ctl;
+  const canAsk = () => typeof checkUsernameAvailable === 'function' && typeof BACKEND_URL !== 'undefined';
+  const own = () => cleanUsernameTyping(typeof getOwn === 'function' ? getOwn() : '');
+
+  function render() {
+    if (statusEl) {
+      statusEl.classList.remove('is-ok', 'is-bad');
+      const v = ctl.value;
+      let text = '';
+      if (ctl.state === 'checking') text = 'Checking…';
+      else if (ctl.state === 'free') { text = `@${v} is free.`; statusEl.classList.add('is-ok'); }
+      else if (ctl.state === 'own') { text = 'This is your username now.'; statusEl.classList.add('is-ok'); }
+      else if (ctl.state === 'taken') { text = ctl.error || `@${v} is taken. Try one of these.`; statusEl.classList.add('is-bad'); }
+      else if (ctl.state === 'invalid') { text = v.length < 3 ? 'Use at least 3 letters or numbers.' : 'Use 3 to 30 letters, numbers or underscores.'; statusEl.classList.add('is-bad'); }
+      else if (ctl.state === 'offline') text = 'We’ll check this username when you save.';
+      else text = '3 to 30 letters, numbers or underscores. People find you by it.';
+      statusEl.textContent = text;
+    }
+    if (input) {
+      if (ctl.state === 'taken' || ctl.state === 'invalid') input.setAttribute('aria-invalid', 'true');
+      else input.removeAttribute('aria-invalid');
+    }
+    if (suggestEl) {
+      suggestEl.replaceChildren();
+      const list = (ctl.state === 'free' || ctl.state === 'own' || ctl.state === 'checking') ? [] : ctl.suggestions;
+      list.forEach(name => {
+        const b = document.createElement('button');
+        b.type = 'button';
+        b.className = 'chip username-suggestion';
+        b.textContent = '@' + name;
+        b.setAttribute('aria-label', `Use @${name}`);
+        b.addEventListener('click', () => {
+          input.value = name;
+          ctl.value = name;
+          // The server just said it's free; check again in the background in case it went.
+          ctl.state = 'free';
+          ctl.suggestions = [];
+          render();
+          check(true);
+        });
+        suggestEl.appendChild(b);
+      });
+      suggestEl.hidden = list.length === 0;
+    }
+  }
+
+  async function fetchSuggestions() {
+    const seed = typeof getName === 'function' ? String(getName() || '').trim() : '';
+    // Suggestions come from their name, so there are none until a name is typed.
+    if (!canAsk() || !seed) { if (ctl.suggestions.length) { ctl.suggestions = []; render(); } return; }
+    const seq = ++ctl._seq;
+    const res = await checkUsernameAvailable('', seed);
+    if (seq !== ctl._seq || ctl.value) return;
+    ctl.suggestions = res.ok ? res.suggestions : [];
+    render();
+  }
+
+  // Asks the server about what's in the box now. Resolves once the answer is in.
+  function check(quiet) {
+    clearTimeout(ctl._timer);
+    const v = cleanUsernameTyping(input.value);
+    ctl.value = v;
+    if (!v) { ctl.state = 'empty'; ctl.error = ''; render(); fetchSuggestions(); return Promise.resolve(ctl); }
+    if (!/^[a-z0-9_]{3,30}$/.test(v)) { ctl._seq++; ctl.state = 'invalid'; ctl.suggestions = []; render(); return Promise.resolve(ctl); }
+    if (own() && v === own()) { ctl._seq++; ctl.state = 'own'; render(); return Promise.resolve(ctl); }
+    if (!canAsk()) { ctl.state = 'offline'; render(); return Promise.resolve(ctl); }
+    const seq = ++ctl._seq;
+    if (!quiet) { ctl.state = 'checking'; render(); }
+    ctl._pending = checkUsernameAvailable(v, typeof getName === 'function' ? getName() : '').then(res => {
+      if (seq !== ctl._seq) return ctl;
+      if (!res.ok) { ctl.state = 'offline'; ctl.suggestions = []; }
+      else if (res.available) { ctl.state = 'free'; ctl.suggestions = []; ctl.error = ''; }
+      else if (res.code === 'invalid') { ctl.state = 'invalid'; ctl.suggestions = []; }
+      else { ctl.state = 'taken'; ctl.error = res.error || ''; ctl.suggestions = res.suggestions || []; }
+      render();
+      return ctl;
+    });
+    return ctl._pending;
+  }
+
+  // Puts a username in the box and shows it as taken, with free ones (a claim that lost a race).
+  ctl.showTaken = (error, suggestions) => {
+    ctl._seq++;
+    ctl.value = cleanUsernameTyping(input.value);
+    ctl.state = 'taken';
+    ctl.error = error || '';
+    ctl.suggestions = Array.isArray(suggestions) ? suggestions : [];
+    render();
+  };
+  ctl.check = check;
+  ctl.refreshSuggestions = () => { if (!cleanUsernameTyping(input.value)) fetchSuggestions(); };
+  // Waits for the answer about what's in the box (used when the person presses Continue).
+  ctl.settle = async () => {
+    const v = cleanUsernameTyping(input.value);
+    if (v !== ctl.value || ctl.state === 'checking' || ctl.state === 'empty') await check(false);
+    return ctl;
+  };
+
+  ctl.onInput = () => {
+    let cleaned = cleanUsernameTyping(input.value);
+    // A space typed after a word becomes an underscore (lagos vibes -> lagos_vibes).
+    if (cleaned && !cleaned.endsWith('_') && /\s$/.test(input.value) && cleaned.length < 30) cleaned += '_';
+    if (cleaned !== input.value) {
+      const atEnd = input.selectionStart === input.value.length;
+      input.value = cleaned;
+      if (atEnd) { try { input.setSelectionRange(cleaned.length, cleaned.length); } catch (_) {} }
+    }
+    clearTimeout(ctl._timer);
+    ctl.value = cleaned;
+    if (!cleaned || !/^[a-z0-9_]{3,30}$/.test(cleaned) || (own() && cleaned === own()) || !canAsk()) { check(); return; }
+    ctl._seq++;
+    ctl.state = 'checking';
+    render();
+    ctl._timer = setTimeout(() => check(true), 350);
+  };
+
+  // Listeners are added once per box; they always talk to the box's latest controller.
+  if (!input._usernameWired) {
+    input._usernameWired = true;
+    input.addEventListener('input', () => input._usernameCtl && input._usernameCtl.onInput());
+    input.addEventListener('focus', () => input._usernameCtl && input._usernameCtl.refreshSuggestions());
+  }
+  input._usernameCtl = ctl;
+  check(true);
+  return ctl;
+}
+window.setupUsernameField = setupUsernameField;
+
+// A fallback username, only when the one picked at sign-up couldn't be saved (no connection):
+// the first name plus four digits (ade_4821). They can change it any time in Settings.
 function makeStarterUsername(name) {
   const base = String(name || '').toLowerCase().replace(/[^a-z0-9_]/g, '').slice(0, 20) || 'user';
   const digits = String(Math.floor(1000 + Math.random() * 9000));
@@ -4192,6 +4383,33 @@ async function _emailConfirmedDone() {
   if (typeof renderSettingsScreen === 'function' && document.getElementById('settingsScreen')?.classList.contains('active')) renderSettingsScreen();
 }
 
+// Saves the username picked at sign-up to the new account. If someone took it in the last few
+// seconds, the first free suggestion is used and the person is told. With no connection a
+// starter username is tried; if even that can't be saved, the profile set-up asks for one later.
+// Resolves to the saved username, or ''.
+async function claimSignupUsername(wanted, name) {
+  if (typeof claimAccountUsername !== 'function') return '';
+  const tries = [cleanUsernameTyping(wanted)].filter(v => /^[a-z0-9_]{3,30}$/.test(v));
+  for (let i = 0; i < 4; i++) {
+    const next = tries.shift() || makeStarterUsername(name);
+    const res = await claimAccountUsername(next);
+    if (res.ok) {
+      if (wanted && res.username !== cleanUsernameTyping(wanted)) {
+        showToast(`@${cleanUsernameTyping(wanted)} was just taken, so you’re @${res.username}. You can change it in Settings.`, 'info', 7000);
+      }
+      return res.username;
+    }
+    if (res.taken && Array.isArray(res.suggestions) && res.suggestions.length) tries.unshift(res.suggestions[0]);
+    else if (!res.taken && !res.invalid) {
+      // No answer (connection): try the same username again shortly.
+      tries.unshift(next);
+      await new Promise(r => setTimeout(r, 800 * (i + 1)));
+    }
+  }
+  return '';
+}
+window.claimSignupUsername = claimSignupUsername;
+
 async function completeSignup() {
   const email = (document.getElementById('signupEmail')?.value || '').trim();
   let phone = (document.getElementById('signupPhone')?.value || '').replace(/\D/g, '');
@@ -4291,6 +4509,9 @@ async function completeSignup() {
 
   currentUser.email = email;
   currentUser.phone = phone;
+  // The username they picked on step 1. Set now, so the sign-in that follows sees a full
+  // profile while the server saves the username (claimSignupUsername below).
+  if (appState.signupUsername) currentUser.username = appState.signupUsername;
 
   // ---- FIREBASE LIVE SIGNUP ----
   if (typeof fbAuth !== 'undefined' && fbAuth) {
@@ -4341,7 +4562,8 @@ async function completeSignup() {
       phoneVerified: false,
       name: userName,
       displayName: userName,
-      username: currentUser.username || makeStarterUsername(userName),
+      // The username is saved by the server (claimSignupUsername below), which keeps every
+      // username unique. The app can't write it to the account itself.
       age: finalSignupAge,
       bio: signupBio,
       gender: signupGender,
@@ -4396,7 +4618,12 @@ async function completeSignup() {
           }
         }).catch(() => { phone = ''; currentUser.phone = ''; })
       : Promise.resolve();
-    await Promise.all([publish, phoneSave]);
+    const usernameSave = claimSignupUsername(appState.signupUsername, userName).then(name => {
+      // '' means it couldn't be saved: the profile set-up asks for one at the next sign-in.
+      currentUser.username = name || '';
+      if (name) profileData.username = name;
+    }).catch(() => {});
+    await Promise.all([publish, phoneSave, usernameSave]);
 
     // Firebase Auth owns the credentials. Never keep a (base64 = recoverable) copy of the password in the browser.
     saveRegisteredUser({
@@ -4409,6 +4636,7 @@ async function completeSignup() {
 
     saveToStorage();
     appState.signupPhoneChecked = null;
+    appState.signupUsername = '';
     if (btn) { btn.disabled = false; btn.textContent = 'Create account'; }
     if (errorEl) errorEl.textContent = '';
     const err5 = document.getElementById('signupError5');
@@ -17016,20 +17244,32 @@ async function handleResendEmailVerification() {
   }
 }
 
+function _ownUsername() {
+  const u = String(currentUser.username || '').replace(/^@/, '');
+  return (u && u !== 'daveemin0') ? cleanUsernameTyping(u) : '';
+}
+
 function openEditUsernameModal() {
   const modal = document.getElementById('editUsernameModal');
   const input = document.getElementById('customUsernameInput');
   const errorEl = document.getElementById('usernameModalError');
   if (!modal || !input) return;
 
-  const defaultHandle = (currentUser.username || currentUser.name || currentUser.displayName || currentUser.email?.split('@')[0] || 'user').replace(/@.*$/, '').toLowerCase().replace(/[^a-z0-9_]/g, '');
-  const current = (currentUser.username && currentUser.username !== 'daveemin0' && currentUser.username !== '@daveemin0')
-    ? currentUser.username.replace(/^@/, '')
-    : defaultHandle;
-
-  input.value = current;
+  // Their username, or (with none saved yet) one made from their name for them to check.
+  const own = _ownUsername();
+  const defaultHandle = cleanUsernameTyping(currentUser.name || currentUser.displayName || '');
+  input.value = own || defaultHandle;
   if (errorEl) errorEl.textContent = '';
+  const btn = document.getElementById('saveUsernameBtn');
+  if (btn) { btn.disabled = false; btn.textContent = 'Save username'; }
   modal.style.display = 'flex';
+  window._settingsUsernameCtl = setupUsernameField({
+    inputId: 'customUsernameInput',
+    statusId: 'usernameModalStatus',
+    suggestId: 'usernameModalSuggest',
+    getName: () => currentUser.name || currentUser.displayName || '',
+    getOwn: _ownUsername
+  });
   setTimeout(() => input.focus(), 150);
 }
 window.openEditUsernameModal = openEditUsernameModal;
@@ -17043,9 +17283,12 @@ window.closeEditUsernameModal = closeEditUsernameModal;
 async function saveCustomUsername() {
   const input = document.getElementById('customUsernameInput');
   const errorEl = document.getElementById('usernameModalError');
+  const btn = document.getElementById('saveUsernameBtn');
   if (!input) return;
+  if (btn && btn.disabled) return;
 
-  const rawVal = input.value.trim().replace(/^@/, '').toLowerCase();
+  const rawVal = cleanUsernameTyping(input.value);
+  if (errorEl) errorEl.textContent = '';
 
   if (!rawVal) {
     if (errorEl) errorEl.textContent = 'Please enter a username.';
@@ -17055,26 +17298,36 @@ async function saveCustomUsername() {
     if (errorEl) errorEl.textContent = 'Use 3 to 30 letters, numbers or underscores.';
     return;
   }
+  if (rawVal === _ownUsername()) {
+    closeEditUsernameModal();
+    return;
+  }
 
-  currentUser.username = rawVal;
+  const signedIn = typeof fbAuth !== 'undefined' && fbAuth?.currentUser && typeof claimAccountUsername === 'function';
+  let saved = rawVal;
+  if (signedIn) {
+    if (btn) { btn.disabled = true; btn.textContent = 'Saving…'; }
+    const res = await claimAccountUsername(rawVal);
+    if (btn) { btn.disabled = false; btn.textContent = 'Save username'; }
+    if (!res.ok) {
+      if (res.taken) {
+        window._settingsUsernameCtl?.showTaken(res.error, res.suggestions);
+      } else if (errorEl) {
+        errorEl.textContent = res.error || 'We couldn’t save your username just now. Check your connection and try again.';
+      }
+      return;
+    }
+    saved = res.username;
+  }
+
+  currentUser.username = saved;
   saveToStorage();
 
   const usernameRow = document.getElementById('settingsUsernameValue');
-  if (usernameRow) usernameRow.textContent = `@${rawVal}`;
-
-  // Sync to Firestore user profile if authenticated
-  if (typeof fbAuth !== 'undefined' && fbAuth?.currentUser && typeof fbDb !== 'undefined' && fbDb) {
-    try {
-      await fbDb.collection('users').doc(fbAuth.currentUser.uid).set({
-        username: rawVal
-      }, { merge: true });
-    } catch (e) {
-      console.warn('Could not sync username to Firestore:', e);
-    }
-  }
+  if (usernameRow) usernameRow.textContent = `@${saved}`;
 
   closeEditUsernameModal();
-  showToast(`Username updated to @${rawVal}`, 'success');
+  showToast(`Username updated to @${saved}`, 'success');
 }
 window.saveCustomUsername = saveCustomUsername;
 
@@ -22394,6 +22647,20 @@ function showOnboardingWizard(prefillName) {
   if (nameInput) nameInput.value = _obState.name;
   const usernameInput = document.getElementById('obUsernameInput');
   if (usernameInput) usernameInput.value = _obState.username;
+  // Checked as they type, with free usernames made from their name.
+  _obState.savedUsername = targetUsername;
+  window._obUsernameCtl = setupUsernameField({
+    inputId: 'obUsernameInput',
+    statusId: 'obUsernameHelp',
+    suggestId: 'obUsernameSuggest',
+    getName: () => (document.getElementById('obNameInput')?.value || '').trim(),
+    getOwn: () => _obState.savedUsername || ''
+  });
+  const obName = document.getElementById('obNameInput');
+  if (obName && !obName._usernameHook) {
+    obName._usernameHook = true;
+    obName.addEventListener('change', () => window._obUsernameCtl?.refreshSuggestions());
+  }
   const ageInput = document.getElementById('obAgeInput');
   if (ageInput) ageInput.value = _obState.age;
   const bioInput = document.getElementById('obBioInput');
@@ -22595,8 +22862,36 @@ function obNext(fromStep) {
       return;
     }
     _obState.name = name;
-    _obState.username = rawUsername;
     _obState.age  = age;
+    // A new username is saved by the server right here, so a taken one is fixed on this step.
+    const signedIn = typeof fbAuth !== 'undefined' && fbAuth?.currentUser && typeof claimAccountUsername === 'function';
+    if (signedIn && rawUsername !== _obState.savedUsername) {
+      if (_obState.claimingUsername) return;
+      _obState.claimingUsername = true;
+      const btn = document.getElementById('obNextBtn');
+      const label = btn ? btn.textContent : '';
+      if (btn) { btn.disabled = true; btn.textContent = 'Checking…'; }
+      claimAccountUsername(rawUsername).then(res => {
+        if (res.ok) {
+          _obState.username = res.username;
+          _obState.savedUsername = res.username;
+          currentUser.username = res.username;
+          if (typeof saveToStorage === 'function') saveToStorage();
+          _obShowStep(2);
+        } else if (res.taken) {
+          window._obUsernameCtl?.showTaken(res.error, res.suggestions);
+          _obFieldError('obUsernameInput', 'obUsernameError', 'That username is taken. Tap a free one above, or try another.');
+          usernameInput?.focus();
+        } else {
+          _obFieldError('obUsernameInput', 'obUsernameError', res.error || 'We couldn’t save your username just now. Check your connection and try again.');
+        }
+      }).finally(() => {
+        _obState.claimingUsername = false;
+        if (btn) { btn.disabled = false; if (btn.textContent === 'Checking…') btn.textContent = label; }
+      });
+      return;
+    }
+    _obState.username = rawUsername;
     _obShowStep(2);
   } else if (fromStep === 2) {
     if (!_obState.gender) {
@@ -22679,7 +22974,7 @@ async function saveUserProfileToFirestore(user) {
     id: uid,
     name: userName,
     displayName: userName,
-    username: cleanUsername || 'user',
+    // No username here: only the server saves it (POST /usernames/claim), so it stays unique.
     age: cleanAge,
     gender: target.gender || '',
     bio: target.bio || '',
