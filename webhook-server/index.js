@@ -2453,7 +2453,9 @@ async function otherAccountWithPhone(phone, uid) {
   const claim = await db.collection('phone_numbers').doc(phone).get();
   const owner = claim.exists ? String((claim.data() || {}).uid || '') : '';
   if (owner && owner !== uid) return owner;
-  if (owner === uid) return null;
+  // Only a real owner returns early. Before sign-up there is no account yet (uid ''), and an
+  // empty owner matched it, so numbers on older accounts read as free.
+  if (owner && owner === uid) return null;
   const authUser = await authUserForPhone(phone);
   if (authUser && authUser.uid !== uid) return authUser.uid;
   const snap = await db.collection('users').where('phone', 'in', phoneVariants(phone)).limit(10).get();
