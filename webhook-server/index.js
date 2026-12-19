@@ -1725,7 +1725,7 @@ const REPORT_REASONS = new Set(['inappropriate','spam','fake','harassment','scam
  * reason), the profile is hidden from Discover and search straight away (not suspended:
  * existing chats keep working) until an admin suspends or restores them.
  */
-const { REPORT_WEIGHTS, reporterTrustFrom, scoreReportCase } = require('./moderation');
+const { REPORT_WEIGHTS, reporterTrustFrom, scoreReportCase, shouldAutoDismiss } = require('./moderation');
 
 async function accountAgeMs(uid) {
   try {
@@ -1733,6 +1733,45 @@ async function accountAgeMs(uid) {
     const created = Date.parse(u.metadata?.creationTime || '') || 0;
     return created ? Date.now() - created : Infinity;
   } catch (_) { return Infinity; }
+}
+
+/*
+ * Automatic actions log. Everything the server decides by itself (verifications, hiding,
+ * suspending, closing quiet reports) is recorded here, so the admin board can show it and
+ * undo it with one tap.
+ */
+async function logAutoAction(type, uid, name, detail = {}) {
+  try {
+    await db.collection('auto_actions').doc().set({ type, uid, name: String(name || '').slice(0, 120), detail, atMs: Date.now(), undone: false,
+      createdAt: admin.firestore.FieldValue.serverTimestamp() });
+  } catch (err) { console.error('auto action log failed:', err.message); }
+}
+async function suspendAccount(uid, reason) {
+  await admin.auth().updateUser(uid, { disabled: true }).catch(() => {});
+  await admin.auth().revokeRefreshTokens(uid).catch(() => {});
+  await db.collection('users').doc(uid).set({ suspended: true, accountStatus: 'suspended', suspendedAt: admin.firestore.FieldValue.serverTimestamp(), suspensionReason: String(reason || 'Community Guidelines violation').slice(0, 500) }, { merge: true });
+  await db.collection('public_profiles').doc(uid).set({ active: false }, { merge: true }).catch(() => {});
+}
+async function unsuspendAccount(uid) {
+  await admin.auth().updateUser(uid, { disabled: false }).catch(() => {});
+  await db.collection('users').doc(uid).set({ suspended: false, accountStatus: 'active', unsuspendedAt: admin.firestore.FieldValue.serverTimestamp() }, { merge: true });
+  await db.collection('public_profiles').doc(uid).set({ active: true }, { merge: true }).catch(() => {});
+}
+
+// Lone mild reports nobody else backed up are closed by themselves after two weeks of quiet.
+async function autoDismissQuietCases(now = Date.now()) {
+  const snap = await db.collection('moderation_cases').where('status', '==', 'open').limit(300).get();
+  let closed = 0;
+  for (const d of snap.docs) {
+    const c = d.data() || {};
+    if (!shouldAutoDismiss(c, now)) continue;
+    await d.ref.set({ status: 'closed', closedAtMs: now, decision: 'auto_dismissed', decidedBy: 'auto', note: 'One mild report, nobody else reported them in two weeks.' }, { merge: true });
+    const rs = await db.collection('reports').where('reportedUserId', '==', d.id).limit(300).get();
+    await Promise.all(rs.docs.filter(r => ['open', 'reviewing'].includes((r.data() || {}).status)).map(r => r.ref.set({ status: 'dismissed', adminNote: 'Closed automatically: no one else reported this person.', reviewedBy: 'auto', reviewedAt: admin.firestore.FieldValue.serverTimestamp() }, { merge: true })));
+    await logAutoAction('report_dismissed', d.id, c.name, { score: c.score || 0, reporters: c.reporters || 0, reasons: c.reasons || {} });
+    closed += 1;
+  }
+  return closed;
 }
 
 async function reporterTrust(reporterId) {
@@ -1746,7 +1785,10 @@ async function reporterTrust(reporterId) {
   const dayAgo = Date.now() - 24 * 3600 * 1000;
   const reportsLast24h = recent.docs.filter(d => Number((d.data() || {}).createdAtMs) > dayAgo).length;
   const flagged = u.suspended === true || (caseSnap.exists && caseSnap.data().hidden === true);
-  return reporterTrustFrom({ accountAgeMs: ageMs, verified: u.isVerified === true, reportsLast24h, flagged });
+  const statuses = recent.docs.map(d => (d.data() || {}).status);
+  const dismissedReports = statuses.filter(x => x === 'dismissed').length;
+  const decidedReports = statuses.filter(x => x === 'dismissed' || x === 'resolved').length;
+  return reporterTrustFrom({ accountAgeMs: ageMs, verified: u.isVerified === true, reportsLast24h, flagged, dismissedReports, decidedReports });
 }
 
 async function updateReportCase(targetUid, req) {
@@ -1766,6 +1808,8 @@ async function updateReportCase(targetUid, req) {
   const isAdminTarget = u.role === 'admin';
   const latest = reports.filter(r => (Number(r.createdAtMs) || 0) > since).sort((a, b) => (b.createdAtMs || 0) - (a.createdAtMs || 0));
   const hideNow = summary.hide && !isAdminTarget && prev.hidden !== true && u.suspended !== true;
+  // An admin restored this person: only new, stronger evidence suspends them automatically again.
+  const suspendNow = summary.suspend && !isAdminTarget && u.suspended !== true;
   const update = {
     uid: targetUid,
     name: String(u.displayName || u.name || 'User').slice(0, 120),
@@ -1774,13 +1818,20 @@ async function updateReportCase(targetUid, req) {
     status: latest.length ? 'open' : (prev.status || 'open'),
     updatedAt: admin.firestore.FieldValue.serverTimestamp()
   };
-  if (hideNow) Object.assign(update, { hidden: true, hiddenAtMs: Date.now(), hiddenBy: 'auto' });
+  if (hideNow || suspendNow) Object.assign(update, { hidden: true, hiddenAtMs: prev.hiddenAtMs || Date.now(), hiddenBy: prev.hiddenBy || 'auto' });
+  if (suspendNow) Object.assign(update, { suspendedBy: 'auto', suspendedAtMs: Date.now() });
   await caseRef.set(update, { merge: true });
-  if (hideNow) {
+  const why = { score: summary.score, reporters: summary.reporters, trustedReporters: summary.trustedReporters, reasons: summary.reasons };
+  if (suspendNow) {
+    await suspendAccount(targetUid, 'Several trusted members reported this account (' + Object.keys(summary.reasons).join(', ') + ').');
+    securityEvent('auto_suspended', { req, target: targetUid, detail: { reportedUserId: targetUid, score: summary.score, reporters: summary.reporters } });
+    await logAutoAction('report_suspended', targetUid, update.name, why);
+  } else if (hideNow) {
     await db.collection('public_profiles').doc(targetUid).set({ active: false }, { merge: true }).catch(() => {});
     securityEvent('auto_hidden', { req, target: targetUid, detail: { reportedUserId: targetUid, score: summary.score, reporters: summary.reporters } });
+    await logAutoAction('report_hidden', targetUid, update.name, why);
   }
-  return { ...summary, hidden: hideNow || prev.hidden === true };
+  return { ...summary, hidden: hideNow || suspendNow || prev.hidden === true, suspended: suspendNow || u.suspended === true };
 }
 
 app.post('/reports', requireAuth, async (req, res) => {
@@ -2867,12 +2918,20 @@ async function approveVerification(uid, extra = {}) {
   await db.collection('users').doc(uid).set({ isVerified: true, photoVerification: 'approved', photoVerificationNote: '' }, { merge: true });
   await db.collection('public_profiles').doc(uid).set({ verified: true }, { merge: true });
 }
-// A check that never finished (server restarted mid-check) goes to a person after 10 minutes.
+// A check that never finished (server restarted mid-check) is run again once; if that
+// doesn't finish either, a person looks.
 async function settleStaleCheck(uid, userData) {
   if (!userData || userData.photoVerification !== 'checking') return userData;
   const v = await db.collection('verifications').doc(uid).get();
-  const at = v.exists && v.data().submittedAt?.toMillis ? v.data().submittedAt.toMillis() : 0;
-  if (at && Date.now() - at < 10 * 60 * 1000) return userData;
+  const vd = v.exists ? v.data() : {};
+  const at = vd.submittedAt?.toMillis ? vd.submittedAt.toMillis() : 0;
+  const restartedAt = Number(vd.restartedAtMs) || 0;
+  if ((at && Date.now() - at < 10 * 60 * 1000) || (restartedAt && Date.now() - restartedAt < 10 * 60 * 1000)) return userData;
+  if (!restartedAt && Array.isArray(vd.frames) && Array.isArray(vd.steps) && CLOUDINARY) {
+    await db.collection('verifications').doc(uid).set({ restartedAtMs: Date.now() }, { merge: true });
+    runCheckAndApply(uid, { steps: vd.steps, frameUrls: vd.frames, profileUrls: vd.profilePhotos || [], cloud: CLOUDINARY.cloud });
+    return userData;
+  }
   const note = 'A person will check it, usually within a day.';
   await sendVerificationToReview(uid, note, { autoCheck: { verdict: 'error', reasons: ['check_unfinished'], at: Date.now() } });
   return { ...userData, photoVerification: 'pending', photoVerificationNote: note };
@@ -2880,6 +2939,75 @@ async function settleStaleCheck(uid, userData) {
 async function sendVerificationToReview(uid, note, extra = {}) {
   await db.collection('verifications').doc(uid).set({ status: 'pending', ...extra }, { merge: true });
   await db.collection('users').doc(uid).set({ photoVerification: 'pending', photoVerificationNote: note || '' }, { merge: true });
+}
+async function rejectVerificationAuto(uid, note, extra = {}) {
+  const now = admin.firestore.FieldValue.serverTimestamp();
+  await db.collection('verifications').doc(uid).set({ status: 'rejected', autoApproved: false, autoRejected: true, decidedAt: now, reason: note, ...extra }, { merge: true });
+  await db.collection('users').doc(uid).set({ isVerified: false, photoVerification: 'rejected', photoVerificationNote: note }, { merge: true });
+}
+
+// After this many automatic "try again" answers in a day, a person looks instead, so nobody
+// gets stuck in a loop.
+const AUTO_RETRY_LIMIT = 3;
+async function applyFaceCheckResult(uid, result = {}) {
+  const verdict = ['approve', 'retry', 'reject', 'review'].includes(result.verdict) ? result.verdict : 'review';
+  const autoCheck = { verdict, reasons: result.reasons || [], scores: result.scores || {}, rulesVersion: result.rulesVersion || 1, at: Date.now() };
+  const vSnap = await db.collection('verifications').doc(uid).get();
+  const v = vSnap.exists ? vSnap.data() : {};
+  const name = v.displayName || '';
+  if (verdict === 'approve') {
+    await approveVerification(uid, { autoCheck, autoRejected: false });
+    await logAutoAction('verification_approved', uid, name, { profileMatch: autoCheck.scores.profileMatch ?? null });
+    return 'approved';
+  }
+  if (verdict === 'retry' || verdict === 'reject') {
+    const dayAgo = Date.now() - 24 * 3600 * 1000;
+    const recent = (Array.isArray(v.autoRejections) ? v.autoRejections : []).filter(t => Number(t) > dayAgo);
+    if (recent.length + 1 < AUTO_RETRY_LIMIT) {
+      const note = faceCheckLib.reviewMessage(autoCheck.reasons, verdict);
+      await rejectVerificationAuto(uid, note, { autoCheck, autoRejections: [...recent, Date.now()] });
+      await logAutoAction('verification_rejected', uid, name, { verdict, reasons: autoCheck.reasons, profileMatch: autoCheck.scores.profileMatch ?? null });
+      return 'rejected';
+    }
+    autoCheck.reasons = [...autoCheck.reasons, 'many_tries'];
+  }
+  await sendVerificationToReview(uid, faceCheckLib.reviewMessage(autoCheck.reasons, 'review'), { autoCheck, autoRejected: false });
+  return 'pending';
+}
+// Runs the face check and applies the answer. A check that crashes is tried once more.
+function runCheckAndApply(uid, job, attempt = 1) {
+  return runFaceCheck(job).then(
+    (result) => applyFaceCheckResult(uid, result),
+    async (err) => {
+      console.error('verification check failed (try ' + attempt + '):', err.message);
+      if (attempt < 2) return runCheckAndApply(uid, job, attempt + 1);
+      await sendVerificationToReview(uid, 'A person will check it, usually within a day.', { autoCheck: { verdict: 'error', reasons: ['check_failed'], at: Date.now() } });
+      return 'pending';
+    }
+  ).catch(err => { console.error('verification apply failed:', err.message); return 'error'; });
+}
+// Checks waiting for a person that were decided under older, stricter rules are run again
+// with the current rules (on start, every 6 hours, and from the admin board).
+let recheckRunning = false;
+async function recheckPendingVerifications(limit = 25) {
+  if (recheckRunning || !CLOUDINARY) return { queued: 0, results: [] };
+  recheckRunning = true;
+  try {
+    const snap = await db.collection('verifications').where('status', '==', 'pending').limit(200).get();
+    const due = snap.docs.filter(d => {
+      const v = d.data() || {};
+      return Array.isArray(v.frames) && Array.isArray(v.steps) && v.frames.length === v.steps.length && !v.decidedBy &&
+        !(v.autoCheck && Number(v.autoCheck.rulesVersion) >= faceCheckLib.RULES_VERSION);
+    }).slice(0, limit);
+    const results = [];
+    for (const d of due) {
+      const v = d.data() || {};
+      const pub = await db.collection('public_profiles').doc(d.id).get();
+      const profileUrls = pub.exists ? profilePhotosOf(pub.data()) : (v.profilePhotos || []);
+      results.push({ uid: d.id, outcome: await runCheckAndApply(d.id, { steps: v.steps, frameUrls: v.frames, profileUrls, cloud: CLOUDINARY.cloud }) });
+    }
+    return { queued: due.length, results };
+  } finally { recheckRunning = false; }
 }
 
 app.post('/verification/start', requireAuth, async (req, res) => {
@@ -2949,21 +3077,16 @@ app.post('/verification/submit', requireAuth, async (req, res) => {
     }
     await chRef.set({ used: true }, { merge: true });
     const frontUrl = frames[ch.steps.indexOf('center')] || frames[0];
-    await db.collection('verifications').doc(uid).set({ ...common, selfieUrl: frontUrl, frames, steps: ch.steps, pose: 'head_turns', status: 'checking', autoCheck: null });
+    const prevV = await db.collection('verifications').doc(uid).get();
+    const autoRejections = prevV.exists && Array.isArray(prevV.data().autoRejections) ? prevV.data().autoRejections.slice(-10) : [];
+    await db.collection('verifications').doc(uid).set({ ...common, selfieUrl: frontUrl, frames, steps: ch.steps, pose: 'head_turns', status: 'checking', autoCheck: null, autoRejections });
     await db.collection('users').doc(uid).set({ photoVerification: 'checking', photoVerificationNote: '' }, { merge: true });
     res.json({ success: true, status: 'checking' });
 
     // The check runs after the reply (it can take a little while on a small server);
     // the app shows "Checking…" and asks /verification/status until it's done.
     const job = { steps: ch.steps, frameUrls: frames, profileUrls: profilePhotosOf(pub), cloud: CLOUDINARY.cloud };
-    runFaceCheck(job).then(async (result) => {
-      const autoCheck = { verdict: result.verdict, reasons: result.reasons, scores: result.scores, at: Date.now() };
-      if (result.verdict === 'approve') await approveVerification(uid, { autoCheck });
-      else await sendVerificationToReview(uid, faceCheckLib.reviewMessage(result.reasons), { autoCheck });
-    }).catch(async (err) => {
-      console.error('verification check failed:', err.message);
-      await sendVerificationToReview(uid, 'A person will check it, usually within a day.', { autoCheck: { verdict: 'error', reasons: ['check_failed'], at: Date.now() } }).catch(() => {});
-    });
+    runCheckAndApply(uid, job);
   } catch (err) {
     console.error('verification/submit error:', err.message);
     if (!res.headersSent) return res.status(500).json({ success: false, error: 'Could not send your selfie. Please try again.' });
@@ -3117,6 +3240,196 @@ app.post('/admin/verifications/decide', requireAuth, requireAdmin, async (req, r
   } catch (err) {
     console.error('admin/verifications/decide error:', err.message);
     return res.status(500).json({ success: false, error: 'Could not save the decision.' });
+  }
+});
+
+// Run the automatic check again on every selfie still waiting for a person.
+app.post('/admin/verifications/recheck', requireAuth, requireAdmin, async (req, res) => {
+  if (!rateLimit('admin-recheck:' + req.user.uid, 6, 60 * 60 * 1000)) return res.status(429).json({ success: false, error: 'Too many re-checks this hour.' });
+  try {
+    if (!CLOUDINARY) return res.status(503).json({ success: false, error: 'Verification isn’t set up on the server.' });
+    // Each check takes a while on a small server: answer within ~25 seconds with what's done,
+    // and let the rest finish in the background (results show on the Automatic page).
+    const job = recheckPendingVerifications(25);
+    const out = await Promise.race([job, new Promise(r => setTimeout(() => r(null), 25 * 1000).unref())]);
+    if (!out) {
+      securityEvent('admin_action', { req, detail: { action: 'verification_recheck', finished: false } });
+      return res.json({ success: true, finished: false });
+    }
+    const count = (k) => out.results.filter(r => r.outcome === k).length;
+    securityEvent('admin_action', { req, detail: { action: 'verification_recheck', checked: out.queued } });
+    return res.json({ success: true, finished: true, checked: out.queued, approved: count('approved'), rejected: count('rejected'), stillPending: count('pending') });
+  } catch (err) {
+    console.error('admin/verifications/recheck error:', err.message);
+    return res.status(500).json({ success: false, error: 'Could not run the check again.' });
+  }
+});
+
+/* Automatic actions: what the server decided by itself, newest first, each with an Undo. */
+const AUTO_ACTION_TYPES = ['verification_approved', 'verification_rejected', 'report_hidden', 'report_suspended', 'report_dismissed'];
+app.get('/admin/auto-actions', requireAuth, requireAdmin, async (req, res) => {
+  try {
+    const limit = Math.min(Math.max(Number(req.query.limit) || 60, 1), 200);
+    const snap = await db.collection('auto_actions').orderBy('atMs', 'desc').limit(limit).get();
+    const items = snap.docs.map(d => { const v = d.data() || {}; return { id: d.id, type: v.type, uid: v.uid, name: v.name || '', detail: v.detail || {}, at: Number(v.atMs) || 0, undone: v.undone === true, undoneAt: Number(v.undoneAtMs) || null }; })
+      .filter(x => AUTO_ACTION_TYPES.includes(x.type)).sort((a, b) => b.at - a.at);
+    return res.json({ success: true, items });
+  } catch (err) {
+    console.error('admin/auto-actions error:', err.message);
+    return res.status(500).json({ success: false, error: 'Could not load automatic actions.' });
+  }
+});
+
+app.post('/admin/auto-actions/undo', requireAuth, requireAdmin, async (req, res) => {
+  const id = String(req.body?.id || '');
+  if (!id || id.includes('/')) return res.status(400).json({ success: false, error: 'Invalid action.' });
+  if (!rateLimit('admin-undo:' + req.user.uid, 120, 10 * 60 * 1000)) return res.status(429).json({ success: false, error: 'Too many requests.' });
+  try {
+    const ref = db.collection('auto_actions').doc(id);
+    const snap = await ref.get();
+    if (!snap.exists) return res.status(404).json({ success: false, error: 'Not found.' });
+    const a = snap.data() || {};
+    if (a.undone === true) return res.json({ success: true, already: true });
+    const uid = String(a.uid || '');
+    const now = admin.firestore.FieldValue.serverTimestamp();
+    const by = req.user.uid;
+    if (a.type === 'verification_approved') {
+      const note = 'An admin removed the badge. You can verify again.';
+      await db.collection('verifications').doc(uid).set({ status: 'rejected', autoApproved: false, decidedAt: now, decidedBy: by, reason: note }, { merge: true });
+      await db.collection('users').doc(uid).set({ isVerified: false, photoVerification: 'rejected', photoVerificationNote: note }, { merge: true });
+      await db.collection('public_profiles').doc(uid).set({ verified: false }, { merge: true });
+    } else if (a.type === 'verification_rejected') {
+      await approveVerification(uid, { autoApproved: false, autoRejected: false, decidedBy: by });
+    } else if (a.type === 'report_hidden' || a.type === 'report_suspended') {
+      if (a.type === 'report_suspended') await unsuspendAccount(uid);
+      else {
+        const u = await db.collection('users').doc(uid).get();
+        if (!(u.exists && u.data().suspended === true)) await db.collection('public_profiles').doc(uid).set({ active: true }, { merge: true }).catch(() => {});
+      }
+      await db.collection('moderation_cases').doc(uid).set({ status: 'closed', closedAtMs: Date.now(), hidden: false, suspendedBy: null, decision: 'restore', decidedBy: by, note: 'Automatic action undone.' }, { merge: true });
+      const rs = await db.collection('reports').where('reportedUserId', '==', uid).limit(300).get();
+      await Promise.all(rs.docs.filter(r => ['open', 'reviewing'].includes((r.data() || {}).status)).map(r => r.ref.set({ status: 'dismissed', adminNote: 'No action needed.', reviewedBy: by, reviewedAt: now }, { merge: true })));
+    } else if (a.type === 'report_dismissed') {
+      await db.collection('moderation_cases').doc(uid).set({ status: 'open', closedAtMs: 0, decision: null, decidedBy: null }, { merge: true });
+      const rs = await db.collection('reports').where('reportedUserId', '==', uid).limit(300).get();
+      await Promise.all(rs.docs.filter(r => { const v = r.data() || {}; return v.status === 'dismissed' && v.reviewedBy === 'auto'; })
+        .map(r => r.ref.set({ status: 'open', adminNote: '', reviewedBy: null }, { merge: true })));
+    } else {
+      return res.status(400).json({ success: false, error: 'This action can’t be undone.' });
+    }
+    await ref.set({ undone: true, undoneBy: by, undoneAtMs: Date.now() }, { merge: true });
+    securityEvent('admin_action', { req, target: uid, detail: { action: 'undo_' + a.type, targetUid: uid } });
+    return res.json({ success: true });
+  } catch (err) {
+    console.error('admin/auto-actions/undo error:', err.message);
+    return res.status(500).json({ success: false, error: 'Could not undo it.' });
+  }
+});
+
+/* Overview numbers for the admin board. */
+async function countOf(query) {
+  try { const c = await query.count().get(); return c.data().count; } catch (_) { return null; }
+}
+app.get('/admin/overview', requireAuth, requireAdmin, async (req, res) => {
+  try {
+    const dayAgo = Date.now() - 24 * 3600 * 1000, weekAgo = Date.now() - 7 * 24 * 3600 * 1000;
+    const [members, verified, suspended, actions] = await Promise.all([
+      countOf(db.collection('public_profiles')),
+      countOf(db.collection('public_profiles').where('verified', '==', true)),
+      countOf(db.collection('users').where('suspended', '==', true)),
+      db.collection('auto_actions').orderBy('atMs', 'desc').limit(500).get().catch(() => ({ docs: [] }))
+    ]);
+    const auto = { day: {}, week: {} };
+    for (const d of actions.docs) {
+      const v = d.data() || {};
+      const at = Number(v.atMs) || 0;
+      if (!AUTO_ACTION_TYPES.includes(v.type) || v.undone === true) continue;
+      if (at > weekAgo) auto.week[v.type] = (auto.week[v.type] || 0) + 1;
+      if (at > dayAgo) auto.day[v.type] = (auto.day[v.type] || 0) + 1;
+    }
+    return res.json({ success: true, members, verified, suspended, auto });
+  } catch (err) {
+    console.error('admin/overview error:', err.message);
+    return res.status(500).json({ success: false, error: 'Could not load the overview.' });
+  }
+});
+
+/* Find a member by email, phone, user id or name, and act on their account. */
+async function adminMemberCard(uid) {
+  const [u, pub, authUser, caseSnap, ver, reports] = await Promise.all([
+    db.collection('users').doc(uid).get(),
+    db.collection('public_profiles').doc(uid).get(),
+    admin.auth().getUser(uid).catch(() => null),
+    db.collection('moderation_cases').doc(uid).get(),
+    db.collection('verifications').doc(uid).get(),
+    db.collection('reports').where('reportedUserId', '==', uid).limit(100).get().catch(() => ({ docs: [] }))
+  ]);
+  if (!u.exists && !pub.exists && !authUser) return null;
+  const ud = u.exists ? u.data() : {}, p = pub.exists ? pub.data() : {}, c = caseSnap.exists ? caseSnap.data() : {}, v = ver.exists ? ver.data() : {};
+  const vipExpiry = ud.vipExpiry?.toMillis ? ud.vipExpiry.toMillis() : 0;
+  return {
+    uid, name: p.displayName || ud.displayName || ud.name || 'User', email: authUser?.email || ud.email || '', phone: ud.phone || authUser?.phoneNumber || '',
+    image: p.image || '', photos: Array.isArray(p.photos) ? p.photos.slice(0, 6) : [], age: p.age || null, city: p.city || ud.city || '',
+    createdAt: Date.parse(authUser?.metadata?.creationTime || '') || null, lastSignIn: Date.parse(authUser?.metadata?.lastSignInTime || '') || null,
+    verified: ud.isVerified === true, verification: v.status || ud.photoVerification || 'none', verificationNote: ud.photoVerificationNote || '',
+    suspended: ud.suspended === true, suspensionReason: ud.suspensionReason || '', visible: p.active !== false, hidden: c.hidden === true,
+    role: ud.role === 'admin' ? 'admin' : 'member', plan: vipLevelOf(ud) || 'free', planUntil: vipExpiry || null,
+    reportsAgainst: reports.docs.length, openReports: reports.docs.filter(d => (d.data() || {}).status === 'open').length
+  };
+}
+app.get('/admin/users/search', requireAuth, requireAdmin, async (req, res) => {
+  if (!rateLimit('admin-user-search:' + req.user.uid, 60, 60 * 1000)) return res.status(429).json({ success: false, error: 'Too many searches.' });
+  const q = String(req.query.q || '').trim().slice(0, 120);
+  if (q.length < 2) return res.status(400).json({ success: false, error: 'Type at least 2 characters.' });
+  try {
+    const uids = new Set();
+    if (q.includes('@')) { const a = await admin.auth().getUserByEmail(q.toLowerCase()).catch(() => null); if (a) uids.add(a.uid); }
+    if (/^[+\d][\d\s().-]{6,}$/.test(q)) {
+      try {
+        const phone = normalizeNigerianPhone(q);
+        const claim = await db.collection('phone_numbers').doc(phone).get();
+        if (claim.exists && claim.data().uid) uids.add(String(claim.data().uid));
+        const a = await admin.auth().getUserByPhoneNumber(phone).catch(() => null);
+        if (a) uids.add(a.uid);
+        const snap = await db.collection('users').where('phone', 'in', phoneVariants(phone)).limit(5).get();
+        snap.docs.forEach(d => uids.add(d.id));
+      } catch (_) { /* not a Nigerian number */ }
+    }
+    if (/^[A-Za-z0-9_-]{20,40}$/.test(q)) { const d = await db.collection('users').doc(q).get(); if (d.exists) uids.add(q); }
+    if (!uids.size && !q.includes('@')) {
+      const variants = [...new Set([q, q.charAt(0).toUpperCase() + q.slice(1), q.toLowerCase()])];
+      for (const v of variants) {
+        const snap = await db.collection('public_profiles').where('displayName', '>=', v).where('displayName', '<=', v + '\uf8ff').limit(15).get().catch(() => ({ docs: [] }));
+        snap.docs.filter(d => String((d.data() || {}).displayName || '').toLowerCase().startsWith(q.toLowerCase())).forEach(d => uids.add(d.id));
+        if (uids.size >= 15) break;
+      }
+    }
+    const members = (await Promise.all([...uids].slice(0, 15).map(adminMemberCard))).filter(Boolean);
+    return res.json({ success: true, members });
+  } catch (err) {
+    console.error('admin/users/search error:', err.message);
+    return res.status(500).json({ success: false, error: 'Could not search.' });
+  }
+});
+
+// Give or remove the Verified badge by hand.
+app.post('/admin/users/verify', requireAuth, requireAdmin, async (req, res) => {
+  const uid = String(req.body?.userId || '');
+  const verified = req.body?.verified === true;
+  if (!uid || uid.includes('/')) return res.status(400).json({ success: false, error: 'Invalid member.' });
+  try {
+    const u = await db.collection('users').doc(uid).get();
+    if (!u.exists) return res.status(404).json({ success: false, error: 'Member not found.' });
+    const now = admin.firestore.FieldValue.serverTimestamp();
+    const note = verified ? '' : 'An admin removed the badge. You can verify again.';
+    await db.collection('verifications').doc(uid).set({ status: verified ? 'approved' : 'rejected', autoApproved: false, decidedAt: now, decidedBy: req.user.uid, reason: note }, { merge: true });
+    await db.collection('users').doc(uid).set({ isVerified: verified, photoVerification: verified ? 'approved' : 'rejected', photoVerificationNote: note }, { merge: true });
+    await db.collection('public_profiles').doc(uid).set({ verified }, { merge: true });
+    securityEvent('admin_action', { req, target: uid, detail: { action: verified ? 'verify_user' : 'unverify_user', targetUid: uid } });
+    return res.json({ success: true });
+  } catch (err) {
+    console.error('admin/users/verify error:', err.message);
+    return res.status(500).json({ success: false, error: 'Could not change the badge.' });
   }
 });
 
@@ -4313,7 +4626,7 @@ app.get('/admin/report-cases', requireAuth, requireAdmin, async (req, res) => {
       const p = pub.exists ? pub.data() : {};
       return { uid: c.uid, name: c.name || p.displayName || 'User', image: p.image || '', photos: Array.isArray(p.photos) ? p.photos.slice(0, 3) : [],
         verified: p.verified === true, score: c.score || 0, reporters: c.reporters || 0, reasons: c.reasons || {}, hidden: c.hidden === true,
-        hiddenBy: c.hiddenBy || null, lastReportAt: c.lastReportAtMs || null, status: c.status, decision: c.decision || null, reports };
+        hiddenBy: c.hiddenBy || null, suspendedBy: c.suspendedBy || null, lastReportAt: c.lastReportAtMs || null, status: c.status, decision: c.decision || null, reports };
     }));
     return res.json({ success: true, cases: out });
   } catch (err) {
@@ -4332,16 +4645,17 @@ app.post('/admin/report-cases/decide', requireAuth, requireAdmin, async (req, re
   try {
     const caseRef = db.collection('moderation_cases').doc(uid);
     const nowMs = Date.now();
+    const prevCase = await caseRef.get();
+    const autoSuspended = prevCase.exists && (prevCase.data() || {}).suspendedBy === 'auto';
     if (action === 'suspend') {
-      await admin.auth().updateUser(uid, { disabled: true }).catch(() => {});
-      await admin.auth().revokeRefreshTokens(uid).catch(() => {});
-      await db.collection('users').doc(uid).set({ suspended: true, accountStatus: 'suspended', suspendedAt: admin.firestore.FieldValue.serverTimestamp(), suspensionReason: note || 'Community Guidelines violation' }, { merge: true });
-      await db.collection('public_profiles').doc(uid).set({ active: false }, { merge: true }).catch(() => {});
+      await suspendAccount(uid, note || 'Community Guidelines violation');
     } else {
       const u = await db.collection('users').doc(uid).get();
-      if (!(u.exists && u.data().suspended === true)) await db.collection('public_profiles').doc(uid).set({ active: true }, { merge: true }).catch(() => {});
+      // Restoring someone the server suspended by itself also lifts that suspension.
+      if (autoSuspended && u.exists && u.data().suspended === true) await unsuspendAccount(uid);
+      else if (!(u.exists && u.data().suspended === true)) await db.collection('public_profiles').doc(uid).set({ active: true }, { merge: true }).catch(() => {});
     }
-    await caseRef.set({ status: 'closed', closedAtMs: nowMs, hidden: false, decision: action, decidedBy: req.user.uid, note }, { merge: true });
+    await caseRef.set({ status: 'closed', closedAtMs: nowMs, hidden: false, decision: action, decidedBy: req.user.uid, note, ...(action === 'restore' ? { suspendedBy: null } : {}) }, { merge: true });
     const open = await db.collection('reports').where('reportedUserId', '==', uid).limit(300).get();
     await Promise.all(open.docs.filter(d => ['open', 'reviewing'].includes((d.data() || {}).status)).map(d => d.ref.set({
       status: action === 'suspend' ? 'resolved' : 'dismissed', adminNote: note || (action === 'suspend' ? 'Account suspended.' : 'No action needed.'),
@@ -4536,3 +4850,13 @@ app.listen(PORT, () => console.log(`hookmebysam backend listening on port ${PORT
 // Records when email codes were first switched on, so accounts made before then are never asked.
 if (require.main === module && EMAIL_CODES_ON) setTimeout(() => emailCodesSince().catch(err => console.error('email codes start error:', err.message)), 5 * 1000).unref();
 if (require.main === module) setTimeout(() => backfillPublicCities().catch(err => console.error('city backfill error:', err.message)), 15 * 1000).unref();
+// Automatic moderation in the background: selfies waiting under older rules are checked
+// again, and quiet single mild reports are closed. On start, then every 6 hours.
+function runAutoModeration() {
+  recheckPendingVerifications(25).then(r => { if (r.queued) console.log('auto verification re-check:', JSON.stringify(r.results)); }).catch(err => console.error('auto re-check error:', err.message));
+  autoDismissQuietCases().then(n => { if (n) console.log('auto-closed quiet report cases:', n); }).catch(err => console.error('auto dismiss error:', err.message));
+}
+if (require.main === module) {
+  setTimeout(runAutoModeration, 90 * 1000).unref();
+  setInterval(runAutoModeration, 6 * 3600 * 1000).unref();
+}
