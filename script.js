@@ -4851,10 +4851,21 @@ function renderCardStack() {
   // Bottom card first; the last one in the page is on top.
   for (let i = shown.length - 1; i >= 0; i--) {
     const p = shown[i];
+    const sig = cardSignature(p);
     let card = kept.get(p.id);
+    // A kept card is reused only while it still shows what this person's profile says now.
+    // Saved cards (shown while Discover loads) can lack a photo or the distance; when the fresh
+    // profile arrives the card is drawn again from it. (Reusing it kept the card photo-less.)
+    // The top card is never swapped while it is being dragged or flying off.
+    const busy = i === 0 && card && (card._leaving || appState.isDragging);
+    if (card && card._sig !== sig && !busy) {
+      card.remove();
+      card = null;
+    }
     if (!card) {
       card = buildProfileCard(p, i);
       card._profileId = p.id;
+      card._sig = sig;
     }
     // The top card may be mid-swipe when fresh people arrive: leave it moving.
     const moving = i === 0 && card._leaving;
@@ -4888,6 +4899,18 @@ function renderCardStack() {
   if (typeof renderTodayTopPick === 'function') {
     renderTodayTopPick();
   }
+}
+
+// Everything a card shows, in one string: when it changes, the card is drawn again.
+function cardSignature(p) {
+  if (!p) return '';
+  const photos = (Array.isArray(p.photos) ? p.photos.filter(Boolean) : []);
+  const dist = typeof getDynamicProfileDistance === 'function' ? getDynamicProfileDistance(p) : (p.distance || '');
+  return JSON.stringify([
+    p.name, p.age, photos.length ? photos : [p.image || p.avatar || ''], dist, p.bio, p.tags,
+    Boolean(p.isVerified || p.verified), p.occupation || p.job, p.location, Boolean(p.voiceIntro),
+    p.priorityLike, p.superLiked, p.likeNote
+  ]);
 }
 
 // The next few people's first photo is fetched and decoded ahead, so a card that moves up is
