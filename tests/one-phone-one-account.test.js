@@ -127,6 +127,19 @@ test('sign-up can ask whether a number is free before the account exists (yes or
   assert.equal((await h.request('POST', '/phone/check', { phone: 'abc' })).status, 400);
 });
 
+test('before sign-up, numbers on older accounts and verified sign-ins also count as taken', async () => {
+  // An older account whose number has no phone_numbers entry, saved in an old format.
+  store.set('users/old11', { name: 'Old', phone: '08031234567' });
+  const onRecord = await h.request('POST', '/phone/check', { phone: '+2348031234567' });
+  assert.equal(onRecord.json.available, false);
+  assert.match(onRecord.json.error, /already used on another Hook Me by Sam account/);
+  // A number verified on an account's Firebase sign-in only.
+  asUser('ver11', { phoneNumber: '+2348039999999' });
+  assert.equal((await h.request('POST', '/phone/check', { phone: '08039999999' })).json.available, false);
+  // A number nobody has is still free.
+  assert.deepEqual((await h.request('POST', '/phone/check', { phone: '08035555555' })).json, { available: true });
+});
+
 test('the check allows only a few tries per connection', async () => {
   let last;
   for (let i = 0; i < 12; i++) last = await h.request('POST', '/phone/check', { phone: '0803123456' + (i % 10) });
