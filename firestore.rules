@@ -1,8 +1,14 @@
 rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
-    function signedIn() {
+    // A suspended or banned member keeps their sign-in (so the app can show them why and let
+    // them appeal through the server), but it carries a "restricted" claim: they can read their
+    // own account record and nothing else, and can't write anything.
+    function authed() {
       return request.auth != null;
+    }
+    function signedIn() {
+      return authed() && request.auth.token.get('restricted', false) != true;
     }
     function owner(uid) {
       return signedIn() && request.auth.uid == uid;
@@ -51,6 +57,8 @@ service cloud.firestore {
       return ['isVip','vipTier','vipPlan','vipExpiry','vipExpiresAt','vipActivatedAt','role',
         'emailVerified','phoneVerified','subscriptionStatus','paystackReference','paystackEmail','paystackAmount',
         'suspended','suspendedAt','suspensionReason','unsuspendedAt','mergedInto','mergedAt','deletedAt',
+        // Warnings, suspensions, bans and appeal answers: only the server decides these.
+        'standing','standingNotice',
         'vipLevel','lastBoostAt','boostedUntil','isVerified','photoVerification','photoVerificationNote',
         'referralCode','referralCount','referralDays','referredBy','vipSource',
         // Which Google Play purchase a membership came from, whether it renews, and why it ended.
@@ -71,7 +79,7 @@ service cloud.firestore {
     match /users/{userId} {
       // Only the owner reads their private document. (An email-match clause used to let anyone
       // holding an unverified token for the same email read it; no client code relied on it.)
-      allow read: if owner(userId);
+      allow read: if authed() && request.auth.uid == userId;
       // Sign-up writes isVip:false / phoneVerified:false; only those safe values are accepted.
       allow create: if owner(userId)
         && !request.resource.data.keys().hasAny(serverOnlyUserFields().removeAll(['isVip','role','phoneVerified','emailVerified']))
@@ -86,6 +94,19 @@ service cloud.firestore {
 
     // ── phone_numbers: which account owns each phone number. Server only, so nobody can
     // look up whose number it is or take one for themselves.
+    // ── enforcement_actions / appeals / banned_identities: strike history, appeals and the
+    // records that stop a banned member signing up again. Server only (GET /account/standing,
+    // /admin/appeals).
+    match /enforcement_actions/{id} {
+      allow read, write: if false;
+    }
+    match /appeals/{id} {
+      allow read, write: if false;
+    }
+    match /banned_identities/{id} {
+      allow read, write: if false;
+    }
+
     match /phone_numbers/{phone} {
       allow read, write: if false;
     }

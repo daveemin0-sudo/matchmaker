@@ -3071,7 +3071,7 @@ async function handleLogin() {
       if (err.code === 'auth/too-many-requests') {
         if (errorEl) errorEl.textContent = 'Too many attempts. Please wait a moment or reset your password.';
       } else if (err.code === 'auth/user-disabled') {
-        if (errorEl) errorEl.textContent = 'This account has been disabled. Please contact support.';
+        if (errorEl) errorEl.textContent = 'This account is locked. Email hookmebysam@gmail.com with the subject “Appeal” and we’ll look at it.';
       } else {
         if (errorEl) errorEl.textContent = genericErrorMessage;
       }
@@ -3355,10 +3355,9 @@ async function handleGoogleLoginSuccess(user, credential) {
   }
 
   // Account suspension check
-  if (docData && (docData.suspended === true || docData.accountStatus === 'suspended')) {
-    if (typeof showToast === 'function') showToast('Your account has been suspended by an administrator.', 'error');
-    if (typeof fbAuth !== 'undefined' && fbAuth && typeof fbAuth.signOut === 'function') fbAuth.signOut();
-    if (typeof handleLogout === 'function') handleLogout();
+  // Suspended or banned: the member stays signed in and sees why, when it ends, and can appeal.
+  if (docData && (docData.suspended === true || docData.accountStatus === 'suspended' || docData.accountStatus === 'banned')) {
+    if (typeof showAccountStanding === 'function') showAccountStanding(docData);
     return;
   }
 

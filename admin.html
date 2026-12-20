@@ -182,6 +182,13 @@
     .dlg .chips button { border: 1px solid var(--line); background: var(--surface); border-radius: 999px; padding: 8px 12px; font-size: .84rem; font-weight: 600; cursor: pointer; }
     .dlg .chips button[aria-pressed="true"] { border-color: var(--brand); background: var(--brand-soft); color: var(--brand); }
     .dlg .row { display: flex; gap: 10px; justify-content: flex-end; }
+    .dlg .fld { display: grid; gap: 6px; font-weight: 700; font-size: .86rem; }
+    .dlg .fld select, .dlg .fld textarea { font-weight: 500; font-size: .95rem; }
+    #dlg { width: min(520px, calc(100vw - 24px)); }
+    .hist { display: grid; gap: 6px; }
+    .hist-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; font-size: .8rem; }
+    .appeal-text { padding: 12px 14px; border-radius: var(--r-sm); border: 1px solid var(--line); border-left: 3px solid var(--brand); }
+    .appeal-text p { margin: 4px 0 0; white-space: pre-line; overflow-wrap: anywhere; line-height: 1.45; }
     .lightbox { position: fixed; inset: 0; z-index: 50; background: rgba(0,0,0,.92); display: grid; grid-template-rows: auto minmax(0, 1fr) auto; }
     .lightbox header { display: flex; justify-content: space-between; align-items: center; padding: 12px 14px; color: #fff; font-weight: 700; }
     .lightbox .stage { display: grid; place-items: center; min-height: 0; padding: 0 12px; }
@@ -230,7 +237,7 @@
       .mobile-bar { display: flex; align-items: center; gap: 10px; position: sticky; top: 0; z-index: 10; padding: 10px 14px; background: color-mix(in srgb, var(--bg) 88%, transparent); backdrop-filter: blur(10px); border-bottom: 1px solid var(--line); }
       .mobile-bar img { width: 30px; height: 30px; border-radius: 9px; }
       .mobile-bar b { font-family: var(--font-head); font-size: 1.05rem; flex: 1; }
-      .tabbar { position: fixed; left: 0; right: 0; bottom: 0; z-index: 10; display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); background: var(--surface); border-top: 1px solid var(--line); padding: 6px 6px calc(6px + var(--safe-b)); }
+      .tabbar { position: fixed; left: 0; right: 0; bottom: 0; z-index: 10; display: grid; grid-template-columns: repeat(8, minmax(0, 1fr)); background: var(--surface); border-top: 1px solid var(--line); padding: 6px 6px calc(6px + var(--safe-b)); }
       .tabbar a { position: relative; display: grid; justify-items: center; gap: 3px; padding: 6px 0; text-decoration: none; color: var(--text-3); font-size: .64rem; font-weight: 700; border-radius: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
       .tabbar a svg { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
       .tabbar a[aria-current="page"] { color: var(--brand); }
@@ -303,6 +310,7 @@
     <symbol id="ic-bolt" viewBox="0 0 24 24"><path d="M13 2 4 14h7l-1 8 9-12h-7z"/></symbol>
     <symbol id="ic-users" viewBox="0 0 24 24"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></symbol>
     <symbol id="ic-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></symbol>
+    <symbol id="ic-scale" viewBox="0 0 24 24"><path d="M12 3v18"/><path d="M7 21h10"/><path d="M5 7h14"/><path d="m5 7-3 7a3.5 3.5 0 0 0 6 0z"/><path d="m19 7-3 7a3.5 3.5 0 0 0 6 0z"/></symbol>
     <symbol id="ic-undo" viewBox="0 0 24 24"><path d="M9 14 4 9l5-5"/><path d="M4 9h11a5 5 0 0 1 0 10h-3"/></symbol>
   </svg>
 
@@ -328,6 +336,7 @@
         <a href="#overview" data-view="overview"><svg><use href="#ic-home"/></svg>Overview</a>
         <a href="#verify" data-view="verify"><svg><use href="#ic-badge"/></svg>Verification<span class="count" data-count="verify"></span></a>
         <a href="#reports" data-view="reports"><svg><use href="#ic-flag"/></svg>Reports<span class="count" data-count="reports"></span></a>
+        <a href="#appeals" data-view="appeals"><svg><use href="#ic-scale"/></svg>Appeals<span class="count" data-count="appeals"></span></a>
         <a href="#auto" data-view="auto"><svg><use href="#ic-bolt"/></svg>Automatic</a>
         <a href="#members" data-view="members"><svg><use href="#ic-users"/></svg>Members</a>
         <a href="#security" data-view="security"><svg><use href="#ic-shield"/></svg>Security<span class="count" data-count="security"></span></a>
@@ -368,7 +377,7 @@
           <div class="stats stats-3">
             <div class="card stat"><span class="ico"><svg><use href="#ic-users"/></svg></span><span class="num" id="statMembers">–</span><span class="lbl">Members</span></div>
             <div class="card stat"><span class="ico green"><svg><use href="#ic-badge"/></svg></span><span class="num" id="statVerified">–</span><span class="lbl">Verified members</span></div>
-            <div class="card stat"><span class="ico red"><svg><use href="#ic-shield"/></svg></span><span class="num" id="statSuspended">–</span><span class="lbl">Suspended accounts</span></div>
+            <a class="card stat" href="#appeals"><span class="ico amber"><svg><use href="#ic-scale"/></svg></span><span class="num" id="statAppeals">–</span><span class="lbl">Appeals waiting · <span id="statSuspended">–</span> suspended or banned</span></a>
           </div>
           <div class="card panel">
             <h3>Tools</h3>
@@ -391,7 +400,7 @@
 
         <!-- Reports -->
         <section data-page="reports" hidden>
-          <div class="page-head"><div><h2>Reports</h2><p id="count">Loading…</p><p class="faint" style="margin:4px 0 0;font-size:.84rem">One card per reported person, most urgent first. People reported by several trusted members are hidden from Discover automatically until you decide.</p></div>
+          <div class="page-head"><div><h2>Reports</h2><p id="count">Loading…</p><p class="faint" style="margin:4px 0 0;font-size:.84rem">One card per reported person, most urgent first. People reported by several trusted members are hidden from Discover automatically until you decide. Taking action follows the steps: warning, 24 hours, 7 days, 30 days, then a ban; serious harm can go straight to a ban.</p></div>
             <div class="tools">
               <div class="seg" id="statusFilter" role="group" aria-label="Status">
                 <button type="button" data-status="open" aria-pressed="true">Open</button><button type="button" data-status="closed">Closed</button>
@@ -399,6 +408,18 @@
               <button id="refreshBtn" class="btn btn-ghost btn-sm"><svg><use href="#ic-refresh"/></svg>Refresh</button>
             </div></div>
           <div id="reportsList" class="list"></div>
+        </section>
+
+        <!-- Appeals -->
+        <section data-page="appeals" hidden>
+          <div class="page-head"><div><h2>Appeals</h2><p id="appealCount">Not loaded</p><p class="faint" style="margin:4px 0 0;font-size:.84rem">Members who were warned, suspended or banned can appeal each decision once. Read their side, the reports and their history, then accept (the decision and strike are removed), reduce it to a warning (account back, warning stays), or deny with a short note they’ll see.</p></div>
+            <div class="tools">
+              <div class="seg" id="appealFilter" role="group" aria-label="Status">
+                <button type="button" data-astatus="open" aria-pressed="true">Waiting</button><button type="button" data-astatus="closed">Decided</button>
+              </div>
+              <button id="appealRefreshBtn" class="btn btn-ghost btn-sm"><svg><use href="#ic-refresh"/></svg>Refresh</button>
+            </div></div>
+          <div id="appealsList" class="list"></div>
         </section>
 
         <!-- Automatic actions -->
@@ -489,6 +510,7 @@
       <a href="#overview" data-view="overview"><svg><use href="#ic-home"/></svg>Overview</a>
       <a href="#verify" data-view="verify"><svg><use href="#ic-badge"/></svg>Verify<span class="count" data-count="verify"></span></a>
       <a href="#reports" data-view="reports"><svg><use href="#ic-flag"/></svg>Reports<span class="count" data-count="reports"></span></a>
+      <a href="#appeals" data-view="appeals"><svg><use href="#ic-scale"/></svg>Appeals<span class="count" data-count="appeals"></span></a>
       <a href="#auto" data-view="auto"><svg><use href="#ic-bolt"/></svg>Auto</a>
       <a href="#members" data-view="members"><svg><use href="#ic-users"/></svg>People</a>
       <a href="#security" data-view="security"><svg><use href="#ic-shield"/></svg>Security<span class="count" data-count="security"></span></a>
@@ -659,7 +681,7 @@ window.matchMedia("(prefers-color-scheme: dark)").addEventListener("change", () 
 applyTheme(document.documentElement.getAttribute("data-theme-pref") || "auto");
 
 // ---------- Navigation ----------
-const VIEWS = ["overview", "verify", "reports", "auto", "members", "security", "announce"];
+const VIEWS = ["overview", "verify", "reports", "appeals", "auto", "members", "security", "announce"];
 function showView() {
   const v = VIEWS.includes(location.hash.slice(1)) ? location.hash.slice(1) : "overview";
   document.querySelectorAll("[data-page]").forEach(s => { s.hidden = s.dataset.page !== v; });
@@ -707,8 +729,9 @@ function caseCardHtml(c, i) {
       ${groups[g][0] ? `<button type="button" class="thumb case-thumb" data-group="${esc(g)}" data-index="0" aria-label="View photos"><img src="${esc(sized(groups[g][0].url, 120))}" alt="" loading="lazy"></button>` : '<span class="avatar"></span>'}
       <div class="who"><b>${esc(c.name)}</b>${c.verified ? ' <span class="chip blue">Verified</span>' : ""}
         <div class="meta"><code>${esc(c.uid)}</code><span>${esc(c.reporters)} ${c.reporters === 1 ? "person" : "people"} reported</span><span>${esc(timeAgo(c.lastReportAt))}</span></div></div>
-      ${closed ? (c.decision === "auto_dismissed" ? "" : `<span class="chip ${c.decision === "suspend" ? "red" : "green"}">${c.decision === "suspend" ? "Suspended" : "Restored"}</span>`) : priorityChip(c.score)}
-      ${c.suspendedBy === "auto" && !closed ? '<span class="chip red">Suspended automatically</span>' : c.hidden && !closed ? '<span class="chip red">Hidden automatically</span>' : ""}
+      ${closed ? (c.decision === "auto_dismissed" ? "" : `<span class="chip ${c.decision === "suspend" ? "red" : "green"}">${c.decision === "suspend" ? "Action taken" : "Restored"}</span>`) : priorityChip(c.score)}
+      ${!closed && c.strikes ? `<span class="chip amber">${esc(c.strikes)} earlier ${c.strikes === 1 ? "strike" : "strikes"}</span>` : ""}
+      ${c.suspendedBy === "auto" && !closed ? '<span class="chip red">Suspended automatically for 7 days, waiting for you</span>' : c.hidden && !closed ? '<span class="chip red">Hidden automatically</span>' : ""}
       ${closed && c.decision === "auto_dismissed" ? '<span class="chip">Closed automatically</span>' : ""}
     </div>
     <div class="reasons">${reasons}</div>
@@ -716,7 +739,7 @@ function caseCardHtml(c, i) {
       <div class="meta">${esc(timeAgo(r.createdAt))}${trustLabel(r.trust)}</div></div>`).join("") || '<span class="faint">No details.</span>'}</div>
     ${closed ? "" : `<div class="ractions" style="justify-content:flex-end">
       <button class="btn btn-ghost btn-sm" data-case="restore">${c.suspendedBy === "auto" ? "Lift suspension" : c.hidden ? "Restore profile" : "Dismiss reports"}</button>
-      <button class="btn btn-danger btn-sm" data-case="suspend">Suspend account</button></div>`}
+      <button class="btn btn-danger btn-sm" data-case="suspend">Take action${c.recommendStep ? " · " + esc(stepText(c.recommendStep)) : ""}</button></div>`}
   </article>`;
 }
 async function loadReports() {
@@ -730,6 +753,7 @@ async function loadReports() {
       ? `${cases.length} ${cases.length === 1 ? "person" : "people"} to review${hidden ? ` · ${hidden} hidden automatically` : ""}`
       : `${cases.length} closed`;
     if (reportStatus === "open") { setCount("reports", cases.length); $("statReports").textContent = cases.length; }
+    window.__reportCases = cases;
     list.innerHTML = cases.length ? cases.map(caseCardHtml).join("") : `<div class="card empty"><div class="big">🎉</div>${reportStatus === "open" ? "No reports to review." : "Nothing closed yet."}</div>`;
   } catch (err) {
     list.innerHTML = `<div class="card empty">${esc(err.message)}</div>`;
@@ -741,14 +765,19 @@ $("reportsList").addEventListener("click", async (e) => {
   const uid = card.dataset.uid;
   const action = b.dataset.case;
   const name = card.querySelector(".who b")?.textContent || "this person";
-  const note = action === "suspend"
-    ? await ask({ title: `Suspend ${name}?`, text: "They’re signed out and can’t use the app. All their reports are marked resolved.", input: true, initial: "Scam or fraud", confirm: "Suspend", danger: true, choices: ["Scam or fraud", "Harassment", "Fake profile", "Sexual content", "Underage", "Violence or threats"] })
+  const c = (window.__reportCases || []).find(x => x.uid === uid) || {};
+  let decision = null;
+  if (action === "suspend") {
+    decision = await enforceDialog({ name, strikes: c.strikes || 0, recommend: c.recommend || {}, rule: c.suggestedRule || "other" });
+    if (!decision) return;
+  }
+  const note = action === "suspend" ? decision.reason
     : await ask({ title: card.querySelector(".chip.red") && /Hidden/.test(card.textContent) ? `Restore ${name}?` : "Dismiss these reports?", text: "Their profile shows in Discover again and the reports are closed as no action needed.", confirm: "Restore" });
   if (note === null || note === "" && action === "suspend") return;
   card.querySelectorAll("button[data-case]").forEach(x => { x.disabled = true; });
   try {
-    await api("/admin/report-cases/decide", { method: "POST", body: JSON.stringify({ uid, action, note: typeof note === "string" ? note : "" }) });
-    toast(action === "suspend" ? "Account suspended" : "Profile restored");
+    await api("/admin/report-cases/decide", { method: "POST", body: JSON.stringify({ uid, action, note: typeof note === "string" ? note : "", ...(decision ? { rule: decision.rule, level: decision.level, days: decision.days } : {}) }) });
+    toast(action === "suspend" ? (decision.level === "warning" ? "Warning sent" : decision.level === "ban" ? "Account banned" : "Account suspended") : "Profile restored");
     card.style.transition = "opacity .2s"; card.style.opacity = "0";
     setTimeout(loadReports, 200);
   } catch (err) { toast(err.message); card.querySelectorAll("button[data-case]").forEach(x => { x.disabled = false; }); }
@@ -780,6 +809,7 @@ const EVENT_LABELS = {
   auto_hidden: "Profile hidden automatically after several reports",
   auto_suspended: "Account suspended automatically after strong reports",
   suspended_access: "Suspended account tried to use the app",
+  appeal_submitted: "Member sent an appeal",
   account_deleted: "Account deleted",
   server_error: "Server error",
 };
@@ -942,6 +972,8 @@ async function loadOverview() {
     $("statMembers").textContent = n(overviewData.members);
     $("statVerified").textContent = n(overviewData.verified);
     $("statSuspended").textContent = n(overviewData.suspended);
+    $("statAppeals").textContent = n(overviewData.appeals);
+    if (overviewData.appeals != null) setCount("appeals", overviewData.appeals);
     renderAutoGrid();
   } catch (err) { $("autoGrid").innerHTML = `<div class="faint">${esc(err.message)}</div>`; }
 }
@@ -957,7 +989,7 @@ const AUTO_META = {
   verification_approved: { title: "Verified automatically", icon: "ic-badge", tone: "green", undo: "Remove badge" },
   verification_rejected: { title: "Selfie sent back to retry", icon: "ic-refresh", tone: "amber", undo: "Approve instead" },
   report_hidden: { title: "Hidden from Discover after reports", icon: "ic-flag", tone: "red", undo: "Restore profile" },
-  report_suspended: { title: "Account suspended after strong reports", icon: "ic-shield", tone: "red", undo: "Lift suspension" },
+  report_suspended: { title: "Suspended for 7 days after strong reports, waiting for review", icon: "ic-shield", tone: "red", undo: "Lift suspension" },
   report_dismissed: { title: "Single mild report closed", icon: "ic-clock", tone: "blue", undo: "Reopen" }
 };
 let autoItems = [], autoFilter = "all";
@@ -1022,7 +1054,8 @@ function memberCardHtml(m, i) {
   const chips = [
     m.role === "admin" ? '<span class="chip brand">Admin</span>' : "",
     m.verified ? '<span class="chip blue">Verified</span>' : (m.verification === "pending" ? '<span class="chip amber">Selfie waiting</span>' : ""),
-    m.suspended ? '<span class="chip red">Suspended</span>' : (m.visible ? '<span class="chip green">Active</span>' : '<span class="chip amber">Hidden from Discover</span>'),
+    m.status === "banned" ? '<span class="chip red">Banned</span>' : m.status === "suspended" ? `<span class="chip red">Suspended${m.standing && m.standing.endsAt ? " until " + esc(dateText(m.standing.endsAt)) : ""}</span>` : m.status === "warning" ? '<span class="chip amber">Warned</span>' : (m.visible ? '<span class="chip green">Active</span>' : '<span class="chip amber">Hidden from Discover</span>'),
+    m.strikes ? `<span class="chip">${esc(m.strikes)} ${m.strikes === 1 ? "strike" : "strikes"} this year</span>` : "",
     m.plan !== "free" ? `<span class="chip">${esc(PLAN_LABEL[m.plan] || m.plan)}</span>` : "",
     m.openReports ? `<span class="chip red">${esc(m.openReports)} open ${m.openReports === 1 ? "report" : "reports"}</span>` : ""
   ].join("");
@@ -1041,11 +1074,13 @@ function memberCardHtml(m, i) {
       <div><span>Reports against</span>${esc(m.reportsAgainst)}</div>
       <div><span>User ID</span><code style="font-size:.76rem">${esc(m.uid)}</code></div>
     </div>
-    ${m.suspended && m.suspensionReason ? `<div class="note">Suspended: ${esc(m.suspensionReason)}</div>` : ""}
+    ${m.standing ? `<div class="note"><b>${esc(actionText(m.standing))}</b>${m.standing.automatic ? " (automatic)" : ""}: ${esc(m.standing.reason || "")}</div>` : (m.suspended && m.suspensionReason ? `<div class="note">Suspended: ${esc(m.suspensionReason)}</div>` : "")}
+    ${historyHtml(m.history)}
     ${m.role === "admin" ? "" : `<div class="ractions" style="justify-content:flex-end">
       ${m.openReports ? '<a class="btn btn-ghost btn-sm" href="#reports">See reports</a>' : ""}
       <button class="btn btn-ghost btn-sm" data-member="${m.verified ? "unverify" : "verify"}">${m.verified ? "Remove badge" : "Give Verified badge"}</button>
-      ${m.suspended ? '<button class="btn btn-approve btn-sm" data-member="unsuspend">Restore account</button>' : '<button class="btn btn-danger btn-sm" data-member="suspend">Suspend account</button>'}
+      ${m.suspended ? '<button class="btn btn-approve btn-sm" data-member="unsuspend">Restore account</button>' : ""}
+      <button class="btn btn-danger btn-sm" data-member="suspend">${m.suspended ? "Change decision" : "Take action"}</button>
     </div>`}
   </article>`;
 }
@@ -1057,6 +1092,7 @@ async function searchMembers(q) {
     const data = await api("/admin/users/search?q=" + encodeURIComponent(q));
     const ms = data.members || [];
     $("memberStatus").textContent = ms.length ? `${ms.length} ${ms.length === 1 ? "member" : "members"} found` : "No one found. Try their email, phone number or the start of their name.";
+    window.__memberResults = ms;
     $("memberList").innerHTML = ms.map(memberCardHtml).join("");
   } catch (err) { $("memberStatus").textContent = err.message; $("memberList").innerHTML = ""; }
 }
@@ -1068,12 +1104,14 @@ $("memberList").addEventListener("click", async (e) => {
   const act = b.dataset.member;
   let body, path;
   if (act === "suspend") {
-    const reason = await ask({ title: `Suspend ${name}?`, text: "They’re signed out and can’t use the app until you restore them.", input: true, initial: "Community Guidelines violation", confirm: "Suspend", danger: true, choices: ["Scam or fraud", "Harassment", "Fake profile", "Sexual content", "Underage", "Violence or threats"] });
-    if (!reason) return;
-    path = "/admin/users/suspend"; body = { userId: uid, reason };
+    const m = (window.__memberResults || []).find(x => x.uid === uid) || {};
+    const decision = await enforceDialog({ name, strikes: m.strikes || 0, recommend: m.recommend || {}, rule: (m.standing && m.standing.rule) || "other" });
+    if (!decision) return;
+    path = "/admin/enforce"; body = { userId: uid, ...decision };
   } else if (act === "unsuspend") {
-    if (!(await ask({ title: `Restore ${name}?`, text: "They can sign in again and show in Discover.", confirm: "Restore" }))) return;
-    path = "/admin/users/unsuspend"; body = { userId: uid };
+    const how = await ask({ title: `Restore ${name}?`, text: "They can use the app again and show in Discover. Choose whether the decision was a mistake (the strike is removed) or you’re letting them back early (the strike stays).", confirm: "Restore", choices: ["Letting them back early", "It was a mistake"], initial: "Letting them back early", input: true });
+    if (!how) return;
+    path = "/admin/enforce/lift"; body = { userId: uid, mistake: /mistake/i.test(how) };
   } else {
     const give = act === "verify";
     if (!(await ask({ title: give ? `Give ${name} the Verified badge?` : `Remove ${name}’s badge?`, text: give ? "Only do this when you’re sure the profile photos are really them." : "They can verify again from the app.", confirm: give ? "Give badge" : "Remove badge", danger: !give }))) return;
@@ -1087,6 +1125,147 @@ $("memberList").addEventListener("click", async (e) => {
     loadOverview();
   } catch (err) { toast(err.message); b.disabled = false; }
 });
+
+// ---------- Taking action: warning, timed suspension or ban (the steps are in enforcement.js) ----------
+let enfRules = [], enfDays = [1, 3, 7, 14, 30, 90];
+const LEVEL_LABEL = { warning: "Warning", suspension: "Suspension", ban: "Permanent ban" };
+function ruleTitle(id) { return (enfRules.find(r => r.id === id) || {}).title || "Community Guidelines"; }
+function stepText(rec) {
+  if (!rec) return "";
+  if (rec.level === "ban") return "permanent ban";
+  if (rec.level === "warning") return "warning";
+  return (rec.days === 1 ? "24-hour" : rec.days + "-day") + " suspension";
+}
+function actionText(a) {
+  if (!a) return "";
+  const lvl = a.level === "suspension" ? stepText(a) : (a.level === "ban" ? "Permanent ban" : "Warning");
+  return lvl.charAt(0).toUpperCase() + lvl.slice(1) + " · " + (a.ruleTitle || ruleTitle(a.rule));
+}
+const STATUS_LABEL = { active: "in force", ended: "ended", lifted: "lifted early", overturned: "overturned", reduced: "reduced to a warning", replaced: "replaced" };
+function historyHtml(list) {
+  if (!list || !list.length) return "";
+  return `<div class="hist"><span class="meta">History</span>${list.map(a => `<div class="hist-row"><span class="chip ${a.status === "overturned" || a.status === "replaced" ? "" : a.level === "ban" ? "red" : a.level === "suspension" ? "amber" : "blue"}">${esc(actionText(a))}</span><span class="faint">${esc(dateText(a.startedAt))} · ${esc(STATUS_LABEL[a.status] || a.status)}${a.automatic ? " · automatic" : ""}</span></div>`).join("")}</div>`;
+}
+async function loadEnforcementRules() {
+  try { const d = await api("/admin/enforcement/rules"); enfRules = d.rules || []; enfDays = d.suspensionDays || enfDays; } catch (_) {}
+}
+// One dialog for every decision: which rule, which step (the recommended one is chosen for you),
+// how long, and the reason the member will see.
+function enforceDialog({ name, strikes = 0, recommend = {}, rule = "other", reason = "" }) {
+  return new Promise((resolve) => {
+    const d = $("dlg"), f = $("dlgForm");
+    let st = { rule: recommend[rule] ? rule : (enfRules[0] || {}).id || "other" };
+    const rec = (r) => recommend[r] || { level: "suspension", days: 7 };
+    const pick = (r) => { const x = rec(r); st.level = x.level; st.days = x.days || 7; };
+    pick(st.rule);
+    const ruleOpts = enfRules.map(r => `<option value="${esc(r.id)}" ${r.id === st.rule ? "selected" : ""}>${esc(r.title)}${r.serious ? " (serious)" : ""}</option>`).join("");
+    const draw = () => {
+      const r = rec(st.rule);
+      const summary = (enfRules.find(x => x.id === st.rule) || {}).summary || "";
+      f.querySelector("#enfRec").textContent = `Recommended: ${stepText(r)} (${strikes ? strikes + " earlier " + (strikes === 1 ? "decision" : "decisions") + " in the last year" : "no earlier decisions"}).`;
+      f.querySelectorAll("[data-level]").forEach(b => b.setAttribute("aria-pressed", b.dataset.level === st.level ? "true" : "false"));
+      f.querySelectorAll("[data-days]").forEach(b => b.setAttribute("aria-pressed", Number(b.dataset.days) === Number(st.days) ? "true" : "false"));
+      f.querySelector("#enfDaysRow").hidden = st.level !== "suspension";
+      const ta = f.querySelector("#enfReason");
+      if (!ta.dataset.touched) ta.value = reason || summary;
+      const go = f.querySelector('[type="submit"]');
+      go.textContent = st.level === "ban" ? "Ban account" : st.level === "warning" ? "Send warning" : `Suspend for ${stepText(st).replace(" suspension", "")}`;
+      go.className = "btn " + (st.level === "warning" ? "btn-primary" : "btn-danger");
+      f.querySelector("#enfWhat").textContent = st.level === "warning" ? "Their account keeps working. They see the warning and tap I understand."
+        : st.level === "ban" ? "They can’t use the app any more. They can still sign in to see why and appeal once."
+        : "They can’t use the app until it ends. They see why, when it ends, and can appeal once.";
+    };
+    f.innerHTML = `<h3>Take action on ${esc(name)}</h3>
+      <label class="fld">Rule broken<select id="enfRule">${ruleOpts}</select></label>
+      <p class="faint" id="enfRec" style="margin:-4px 0 0;font-size:.84rem"></p>
+      <div class="chips" role="group" aria-label="Step">${["warning", "suspension", "ban"].map(l => `<button type="button" data-level="${l}">${LEVEL_LABEL[l]}</button>`).join("")}</div>
+      <div class="chips" id="enfDaysRow" role="group" aria-label="How long">${enfDays.map(n => `<button type="button" data-days="${n}">${n === 1 ? "24 hours" : n + " days"}</button>`).join("")}</div>
+      <label class="fld">What happened <span class="faint">(the member sees this)</span><textarea id="enfReason" rows="3" maxlength="500"></textarea></label>
+      <p class="muted" id="enfWhat" style="margin:0;font-size:.86rem"></p>
+      <div class="row"><button type="button" class="btn btn-ghost" data-close>Cancel</button><button type="submit" class="btn btn-danger" value="ok">Save</button></div>`;
+    f.querySelector("#enfRule").onchange = (e) => { st.rule = e.target.value; pick(st.rule); draw(); };
+    f.querySelector("#enfReason").oninput = (e) => { e.target.dataset.touched = "1"; };
+    f.onclick = (e) => {
+      const l = e.target.closest("[data-level]"); if (l) { st.level = l.dataset.level; if (st.level === "suspension" && !st.days) st.days = 7; draw(); }
+      const n = e.target.closest("[data-days]"); if (n) { st.days = Number(n.dataset.days); draw(); }
+      if (e.target.closest("[data-close]")) d.close("cancel");
+    };
+    d.onclose = () => {
+      const text = f.querySelector("#enfReason").value.trim();
+      resolve(d.returnValue === "ok" && text ? { rule: st.rule, level: st.level, days: st.level === "suspension" ? st.days : null, reason: text } : null);
+    };
+    d.returnValue = "";
+    draw();
+    d.showModal();
+    f.querySelector("#enfRule").focus();
+  });
+}
+
+// ---------- Appeals ----------
+let appealStatus = "open", appealItems = [];
+const DECISION_CHIP = { accepted: ["green", "Accepted"], reduced: ["blue", "Reduced to a warning"], denied: ["red", "Denied"] };
+function appealCardHtml(a, i) {
+  const g = "a" + i;
+  groups[g] = (a.photos && a.photos.length ? a.photos : [a.image]).filter(Boolean).map((u, k) => ({ url: u, label: a.name + " · photo " + (k + 1) }));
+  const act = a.action || {};
+  const open = a.status === "open";
+  const dc = DECISION_CHIP[a.status];
+  return `<article class="card rcard" data-appeal="${esc(a.id)}" data-name="${esc(a.name)}">
+    <div class="rtop">
+      ${groups[g][0] ? `<button type="button" class="thumb case-thumb" data-group="${esc(g)}" data-index="0" aria-label="View photos"><img src="${esc(sized(groups[g][0].url, 120))}" alt="" loading="lazy"></button>` : '<span class="avatar"></span>'}
+      <div class="who"><b>${esc(a.name)}</b><div class="meta"><code>${esc(a.uid)}</code><span>appealed ${esc(timeAgo(a.createdAt))}</span><span>${esc(a.strikes)} ${a.strikes === 1 ? "strike" : "strikes"} this year</span></div></div>
+      ${dc ? `<span class="chip ${dc[0]}">${dc[1]}</span>` : `<span class="chip ${act.level === "ban" ? "red" : "amber"}">${esc(actionText(act))}</span>`}
+    </div>
+    <div class="note"><b>Decision:</b> ${esc(actionText(act))}${act.automatic ? " · made automatically after reports" : ""}${act.startedAt ? " · " + esc(dateText(act.startedAt)) : ""}${act.endsAt ? " · ends " + esc(fmtTime(act.endsAt)) : ""}<br><b>Reason they were given:</b> ${esc(act.reason || "–")}</div>
+    <div class="appeal-text"><span class="meta">Their appeal</span><p>${esc(a.text)}</p></div>
+    ${(a.reports || []).length ? `<div class="case-reports">${a.reports.map(r => `<div class="case-report"><b>${esc(REASON_LABEL[r.reason] || r.reason)}</b>${r.details ? ` <span>“${esc(r.details)}”</span>` : ""}<div class="meta">${esc(timeAgo(r.createdAt))}</div></div>`).join("")}</div>` : ""}
+    ${historyHtml(a.history)}
+    ${!open && a.note ? `<div class="note">Note to member: ${esc(a.note)}</div>` : ""}
+    ${open ? `<div class="ractions" style="justify-content:flex-end">
+      <button class="btn btn-ghost btn-sm" data-decide="deny">Deny</button>
+      ${act.level !== "warning" ? '<button class="btn btn-ghost btn-sm" data-decide="reduce">Reduce to a warning</button>' : ""}
+      <button class="btn btn-approve btn-sm" data-decide="accept">Accept and restore</button></div>` : ""}
+  </article>`;
+}
+async function loadAppeals() {
+  const list = $("appealsList");
+  if (!list.children.length) list.innerHTML = '<div class="skeleton" style="height:140px"></div>';
+  try {
+    const data = await api("/admin/appeals?status=" + encodeURIComponent(appealStatus));
+    appealItems = data.appeals || [];
+    $("appealCount").textContent = appealStatus === "open" ? `${appealItems.length} waiting, oldest first` : `${appealItems.length} decided`;
+    if (appealStatus === "open") { setCount("appeals", appealItems.length); if ($("statAppeals")) $("statAppeals").textContent = appealItems.length; }
+    list.innerHTML = appealItems.length ? appealItems.map(appealCardHtml).join("") : `<div class="card empty"><div class="big">⚖️</div>${appealStatus === "open" ? "No appeals waiting." : "No decided appeals yet."}</div>`;
+  } catch (err) { list.innerHTML = `<div class="card empty">${esc(err.message)}</div>`; }
+}
+$("appealsList").addEventListener("click", async (e) => {
+  const b = e.target.closest("[data-decide]"); if (!b) return;
+  const card = b.closest("[data-appeal]");
+  const id = card.dataset.appeal, name = card.dataset.name || "this member", decision = b.dataset.decide;
+  let note = "";
+  if (decision === "deny") {
+    note = await ask({ title: `Deny ${name}’s appeal?`, text: "The decision stays. They see your note, so keep it short and kind.", input: true, initial: "We looked at your appeal and the reports again, and the decision stays.", confirm: "Deny appeal", danger: true });
+    if (!note) return;
+  } else if (decision === "reduce") {
+    if (!(await ask({ title: `Reduce to a warning for ${name}?`, text: "Their account comes back now. A warning stays on record and counts toward the next step.", confirm: "Reduce and restore" }))) return;
+  } else {
+    if (!(await ask({ title: `Accept ${name}’s appeal?`, text: "The decision and its strike are removed, and their account comes back straight away.", confirm: "Accept and restore" }))) return;
+  }
+  card.querySelectorAll("[data-decide]").forEach(x => { x.disabled = true; });
+  try {
+    await api("/admin/appeals/decide", { method: "POST", body: JSON.stringify({ id, decision, note: typeof note === "string" ? note : "" }) });
+    toast(decision === "deny" ? "Appeal denied" : "Account restored");
+    card.style.transition = "opacity .2s"; card.style.opacity = "0";
+    setTimeout(() => { loadAppeals(); loadOverview(); }, 200);
+  } catch (err) { toast(err.message); card.querySelectorAll("[data-decide]").forEach(x => { x.disabled = false; }); }
+});
+$("appealFilter").addEventListener("click", (e) => {
+  const b = e.target.closest("[data-astatus]"); if (!b) return;
+  appealStatus = b.dataset.astatus;
+  $("appealFilter").querySelectorAll("button").forEach(x => x.setAttribute("aria-pressed", x === b ? "true" : "false"));
+  loadAppeals();
+});
+$("appealRefreshBtn").addEventListener("click", loadAppeals);
 
 // ---------- Announcements ----------
 const ANN_ACTION_LABEL = { verify: "Get verified", upgrade: "See plans", invite: "Invite friends", discover: "Go to Discover", profile: "Open profile", url: "Learn more" };
@@ -1173,7 +1352,7 @@ $("migrateBtn").addEventListener("click", async () => {
     $("loadStatus").textContent = "Migrated " + (data.migrated || 0) + " profiles";
   } catch (err) { $("loadStatus").textContent = err.message; }
 });
-function loadAll() { return Promise.allSettled([loadVerifications(), loadReports(), loadSecurity(), loadAnnouncements(), loadOverview(), loadAutoActions()]); }
+function loadAll() { return Promise.allSettled([loadEnforcementRules(), loadVerifications(), loadReports(), loadAppeals(), loadSecurity(), loadAnnouncements(), loadOverview(), loadAutoActions()]); }
 document.querySelectorAll('[data-refresh="all"]').forEach(b => b.addEventListener("click", () => { loadAll().then(() => toast("Up to date")); }));
 
 $("loginBtn").addEventListener("click", async () => {

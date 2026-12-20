@@ -48,6 +48,25 @@ test('users cannot grant themselves VIP, roles, verification or lift moderation 
   await assertSucceeds(updateDoc(doc(db, 'users/alice'), { bio: 'Hi', accountStatus: 'active' }));
 });
 
+test('a suspended member (restricted sign-in) reads their own record and nothing else, and writes nothing', async () => {
+  const db = as('alice', { restricted: true });
+  await assertSucceeds(getDoc(doc(db, 'users/alice')));
+  await assertFails(updateDoc(doc(db, 'users/alice'), { bio: 'still here' }));
+  await assertFails(getDoc(doc(db, `matches/${MATCH}`)));
+  await assertFails(setDoc(doc(db, `matches/${MATCH}/messages/m9`), { sender: 'alice', text: 'hi', timestamp: Timestamp.now() }));
+});
+
+test('members cannot change their own warnings, suspensions or appeal answers', async () => {
+  const db = as('alice');
+  for (const patch of [{ standing: null }, { standingNotice: { seen: true } }]) {
+    await assertFails(updateDoc(doc(db, 'users/alice'), patch), JSON.stringify(patch));
+  }
+  for (const col of ['enforcement_actions', 'appeals', 'banned_identities']) {
+    await assertFails(getDoc(doc(db, col + '/x')));
+    await assertFails(setDoc(doc(db, col + '/x'), { uid: 'alice', status: 'accepted' }));
+  }
+});
+
 test('sign-up may write only safe values for protected fields', async () => {
   await assertSucceeds(setDoc(doc(as('carol'), 'users/carol'), { name: 'Carol', isVip: false, phoneVerified: false, role: 'user' }));
   await assertFails(setDoc(doc(as('dave'), 'users/dave'), { name: 'Dave', isVip: true }));

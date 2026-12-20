@@ -221,3 +221,72 @@
 .preview-tags:empty { display: none; }
 .preview-tags { display: flex; flex-wrap: wrap; gap: var(--s-1); }
 .preview-tag { padding: 2px var(--s-3); border-radius: var(--r-pill); background: rgba(255, 255, 255, 0.18); font-size: var(--fs-xs); font-weight: 600; }
+
+/* ---------- Account standing: warning, suspension, ban, appeal ----------
+   One calm screen (firebase-config.js, showAccountStanding): the rule, what happened, when it
+   ends, and an appeal. A warning shows as a sheet over the app instead of covering it. */
+html.standing-open, html.standing-open body { overflow: hidden; }
+.standing-screen {
+  position: fixed; inset: 0; z-index: 100000;
+  display: flex; align-items: flex-start; justify-content: center;
+  overflow-y: auto; overscroll-behavior: contain;
+  padding: calc(var(--safe-top, 0px) + 28px) 18px calc(var(--safe-bottom, 0px) + 28px);
+  background: var(--bg);
+  color: var(--text, var(--txt-primary));
+  animation: standing-in var(--t-mid, .28s) var(--ease, ease) both;
+}
+.standing-screen--sheet { align-items: flex-end; background: var(--scrim, rgba(0,0,0,.55)); padding-bottom: calc(var(--safe-bottom, 0px) + 12px); }
+.standing-screen--sheet .standing-card { border-radius: var(--r-lg, 24px); box-shadow: var(--shadow-xl); padding: 26px 20px 20px; }
+@keyframes standing-in { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: none; } }
+@media (prefers-reduced-motion: reduce) { .standing-screen { animation: none; } }
+.standing-card {
+  width: 100%; max-width: 440px;
+  background: var(--surface, var(--bg-surface));
+  border: 1px solid var(--border);
+  border-radius: var(--r-xl, 28px);
+  padding: 30px 22px 22px;
+  text-align: center;
+}
+.standing-icon {
+  width: 64px; height: 64px; margin: 0 auto 14px; border-radius: 50%;
+  display: grid; place-items: center;
+  background: var(--danger-soft); color: var(--danger);
+}
+.standing-icon svg { width: 32px; height: 32px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.standing-icon--warning { background: var(--warning-soft); color: var(--warning); }
+.standing-icon--suspended { background: var(--warning-soft); color: var(--warning); }
+.standing-icon--ok { background: var(--success-soft); color: var(--success); }
+.standing-card h2 { margin: 0 0 6px; font-family: var(--font-heading, var(--font-display)); font-size: var(--fs-xl, 1.4rem); line-height: var(--lh-tight, 1.2); }
+.standing-when { margin: 0 0 18px; color: var(--text-2, var(--txt-secondary)); font-size: var(--fs-sm, .92rem); line-height: var(--lh-snug, 1.4); }
+.standing-box {
+  text-align: left; margin: 0 0 10px; padding: 12px 14px;
+  background: var(--surface-sunken, var(--bg-elevated));
+  border: 1px solid var(--border); border-radius: var(--r-md, 16px);
+  font-size: var(--fs-sm, .92rem); line-height: var(--lh-body, 1.5);
+}
+.standing-box b { display: block; margin-bottom: 2px; }
+.standing-box p { margin: 0; color: var(--text-2, var(--txt-secondary)); white-space: pre-line; overflow-wrap: anywhere; }
+.standing-box--wait { border-color: var(--border-active); }
+.standing-box details { margin-top: 8px; }
+.standing-box summary { cursor: pointer; color: var(--primary-text, var(--primary)); font-weight: 600; }
+.standing-quote { margin-top: 6px !important; font-style: italic; }
+.standing-label { display: block; font-size: var(--fs-xs, .75rem); text-transform: uppercase; letter-spacing: .06em; color: var(--text-3, var(--txt-muted)); margin-bottom: 4px; }
+.standing-hint { text-align: left; margin: 0 0 10px; font-size: var(--fs-xs, .8rem); line-height: var(--lh-snug, 1.4); color: var(--text-3, var(--txt-muted)); }
+.standing-appeal { text-align: left; margin: 14px 0 4px; }
+.standing-appeal label { display: block; font-size: var(--fs-sm, .92rem); line-height: var(--lh-snug, 1.4); margin-bottom: 8px; color: var(--text-2, var(--txt-secondary)); }
+.standing-appeal label b { color: var(--text, var(--txt-primary)); }
+.standing-appeal textarea {
+  width: 100%; box-sizing: border-box; resize: vertical; min-height: 96px;
+  padding: 10px 12px; border-radius: var(--r-input, 10px);
+  border: 1px solid var(--border-strong, var(--border)); background: var(--surface-sunken, var(--bg));
+  color: inherit; font: inherit; font-size: 16px;
+}
+.standing-appeal textarea:focus { outline: 2px solid var(--focus, var(--primary)); outline-offset: 1px; }
+.standing-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-top: 10px; }
+.standing-row .standing-btn { width: auto; flex: 0 0 auto; }
+.standing-count { font-size: var(--fs-xs, .78rem); color: var(--text-3, var(--txt-muted)); }
+.standing-err { margin: 6px 0 0; min-height: 1em; font-size: var(--fs-xs, .8rem); color: var(--danger); }
+.standing-actions { display: flex; flex-direction: column; align-items: center; gap: 10px; margin-top: 16px; }
+.standing-links { display: flex; flex-wrap: wrap; justify-content: center; gap: 6px 18px; margin-top: 18px; padding-top: 14px; border-top: 1px solid var(--border); font-size: var(--fs-sm, .9rem); }
+.standing-links a, .standing-link { color: var(--primary-text, var(--primary)); background: none; border: 0; padding: 6px 0; font: inherit; font-weight: 600; cursor: pointer; text-decoration: none; min-height: var(--tap, 40px); }
+.standing-link--danger { color: var(--danger); }

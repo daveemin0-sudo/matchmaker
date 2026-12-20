@@ -138,6 +138,7 @@ function createHarness({ port, env = {} }) {
     createCustomToken: async (uid) => 'custom-token-' + uid,
     deleteUser: async (uid) => { state.authCalls.push({ fn: 'deleteUser', args: [uid] }); delete state.authUsers[uid]; },
     updateUser: async (uid, patch) => { state.authCalls.push({ fn: 'updateUser', args: [uid, patch] }); },
+    setCustomUserClaims: async (uid, claims) => { state.authCalls.push({ fn: 'setCustomUserClaims', args: [uid, claims] }); if (state.authUsers[uid]) state.authUsers[uid] = { ...state.authUsers[uid], customClaims: { ...(claims || {}) } }; },
     revokeRefreshTokens: async (uid) => { state.authCalls.push({ fn: 'revokeRefreshTokens', args: [uid] }); },
   };
 

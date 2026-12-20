@@ -175,7 +175,12 @@ test('reports: strong reports suspend automatically, and the admin can lift it w
   }
   assert.equal(store.get('users/fraud').suspended, true);
   assert.equal(store.get('public_profiles/fraud').active, false);
-  assert.ok(state.authCalls.some(c => c.fn === 'updateUser' && c.args[0] === 'fraud' && c.args[1].disabled === true), 'signed out and blocked');
+  // Temporary, while a person reviews it: they can still sign in to see why and appeal, but
+  // everything else is refused.
+  assert.equal(state.authUsers.fraud.customClaims.restricted, true, 'blocked from the app');
+  assert.equal(store.get('users/fraud').standing.level, 'suspension');
+  assert.equal(store.get('users/fraud').standing.by, 'auto');
+  assert.ok(store.get('users/fraud').standing.endsAtMs > Date.now(), 'never an automatic ban');
   assert.equal(store.get('moderation_cases/fraud').suspendedBy, 'auto');
   const action = autoActions().find(a => a.type === 'report_suspended' && a.uid === 'fraud');
   assert.ok(action, 'logged');
