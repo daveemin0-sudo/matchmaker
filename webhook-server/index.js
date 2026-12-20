@@ -226,6 +226,7 @@ const SECURITY_RULES = {
   auto_hidden:          { severity: 'high',     threshold: 1,  windowMs: 60 * 60 * 1000, by: 'target' },
   suspended_access:     { severity: 'medium',   threshold: 5,  windowMs: 60 * 60 * 1000, by: 'uid' },
   account_deleted:      { severity: 'info',     threshold: 0,  windowMs: 60 * 60 * 1000, by: 'uid', audit: true },
+  appeal_submitted:     { severity: 'info',     threshold: 0,  windowMs: 60 * 60 * 1000, by: 'uid', audit: true },
   server_error:         { severity: 'medium',   threshold: 20, windowMs: 10 * 60 * 1000, by: 'global' },
 };
 
@@ -367,23 +368,42 @@ async function requireAdmin(req, res, next) {
   }
 }
 
+// What a suspended or banned member can still do: see their standing, appeal, read a notice,
+// delete their account, and switch off notifications on a device.
+const RESTRICTED_ALLOWED_PATHS = new Set(['/account/standing', '/account/appeal', '/account/standing/ack', '/account/delete', '/fcm/unregister']);
+
 async function requireAuth(req, res, next) {
   const header = req.headers.authorization || '';
   if (!header.startsWith('Bearer ')) return res.status(401).json({ error: 'Authentication required.' });
   try {
     const decoded = await admin.auth().verifyIdToken(header.slice(7));
-    const userRecord = await admin.auth().getUser(decoded.uid);
+    let userRecord = await admin.auth().getUser(decoded.uid);
     if (userRecord.disabled) {
       res.locals.securityLogged = true;
       securityEvent('suspended_access', { req, uid: decoded.uid });
-      return res.status(403).json({ error: 'This account has been suspended.' });
+      return res.status(403).json({ error: 'This account has been suspended.', code: 'account_restricted' });
+    }
+    // Suspended or banned members keep their sign-in so they can see why and appeal, but every
+    // other request is refused. A timed suspension that has run out ends here on its own.
+    const claims = userRecord.customClaims || {};
+    if (claims.restricted === true) {
+      const until = Number(claims.restrictedUntil) || 0;
+      if (until && Date.now() >= until && await endSuspensionIfOver(decoded.uid)) {
+        userRecord = await admin.auth().getUser(decoded.uid);
+      } else if (!RESTRICTED_ALLOWED_PATHS.has(req.path)) {
+        res.locals.securityLogged = true;
+        securityEvent('suspended_access', { req, uid: decoded.uid });
+        return res.status(403).json({ error: 'This account is suspended. Open the app to see why and to appeal.', code: 'account_restricted' });
+      } else {
+        req.restricted = true;
+      }
     }
     req.user = decoded;
     req.userRecord = userRecord;
     next();
   } catch (err) {
     if (err?.code === 'auth/user-disabled') {
-      return res.status(403).json({ error: 'This account has been suspended.' });
+      return res.status(403).json({ error: 'This account has been suspended.', code: 'account_restricted' });
     }
     return res.status(401).json({ error: 'Invalid or expired authentication token.' });
   }
@@ -1875,16 +1895,155 @@ async function logAutoAction(type, uid, name, detail = {}) {
       createdAt: admin.firestore.FieldValue.serverTimestamp() });
   } catch (err) { console.error('auto action log failed:', err.message); }
 }
-async function suspendAccount(uid, reason) {
-  await admin.auth().updateUser(uid, { disabled: true }).catch(() => {});
-  await admin.auth().revokeRefreshTokens(uid).catch(() => {});
-  await db.collection('users').doc(uid).set({ suspended: true, accountStatus: 'suspended', suspendedAt: admin.firestore.FieldValue.serverTimestamp(), suspensionReason: String(reason || 'Community Guidelines violation').slice(0, 500) }, { merge: true });
-  await db.collection('public_profiles').doc(uid).set({ active: false }, { merge: true }).catch(() => {});
+/*
+ * Fair enforcement: warnings, timed suspensions, permanent bans and appeals.
+ * The steps and rules are in enforcement.js. A suspended or banned member keeps their sign-in,
+ * so they can see which rule, why, when it ends, and appeal; their sign-in carries a
+ * "restricted" claim, so requireAuth refuses everything else and the database rules refuse them.
+ * Every decision is a record in enforcement_actions (server only): that's the strike history.
+ */
+const { RULES: ENF_RULES, RULE_IDS: ENF_RULE_IDS, SUSPENSION_DAYS: ENF_SUSPENSION_DAYS, AUTO_SUSPENSION_DAYS, DAY_MS: ENF_DAY_MS, ruleFromReasons,
+  countStrikes, recommendAction, normalizeEnforcement, appealState, validAppealText, describeAction, isExpired } = require('./enforcement');
+
+const STANDING_NOTICES = {
+  ended: { type: 'ended', title: 'Your suspension has ended', message: 'Welcome back. Please keep to the Community Guidelines so it doesn’t happen again.' },
+  lifted: { type: 'lifted', title: 'Your account is back', message: 'Our team lifted the suspension on your account. Welcome back.' },
+  overturned: { type: 'overturned', title: 'We got this one wrong', message: 'We looked again and removed this decision from your account. Sorry about that.' },
+  appeal_accepted: { type: 'appeal_accepted', title: 'Your appeal was accepted', message: 'We removed the decision and the strike from your account. Welcome back.' },
+  appeal_reduced: { type: 'appeal_reduced', title: 'Your appeal was accepted', message: 'Your account is back. A warning stays on your account, so please keep to the Community Guidelines.' }
+};
+const PUSH_FOR_LEVEL = {
+  warning: { title: 'You have a warning', body: 'Open Hook Me by Sam to read it.' },
+  suspension: { title: 'Your account is suspended', body: 'Open Hook Me by Sam to see why, when it ends, and to appeal.' },
+  ban: { title: 'Your account has been banned', body: 'Open Hook Me by Sam to see why and to appeal.' }
+};
+function httpError(status, message) { return Object.assign(new Error(message), { status }); }
+
+async function memberActions(uid) {
+  const snap = await db.collection('enforcement_actions').where('uid', '==', uid).limit(200).get().catch(() => ({ docs: [] }));
+  return snap.docs.map(d => ({ id: d.id, ...d.data() })).sort((a, b) => (b.startedAtMs || 0) - (a.startedAtMs || 0));
 }
-async function unsuspendAccount(uid) {
-  await admin.auth().updateUser(uid, { disabled: false }).catch(() => {});
-  await db.collection('users').doc(uid).set({ suspended: false, accountStatus: 'active', unsuspendedAt: admin.firestore.FieldValue.serverTimestamp() }, { merge: true });
-  await db.collection('public_profiles').doc(uid).set({ active: true }, { merge: true }).catch(() => {});
+async function memberAppeals(uid) {
+  const snap = await db.collection('appeals').where('uid', '==', uid).limit(100).get().catch(() => ({ docs: [] }));
+  return snap.docs.map(d => ({ id: d.id, ...d.data() })).sort((a, b) => (b.createdAtMs || 0) - (a.createdAtMs || 0));
+}
+
+// Adds or removes the "restricted" claim. If claims can't be written, the old lock-out
+// (sign-in switched off) is used so a suspension never silently fails.
+async function setRestrictedClaim(uid, restricted, untilMs = 0) {
+  const rec = await admin.auth().getUser(uid).catch(() => null);
+  if (!rec) return;
+  const claims = { ...(rec.customClaims || {}) };
+  if (restricted) { claims.restricted = true; if (untilMs) claims.restrictedUntil = untilMs; else delete claims.restrictedUntil; }
+  else { delete claims.restricted; delete claims.restrictedUntil; }
+  try {
+    await admin.auth().setCustomUserClaims(uid, claims);
+    // Accounts suspended the old way had their sign-in switched off: switch it back on, so they
+    // can see why and appeal (or are simply back, when lifted).
+    if (rec.disabled) await admin.auth().updateUser(uid, { disabled: false });
+  } catch (err) {
+    console.error('restricted claim failed:', err.message);
+    await admin.auth().updateUser(uid, { disabled: Boolean(restricted) }).catch(() => {});
+    if (restricted) await admin.auth().revokeRefreshTokens(uid).catch(() => {});
+  }
+}
+
+// Records a decision and puts it in force. input: { level, rule, days, reason }.
+async function applyEnforcement(uid, input, { by = 'admin', byUid = null, req = null } = {}) {
+  const check = normalizeEnforcement(input);
+  if (!check.ok) throw httpError(400, check.error);
+  const { level, rule, reason, days } = check.value;
+  const userRef = db.collection('users').doc(uid);
+  const userSnap = await userRef.get();
+  const u = userSnap.exists ? userSnap.data() || {} : {};
+  if (u.role === 'admin') throw httpError(400, 'Admin accounts can’t be warned, suspended or banned.');
+  const now = Date.now();
+  // The decision in force is closed. An automatic suspension that an admin replaces doesn't
+  // count as a second strike.
+  const inForce = (await memberActions(uid)).filter(a => a.status === 'active');
+  await Promise.all(inForce.map(a => db.collection('enforcement_actions').doc(a.id).set({ status: a.by === 'auto' ? 'replaced' : 'ended', endedAtMs: now, endNote: 'Replaced by a new decision.' }, { merge: true })));
+  const endsAtMs = level === 'suspension' ? now + days * ENF_DAY_MS : null;
+  const ref = db.collection('enforcement_actions').doc();
+  // A warning is a record only: nothing stays in force, so it never needs lifting.
+  const action = { uid, name: String(u.displayName || u.name || '').slice(0, 120), level, rule, reason, days, startedAtMs: now, endsAtMs, by, byUid, status: level === 'warning' ? 'ended' : 'active', createdAt: admin.firestore.FieldValue.serverTimestamp() };
+  await ref.set(action);
+  const standing = { actionId: ref.id, level, rule, reason, days, startedAtMs: now, endsAtMs, by, ackAtMs: null };
+  if (level === 'warning') {
+    const wasRestricted = u.suspended === true;
+    if (wasRestricted) await setRestrictedClaim(uid, false);
+    await userRef.set({ standing, standingNotice: null, ...(wasRestricted ? { suspended: false, accountStatus: 'active', unsuspendedAt: admin.firestore.FieldValue.serverTimestamp() } : {}) }, { merge: true });
+    if (wasRestricted && !u.deletedAt && !u.mergedInto) await db.collection('public_profiles').doc(uid).set({ active: true }, { merge: true }).catch(() => {});
+  } else {
+    await setRestrictedClaim(uid, true, endsAtMs || 0);
+    await userRef.set({ suspended: true, accountStatus: level === 'ban' ? 'banned' : 'suspended', suspendedAt: admin.firestore.FieldValue.serverTimestamp(), suspensionReason: reason, standing, standingNotice: null }, { merge: true });
+    await db.collection('public_profiles').doc(uid).set({ active: false }, { merge: true }).catch(() => {});
+  }
+  securityEvent('admin_action', { req, target: uid, detail: { action: level === 'warning' ? 'warn_user' : level === 'ban' ? 'ban_user' : 'suspend_user', targetUid: uid, rule, days: days || 0, by } });
+  sendPushToUser(uid, { ...PUSH_FOR_LEVEL[level], data: { type: 'account_standing' } }).catch(() => {});
+  return { id: ref.id, ...action };
+}
+
+// Ends whatever is in force: status is 'ended' (time ran out), 'lifted' (an admin let them back
+// early; the strike stays) or 'overturned' (a mistake: the strike is removed).
+async function liftEnforcement(uid, { status = 'lifted', note = '', notice = null, byUid = null } = {}) {
+  const now = Date.now();
+  const inForce = (await memberActions(uid)).filter(a => a.status === 'active');
+  await Promise.all(inForce.map(a => db.collection('enforcement_actions').doc(a.id).set({ status, endedAtMs: now, endNote: String(note || '').slice(0, 500), endedBy: byUid || 'auto' }, { merge: true })));
+  await setRestrictedClaim(uid, false);
+  const userRef = db.collection('users').doc(uid);
+  const u = (await userRef.get()).data() || {};
+  const n = notice ? STANDING_NOTICES[notice] || null : null;
+  await userRef.set({ suspended: false, accountStatus: 'active', unsuspendedAt: admin.firestore.FieldValue.serverTimestamp(), standing: null,
+    ...(n ? { standingNotice: { ...n, atMs: now, seen: false } } : {}) }, { merge: true });
+  if (!u.deletedAt && !u.mergedInto) await db.collection('public_profiles').doc(uid).set({ active: true }, { merge: true }).catch(() => {});
+  const caseRef = db.collection('moderation_cases').doc(uid);
+  const c = await caseRef.get().catch(() => null);
+  if (c && c.exists && (c.data() || {}).hidden === true) await caseRef.set({ hidden: false }, { merge: true }).catch(() => {});
+  if (n) sendPushToUser(uid, { title: n.title, body: n.message, data: { type: 'account_standing' } }).catch(() => {});
+  return { ended: inForce.length };
+}
+
+// A timed suspension whose time is up ends by itself (on their next request, or the hourly sweep).
+async function endSuspensionIfOver(uid, now = Date.now()) {
+  const inForce = (await memberActions(uid)).filter(a => a.status === 'active');
+  if (!inForce.length) {
+    // Nothing on record in force any more: make sure the claim is gone too.
+    const u = (await db.collection('users').doc(uid).get()).data() || {};
+    if (u.suspended === true) return false;
+    await setRestrictedClaim(uid, false);
+    return true;
+  }
+  if (!inForce.every(a => isExpired(a, now))) return false;
+  await liftEnforcement(uid, { status: 'ended', notice: 'ended' });
+  return true;
+}
+async function endExpiredSuspensions(now = Date.now()) {
+  const snap = await db.collection('enforcement_actions').where('status', '==', 'active').limit(500).get().catch(() => ({ docs: [] }));
+  const uids = [...new Set(snap.docs.map(d => ({ id: d.id, ...d.data() })).filter(a => isExpired(a, now)).map(a => a.uid))];
+  let ended = 0;
+  for (const uid of uids) if (await endSuspensionIfOver(uid, now).catch(() => false)) ended += 1;
+  return ended;
+}
+
+// The automatic suspension from strong reports: temporary, while a person reviews them.
+async function suspendAccount(uid, reasons = {}, req = null) {
+  return applyEnforcement(uid, {
+    level: 'suspension', rule: ruleFromReasons(reasons), days: AUTO_SUSPENSION_DAYS,
+    reason: 'Several members reported this account. It’s suspended while our team reviews the reports. If we find no problem, it comes back straight away.'
+  }, { by: 'auto', req });
+}
+async function unsuspendAccount(uid, { byUid = null } = {}) {
+  return liftEnforcement(uid, { status: 'overturned', notice: 'overturned', byUid, note: 'An admin reviewed the reports and restored the account.' });
+}
+
+// Banned members who delete their account can't just sign up again with the same email.
+function banIdentityKey(kind, value) {
+  return kind + '_' + crypto.createHash('sha256').update('hmbs-ban|' + kind + '|' + String(value || '').trim().toLowerCase()).digest('hex').slice(0, 40);
+}
+async function isBannedIdentity(kind, value) {
+  if (!value) return false;
+  const snap = await db.collection('banned_identities').doc(banIdentityKey(kind, value)).get().catch(() => null);
+  return Boolean(snap && snap.exists);
 }
 
 // Lone mild reports nobody else backed up are closed by themselves after two weeks of quiet.
@@ -1952,7 +2111,7 @@ async function updateReportCase(targetUid, req) {
   await caseRef.set(update, { merge: true });
   const why = { score: summary.score, reporters: summary.reporters, trustedReporters: summary.trustedReporters, reasons: summary.reasons };
   if (suspendNow) {
-    await suspendAccount(targetUid, 'Several trusted members reported this account (' + Object.keys(summary.reasons).join(', ') + ').');
+    await suspendAccount(targetUid, summary.reasons, req);
     securityEvent('auto_suspended', { req, target: targetUid, detail: { reportedUserId: targetUid, score: summary.score, reporters: summary.reporters } });
     await logAutoAction('report_suspended', targetUid, update.name, why);
   } else if (hideNow) {
@@ -2455,6 +2614,7 @@ async function sendEmailCode(req, res, email, { mustBeNew = false } = {}) {
     ref.get()
   ]);
   if (existing) return res.status(409).json({ success: false, code: 'email_in_use', error: 'An account with this email address already exists. Sign in instead.' });
+  if (mustBeNew && await isBannedIdentity('email', email)) return res.status(403).json({ success: false, code: 'email_banned', error: 'This email address can’t be used to make a new account.' });
   if (!allowed) {
     return res.status(429).json({ success: false, error: 'Too many codes asked for. Please wait a few minutes and try again.' });
   }
@@ -3563,7 +3723,7 @@ app.post('/admin/auto-actions/undo', requireAuth, requireAdmin, async (req, res)
     } else if (a.type === 'verification_rejected') {
       await approveVerification(uid, { autoApproved: false, autoRejected: false, decidedBy: by });
     } else if (a.type === 'report_hidden' || a.type === 'report_suspended') {
-      if (a.type === 'report_suspended') await unsuspendAccount(uid);
+      if (a.type === 'report_suspended') await unsuspendAccount(uid, { byUid: by });
       else {
         const u = await db.collection('users').doc(uid).get();
         if (!(u.exists && u.data().suspended === true)) await db.collection('public_profiles').doc(uid).set({ active: true }, { merge: true }).catch(() => {});
@@ -3595,11 +3755,12 @@ async function countOf(query) {
 app.get('/admin/overview', requireAuth, requireAdmin, async (req, res) => {
   try {
     const dayAgo = Date.now() - 24 * 3600 * 1000, weekAgo = Date.now() - 7 * 24 * 3600 * 1000;
-    const [members, verified, suspended, actions] = await Promise.all([
+    const [members, verified, suspended, actions, appeals] = await Promise.all([
       countOf(db.collection('public_profiles')),
       countOf(db.collection('public_profiles').where('verified', '==', true)),
       countOf(db.collection('users').where('suspended', '==', true)),
-      db.collection('auto_actions').orderBy('atMs', 'desc').limit(500).get().catch(() => ({ docs: [] }))
+      db.collection('auto_actions').orderBy('atMs', 'desc').limit(500).get().catch(() => ({ docs: [] })),
+      countOf(db.collection('appeals').where('status', '==', 'open'))
     ]);
     const auto = { day: {}, week: {} };
     for (const d of actions.docs) {
@@ -3609,7 +3770,7 @@ app.get('/admin/overview', requireAuth, requireAdmin, async (req, res) => {
       if (at > weekAgo) auto.week[v.type] = (auto.week[v.type] || 0) + 1;
       if (at > dayAgo) auto.day[v.type] = (auto.day[v.type] || 0) + 1;
     }
-    return res.json({ success: true, members, verified, suspended, auto });
+    return res.json({ success: true, members, verified, suspended, appeals, auto });
   } catch (err) {
     console.error('admin/overview error:', err.message);
     return res.status(500).json({ success: false, error: 'Could not load the overview.' });
@@ -3629,7 +3790,14 @@ async function adminMemberCard(uid) {
   if (!u.exists && !pub.exists && !authUser) return null;
   const ud = u.exists ? u.data() : {}, p = pub.exists ? pub.data() : {}, c = caseSnap.exists ? caseSnap.data() : {}, v = ver.exists ? ver.data() : {};
   const vipExpiry = ud.vipExpiry?.toMillis ? ud.vipExpiry.toMillis() : 0;
+  const actions = await memberActions(uid);
+  const strikes = countStrikes(actions);
+  const st = ud.standing || null;
   return {
+    status: ud.suspended === true ? (ud.accountStatus === 'banned' ? 'banned' : 'suspended') : (st && st.level === 'warning' ? 'warning' : 'active'),
+    standing: st ? describeAction(actions.find(x => x.id === st.actionId) || { ...st, id: st.actionId, status: 'active' }) : null,
+    strikes, history: actions.slice(0, 8).map(describeAction),
+    recommend: Object.fromEntries(ENF_RULE_IDS.map(r => [r, recommendAction(r, strikes)])),
     uid, name: p.displayName || ud.displayName || ud.name || 'User', email: authUser?.email || ud.email || '', phone: ud.phone || authUser?.phoneNumber || '',
     image: p.image || '', photos: Array.isArray(p.photos) ? p.photos.slice(0, 6) : [], age: p.age || null, city: p.city || ud.city || '',
     createdAt: Date.parse(authUser?.metadata?.creationTime || '') || null, lastSignIn: Date.parse(authUser?.metadata?.lastSignInTime || '') || null,
@@ -4765,10 +4933,20 @@ app.post('/account/delete', requireAuth, async (req, res) => {
     await deleteQueryDocs(db.collection('blocks').where('blockedBy', '==', uid));
     await deleteQueryDocs(db.collection('blocks').where('blockedUserId', '==', uid));
     await deleteQueryDocs(db.collection('reports').where('reportedBy', '==', uid));
-    // Their phone number is free again for a new account.
-    await deleteQueryDocs(db.collection('phone_numbers').where('uid', '==', uid));
-    // So is their username.
+    // Their username is free again.
     await deleteQueryDocs(db.collection('usernames').where('uid', '==', uid));
+    // Their phone number is free again for a new account, unless the account is banned: then
+    // the number stays taken and the email is remembered (as a one-way hash), so a ban can't be
+    // undone by deleting the account and signing up again.
+    const deletingUser = (await db.collection('users').doc(uid).get()).data() || {};
+    if (deletingUser.accountStatus === 'banned') {
+      const banEmail = String(req.userRecord?.email || deletingUser.email || '').toLowerCase();
+      if (banEmail) await db.collection('banned_identities').doc(banIdentityKey('email', banEmail)).set({ uid, kind: 'email', atMs: Date.now() }).catch(() => {});
+      const phones = await db.collection('phone_numbers').where('uid', '==', uid).get().catch(() => ({ docs: [] }));
+      await Promise.all(phones.docs.map(d => d.ref.set({ banned: true, bannedAtMs: Date.now() }, { merge: true })));
+    } else {
+      await deleteQueryDocs(db.collection('phone_numbers').where('uid', '==', uid));
+    }
     // View once media they sent or received (files go with their Cloudinary media; records too).
     for (const field of ['sender', 'recipient']) {
       const vo = await db.collection('view_once').where(field, '==', uid).limit(500).get().catch(() => ({ docs: [] }));
@@ -4940,7 +5118,9 @@ app.get('/admin/report-cases', requireAuth, requireAdmin, async (req, res) => {
         .sort((a, b) => (b.createdAtMs || 0) - (a.createdAtMs || 0)).slice(0, 8)
         .map(r => ({ id: r.id, reason: r.reason, details: r.details || '', reporterId: r.reporterId || r.reportedBy || '', trust: r.trust ?? null, createdAt: Number(r.createdAtMs) || null, status: r.status, evidence: Array.isArray(r.viewOnceEvidence) ? r.viewOnceEvidence : [] }));
       const p = pub.exists ? pub.data() : {};
-      return { uid: c.uid, name: c.name || p.displayName || 'User', image: p.image || '', photos: Array.isArray(p.photos) ? p.photos.slice(0, 3) : [],
+      const strikes = countStrikes(await memberActions(c.uid));
+      const suggestedRule = ruleFromReasons(c.reasons || {});
+      return { uid: c.uid, strikes, suggestedRule, recommendStep: recommendAction(suggestedRule, strikes), recommend: Object.fromEntries(ENF_RULE_IDS.map(r => [r, recommendAction(r, strikes)])), name: c.name || p.displayName || 'User', image: p.image || '', photos: Array.isArray(p.photos) ? p.photos.slice(0, 3) : [],
         verified: p.verified === true, score: c.score || 0, reporters: c.reporters || 0, reasons: c.reasons || {}, hidden: c.hidden === true,
         hiddenBy: c.hiddenBy || null, suspendedBy: c.suspendedBy || null, lastReportAt: c.lastReportAtMs || null, status: c.status, decision: c.decision || null, reports };
     }));
@@ -4951,12 +5131,25 @@ app.get('/admin/report-cases', requireAuth, requireAdmin, async (req, res) => {
   }
 });
 
-// One decision closes the whole case: suspend the person, or restore them (reports dismissed).
+// One decision closes the whole case: act on the account (a warning, a timed suspension or a
+// ban, following the steps in enforcement.js), or restore them (reports dismissed).
 app.post('/admin/report-cases/decide', requireAuth, requireAdmin, async (req, res) => {
   const uid = String(req.body?.uid || '');
   const action = String(req.body?.action || '');
   const note = String(req.body?.note || '').slice(0, 500);
   if (!uid || uid === req.user.uid || !['suspend', 'restore'].includes(action)) return res.status(400).json({ success: false, error: 'Invalid decision.' });
+  let enforcementInput = null;
+  if (action === 'suspend') {
+    const caseData = (await db.collection('moderation_cases').doc(uid).get()).data() || {};
+    const rule = ENF_RULES[req.body?.rule] ? String(req.body.rule) : ruleFromReasons(caseData.reasons || {});
+    const rec = recommendAction(rule, countStrikes(await memberActions(uid)));
+    // "Suspend" with no level chosen (older admin pages): the recommended step, at least a 24-hour suspension.
+    const fallback = rec.level === 'warning' ? { level: 'suspension', days: 1 } : rec;
+    enforcementInput = req.body?.level ? { level: req.body.level, rule, days: req.body?.days, reason: note || ENF_RULES[rule].summary }
+      : { level: fallback.level, rule, days: fallback.days, reason: note || ENF_RULES[rule].summary };
+    const check = normalizeEnforcement(enforcementInput);
+    if (!check.ok) return res.status(400).json({ success: false, error: check.error });
+  }
   if (!rateLimit('admin-case:' + req.user.uid, 120, 10 * 60 * 1000)) return res.status(429).json({ success: false, error: 'Too many requests.' });
   try {
     const caseRef = db.collection('moderation_cases').doc(uid);
@@ -4964,11 +5157,11 @@ app.post('/admin/report-cases/decide', requireAuth, requireAdmin, async (req, re
     const prevCase = await caseRef.get();
     const autoSuspended = prevCase.exists && (prevCase.data() || {}).suspendedBy === 'auto';
     if (action === 'suspend') {
-      await suspendAccount(uid, note || 'Community Guidelines violation');
+      await applyEnforcement(uid, enforcementInput, { by: 'admin', byUid: req.user.uid, req });
     } else {
       const u = await db.collection('users').doc(uid).get();
       // Restoring someone the server suspended by itself also lifts that suspension.
-      if (autoSuspended && u.exists && u.data().suspended === true) await unsuspendAccount(uid);
+      if (autoSuspended && u.exists && u.data().suspended === true) await unsuspendAccount(uid, { byUid: req.user.uid });
       else if (!(u.exists && u.data().suspended === true)) await db.collection('public_profiles').doc(uid).set({ active: true }, { merge: true }).catch(() => {});
     }
     await caseRef.set({ status: 'closed', closedAtMs: nowMs, hidden: false, decision: action, decidedBy: req.user.uid, note, ...(action === 'restore' ? { suspendedBy: null } : {}) }, { merge: true });
@@ -4981,7 +5174,7 @@ app.post('/admin/report-cases/decide', requireAuth, requireAdmin, async (req, re
     return res.json({ success: true });
   } catch (err) {
     console.error('report-cases/decide error:', err.message);
-    return res.status(500).json({ success: false, error: 'Could not save the decision.' });
+    return res.status(err.status || 500).json({ success: false, error: err.status ? err.message : 'Could not save the decision.' });
   }
 });
 
@@ -5010,48 +5203,218 @@ app.post('/admin/reports/update', requireAuth, requireAdmin, async (req, res) =>
   }
 });
 
-app.post('/admin/users/suspend', requireAuth, requireAdmin, async (req, res) => {
-  if (!rateLimit('admin-suspend:' + req.user.uid, 60, 10 * 60 * 1000)) return res.status(429).json({ success: false, error: 'Too many requests. Please try again later.' });
-  const targetUid = String(req.body?.userId || '');
-  const reason = String(req.body?.reason || 'Policy violation').slice(0, 500);
-  if (!targetUid || targetUid === req.user.uid) {
-    return res.status(400).json({ error: 'Invalid target user.' });
-  }
+/* ---------- Account standing: what a member sees about warnings, suspensions and bans ---------- */
+function appealOut(a) {
+  return a ? { id: a.id, status: a.status, text: a.text || '', createdAt: Number(a.createdAtMs) || null, decidedAt: Number(a.decidedAtMs) || null, note: a.status === 'open' ? '' : String(a.note || '') } : null;
+}
+async function standingFor(uid) {
+  const [uSnap, actions, appeals] = await Promise.all([db.collection('users').doc(uid).get(), memberActions(uid), memberAppeals(uid)]);
+  const u = uSnap.exists ? uSnap.data() || {} : {};
+  const st = u.standing || null;
+  let current = st ? actions.find(a => a.id === st.actionId) || null : null;
+  // Suspended before this system existed: shown with the reason on file, appealable.
+  if (!current && (u.suspended === true || u.accountStatus === 'suspended' || u.accountStatus === 'banned')) current = { id: 'legacy_' + uid, level: 'suspension', rule: 'other', reason: u.suspensionReason || 'Community Guidelines violation', status: 'active', startedAtMs: tsMillis(u.suspendedAt) || null, endsAtMs: null, legacy: true };
+  const state = appealState(current, appeals);
+  // Same test as the app's (isRestrictedStanding), so the two never disagree.
+  const restricted = u.suspended === true || u.accountStatus === 'suspended' || u.accountStatus === 'banned';
+  const status = restricted ? (u.accountStatus === 'banned' ? 'banned' : 'suspended') : (st && st.level === 'warning' ? 'warning' : 'active');
+  const notice = u.standingNotice && u.standingNotice.seen !== true ? { type: u.standingNotice.type, title: u.standingNotice.title, message: u.standingNotice.message, at: u.standingNotice.atMs || null } : null;
+  return {
+    u, st, current, appeals,
+    out: {
+      success: true, status, action: describeAction(current), acknowledged: Boolean(st && st.ackAtMs),
+      appeal: appealOut(state.appeal || null), canAppeal: status !== 'active' && state.canAppeal, appealWindowEndsAt: state.windowEndsAtMs || null,
+      strikes: countStrikes(actions), notice
+    }
+  };
+}
+
+app.get('/account/standing', requireAuth, async (req, res) => {
   try {
-    await admin.auth().updateUser(targetUid, { disabled: true });
-    await admin.auth().revokeRefreshTokens(targetUid).catch(() => {});
-    await db.collection('users').doc(targetUid).set({
-      suspended: true,
-      accountStatus: 'suspended',
-      suspendedAt: admin.firestore.FieldValue.serverTimestamp(),
-      suspensionReason: reason
-    }, { merge: true });
-    await db.collection('public_profiles').doc(targetUid).set({ active: false }, { merge: true }).catch(() => {});
-    securityEvent('admin_action', { req, target: targetUid, detail: { action: 'suspend_user', targetUid } });
-    return res.json({ success: true });
+    if (req.restricted) await endSuspensionIfOver(req.user.uid).catch(() => false);
+    const { out } = await standingFor(req.user.uid);
+    return res.json(out);
   } catch (err) {
-    console.error('Admin suspension error:', err.message);
-    return res.status(500).json({ error: 'Could not suspend user.' });
+    console.error('account/standing error:', err.message);
+    return res.status(500).json({ success: false, error: 'Could not load your account status.' });
   }
 });
 
-app.post('/admin/users/unsuspend', requireAuth, requireAdmin, async (req, res) => {
-  if (!rateLimit('admin-unsuspend:' + req.user.uid, 60, 10 * 60 * 1000)) return res.status(429).json({ success: false, error: 'Too many requests. Please try again later.' });
-  const targetUid = String(req.body?.userId || '');
-  if (!targetUid) return res.status(400).json({ error: 'Invalid target user.' });
+// One appeal per decision, one open at a time, a few tries a day. A person reviews every appeal.
+app.post('/account/appeal', requireAuth, async (req, res) => {
+  const uid = req.user.uid;
+  const text = validAppealText(req.body?.text);
+  if (!text.ok) return res.status(400).json({ success: false, error: text.error });
+  if (!(await persistentRateLimit('appeal:' + uid, 3, 24 * 3600 * 1000))) return res.status(429).json({ success: false, error: 'Too many tries today. Please try again tomorrow.' });
   try {
-    await admin.auth().updateUser(targetUid, { disabled: false });
-    await db.collection('users').doc(targetUid).set({
-      suspended: false,
-      accountStatus: 'active',
-      unsuspendedAt: admin.firestore.FieldValue.serverTimestamp()
-    }, { merge: true });
-    await db.collection('public_profiles').doc(targetUid).set({ active: true }, { merge: true }).catch(() => {});
-    securityEvent('admin_action', { req, target: targetUid, detail: { action: 'unsuspend_user', targetUid } });
+    const { u, st, current, appeals, out } = await standingFor(uid);
+    if (!current || out.status === 'active') return res.status(409).json({ success: false, error: 'There’s nothing on your account to appeal.' });
+    const state = appealState(current, appeals);
+    if (!state.canAppeal) {
+      const why = { open: 'You already have an appeal waiting. We’ll let you know the answer here.', decided: 'This decision was already reviewed after an appeal.', too_late: 'The time to appeal this decision has passed.' }[state.why] || 'This decision can’t be appealed.';
+      return res.status(409).json({ success: false, error: why });
+    }
+    const ref = db.collection('appeals').doc();
+    const now = Date.now();
+    const appeal = { uid, name: String(u.displayName || u.name || '').slice(0, 120), actionId: current.id, level: current.level, rule: current.rule || 'other', reason: current.reason || '',
+      text: text.value, status: 'open', createdAtMs: now, createdAt: admin.firestore.FieldValue.serverTimestamp() };
+    await ref.set(appeal);
+    if (st) await db.collection('users').doc(uid).set({ standing: { ...st, appealId: ref.id, appealStatus: 'open' } }, { merge: true });
+    securityEvent('appeal_submitted', { req, uid, detail: { level: current.level, rule: current.rule || 'other' } });
+    return res.json({ success: true, appeal: appealOut({ id: ref.id, ...appeal }) });
+  } catch (err) {
+    console.error('account/appeal error:', err.message);
+    return res.status(500).json({ success: false, error: 'Could not send your appeal. Please try again.' });
+  }
+});
+
+// "I understand" on a warning, or a notice (appeal answer, suspension over) the member has read.
+app.post('/account/standing/ack', requireAuth, async (req, res) => {
+  const what = String(req.body?.what || '');
+  if (!['warning', 'notice'].includes(what)) return res.status(400).json({ success: false, error: 'Invalid request.' });
+  try {
+    const ref = db.collection('users').doc(req.user.uid);
+    const u = (await ref.get()).data() || {};
+    if (what === 'warning' && u.standing && u.standing.level === 'warning' && !u.standing.ackAtMs) await ref.set({ standing: { ...u.standing, ackAtMs: Date.now() } }, { merge: true });
+    if (what === 'notice' && u.standingNotice) await ref.set({ standingNotice: { ...u.standingNotice, seen: true } }, { merge: true });
     return res.json({ success: true });
   } catch (err) {
-    console.error('Admin unsuspension error:', err.message);
-    return res.status(500).json({ error: 'Could not restore user.' });
+    console.error('account/standing/ack error:', err.message);
+    return res.status(500).json({ success: false, error: 'Could not save that.' });
+  }
+});
+
+/* ---------- Admin: act on an account, lift it, and decide appeals ---------- */
+app.get('/admin/enforcement/rules', requireAuth, requireAdmin, (req, res) => {
+  res.json({ success: true, rules: ENF_RULE_IDS.map(id => ({ id, title: ENF_RULES[id].title, summary: ENF_RULES[id].summary, serious: ENF_RULES[id].serious === true })), suspensionDays: ENF_SUSPENSION_DAYS });
+});
+
+async function adminEnforce(req, res) {
+  if (!rateLimit('admin-enforce:' + req.user.uid, 60, 10 * 60 * 1000)) return res.status(429).json({ success: false, error: 'Too many requests. Please try again later.' });
+  const targetUid = String(req.body?.userId || '');
+  if (!targetUid || targetUid === req.user.uid || targetUid.includes('/')) return res.status(400).json({ success: false, error: 'Invalid target user.' });
+  try {
+    const action = await applyEnforcement(targetUid, { level: req.body?.level, rule: req.body?.rule, days: req.body?.days, reason: req.body?.reason }, { by: 'admin', byUid: req.user.uid, req });
+    return res.json({ success: true, action: describeAction(action) });
+  } catch (err) {
+    console.error('admin enforce error:', err.message);
+    return res.status(err.status || 500).json({ success: false, error: err.status ? err.message : 'Could not save the decision.' });
+  }
+}
+app.post('/admin/enforce', requireAuth, requireAdmin, adminEnforce);
+// Older admin pages: "Suspend" with a reason only becomes the recommended step for that rule.
+app.post('/admin/users/suspend', requireAuth, requireAdmin, async (req, res) => {
+  if (!req.body?.level) {
+    const rule = ENF_RULES[req.body?.rule] ? req.body.rule : 'other';
+    const rec = recommendAction(rule, countStrikes(await memberActions(String(req.body?.userId || ''))));
+    req.body = { ...req.body, rule, level: rec.level === 'warning' ? 'suspension' : rec.level, days: rec.days || 1, reason: String(req.body?.reason || 'Community Guidelines violation') };
+  }
+  return adminEnforce(req, res);
+});
+
+async function adminLift(req, res) {
+  if (!rateLimit('admin-unsuspend:' + req.user.uid, 60, 10 * 60 * 1000)) return res.status(429).json({ success: false, error: 'Too many requests. Please try again later.' });
+  const targetUid = String(req.body?.userId || '');
+  const mistake = req.body?.mistake === true;
+  if (!targetUid || targetUid.includes('/')) return res.status(400).json({ success: false, error: 'Invalid target user.' });
+  try {
+    await liftEnforcement(targetUid, { status: mistake ? 'overturned' : 'lifted', notice: mistake ? 'overturned' : 'lifted', note: String(req.body?.note || '').slice(0, 500), byUid: req.user.uid });
+    securityEvent('admin_action', { req, target: targetUid, detail: { action: mistake ? 'overturn_user' : 'unsuspend_user', targetUid } });
+    return res.json({ success: true });
+  } catch (err) {
+    console.error('Admin lift error:', err.message);
+    return res.status(500).json({ success: false, error: 'Could not restore user.' });
+  }
+}
+app.post('/admin/enforce/lift', requireAuth, requireAdmin, adminLift);
+app.post('/admin/users/unsuspend', requireAuth, requireAdmin, adminLift);
+
+// Appeals, oldest first (first come, first served), each with the decision, the member's words
+// and their history, so the admin can decide in one look.
+app.get('/admin/appeals', requireAuth, requireAdmin, async (req, res) => {
+  try {
+    const status = String(req.query?.status || 'open') === 'closed' ? 'closed' : 'open';
+    const snap = status === 'open'
+      ? await db.collection('appeals').where('status', '==', 'open').limit(200).get()
+      : await db.collection('appeals').limit(400).get();
+    let list = snap.docs.map(d => ({ id: d.id, ...d.data() }));
+    list = status === 'open' ? list.sort((a, b) => (a.createdAtMs || 0) - (b.createdAtMs || 0)).slice(0, 60)
+      : list.filter(a => a.status !== 'open').sort((a, b) => (b.decidedAtMs || 0) - (a.decidedAtMs || 0)).slice(0, 60);
+    const out = await Promise.all(list.map(async a => {
+      const [pub, actions, rs] = await Promise.all([
+        db.collection('public_profiles').doc(a.uid).get(),
+        memberActions(a.uid),
+        db.collection('reports').where('reportedUserId', '==', a.uid).limit(50).get().catch(() => ({ docs: [] }))
+      ]);
+      const p = pub.exists ? pub.data() : {};
+      const action = actions.find(x => x.id === a.actionId) || { id: a.actionId, level: a.level, rule: a.rule, reason: a.reason, status: 'active' };
+      return {
+        id: a.id, uid: a.uid, name: a.name || p.displayName || 'Member', image: p.image || '', photos: Array.isArray(p.photos) ? p.photos.slice(0, 3) : [],
+        text: a.text || '', status: a.status, createdAt: a.createdAtMs || null, decidedAt: a.decidedAtMs || null, decision: a.decision || null, note: a.note || '',
+        action: describeAction(action), strikes: countStrikes(actions), history: actions.filter(x => x.id !== action.id).slice(0, 5).map(describeAction),
+        reports: rs.docs.map(d => d.data() || {}).sort((x, y) => (y.createdAtMs || 0) - (x.createdAtMs || 0)).slice(0, 5).map(r => ({ reason: r.reason, details: String(r.details || '').slice(0, 300), createdAt: Number(r.createdAtMs) || null }))
+      };
+    }));
+    return res.json({ success: true, appeals: out });
+  } catch (err) {
+    console.error('admin/appeals error:', err.message);
+    return res.status(500).json({ success: false, error: 'Could not load appeals.' });
+  }
+});
+
+// accept: the decision and its strike are removed and the account comes back.
+// reduce: the account comes back, but a warning stays on record.
+// deny:   the decision stays; the member sees the short note.
+app.post('/admin/appeals/decide', requireAuth, requireAdmin, async (req, res) => {
+  const id = String(req.body?.id || '');
+  const decision = String(req.body?.decision || '');
+  const note = String(req.body?.note || '').trim().slice(0, 500);
+  if (!id || id.includes('/') || !['accept', 'reduce', 'deny'].includes(decision)) return res.status(400).json({ success: false, error: 'Invalid decision.' });
+  if (decision === 'deny' && note.length < 5) return res.status(400).json({ success: false, error: 'Write a short note for the member saying why.' });
+  if (!rateLimit('admin-appeal:' + req.user.uid, 120, 10 * 60 * 1000)) return res.status(429).json({ success: false, error: 'Too many requests.' });
+  try {
+    const ref = db.collection('appeals').doc(id);
+    const snap = await ref.get();
+    if (!snap.exists) return res.status(404).json({ success: false, error: 'Appeal not found.' });
+    const a = snap.data() || {};
+    if (a.status !== 'open') return res.status(409).json({ success: false, error: 'This appeal was already decided.' });
+    const uid = String(a.uid || '');
+    const now = Date.now();
+    const actionRef = db.collection('enforcement_actions').doc(String(a.actionId || '_'));
+    const actionSnap = await actionRef.get();
+    const action = actionSnap.exists ? actionSnap.data() || {} : {};
+    const userRef = db.collection('users').doc(uid);
+    const u = (await userRef.get()).data() || {};
+    const isCurrent = (u.standing && u.standing.actionId === a.actionId) || String(a.actionId || '').startsWith('legacy_');
+    if (decision === 'deny') {
+      await ref.set({ status: 'denied', decision, note, decidedAtMs: now, decidedBy: req.user.uid }, { merge: true });
+      if (isCurrent && u.standing) await userRef.set({ standing: { ...u.standing, appealStatus: 'denied' } }, { merge: true });
+      sendPushToUser(uid, { title: 'We reviewed your appeal', body: 'Open Hook Me by Sam to see our answer.', data: { type: 'account_standing' } }).catch(() => {});
+    } else {
+      const status = decision === 'accept' ? 'overturned' : 'reduced';
+      if (actionSnap.exists) await actionRef.set({ appealId: id, ...(decision === 'reduce' ? { reducedTo: 'warning' } : {}) }, { merge: true });
+      if (isCurrent && u.suspended === true) {
+        await liftEnforcement(uid, { status, notice: decision === 'accept' ? 'appeal_accepted' : 'appeal_reduced', note: note || 'Appeal accepted.', byUid: req.user.uid });
+      } else {
+        // A warning, or a suspension that already ended: fix the record and tell them.
+        if (actionSnap.exists) await actionRef.set({ status, endedAtMs: action.endedAtMs || now, endNote: note || 'Appeal accepted.' }, { merge: true });
+        const n = STANDING_NOTICES[decision === 'accept' ? 'appeal_accepted' : 'appeal_reduced'];
+        await userRef.set({ ...(isCurrent ? { standing: null } : {}), standingNotice: { ...n, atMs: now, seen: false } }, { merge: true });
+        sendPushToUser(uid, { title: n.title, body: n.message, data: { type: 'account_standing' } }).catch(() => {});
+      }
+      if (decision === 'reduce' && actionSnap.exists && action.level !== 'warning') {
+        // The strike that stays is a warning, so it counts like one and isn't in force.
+        await actionRef.set({ status: 'reduced', level: 'warning', originalLevel: action.level, days: null, endsAtMs: null }, { merge: true });
+      }
+      await db.collection('banned_identities').where('uid', '==', uid).limit(10).get()
+        .then(s2 => Promise.all(s2.docs.map(d => d.ref.delete()))).catch(() => {});
+      await ref.set({ status: decision === 'accept' ? 'accepted' : 'reduced', decision, note, decidedAtMs: now, decidedBy: req.user.uid }, { merge: true });
+    }
+    securityEvent('admin_action', { req, target: uid, detail: { action: 'appeal_' + decision, targetUid: uid } });
+    return res.json({ success: true });
+  } catch (err) {
+    console.error('admin/appeals/decide error:', err.message);
+    return res.status(500).json({ success: false, error: 'Could not save the decision.' });
   }
 });
 
@@ -5172,7 +5535,13 @@ function runAutoModeration() {
   recheckPendingVerifications(25).then(r => { if (r.queued) console.log('auto verification re-check:', JSON.stringify(r.results)); }).catch(err => console.error('auto re-check error:', err.message));
   autoDismissQuietCases().then(n => { if (n) console.log('auto-closed quiet report cases:', n); }).catch(err => console.error('auto dismiss error:', err.message));
 }
+// Timed suspensions end on their own: on the member's next request, and in this hourly sweep.
+function runSuspensionSweep() {
+  endExpiredSuspensions().then(n => { if (n) console.log('suspensions ended on time:', n); }).catch(err => console.error('suspension sweep error:', err.message));
+}
 if (require.main === module) {
   setTimeout(runAutoModeration, 90 * 1000).unref();
   setInterval(runAutoModeration, 6 * 3600 * 1000).unref();
+  setTimeout(runSuspensionSweep, 60 * 1000).unref();
+  setInterval(runSuspensionSweep, 3600 * 1000).unref();
 }

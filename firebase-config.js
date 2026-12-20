@@ -60,6 +60,259 @@ async function getBackendAuthHeaders() {
 }
 
 /* ==========================================================
+   ACCOUNT STANDING: warnings, suspensions, bans and appeals
+   A suspended or banned member stays signed in and sees one calm screen: which rule, what
+   happened, when it ends (or that it's permanent), and an Appeal button. They can also read
+   the Community Guidelines, delete their account or sign out. The server decides everything
+   (GET /account/standing, POST /account/appeal); this only shows it.
+   ========================================================== */
+function isRestrictedStanding(d) {
+  return Boolean(d && (d.suspended === true || d.accountStatus === 'suspended' || d.accountStatus === 'banned'));
+}
+window.isRestrictedStanding = isRestrictedStanding;
+
+const _standingEsc = (v) => String(v ?? '').replace(/[&<>"']/g, ch => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch]));
+const _standingDate = (ms) => {
+  try { return new Date(ms).toLocaleString(undefined, { weekday: 'short', day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' }); }
+  catch (_) { return new Date(ms).toString(); }
+};
+function _standingLeft(ms) {
+  const left = Math.max(0, ms - Date.now());
+  const h = Math.ceil(left / 3600000);
+  if (h <= 1) return 'less than an hour';
+  if (h < 48) return h + ' hours';
+  return Math.ceil(left / 86400000) + ' days';
+}
+const STANDING_ICONS = {
+  ban: '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M5.6 5.6l12.8 12.8"/></svg>',
+  suspended: '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>',
+  warning: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l9.5 17h-19z"/><path d="M12 10v4M12 17.5v.01"/></svg>',
+  ok: '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M8 12.5l2.7 2.7L16.5 9.5"/></svg>'
+};
+
+async function _standingApi(path, body) {
+  const headers = await getBackendAuthHeaders();
+  const res = await fetch(BACKEND_URL + path, body === undefined ? { headers } : { method: 'POST', headers, body: JSON.stringify(body) });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || 'Something went wrong. Please try again.');
+  return data;
+}
+
+let _standingTimer = null, _standingUnsub = null, _standingData = null, _standingBusy = false;
+
+function _standingAppealHtml(s) {
+  const a = s.appeal;
+  if (a && a.status === 'open') {
+    return `<div class="standing-box standing-box--wait"><b>Appeal sent ${_standingEsc(_standingDate(a.createdAt))}</b>
+      <p>A person on our team is reviewing it, usually within 48 hours. We’ll show the answer here and send you a notification.</p>
+      <details><summary>What you wrote</summary><p class="standing-quote">${_standingEsc(a.text)}</p></details></div>`;
+  }
+  if (a && a.status === 'denied') {
+    return `<div class="standing-box"><b>We reviewed your appeal</b><p>${_standingEsc(a.note || 'The decision stays in place.')}</p></div>`;
+  }
+  if (!s.canAppeal) return '';
+  return `<form class="standing-appeal" id="standingAppealForm" ${s.status === 'warning' ? 'hidden' : ''}>
+      <label for="standingAppealText"><b>Think we got it wrong?</b> Tell us what happened. A person reads every appeal, and you can appeal once.</label>
+      <textarea id="standingAppealText" rows="4" maxlength="1000" minlength="20" placeholder="Explain in your own words…" required></textarea>
+      <div class="standing-row"><span class="standing-count" id="standingAppealCount">0 / 1000</span>
+      <button type="submit" class="btn btn-primary btn-block standing-btn" id="standingAppealSend">Send appeal</button></div>
+      <p class="standing-err" id="standingAppealErr" role="alert"></p>
+    </form>`;
+}
+
+function _renderStanding(s) {
+  const level = s.status === 'banned' ? 'ban' : s.status === 'warning' ? 'warning' : 'suspended';
+  const a = s.action || {};
+  const title = level === 'ban' ? 'Your account has been banned' : level === 'warning' ? 'You have a warning' : 'Your account is suspended';
+  let when = '';
+  if (level === 'ban') when = 'This is permanent unless an appeal is accepted.';
+  else if (level === 'suspended' && a.endsAt) when = `Ends in ${_standingLeft(a.endsAt)} · ${_standingDate(a.endsAt)}`;
+  else if (level === 'suspended') when = 'Until our team has reviewed it.';
+  else when = 'Your account works as normal. If it happens again, your account may be suspended.';
+  const auto = a.automatic && level === 'suspended' ? '<p class="standing-hint">This happened automatically after several reports. A person is reviewing them, and if there’s no problem your account comes back straight away.</p>' : '';
+  const strikes = s.strikes > 1 && level !== 'ban' ? `<p class="standing-hint">This is decision ${_standingEsc(s.strikes)} on your account in the last year. Each one makes the next step stronger: warning, 24 hours, 7 days, 30 days, then a permanent ban.</p>` : '';
+  return `
+    <div class="standing-card" role="document">
+      <div class="standing-icon standing-icon--${level}">${STANDING_ICONS[level]}</div>
+      <h2 id="standingTitle">${title}</h2>
+      <p class="standing-when">${_standingEsc(when)}</p>
+      <div class="standing-box"><span class="standing-label">Rule</span><b>${_standingEsc(a.ruleTitle || 'Community Guidelines')}</b><p>${_standingEsc(a.ruleSummary || '')}</p></div>
+      <div class="standing-box"><span class="standing-label">What happened</span><p>${_standingEsc(a.reason || 'Your account broke our Community Guidelines.')}</p></div>
+      ${auto}${strikes}
+      ${_standingAppealHtml(s)}
+      ${level === 'warning'
+        ? `<div class="standing-actions"><button type="button" class="btn btn-primary btn-block standing-btn" data-standing="ack">I understand</button>${s.canAppeal ? '<button type="button" class="standing-link" data-standing="show-appeal">Appeal this warning</button>' : ''}</div>`
+        : ''}
+      <nav class="standing-links" aria-label="More">
+        <a href="/guidelines" target="_blank" rel="noopener">Community Guidelines</a>
+        ${level === 'warning' ? '' : '<button type="button" class="standing-link" data-standing="signout">Sign out</button><button type="button" class="standing-link standing-link--danger" data-standing="delete">Delete account</button>'}
+      </nav>
+    </div>`;
+}
+
+function _standingClose() {
+  clearTimeout(_standingTimer); _standingTimer = null;
+  const el = document.getElementById('standingScreen');
+  if (el) el.remove();
+  document.documentElement.classList.remove('standing-open');
+}
+
+function _standingMount(s) {
+  let el = document.getElementById('standingScreen');
+  if (!el) {
+    el = document.createElement('div');
+    el.id = 'standingScreen';
+    el.setAttribute('role', 'dialog');
+    el.setAttribute('aria-modal', 'true');
+    el.setAttribute('aria-labelledby', 'standingTitle');
+    document.body.appendChild(el);
+    el.addEventListener('click', _standingClick);
+    el.addEventListener('submit', _standingSubmit);
+    el.addEventListener('input', (e) => {
+      if (e.target.id === 'standingAppealText') { const c = document.getElementById('standingAppealCount'); if (c) c.textContent = e.target.value.length + ' / 1000'; }
+    });
+  }
+  el.className = 'standing-screen' + (s.status === 'warning' ? ' standing-screen--sheet' : '');
+  el.innerHTML = _renderStanding(s);
+  document.documentElement.classList.toggle('standing-open', s.status !== 'warning');
+  // A timed suspension: check again right after it ends, so they're let back in without doing anything.
+  clearTimeout(_standingTimer);
+  const ends = s.action && s.action.endsAt;
+  if (s.status === 'suspended' && ends) _standingTimer = setTimeout(() => refreshAccountStanding(), Math.min(Math.max(ends - Date.now() + 5000, 5000), 6 * 3600000));
+}
+
+async function _standingClick(e) {
+  const b = e.target.closest('[data-standing]');
+  if (!b || _standingBusy) return;
+  const what = b.dataset.standing;
+  if (what === 'show-appeal') { const f = document.getElementById('standingAppealForm'); if (f) { f.hidden = false; f.querySelector('textarea')?.focus(); } b.remove(); return; }
+  if (what === 'ack') {
+    _standingBusy = true;
+    try { await _standingApi('/account/standing/ack', { what: 'warning' }); } catch (_) {}
+    _standingBusy = false;
+    _standingClose();
+    return;
+  }
+  if (what === 'signout') {
+    try { await fbAuth.signOut(); } catch (_) {}
+    if (typeof handleLogout === 'function') handleLogout();
+    window.location.reload();
+    return;
+  }
+  if (what === 'delete') {
+    if (b.dataset.confirm !== '1') { b.dataset.confirm = '1'; b.textContent = 'Tap again to delete for good'; return; }
+    _standingBusy = true; b.textContent = 'Deleting…';
+    try {
+      await _standingApi('/account/delete', {});
+      try { await fbAuth.signOut(); } catch (_) {}
+      if (typeof handleLogout === 'function') handleLogout();
+      window.location.reload();
+    } catch (err) { b.textContent = err.message; }
+    _standingBusy = false;
+  }
+}
+
+async function _standingSubmit(e) {
+  if (e.target.id !== 'standingAppealForm') return;
+  e.preventDefault();
+  const text = (document.getElementById('standingAppealText')?.value || '').trim();
+  const err = document.getElementById('standingAppealErr');
+  const btn = document.getElementById('standingAppealSend');
+  if (text.length < 20) { if (err) err.textContent = 'Tell us a bit more (at least 20 characters).'; return; }
+  if (btn) { btn.disabled = true; btn.textContent = 'Sending…'; }
+  try {
+    const r = await _standingApi('/account/appeal', { text });
+    _standingData = { ..._standingData, appeal: r.appeal, canAppeal: false };
+    _standingMount(_standingData);
+    if (typeof showToast === 'function') showToast('Appeal sent. We’ll let you know the answer.', 'success');
+  } catch (ex) {
+    if (err) err.textContent = ex.message;
+    if (btn) { btn.disabled = false; btn.textContent = 'Send appeal'; }
+  }
+}
+
+// Shows a short message the server left: an appeal answer, or a suspension that ended.
+function _standingNotice(n) {
+  if (!n || document.getElementById('standingScreen')) return;
+  const el = document.createElement('div');
+  el.id = 'standingScreen';
+  el.className = 'standing-screen standing-screen--sheet';
+  el.setAttribute('role', 'dialog');
+  el.setAttribute('aria-modal', 'true');
+  el.setAttribute('aria-labelledby', 'standingTitle');
+  el.innerHTML = `<div class="standing-card"><div class="standing-icon standing-icon--ok">${STANDING_ICONS.ok}</div>
+    <h2 id="standingTitle">${_standingEsc(n.title || 'Your account is back')}</h2><p class="standing-when">${_standingEsc(n.message || '')}</p>
+    <div class="standing-actions"><button type="button" class="btn btn-primary btn-block standing-btn" data-notice-ok>OK</button></div></div>`;
+  document.body.appendChild(el);
+  el.querySelector('[data-notice-ok]').addEventListener('click', () => { el.remove(); _standingApi('/account/standing/ack', { what: 'notice' }).catch(() => {}); });
+}
+
+// Asks the server and shows what it says. Returns the status ('active', 'warning', 'suspended', 'banned').
+async function refreshAccountStanding({ fromRestricted = false } = {}) {
+  let s;
+  try { s = await _standingApi('/account/standing'); }
+  catch (_) { return null; }
+  _standingData = s;
+  if (s.status === 'suspended' || s.status === 'banned') {
+    _standingMount(s);
+  } else if (s.status === 'warning' && !s.acknowledged) {
+    _standingMount(s);
+  } else {
+    const wasOpen = document.documentElement.classList.contains('standing-open');
+    _standingClose();
+    // Never restart more than once a minute, whatever the records say.
+    let lastRestart = 0;
+    try { lastRestart = Number(sessionStorage.getItem('hmbs_standing_restart') || 0); } catch (_) {}
+    if ((wasOpen || fromRestricted) && Date.now() - lastRestart > 60000) {
+      // Let back in: get a fresh sign-in without the restriction, then start the app again.
+      try { sessionStorage.setItem('hmbs_standing_restart', String(Date.now())); } catch (_) {}
+      try { await fbAuth.currentUser?.getIdToken(true); } catch (_) {}
+      if (s.notice) { try { sessionStorage.setItem('hmbs_standing_notice', JSON.stringify(s.notice)); } catch (_) {} }
+      window.location.reload();
+      return s.status;
+    }
+    if (s.notice) _standingNotice(s.notice);
+  }
+  return s.status;
+}
+
+// Called when the account record says the member is suspended or banned.
+async function showAccountStanding(docData) {
+  // A brief screen straight away from what's on the record; the server's full answer follows.
+  if (!document.getElementById('standingScreen')) {
+    _standingMount({ status: docData && docData.accountStatus === 'banned' ? 'banned' : 'suspended', action: { reason: docData && docData.suspensionReason, ruleTitle: 'Community Guidelines', endsAt: docData?.standing?.endsAtMs || null }, canAppeal: false });
+  }
+  // Drop the old sign-in so nothing else in the app keeps working on it.
+  try { await fbAuth.currentUser?.getIdToken(true); } catch (_) {}
+  const status = await refreshAccountStanding({ fromRestricted: true });
+  // Changes to their record (an appeal answered, a suspension lifted) show straight away.
+  if (!_standingUnsub && fbDb && fbAuth?.currentUser && status && status !== 'active') {
+    let t = null;
+    _standingUnsub = fbDb.collection('users').doc(fbAuth.currentUser.uid).onSnapshot(() => { clearTimeout(t); t = setTimeout(() => refreshAccountStanding(), 600); }, () => {});
+  }
+}
+window.showAccountStanding = showAccountStanding;
+window.refreshAccountStanding = refreshAccountStanding;
+
+// Live account record changes for a member who is using the app.
+function handleStandingChange(d) {
+  if (!d) return;
+  if (isRestrictedStanding(d)) { showAccountStanding(d); return; }
+  if (d.standing && d.standing.level === 'warning' && !d.standing.ackAtMs) { refreshAccountStanding(); return; }
+  if (d.standingNotice && d.standingNotice.seen !== true) _standingNotice(d.standingNotice);
+}
+window.handleStandingChange = handleStandingChange;
+
+// A notice saved before the app restarted (after being let back in).
+if (typeof window !== 'undefined') {
+  window.addEventListener('load', () => {
+    let n = null;
+    try { n = JSON.parse(sessionStorage.getItem('hmbs_standing_notice') || 'null'); sessionStorage.removeItem('hmbs_standing_notice'); } catch (_) {}
+    if (n) setTimeout(() => _standingNotice(n), 1200);
+  });
+}
+
+/* ==========================================================
    FIREBASE ADAPTER FUNCTIONS
    ========================================================== */
 
@@ -348,6 +601,14 @@ function listenToAuthChanges() {
            let doc = await fbDb.collection('users').doc(user.uid).get();
            let docData = null;
 
+           // Suspended or banned: one screen with the reason, when it ends and an Appeal button.
+           if (doc && doc.exists && isRestrictedStanding(doc.data())) {
+             targetUser.suspended = true;
+             window.currentUser = targetUser;
+             showAccountStanding(doc.data());
+             return;
+           }
+
            if (doc && doc.exists) {
              const d = doc.data();
              if (d && d.name && !d.name.includes('@')) {
@@ -395,11 +656,11 @@ function listenToAuthChanges() {
            }
 
            if (docData) {
-             if (docData.suspended === true || docData.accountStatus === 'suspended') {
+             // Saved copies can be out of date: only the live record (checked above) or the
+             // server decides whether the account is suspended.
+             if (isRestrictedStanding(docData)) {
                targetUser.suspended = true;
-               if (typeof showToast === 'function') showToast('Your account has been suspended by an administrator.', 'error');
-               if (typeof fbAuth.signOut === 'function') fbAuth.signOut();
-               if (typeof handleLogout === 'function') handleLogout();
+               showAccountStanding(docData);
                return;
              }
              const keepFromPhone = phoneOnlyProfileAnswers(targetUser, docData);
@@ -499,12 +760,8 @@ function listenToAuthChanges() {
              fbDb.collection('users').doc(user.uid).onSnapshot(s => {
                if (s && s.exists) {
                  const d = s.data();
-                 if (d.suspended === true || d.accountStatus === 'suspended') {
-                   window.alert('Your account has been suspended by an administrator for violating community guidelines.');
-                   if (typeof fbAuth.signOut === 'function') fbAuth.signOut();
-                   if (typeof handleLogout === 'function') handleLogout();
-                   window.location.reload();
-                 }
+                 // Suspended, banned, warned, or an appeal answered: shown straight away.
+                 handleStandingChange(d);
                }
              }, err => console.warn('Suspension listener error:', err.message));
            }
