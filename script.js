@@ -3029,6 +3029,9 @@ async function handleLogin() {
             appState.vipExpiryMs = appState.isVip ? vipExpiryMs : 0;
             appState.incognito = appState.isVip && uData.incognito === true;
             appState.vipSource = uData.vipSource || '';
+            // For Manage membership: whether a Google Play plan renews, and which Play plan it is.
+            appState.vipAutoRenew = uData.vipAutoRenew === false ? false : (uData.vipAutoRenew === true ? true : null);
+            appState.vipProductId = typeof uData.vipProductId === 'string' ? uData.vipProductId : '';
             appState.vipLevel = appState.isVip ? (['plus', 'gold', 'platinum'].includes(uData.vipLevel) ? uData.vipLevel : 'gold') : null;
             // A renewed Platinum plan gets a new end date; turning Incognito on again once a
             // session moves its end date along with the plan, so it doesn't lapse at the old one.
@@ -17122,6 +17125,12 @@ function renderSettingsScreen() {
     goldCard.disabled = myVipLevel === 'platinum';
     goldCard.classList.toggle('is-active', Boolean(myVipLevel));
   }
+  const manageRow = document.getElementById('settingsManageMembership');
+  if (manageRow) {
+    manageRow.hidden = !myVipLevel;
+    const manageSub = document.getElementById('settingsManageMembershipSub');
+    if (manageSub) manageSub.textContent = appState.vipSource === 'google_play' ? 'Cancel or change it in Google Play' : 'See when it ends, or extend it';
+  }
 
   // User email & verification status
   const emailRow = document.getElementById('settingsEmailValue');
@@ -18207,9 +18216,67 @@ function membershipUntilText() {
   const ms = Number(appState.vipExpiryMs || 0);
   if (!ms || ms > Date.UTC(2090, 0, 1)) return '';
   const when = new Date(ms).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'Africa/Lagos' });
-  return appState.vipSource === 'google_play' ? `Renews ${when} unless you cancel in Google Play` : `Active until ${when}`;
+  if (appState.vipSource === 'google_play') return appState.vipAutoRenew === false ? `Ends ${when}` : `Renews ${when} unless you cancel in Google Play`;
+  return `Active until ${when}`;
 }
 window.membershipUntilText = membershipUntilText;
+
+// Manage membership. A Google Play plan is changed or cancelled in Google Play's subscriptions
+// page (opened in the Play Store on Android, or in the browser). A plan paid on the website
+// (Paystack) or given as an invite reward doesn't renew by itself, so there is nothing to
+// cancel: it can be extended or moved up from the plans screen.
+function playSubscriptionsUrl(productId) {
+  const q = new URLSearchParams({ package: 'com.hookmebysam.app' });
+  if (/^hookme_(plus|gold|platinum)$/.test(productId || '')) q.set('sku', productId);
+  return `https://play.google.com/store/account/subscriptions?${q.toString()}`;
+}
+window.playSubscriptionsUrl = playSubscriptionsUrl;
+function openManageMembership() {
+  const level = vipLevel();
+  if (!level) { openPaywall('settings'); return; }
+  const ms = Number(appState.vipExpiryMs || 0);
+  const when = ms && ms < Date.UTC(2090, 0, 1) ? new Date(ms).toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'Africa/Lagos' }) : '';
+  const fromPlay = appState.vipSource === 'google_play';
+  const endLine = !when ? '' : fromPlay
+    ? (appState.vipAutoRenew === false ? `Ends on ${when}. It won’t renew.` : `Renews on ${when}.`)
+    : `Active until ${when}. It doesn’t renew by itself, so nothing more is charged.`;
+  const tip = fromPlay
+    ? 'Cancel, switch plan or change how you pay in Google Play. If you cancel, you keep your plan until the end date.'
+    : 'To keep your plan going or move up a level, pick a new plan before the end date.';
+  document.getElementById('manageMembershipSheet')?.remove();
+  const ov = document.createElement('div');
+  ov.id = 'manageMembershipSheet'; ov.className = 'sheet-overlay open'; ov.style.display = 'flex';
+  ov.innerHTML = `
+    <div class="sheet" role="dialog" aria-modal="true" aria-labelledby="manageMembershipTitle">
+      <div class="sheet-grabber" aria-hidden="true"></div>
+      <div class="sheet-head"><h2 class="sheet-title" id="manageMembershipTitle">Your membership</h2>
+        <button type="button" class="btn btn-icon btn-ghost" data-act="close" aria-label="Close"><svg class="i" aria-hidden="true"><use href="#i-x"/></svg></button></div>
+      <div class="sheet-body">
+        <p class="manage-membership-plan"><svg class="i" aria-hidden="true"><use href="#i-crown"/></svg><b></b></p>
+        <p class="manage-membership-end"></p>
+        <p class="manage-membership-tip"></p>
+      </div>
+      <div class="sheet-foot"><button type="button" class="btn" data-act="close">Close</button><button type="button" class="btn btn-primary" data-act="manage"></button></div>
+    </div>`;
+  ov.querySelector('.manage-membership-plan b').textContent = VIP_LEVEL_TITLE[level];
+  ov.querySelector('.manage-membership-end').textContent = endLine;
+  ov.querySelector('.manage-membership-tip').textContent = tip;
+  ov.querySelector('[data-act="manage"]').textContent = fromPlay ? 'Manage in Google Play' : 'Extend or change plan';
+  const close = () => { if (typeof dialogClosed === 'function') dialogClosed(ov); ov.remove(); };
+  ov.addEventListener('click', e => {
+    if (e.target === ov) return close();
+    const act = e.target.closest('[data-act]')?.dataset.act;
+    if (act === 'close') close();
+    if (act === 'manage') {
+      close();
+      if (fromPlay) { try { window.open(playSubscriptionsUrl(appState.vipProductId), '_blank', 'noopener'); } catch (_) {} }
+      else openPaywall('settings');
+    }
+  });
+  document.body.appendChild(ov);
+  if (typeof dialogOpened === 'function') dialogOpened(ov, { close });
+}
+window.openManageMembership = openManageMembership;
 // The crown badge names the member's own level, not always Gold.
 function setVipBadgeLabel(badge) {
   if (!badge) return;

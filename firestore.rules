@@ -61,6 +61,8 @@ service cloud.firestore {
         'standing','standingNotice',
         'vipLevel','lastBoostAt','boostedUntil','isVerified','photoVerification','photoVerificationNote',
         'referralCode','referralCount','referralDays','referredBy','vipSource',
+        // Which Google Play purchase a membership came from, whether it renews, and why it ended.
+        'vipPlayToken','vipProductId','vipAutoRenew','vipEndedReason','vipEndedAt',
         // One phone number, one account: the server saves the number after checking no other
         // account has it (POST /phone/claim, /auth/verify-phone).
         'phone',

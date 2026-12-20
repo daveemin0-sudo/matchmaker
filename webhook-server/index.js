@@ -538,13 +538,23 @@ async function grantVip({ reference, uid, tier, payment }) {
    one Hook Me account: the app passes a hash of the user id to Google, and a token already used
    by another account is refused. Google needs the purchase acknowledged within 3 days, done here
    after granting. The backend's service account needs "View financial data" and "Manage orders
-   and subscriptions" in Play Console (Users and permissions). */
+   and subscriptions" in Play Console (Users and permissions).
+   Refunds, revokes and lapsed plans: Google tells this server through Real-time developer
+   notifications (POST /play/rtdn, a Pub/Sub push), and every 6 hours the server also asks
+   Google for refunded purchases (/play/voided-check), so a plan ends even if a notification
+   is missed. A notification is only a hint: the server always asks Google before it changes
+   anything, so a forged or repeated one can't take a plan away or give one. */
 const PLAY_PACKAGE = process.env.PLAY_PACKAGE_NAME || 'com.hookmebysam.app';
 const PLAY_PRODUCTS = { hookme_plus: 'plus', hookme_gold: 'gold', hookme_platinum: 'platinum' };
 const PLAY_BASE_PLANS = { weekly: { tier: 1, label: '1 Week' }, monthly: { tier: 2, label: '1 Month' }, quarterly: { tier: 3, label: '3 Months' } };
 const PLAY_LEVEL_TITLE = { plus: 'Hook Me Plus', gold: 'VIP Gold', platinum: 'Hook Me Platinum' };
 const PLAY_LEVEL_BASE = { gold: 0, plus: 10, platinum: 20 };
-const { GoogleAuth } = require('google-auth-library');
+// A cancelled plan (auto-renew turned off) still runs until its end date, so it counts here.
+const PLAY_ENTITLED_STATES = ['SUBSCRIPTION_STATE_ACTIVE', 'SUBSCRIPTION_STATE_IN_GRACE_PERIOD', 'SUBSCRIPTION_STATE_CANCELED'];
+// States where the member no longer has the plan: ended, payment on hold, or paused.
+const PLAY_ENDED_STATES = { SUBSCRIPTION_STATE_EXPIRED: 'expired', SUBSCRIPTION_STATE_ON_HOLD: 'payment_on_hold', SUBSCRIPTION_STATE_PAUSED: 'paused', SUBSCRIPTION_STATE_CANCELED: 'expired' };
+const PLAY_SUB_REVOKED = 12; // SubscriptionNotification.notificationType for a revoke
+const { GoogleAuth, OAuth2Client } = require('google-auth-library');
 let _playAuth = null;
 async function playAccessToken() {
   if (!serviceAccount) throw new Error('Google Play checks are not configured.');
@@ -565,6 +575,70 @@ async function playApi(method, path) {
   return data;
 }
 const playAccountId = (uid) => crypto.createHash('sha256').update(String(uid)).digest('hex');
+// Purchase tokens are stored only as a hash.
+const playTokenId = (token) => crypto.createHash('sha256').update(String(token)).digest('hex');
+const playTsMillis = (v) => (v && typeof v.toMillis === "function" ? v.toMillis() : v && typeof v.toDate === 'function' ? v.toDate().getTime() : 0);
+function playLineItem(sub, productId) {
+  const items = (sub && sub.lineItems) || [];
+  return items.find(l => l.productId === productId) || items[0] || {};
+}
+function playSubInfo(sub, productId) {
+  const state = String((sub && sub.subscriptionState) || '');
+  const item = playLineItem(sub, productId);
+  const expiry = item.expiryTime ? new Date(item.expiryTime) : null;
+  const entitled = PLAY_ENTITLED_STATES.includes(state) && Boolean(expiry) && expiry > new Date();
+  const autoRenew = state !== 'SUBSCRIPTION_STATE_CANCELED' && Boolean(item.autoRenewingPlan && item.autoRenewingPlan.autoRenewEnabled !== false);
+  return { state, item, expiry, entitled, autoRenew, basePlanId: (item.offerDetails && item.offerDetails.basePlanId) || '' };
+}
+async function fetchPlaySubscription(purchaseToken) {
+  return playApi('GET', `purchases/subscriptionsv2/tokens/${encodeURIComponent(purchaseToken)}`);
+}
+// The current membership came from this Play purchase. Memberships granted before the token was
+// saved on the account count when they came from Google Play.
+function membershipFromPlayToken(cur, tokenId) {
+  if (cur.vipPlayToken) return cur.vipPlayToken === tokenId;
+  return cur.vipSource === 'google_play';
+}
+// Inside a transaction: grant (or extend) the level a Play purchase pays for. A shorter or lower
+// plan never cuts short a higher or longer membership the person already has.
+function grantPlayMembership(tx, userRef, cur, { level, basePlanId, expiry, tokenId, productId, autoRenew }) {
+  const curExpiry = playTsMillis(cur.vipExpiry);
+  const curLevel = cur.isVip && curExpiry > Date.now() ? (VIP_RANK[cur.vipLevel] ? cur.vipLevel : 'gold') : null;
+  if (curLevel && VIP_RANK[curLevel] >= VIP_RANK[level] && curExpiry >= expiry.getTime()) {
+    // Keep it, but keep the renewal status right when it is this same purchase.
+    if (membershipFromPlayToken(cur, tokenId)) tx.set(userRef, { vipAutoRenew: autoRenew, vipPlayToken: tokenId, vipProductId: productId }, { merge: true });
+    return { kept: true, level: curLevel, expiry: new Date(curExpiry) };
+  }
+  const basePlan = PLAY_BASE_PLANS[basePlanId] || PLAY_BASE_PLANS.monthly;
+  tx.set(userRef, {
+    isVip: true, vipLevel: level, vipTier: PLAY_LEVEL_BASE[level] + basePlan.tier, vipPlan: `${basePlan.label} ${PLAY_LEVEL_TITLE[level]}`,
+    vipExpiry: admin.firestore.Timestamp.fromDate(expiry), vipActivatedAt: admin.firestore.FieldValue.serverTimestamp(), vipSource: 'google_play',
+    vipPlayToken: tokenId, vipProductId: productId, vipAutoRenew: autoRenew, vipEndedReason: null
+  }, { merge: true });
+  return { level, expiry };
+}
+// Ends a membership that came from this Play purchase, straight away. Running it twice is harmless.
+async function endPlayMembership(uid, tokenId, reason) {
+  const userRef = db.collection('users').doc(uid);
+  const ended = await db.runTransaction(async tx => {
+    const snap = await tx.get(userRef);
+    if (!snap.exists) return false;
+    const cur = snap.data() || {};
+    if (cur.isVip !== true || !membershipFromPlayToken(cur, tokenId)) return false;
+    tx.set(userRef, {
+      isVip: false, incognito: false, vipAutoRenew: false,
+      vipExpiry: admin.firestore.Timestamp.fromDate(new Date()),
+      vipEndedReason: reason, vipEndedAt: admin.firestore.FieldValue.serverTimestamp()
+    }, { merge: true });
+    return true;
+  });
+  if (ended) {
+    // Incognito ends with Platinum.
+    await db.collection('public_profiles').doc(uid).set({ incognitoUntil: 0 }, { merge: true }).catch(() => {});
+    console.log(`Play membership ended (${reason}) for one account.`);
+  }
+  return ended;
+}
 
 app.post('/play/verify', requireAuth, async (req, res) => {
   const uid = req.user.uid;
@@ -573,44 +647,213 @@ app.post('/play/verify', requireAuth, async (req, res) => {
   const level = PLAY_PRODUCTS[productId];
   if (!level || !purchaseToken || purchaseToken.length > 4096) return res.status(400).json({ error: 'Unknown plan or missing purchase.' });
   try {
-    const sub = await playApi('GET', `purchases/subscriptionsv2/tokens/${encodeURIComponent(purchaseToken)}`);
-    const state = String(sub.subscriptionState || '');
-    const item = (sub.lineItems || []).find(l => l.productId === productId) || (sub.lineItems || [])[0] || {};
-    const expiry = item.expiryTime ? new Date(item.expiryTime) : null;
+    const sub = await fetchPlaySubscription(purchaseToken);
+    const info = playSubInfo(sub, productId);
     const owner = sub.externalAccountIdentifiers && sub.externalAccountIdentifiers.obfuscatedExternalAccountId;
     if (owner && owner !== playAccountId(uid)) return res.status(403).json({ error: 'This purchase belongs to another Hook Me account.' });
-    const active = ['SUBSCRIPTION_STATE_ACTIVE', 'SUBSCRIPTION_STATE_IN_GRACE_PERIOD'].includes(state) && expiry && expiry > new Date();
-    if (!active) return res.json({ success: false, active: false, state });
+    if (!info.entitled) return res.json({ success: false, active: false, state: info.state });
 
-    const basePlan = PLAY_BASE_PLANS[item.offerDetails && item.offerDetails.basePlanId] || PLAY_BASE_PLANS.monthly;
-    const tokenRef = db.collection('play_purchases').doc(crypto.createHash('sha256').update(purchaseToken).digest('hex'));
+    const tokenId = playTokenId(purchaseToken);
+    const tokenRef = db.collection('play_purchases').doc(tokenId);
     const userRef = db.collection('users').doc(uid);
     const granted = await db.runTransaction(async tx => {
       const [tokSnap, userSnap] = await Promise.all([tx.get(tokenRef), tx.get(userRef)]);
-      if (tokSnap.exists && tokSnap.data().uid !== uid) return { refused: true };
+      const rec = tokSnap.exists ? (tokSnap.data() || {}) : {};
+      if (rec.uid && rec.uid !== uid) return { refused: true };
+      // A refunded purchase never turns a plan on again.
+      if (rec.voided) return { voided: true };
       if (!userSnap.exists) throw new Error('User account not found.');
-      tx.set(tokenRef, { uid, productId, basePlanId: (item.offerDetails && item.offerDetails.basePlanId) || '', expiry: admin.firestore.Timestamp.fromDate(expiry), state, testPurchase: Boolean(sub.testPurchase), updatedAt: admin.firestore.FieldValue.serverTimestamp() }, { merge: true });
-      // Never cut short a higher or longer membership the person already has.
-      const cur = userSnap.data() || {};
-      const curExpiry = cur.vipExpiry && cur.vipExpiry.toDate ? cur.vipExpiry.toDate() : null;
-      const curLevel = cur.isVip && curExpiry && curExpiry > new Date() ? (VIP_RANK[cur.vipLevel] ? cur.vipLevel : 'gold') : null;
-      if (curLevel && VIP_RANK[curLevel] >= VIP_RANK[level] && curExpiry >= expiry) return { kept: true, level: curLevel, expiry: curExpiry };
-      tx.set(userRef, {
-        isVip: true, vipLevel: level, vipTier: PLAY_LEVEL_BASE[level] + basePlan.tier, vipPlan: `${basePlan.label} ${PLAY_LEVEL_TITLE[level]}`,
-        vipExpiry: admin.firestore.Timestamp.fromDate(expiry), vipActivatedAt: admin.firestore.FieldValue.serverTimestamp(), vipSource: 'google_play'
-      }, { merge: true });
-      return { level, expiry };
+      tx.set(tokenRef, { uid, productId, basePlanId: info.basePlanId, expiry: admin.firestore.Timestamp.fromDate(info.expiry), state: info.state, autoRenew: info.autoRenew, testPurchase: Boolean(sub.testPurchase), updatedAt: admin.firestore.FieldValue.serverTimestamp() }, { merge: true });
+      return grantPlayMembership(tx, userRef, userSnap.data() || {}, { level, basePlanId: info.basePlanId, expiry: info.expiry, tokenId, productId, autoRenew: info.autoRenew });
     });
     if (granted.refused) return res.status(403).json({ error: 'This purchase belongs to another Hook Me account.' });
+    if (granted.voided) return res.json({ success: false, active: false, state: 'REFUNDED' });
     if (sub.acknowledgementState === 'ACKNOWLEDGEMENT_STATE_PENDING') {
       await playApi('POST', `purchases/subscriptions/${encodeURIComponent(productId)}/tokens/${encodeURIComponent(purchaseToken)}:acknowledge`).catch(e => console.warn('Play acknowledge failed (will retry next check):', e.message));
     }
-    return res.json({ success: true, active: true, level: granted.level, expiry: granted.expiry.toISOString() });
+    return res.json({ success: true, active: true, level: granted.level, expiry: granted.expiry.toISOString(), autoRenew: info.autoRenew });
   } catch (err) {
     console.error('Play verify error:', err.message);
     return res.status(err.status === 404 || err.status === 400 || err.status === 410 ? 400 : 502).json({ error: 'Could not confirm the purchase with Google Play.' });
   }
 });
+
+// Brings one Play purchase in line with what Google says now: a renewal extends the plan, a
+// recovered payment turns it back on, and an expired, revoked, on-hold or paused plan ends now.
+async function syncPlayPurchase(purchaseToken, notificationType) {
+  const tokenId = playTokenId(purchaseToken);
+  const tokenRef = db.collection('play_purchases').doc(tokenId);
+  const tokSnap = await tokenRef.get();
+  // Not yet confirmed by the app: /play/verify handles it when the app sends it.
+  if (!tokSnap.exists) return { result: 'unknown' };
+  const rec = tokSnap.data() || {};
+  if (rec.voided) return { result: 'refunded', ended: rec.uid ? await endPlayMembership(rec.uid, tokenId, 'refunded') : false };
+  let sub;
+  try { sub = await fetchPlaySubscription(purchaseToken); }
+  catch (e) {
+    // Google answers 410 for a purchase that ended long ago.
+    if (e.status !== 410) throw e;
+    sub = { subscriptionState: 'SUBSCRIPTION_STATE_EXPIRED', lineItems: [] };
+  }
+  const info = playSubInfo(sub, rec.productId);
+  await tokenRef.set({
+    state: info.state, autoRenew: info.autoRenew, lastNotificationType: Number(notificationType) || null,
+    ...(info.expiry ? { expiry: admin.firestore.Timestamp.fromDate(info.expiry) } : {}),
+    updatedAt: admin.firestore.FieldValue.serverTimestamp()
+  }, { merge: true });
+  if (!rec.uid) return { result: 'no_account' };
+  const level = PLAY_PRODUCTS[rec.productId];
+  if (info.entitled && level) {
+    const userRef = db.collection('users').doc(rec.uid);
+    const granted = await db.runTransaction(async tx => {
+      const snap = await tx.get(userRef);
+      if (!snap.exists) return null;
+      return grantPlayMembership(tx, userRef, snap.data() || {}, { level, basePlanId: info.basePlanId || rec.basePlanId, expiry: info.expiry, tokenId, productId: rec.productId, autoRenew: info.autoRenew });
+    });
+    return { result: 'active', level: granted && granted.level };
+  }
+  const reason = PLAY_ENDED_STATES[info.state];
+  if (!reason || info.entitled) return { result: 'no_change', state: info.state };
+  const why = Number(notificationType) === PLAY_SUB_REVOKED ? 'revoked' : reason;
+  return { result: 'ended', ended: await endPlayMembership(rec.uid, tokenId, why) };
+}
+
+// A refunded or charged-back purchase: remembered so it can never be used again, and its plan ends.
+async function voidPlayPurchase(v) {
+  const tokenId = playTokenId(v.purchaseToken);
+  const ref = db.collection('play_purchases').doc(tokenId);
+  const snap = await ref.get();
+  const rec = snap.exists ? (snap.data() || {}) : {};
+  if (rec.voided) return { already: true, ended: false };
+  await ref.set({
+    voided: true, voidedReason: Number(v.voidedReason) || 0, voidedSource: Number(v.voidedSource) || 0,
+    voidedAt: admin.firestore.Timestamp.fromMillis(Number(v.voidedTimeMillis) || Date.now()),
+    updatedAt: admin.firestore.FieldValue.serverTimestamp()
+  }, { merge: true });
+  return { already: false, ended: rec.uid ? await endPlayMembership(rec.uid, tokenId, 'refunded') : false };
+}
+// Google's list of refunded and charged-back purchases since a time (at most 30 days back).
+async function fetchVoidedPlayPurchases(sinceMs) {
+  const out = [];
+  let page = '';
+  for (let i = 0; i < 20; i++) {
+    const q = new URLSearchParams({ type: '1', maxResults: '1000', startTime: String(Math.floor(sinceMs)) });
+    if (page) q.set('token', page);
+    const r = await playApi('GET', `purchases/voidedpurchases?${q.toString()}`);
+    out.push(...((r && r.voidedPurchases) || []).filter(v => v && v.purchaseToken));
+    page = r && r.tokenPagination && r.tokenPagination.nextPageToken;
+    if (!page) break;
+  }
+  return out;
+}
+async function checkVoidedPlayPurchases() {
+  const stateRef = db.collection('play_state').doc('voided');
+  const snap = await stateRef.get();
+  const last = snap.exists ? Number((snap.data() || {}).checkedUntilMs) || 0 : 0;
+  const now = Date.now();
+  // Overlap the last check by an hour; Google keeps 30 days.
+  const since = Math.max(now - 29 * 24 * 3600 * 1000, last ? last - 3600 * 1000 : 0);
+  const voided = await fetchVoidedPlayPurchases(since);
+  let recorded = 0, ended = 0;
+  for (const v of voided) {
+    const r = await voidPlayPurchase(v);
+    if (!r.already) recorded++;
+    if (r.ended) ended++;
+  }
+  await stateRef.set({ checkedUntilMs: now, lastFound: voided.length, updatedAt: admin.firestore.FieldValue.serverTimestamp() }, { merge: true });
+  return { checked: voided.length, recorded, ended };
+}
+// A refund notification: confirmed in Google's refund list before the plan ends. If it isn't
+// listed yet, the purchase's state is checked now and the 6-hourly check finds the refund later.
+async function handleVoidedNotification(purchaseToken) {
+  const voided = await fetchVoidedPlayPurchases(Date.now() - 3 * 24 * 3600 * 1000);
+  const match = voided.find(v => v.purchaseToken === purchaseToken);
+  if (match) return { result: 'refunded', ...(await voidPlayPurchase(match)) };
+  return syncPlayPurchase(purchaseToken, 0);
+}
+
+// Who may send Play notifications: Pub/Sub's push signed by Google for the backend's own service
+// account (or PLAY_RTDN_SERVICE_ACCOUNT), or a push URL carrying ?token=PLAY_RTDN_TOKEN.
+const PLAY_RTDN_TOKEN = (process.env.PLAY_RTDN_TOKEN || '').trim();
+const _rtdnOidc = new OAuth2Client();
+async function playPushAllowed(req) {
+  const given = String((req.query && req.query.token) || '');
+  if (PLAY_RTDN_TOKEN && given) {
+    const a = Buffer.from(given), b = Buffer.from(PLAY_RTDN_TOKEN);
+    return a.length === b.length && crypto.timingSafeEqual(a, b);
+  }
+  const bearer = String(req.headers.authorization || '').match(/^Bearer\s+(.+)$/i);
+  const expectedEmail = (process.env.PLAY_RTDN_SERVICE_ACCOUNT || (serviceAccount && serviceAccount.client_email) || '').trim().toLowerCase();
+  if (!bearer || !expectedEmail) return false;
+  const audience = [`https://${req.get('host')}/play/rtdn`, (process.env.PLAY_RTDN_AUDIENCE || '').trim()].filter(Boolean);
+  try {
+    const ticket = await _rtdnOidc.verifyIdToken({ idToken: bearer[1], audience });
+    const p = ticket.getPayload() || {};
+    return p.email_verified === true && String(p.email || '').toLowerCase() === expectedEmail;
+  } catch (_) { return false; }
+}
+
+// Real-time developer notifications from Google Play, pushed by Pub/Sub. Answering 2xx tells
+// Pub/Sub it is handled; a 5xx makes it try again later. Each message is handled once.
+app.post('/play/rtdn', async (req, res) => {
+  if (!rateLimit('play-rtdn:' + req.ip, 600, 60 * 1000)) return res.status(429).json({ error: 'Too many requests.' });
+  if (!PLAY_RTDN_TOKEN && !serviceAccount && !process.env.PLAY_RTDN_SERVICE_ACCOUNT) return res.status(503).json({ error: 'Play notifications are not configured.' });
+  if (!(await playPushAllowed(req))) return res.status(401).json({ error: 'Unauthorized' });
+  const msg = (req.body && req.body.message) || {};
+  let n = null;
+  try { n = JSON.parse(Buffer.from(String(msg.data || ''), 'base64').toString('utf8')); } catch (_) {}
+  // Unreadable, or for another app: nothing to do, and retrying would not help.
+  if (!n || typeof n !== 'object' || n.packageName !== PLAY_PACKAGE) return res.status(204).end();
+  const messageId = String(msg.messageId || msg.message_id || '').replace(/[^0-9A-Za-z_-]/g, '').slice(0, 100);
+  const noteRef = messageId ? db.collection('play_notifications').doc(messageId) : null;
+  try {
+    if (noteRef) {
+      const seen = await noteRef.get();
+      if (seen.exists && (seen.data() || {}).done) return res.status(204).end();
+    }
+    let kind = 'other', type = null, tokenId = null, result = null;
+    if (n.testNotification) {
+      kind = 'test';
+    } else if (n.subscriptionNotification && n.subscriptionNotification.purchaseToken) {
+      kind = 'subscription';
+      type = Number(n.subscriptionNotification.notificationType) || null;
+      tokenId = playTokenId(n.subscriptionNotification.purchaseToken);
+      result = await syncPlayPurchase(String(n.subscriptionNotification.purchaseToken), type);
+    } else if (n.voidedPurchaseNotification && n.voidedPurchaseNotification.purchaseToken) {
+      kind = 'voided';
+      tokenId = playTokenId(n.voidedPurchaseNotification.purchaseToken);
+      result = await handleVoidedNotification(String(n.voidedPurchaseNotification.purchaseToken));
+    }
+    const at = admin.firestore.FieldValue.serverTimestamp();
+    if (noteRef) await noteRef.set({ done: true, kind, type, tokenId, result: (result && result.result) || null, at, expiresAt: admin.firestore.Timestamp.fromMillis(Date.now() + 30 * 24 * 3600 * 1000) }, { merge: true });
+    await db.collection('play_state').doc('rtdn').set({ lastKind: kind, lastAt: at, ...(kind === 'test' ? { lastTestAt: at } : {}) }, { merge: true });
+    return res.status(204).end();
+  } catch (err) {
+    console.error('Play notification error:', err.message);
+    return res.status(500).json({ error: 'Could not handle the notification yet.' });
+  }
+});
+
+// Refund check on demand (the same check runs every 6 hours). Needs X-Cleanup-Secret.
+app.post('/play/voided-check', async (req, res) => {
+  if (!rateLimit('play-voided:' + req.ip, 10, 60 * 1000)) return res.status(429).json({ error: 'Too many requests.' });
+  const provided = Buffer.from(String(req.headers['x-cleanup-secret'] || ''));
+  const expected = Buffer.from(CLEANUP_SECRET);
+  if (!CLEANUP_SECRET || provided.length !== expected.length || !crypto.timingSafeEqual(provided, expected)) return res.status(401).json({ error: 'Unauthorized' });
+  try {
+    return res.json({ success: true, ...(await checkVoidedPlayPurchases()) });
+  } catch (err) {
+    console.error('Play refund check error:', err.message);
+    return res.status(502).json({ success: false, error: 'Could not reach Google Play.' });
+  }
+});
+if (require.main === module) {
+  const runVoidedCheck = () => checkVoidedPlayPurchases()
+    .then(r => { if (r.recorded || r.ended) console.log('Play refund check:', JSON.stringify(r)); })
+    .catch(err => console.error('Play refund check error:', err.message));
+  setTimeout(runVoidedCheck, 2 * 60 * 1000).unref();
+  setInterval(runVoidedCheck, 6 * 3600 * 1000).unref();
+}
 
 /* Paystack webhook: verify raw signature, then verify transaction server-to-server. */
 app.post('/webhook/paystack', async (req, res) => {
@@ -4736,7 +4979,7 @@ app.post('/stories/cleanup', async (req, res) => {
     // Security records older than 30 days. This replaces a Firestore TTL policy, which
     // needs billing enabled on the project; the scheduled job runs twice an hour.
     let securityDeleted = 0;
-    for (const col of ['security_events', 'security_alerts']) {
+    for (const col of ['security_events', 'security_alerts', 'play_notifications']) {
       const old = await db.collection(col).where('expiresAt', '<=', now).limit(400).get();
       if (!old.empty) {
         const b = db.batch();

@@ -40,23 +40,23 @@
   <link rel="preconnect" href="https://www.gstatic.com" crossorigin>
   <link rel="preconnect" href="https://firestore.googleapis.com" crossorigin>
   <link rel="preconnect" href="https://matchmaker-ohio.onrender.com" crossorigin>
-  <link rel="stylesheet" href="style.css?v=188.0">
-  <link rel="stylesheet" href="premium.css?v=188.0">
+  <link rel="stylesheet" href="style.css?v=189.0">
+  <link rel="stylesheet" href="premium.css?v=189.0">
   <link rel="preload" href="fonts/plus-jakarta-sans-latin-wght-normal.woff2" as="font" type="font/woff2" crossorigin>
-  <link rel="stylesheet" href="css/tokens.css?v=188.0">
-  <link rel="stylesheet" href="css/base.css?v=188.0">
-  <link rel="stylesheet" href="css/components.css?v=188.0">
-  <link rel="stylesheet" href="css/shell.css?v=188.0">
-  <link rel="stylesheet" href="css/auth.css?v=188.0">
-  <link rel="stylesheet" href="css/discovery.css?v=188.0">
-  <link rel="stylesheet" href="css/matches.css?v=188.0">
-  <link rel="stylesheet" href="css/paywall.css?v=188.0">
-  <link rel="stylesheet" href="css/inbox.css?v=188.0">
-  <link rel="stylesheet" href="css/chat.css?v=188.0">
-  <link rel="stylesheet" href="css/call.css?v=188.0">
-  <link rel="stylesheet" href="css/account.css?v=188.0">
-  <link rel="stylesheet" href="css/social.css?v=188.0">
-  <link rel="stylesheet" href="css/theme-bold.css?v=188.0">
+  <link rel="stylesheet" href="css/tokens.css?v=189.0">
+  <link rel="stylesheet" href="css/base.css?v=189.0">
+  <link rel="stylesheet" href="css/components.css?v=189.0">
+  <link rel="stylesheet" href="css/shell.css?v=189.0">
+  <link rel="stylesheet" href="css/auth.css?v=189.0">
+  <link rel="stylesheet" href="css/discovery.css?v=189.0">
+  <link rel="stylesheet" href="css/matches.css?v=189.0">
+  <link rel="stylesheet" href="css/paywall.css?v=189.0">
+  <link rel="stylesheet" href="css/inbox.css?v=189.0">
+  <link rel="stylesheet" href="css/chat.css?v=189.0">
+  <link rel="stylesheet" href="css/call.css?v=189.0">
+  <link rel="stylesheet" href="css/account.css?v=189.0">
+  <link rel="stylesheet" href="css/social.css?v=189.0">
+  <link rel="stylesheet" href="css/theme-bold.css?v=189.0">
   <meta name="theme-color" content="#0A0710" id="metaThemeColor">
   <!-- No automatic reload when an app update arrives: the service worker fetches the page,
        scripts and styles from the network first, so the app already opened on the newest code.
@@ -1517,6 +1517,13 @@
             </span>
             <svg class="i row-trail" aria-hidden="true"><use href="#i-chevron-right"/></svg>
           </button>
+          <div class="acct-card list" id="settingsManageMembership" hidden>
+            <button type="button" class="row" onclick="openManageMembership()">
+              <span class="row-icon"><svg class="i" aria-hidden="true"><use href="#i-crown"/></svg></span>
+              <span class="row-body"><span class="row-title">Manage membership</span><span class="row-sub" id="settingsManageMembershipSub">See when it ends, or extend it</span></span>
+              <svg class="i row-trail" aria-hidden="true"><use href="#i-chevron-right"/></svg>
+            </button>
+          </div>
 
           <section class="acct-group" aria-labelledby="setGrpAccount">
             <h2 class="section-label" id="setGrpAccount">Account</h2>
@@ -2300,7 +2307,7 @@
   <!-- Paystack Inline Payment Gateway SDK -->
 
   <!-- Firebase v9 Compat SDKs (Auth, Firestore, Storage) -->
-  <script src="legal-content.js?v=188.0" defer></script>
+  <script src="legal-content.js?v=189.0" defer></script>
   <script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-app-compat.js"></script>
   <script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-auth-compat.js"></script>
   <script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-firestore-compat.js"></script>
@@ -2308,13 +2315,13 @@
   <script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-storage-compat.js"></script>
 
   <!-- Firebase & Paystack Adapter Module -->
-  <script src="firebase-config.js?v=188.0"></script>
+  <script src="firebase-config.js?v=189.0"></script>
 
   <!-- Main Application Logic -->
-  <script src="script.js?v=188.0"></script>
-  <script src="photo-editor.js?v=188.0"></script>
-  <script src="stickers.js?v=188.0"></script>
-  <script src="profile-view.js?v=188.0"></script>
+  <script src="script.js?v=189.0"></script>
+  <script src="photo-editor.js?v=189.0"></script>
+  <script src="stickers.js?v=189.0"></script>
+  <script src="profile-view.js?v=189.0"></script>
 
     <!-- =====================================================
          MODAL: PREVIEW AS MATCH (Interactive Discovery Card Preview)
