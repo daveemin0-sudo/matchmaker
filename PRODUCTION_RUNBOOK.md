@@ -49,6 +49,32 @@ Create repository secrets:
 
 The workflow runs story cleanup every 30 minutes and checks backend health. High-risk abuse limits (OTP/report) are also persisted in Firestore so they survive backend restarts.
 
+### Google Play refunds and cancellations
+
+The backend ends a Google Play membership straight away when Google refunds, revokes or ends it.
+Two things feed it:
+
+- **Refund check (no setup):** every 6 hours the backend reads Google's list of refunded purchases.
+  It uses the same service account as `/play/verify`, which needs "View financial data" in Play
+  Console. It can also be run on demand: `POST /play/voided-check` with `X-Cleanup-Secret`.
+- **Real-time developer notifications (one-time setup, makes it instant):**
+  1. Google Cloud, in the project of the backend's service account: enable the Cloud Pub/Sub API.
+  2. Pub/Sub > Topics > Create topic `play-billing`.
+  3. On the topic, Add principal `google-play-developer-notifications@system.gserviceaccount.com`
+     with the role Pub/Sub Publisher.
+  4. Create a subscription on the topic: delivery type Push, endpoint
+     `https://matchmaker-ohio.onrender.com/play/rtdn`, tick Enable authentication and pick the
+     backend's service account (the `client_email` in `FIREBASE_SERVICE_ACCOUNT_JSON`). Leave
+     Audience empty.
+  5. Play Console > Monetize with Play > Monetization setup > Real-time developer notifications:
+     topic `projects/<project-id>/topics/play-billing`, content "Subscriptions, voided purchases,
+     and all one-time products". Save, then Send test notification. `play_state/rtdn.lastTestAt`
+     in Firestore shows it arrived.
+
+  Instead of step 4's authentication, the push URL can end in `?token=<secret>` with the same
+  secret in `PLAY_RTDN_TOKEN` on Render. `PLAY_RTDN_SERVICE_ACCOUNT` sets another signing
+  account. Without any of these the endpoint refuses every request.
+
 ## Required smoke tests
 
 Use two real test accounts on real devices and verify:
