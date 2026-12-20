@@ -113,6 +113,12 @@
 .acct-gold { margin-top: var(--s-3); border-color: var(--gold); background: var(--gold-soft); }
 .acct-gold > .i:first-child { width: 24px; height: 24px; color: var(--gold-text); flex: none; }
 .acct-gold-title { font-size: var(--fs-base); font-weight: 800; color: var(--text); }
+/* Manage membership, under the membership card for members. */
+#settingsManageMembership { margin-top: var(--s-3); }
+.manage-membership-plan { display: flex; align-items: center; gap: 8px; margin: 0 0 4px; font-size: var(--fs-md); }
+.manage-membership-plan .i { width: 20px; height: 20px; color: var(--gold-text); }
+.manage-membership-end { margin: 0 0 var(--s-3); font-size: var(--fs-sm); color: var(--text-2); }
+.manage-membership-tip { margin: 0; padding: var(--s-3); border-radius: var(--r-sm); background: var(--surface-raised); color: var(--text); font-size: var(--fs-sm); line-height: var(--lh-snug); }
 .acct-gold .row-sub { color: var(--text-2); }
 .acct-gold.is-active { border-color: var(--border-strong); background: var(--surface); }
 

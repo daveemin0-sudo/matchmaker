@@ -18,6 +18,9 @@ function createHarness({ port, env = {} }) {
     fetchBodies: [],       // [{ url, body }] parsed JSON bodies sent out
     termiiEmail: null,     // { status, json } for Termii's email code API; default: sent
     playSubscription: null, playStatus: 200, playAcks: [],
+    playSubscriptions: null, // purchase token -> subscription (overrides playSubscription)
+    playVoided: null,        // Google's list of refunded purchases: [{ purchaseToken, voidedTimeMillis, ... }]
+    oidcTokens: {},          // bearer token -> Google-signed OIDC payload (Pub/Sub push)
     authUsers: {},   // uid -> user record
     idTokens: {},    // bearer token -> decoded token ({ uid, email, ... })
     authCalls: [],   // [{ fn, args }]
@@ -199,11 +202,30 @@ function createHarness({ port, env = {} }) {
         if (String(url).includes('androidpublisher.googleapis.com')) {
           if (String(url).includes(':acknowledge')) { state.playAcks.push(String(url)); return { ok: true, status: 200, json: async () => ({}) }; }
           if (state.playStatus && state.playStatus !== 200) return { ok: false, status: state.playStatus, json: async () => ({ error: { message: 'stub' } }) };
+          if (String(url).includes('/purchases/voidedpurchases')) return { ok: true, status: 200, json: async () => ({ voidedPurchases: state.playVoided || [] }) };
+          const tokenMatch = String(url).match(/subscriptionsv2\/tokens\/([^/?]+)/);
+          const tok = tokenMatch ? decodeURIComponent(tokenMatch[1]) : '';
+          if (state.playSubscriptions && tok in state.playSubscriptions) {
+            const s = state.playSubscriptions[tok];
+            if (typeof s === 'number') return { ok: false, status: s, json: async () => ({ error: { message: 'stub' } }) };
+            return { ok: true, status: 200, json: async () => s };
+          }
           return { ok: true, status: 200, json: async () => state.playSubscription || {} };
         }
         return { ok: true, json: async () => state.paystackVerifyResponse };
       };
-      if (request === 'google-auth-library') return { GoogleAuth: class { async getClient() { return { getAccessToken: async () => ({ token: 'play-test-token' }) }; } } };
+      if (request === 'google-auth-library') return {
+        GoogleAuth: class { async getClient() { return { getAccessToken: async () => ({ token: 'play-test-token' }) }; } },
+        // Google-signed OIDC tokens (Pub/Sub push): tests list the valid ones in state.oidcTokens.
+        OAuth2Client: class {
+          async verifyIdToken({ idToken, audience }) {
+            const p = state.oidcTokens[idToken];
+            const auds = [].concat(audience || []);
+            if (!p || !auds.includes(p.aud)) throw new Error('bad token');
+            return { getPayload: () => p };
+          }
+        },
+      };
       if (request === 'dotenv') return { config: () => {} };
       // The real face check runs models in a child process; tests decide its result.
       if (request === './face-check-runner') return {
@@ -236,7 +258,7 @@ function createHarness({ port, env = {} }) {
     });
   }
 
-  const reset = () => { state.faceJobs = []; state.faceCheck = null; state.photoJobs = []; state.explicitUrls = null; store.clear(); state.paystackVerifyResponse = null; state.fetchUrls = []; state.fetchBodies = []; state.termiiEmail = null; state.playSubscription = null; state.playStatus = 200; state.playAcks = []; state.authUsers = {}; state.idTokens = {}; state.authCalls = []; state.storageSaves = []; state.pushes = []; state.pushFail = null; state.defaultBucketConfigured = false; state.bucketMissing = false; };
+  const reset = () => { state.faceJobs = []; state.faceCheck = null; state.photoJobs = []; state.explicitUrls = null; store.clear(); state.paystackVerifyResponse = null; state.fetchUrls = []; state.fetchBodies = []; state.termiiEmail = null; state.playSubscription = null; state.playStatus = 200; state.playAcks = []; state.playSubscriptions = null; state.playVoided = null; state.oidcTokens = {}; state.authUsers = {}; state.idTokens = {}; state.authCalls = []; state.storageSaves = []; state.pushes = []; state.pushFail = null; state.defaultBucketConfigured = false; state.bucketMissing = false; };
   const stop = () => setTimeout(() => process.exit(0), 50).unref();
 
   return { store, state, start, request, reset, stop };
