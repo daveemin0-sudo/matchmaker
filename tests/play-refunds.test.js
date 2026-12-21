@@ -215,3 +215,10 @@ test('members get Manage membership: Google Play\'s subscriptions page in the ap
   const rules = read('firestore.rules');
   for (const f of ['vipPlayToken', 'vipProductId', 'vipAutoRenew', 'vipEndedReason', 'vipEndedAt']) assert.match(rules, new RegExp(`'${f}'`), `${f} is server-only`);
 });
+
+test('Google Play access errors name the service account and package, so the right one can be invited', () => {
+  const server = read('webhook-server/index.js');
+  assert.match(server, /Google Play checks run as service account: \$\{PLAY_SERVICE_ACCOUNT\}/);
+  assert.match(server, /console\.error\('Play verify error:', playErrorText\(err\)\)/);
+  assert.doesNotMatch(server, /console\.(log|error|warn)\([^)]*private_key/, 'the private key is never logged');
+});
