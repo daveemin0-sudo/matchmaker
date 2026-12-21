@@ -575,6 +575,14 @@ async function playApi(method, path) {
   return data;
 }
 const playAccountId = (uid) => crypto.createHash('sha256').update(String(uid)).digest('hex');
+// The service account that Google Play checks run as. Its email is not a secret: it is the one
+// to invite in Play Console (Users and permissions), so it is logged to make access problems
+// easy to match up.
+const PLAY_SERVICE_ACCOUNT = (serviceAccount && serviceAccount.client_email) || 'not configured';
+console.log(`Google Play checks run as service account: ${PLAY_SERVICE_ACCOUNT} (package ${PLAY_PACKAGE})`);
+const playErrorText = (err) => (err && (err.status === 401 || err.status === 403)
+  ? `${err.message} [service account ${PLAY_SERVICE_ACCOUNT}, package ${PLAY_PACKAGE}]`
+  : (err && err.message));
 // Purchase tokens are stored only as a hash.
 const playTokenId = (token) => crypto.createHash('sha256').update(String(token)).digest('hex');
 const playTsMillis = (v) => (v && typeof v.toMillis === "function" ? v.toMillis() : v && typeof v.toDate === 'function' ? v.toDate().getTime() : 0);
@@ -673,7 +681,7 @@ app.post('/play/verify', requireAuth, async (req, res) => {
     }
     return res.json({ success: true, active: true, level: granted.level, expiry: granted.expiry.toISOString(), autoRenew: info.autoRenew });
   } catch (err) {
-    console.error('Play verify error:', err.message);
+    console.error('Play verify error:', playErrorText(err));
     return res.status(err.status === 404 || err.status === 400 || err.status === 410 ? 400 : 502).json({ error: 'Could not confirm the purchase with Google Play.' });
   }
 });
@@ -829,7 +837,7 @@ app.post('/play/rtdn', async (req, res) => {
     await db.collection('play_state').doc('rtdn').set({ lastKind: kind, lastAt: at, ...(kind === 'test' ? { lastTestAt: at } : {}) }, { merge: true });
     return res.status(204).end();
   } catch (err) {
-    console.error('Play notification error:', err.message);
+    console.error('Play notification error:', playErrorText(err));
     return res.status(500).json({ error: 'Could not handle the notification yet.' });
   }
 });
@@ -843,14 +851,14 @@ app.post('/play/voided-check', async (req, res) => {
   try {
     return res.json({ success: true, ...(await checkVoidedPlayPurchases()) });
   } catch (err) {
-    console.error('Play refund check error:', err.message);
+    console.error('Play refund check error:', playErrorText(err));
     return res.status(502).json({ success: false, error: 'Could not reach Google Play.' });
   }
 });
 if (require.main === module) {
   const runVoidedCheck = () => checkVoidedPlayPurchases()
     .then(r => { if (r.recorded || r.ended) console.log('Play refund check:', JSON.stringify(r)); })
-    .catch(err => console.error('Play refund check error:', err.message));
+    .catch(err => console.error('Play refund check error:', playErrorText(err)));
   setTimeout(runVoidedCheck, 2 * 60 * 1000).unref();
   setInterval(runVoidedCheck, 6 * 3600 * 1000).unref();
 }
