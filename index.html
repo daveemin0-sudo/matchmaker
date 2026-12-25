@@ -443,13 +443,14 @@
             </div>
 
             <div class="field-error auth-error" id="signupError1" role="alert"></div>
-            <p class="auth-switch">Already have an account? <button type="button" class="btn btn-ghost btn-sm" onclick="goToLogin()">Sign in</button></p>
+            <p class="auth-switch">Already have an account? <button type="button" class="btn btn-ghost btn-sm" onclick="goToLogin('signin')">Sign in</button></p>
           </div>
 
           <!-- Step 2: Interests -->
           <div class="signup-step" id="signupStep2">
             <h1 class="signup-step-title">Your interests</h1>
             <p class="signup-step-sub">Pick up to 5. They show on your profile and help people start a conversation.</p>
+            <p class="field-hint" id="signupInterestCount" aria-live="polite">0 of 5 picked</p>
 
             <div class="interest-tags-grid" role="group" aria-label="Interests">
               <button type="button" class="chip chip-choice" aria-pressed="false" onclick="toggleInterest('Music 🎵', this)">Music</button>

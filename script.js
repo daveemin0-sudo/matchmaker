@@ -521,6 +521,7 @@ if (document.readyState === 'loading') {
 // The second run must not blank anything the first one already showed (that was the
 // "loads, goes blank, loads again" effect), and one-time setup only happens once.
 function initMainApp() {
+  setTimeout(() => { try { checkNewLikes(); } catch (_) {} }, 4000); // after the first screen is up
   if (typeof initUserPresenceTracking === 'function') initUserPresenceTracking();
   const firstRun = !window.__mainAppStarted;
   window.__mainAppStarted = true;
@@ -2962,13 +2963,9 @@ async function handleLogin() {
   const email = (document.getElementById('loginEmail')?.value || '').trim();
   const password = document.getElementById('loginPassword')?.value || '';
 
-  // Remember Me support
+  // Remember Me support: kept once they are really signed in (below)
   const rememberMe = document.getElementById('loginRememberMe')?.checked;
-  if (rememberMe && email) {
-    try { localStorage.setItem('hmbs_remember_email', email); } catch (_) {}
-  } else {
-    try { localStorage.removeItem('hmbs_remember_email'); } catch (_) {}
-  }
+  if (!rememberMe) { try { localStorage.removeItem('hmbs_remember_email'); } catch (_) {} }
   const errorEl = document.getElementById('loginError');
   if (errorEl) errorEl.textContent = '';
   ['loginEmail', 'loginPassword'].forEach(id => document.getElementById(id)?.removeAttribute('aria-invalid'));
@@ -3018,6 +3015,7 @@ async function handleLogin() {
     try {
       const userCredential = await fbAuth.signInWithEmailAndPassword(email, password);
       resetFailedLoginAttempts();
+      if (rememberMe) { try { localStorage.setItem('hmbs_remember_email', email); } catch (_) {} }
       currentUser.email = userCredential.user.email;
       currentUser.id = userCredential.user.uid;
       await ensureCacheOwner(userCredential.user.uid);
@@ -3735,8 +3733,9 @@ function goToSignup() {
   renderSignupStep();
 }
 
-function goToLogin() {
+function goToLogin(view) {
   showScreen('login');
+  setLoginView(view || (knownOnThisPhone() ? 'signin' : 'start'));
 }
 
 function selectGender(gender, el) {
@@ -3770,6 +3769,8 @@ function toggleInterest(tag, el) {
     el.setAttribute('aria-pressed', 'true');
     appState.signupInterests.push(tag);
   }
+  const picked = document.getElementById('signupInterestCount');
+  if (picked) picked.textContent = `${appState.signupInterests.length} of 5 picked`;
 }
 
 // Edit profile: the same tap-to-pick chips as sign-up instead of a comma-separated text box.
@@ -4679,7 +4680,10 @@ async function completeSignup() {
 
   // No connection to the server. An account can only be made there, so nothing is pretended:
   // the answers stay filled in and the person can try again.
-  if (errorEl) errorEl.textContent = 'We couldn’t reach the server, so your account isn’t made yet. Your answers are still here. Check your internet and try again.';
+  if (errorEl) {
+    errorEl.textContent = 'We couldn’t reach the server, so your account isn’t made yet. Your answers are still here. Check your internet and try again.';
+    errorEl.scrollIntoView({ block: 'center' });
+  }
   if (btn) { btn.disabled = false; btn.textContent = 'Create account'; }
 }
 
@@ -17495,6 +17499,8 @@ function openDiscoveryFilterModal() {
 window.openDiscoveryFilterModal = openDiscoveryFilterModal;
 
 function closeDiscoveryFilterModal() {
+  // Opened from Settings: its row shows the distance and ages just chosen.
+  if (document.getElementById('settingsScreen')?.classList.contains('active')) setTimeout(renderSettingsScreen, 0);
   const modal = document.getElementById('discoveryFilterModal');
   if (!modal) return;
   modal.classList.remove('open');
@@ -18430,6 +18436,15 @@ async function refreshLikesYou() {
   })();
 }
 window.refreshLikesYou = refreshLikesYou;
+// New likes show on the Matches tab without opening it: checked when the app opens and when the
+// person comes back to it, at most every 10 minutes (each check reads their likes on the server).
+let _likesCheckedAt = 0;
+function checkNewLikes() {
+  if (document.visibilityState === 'hidden' || !isRealUserLoggedIn() || Date.now() - _likesCheckedAt < 10 * 60 * 1000) return;
+  _likesCheckedAt = Date.now();
+  refreshLikesYou();
+}
+document.addEventListener('visibilitychange', checkNewLikes);
 
 function renderLikesYou() {
   const section = document.getElementById('likesYouSection');
@@ -20130,6 +20145,8 @@ function openEmergencyHelp() {
   overlay.querySelector('[data-act="where"]').addEventListener('click', (e) => sendMyLocation(e.currentTarget));
 }
 window.openEmergencyHelp = openEmergencyHelp;
+// The chat menu closes once something in it is tapped.
+document.addEventListener('click', (e) => { const menu = e.target.closest && e.target.closest('#chatDropdownMenu'); if (menu && e.target.closest('.menu-item')) menu.style.display = 'none'; });
 // Where I am now, as a map link, to a friend of my choice. Read once, never stored or sent to us.
 async function sendMyLocation(btn) {
   if (btn) btn.disabled = true;

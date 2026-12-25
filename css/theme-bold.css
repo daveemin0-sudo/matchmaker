@@ -222,7 +222,7 @@ h1, h2, h3,
    ========================================================================== */
 
 /* Discover top bar: never crowd the name into the buttons */
-@media (max-width: 400px) {
+@media (max-width: 379px) {
   .main-header-logo .brand-word b { display: none; }          /* "Hook Me" + logo on small phones */
 }
 .main-header-logo { flex: 0 1 auto; overflow: hidden; }
@@ -1468,14 +1468,14 @@ html[data-scene] .stack-empty { background: color-mix(in srgb, var(--bg) 72%, tr
 .range { min-height: 44px; }
 
 /* Chat header on narrow phones: the name comes first */
-@media (max-width: 380px) {
+@media (max-width: 430px) {
   .chat-partner { gap: var(--s-2); padding: 0; }
   .chat-partner-avatar { width: 34px; height: 34px; }
   .chat-actions .chat-icon-btn { width: 40px !important; margin: 0; }
 }
 /* On narrow phones Video call is in the chat menu, so the person's name can be read */
 .chat-menu-video { display: none !important; }
-@media (max-width: 360px) {
+@media (max-width: 379px) {
   .chat-video-btn { display: none !important; }
   .chat-menu-video { display: flex !important; }
 }
@@ -1489,3 +1489,11 @@ html[data-scene] .stack-empty { background: color-mix(in srgb, var(--bg) 72%, tr
 
 /* Plans before the list of benefits on short phones, so the prices are seen first */
 @media (max-height: 700px) { #paywallModal .sheet-body { display: flex; flex-direction: column; } #paywallModal :is(.level-perks, .compare, .paywall-terms) { order: 1; } }
+@media (max-width: 430px) { .chat-partner-name { font-size: 1rem; } }
+#urgentHelpSheet .btn { white-space: normal; padding-inline: var(--s-3); }
+.auth-error { scroll-margin-bottom: 110px; }
+#loginScreen .phone-prefix { background: transparent !important; color: #fff !important; }
+/* Sign-up: Continue sits at the very bottom on every step, long or short */
+#signupScreen .auth-wrap-form { padding-bottom: 0; }
+#signupScreen .signup-actions { padding-bottom: calc(var(--s-3) + var(--safe-bottom, 0px)); }
+@media (max-width: 430px) { .chat-partner-bar .header-btn { margin-left: 4px; } .chat-partner-bar { gap: 2px; } .chat-partner-name { letter-spacing: -0.02em; } }

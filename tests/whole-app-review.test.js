@@ -71,3 +71,18 @@ test('old styles no longer paint text black on the call screen or remove dropdow
   assert.doesNotMatch(css, /\[data-theme="light"\] p \{/);
   assert.doesNotMatch(css, /\[data-theme="light"\] select \{[^}]*[^-]background:/);
 });
+
+test('new likes are looked for without opening Matches, but not more than every 10 minutes', () => {
+  let asked = 0, now = 1e12, visible = 'visible';
+  const ctx = vm.createContext({ document: { get visibilityState() { return visible; } }, isRealUserLoggedIn: () => true, refreshLikesYou: () => { asked++; }, Date: { now: () => now } });
+  vm.runInContext('let _likesCheckedAt = 0;\n' + fn('checkNewLikes') + '\nthis.f = checkNewLikes;', ctx);
+  ctx.f(); ctx.f(); assert.equal(asked, 1);
+  now += 11 * 60 * 1000; visible = 'hidden'; ctx.f(); assert.equal(asked, 1);
+  visible = 'visible'; ctx.f(); assert.equal(asked, 2);
+  assert.match(js, /addEventListener\('visibilitychange', checkNewLikes\)/);
+});
+
+test('an email is remembered only after a sign-in that worked', () => {
+  const login = fn('handleLogin');
+  assert.ok(login.indexOf("setItem('hmbs_remember_email'") > login.indexOf('signInWithEmailAndPassword(email, password)'));
+});
