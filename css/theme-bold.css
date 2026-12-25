@@ -194,7 +194,7 @@ h1, h2, h3,
 /* ---------- Fixes from the phone check ---------- */
 .action-row { z-index: 20; }                       /* above the card stack (cards use z-index 10) */
 .main-header-logo .brand-word { white-space: nowrap; font-size: 1.25rem; }
-.acct-gold, .acct-gold .row-sub, .acct-gold .row-trail, .acct-gold .i { color: var(--on-gold); }
+.acct-gold, .acct-gold .row-sub, .acct-gold .row-trail, .acct-gold .i, .acct-gold > .i:first-child { color: var(--on-gold); }
 .hk-passion-pill { border-radius: var(--r-pill); }
 .card-info { padding-bottom: calc(var(--s-5) + 84px); }
 
@@ -1316,7 +1316,7 @@ html[data-scene] .filter-age-val { color: var(--text) !important; }
 html[data-scene]:not([data-theme="light"]) .call-card-title.missed { color: #FFB8B8 !important; }
 html[data-scene] .stack-empty { background: color-mix(in srgb, var(--bg) 72%, transparent); border-radius: 28px; padding: 24px 16px; }
 .chat-load-earlier { display: block; margin: 8px auto 12px; padding: 6px 14px; border: 1px solid var(--border); border-radius: 999px; background: var(--surface-raised); color: var(--text-2); font: inherit; font-size: .8rem; font-weight: 700; }
-.filter-verified-row { display: flex; align-items: center; gap: 12px; margin-top: 4px; cursor: pointer; }
+.ctl.filter-verified-row { display: flex; flex-direction: row; align-items: center; gap: 12px; margin-top: 4px; cursor: pointer; }
 .filter-verified-row .row-body { flex: 1; display: flex; flex-direction: column; gap: 2px; }
 .filter-verified-row .row-title { font-weight: 700; color: var(--text); }
 .filter-verified-row .row-sub { font-size: .8rem; color: var(--text-2); }

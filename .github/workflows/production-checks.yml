@@ -16,6 +16,8 @@ jobs:
           node-version: 22
       - name: Install backend dependencies (tests load webhook-server/index.js)
         run: npm ci --prefix webhook-server
+      - name: Install the site's own packages (tests run the script that shrinks the site)
+        run: npm ci --ignore-scripts
       - run: npm test
 
   # Firestore security rules against the real Firestore emulator (needs Java).
