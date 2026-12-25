@@ -90,6 +90,6 @@ test('a note with a like is Platinum only, and Platinum likes come first in Disc
 
 test('paying for a level records it; members from before the levels are Gold', async () => {
   const src = require('fs').readFileSync(require('path').join(__dirname, '..', 'webhook-server', 'index.js'), 'utf8');
-  assert.match(src, /vipLevel: plan\.level \|\| 'gold'/);
+  assert.match(src, /const level = plan\.level \|\| 'gold';/);
   assert.match(src, /return VIP_RANK\[userData\.vipLevel\] \? userData\.vipLevel : 'gold';/);
 });

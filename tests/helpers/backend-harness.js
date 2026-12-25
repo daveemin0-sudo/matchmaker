@@ -121,9 +121,12 @@ function createHarness({ port, env = {} }) {
     },
     // One at a time, so requests that arrive together see each other's writes, like Firestore.
     runTransaction: (fn) => {
+      let wrote = false;
       const run = txQueue.then(() => fn({
-        get: async (ref) => ref.get(),
+        get: async (ref) => { if (wrote) throw new Error('Firestore transactions require all reads to be executed before all writes.'); return ref.get(); },
         set: (ref, data, opts) => {
+          wrote = true;
+          if (JSON.stringify(data, (k, v) => (v === undefined ? '__undefined__' : v)).includes('__undefined__')) throw new Error('Firestore refuses undefined values: ' + ref._key);
           const prev = opts && opts.merge ? (store.get(ref._key) || {}) : {};
           store.set(ref._key, { ...prev, ...data });
         },
@@ -156,7 +159,9 @@ function createHarness({ port, env = {} }) {
   const adminStub = (() => {
     const firestoreFn = () => db;
     firestoreFn.FieldValue = { serverTimestamp: () => '__SERVER_TS__' };
-    firestoreFn.Timestamp = { fromDate: (d) => ({ _date: d }), fromMillis: (ms) => ({ _ms: ms, toMillis: () => ms }), now: () => ({ toMillis: () => Date.now() }) };
+    // Reads back like the real one, so one event can follow another in a test.
+    const stamp = (ms) => ({ _ms: ms, _date: new Date(ms), toMillis: () => ms, toDate: () => new Date(ms) });
+    firestoreFn.Timestamp = { fromDate: (d) => stamp(d.getTime()), fromMillis: stamp, now: () => stamp(Date.now()) };
     firestoreFn.FieldPath = { documentId: () => '__name__' };
     return {
       initializeApp: () => {},

@@ -688,6 +688,9 @@ function listenToAuthChanges() {
                appState.vipExpiryMs = vipActive ? expiryMs : 0;
                appState.incognito = vipActive && docData.incognito === true;
                appState.vipSource = docData.vipSource || '';
+               appState.vipAutoRenew = typeof docData.vipAutoRenew === 'boolean' ? docData.vipAutoRenew : null;
+               appState.vipProductId = typeof docData.vipProductId === 'string' ? docData.vipProductId : '';
+               appState.vipPlayUntilMs = Number(docData.vipPlayUntilMs) || 0;
                appState.vipLevel = vipActive ? (['plus', 'gold', 'platinum'].includes(docData.vipLevel) ? docData.vipLevel : 'gold') : null;
                appState.lastBoostAt = docData.lastBoostAt?.toMillis ? docData.lastBoostAt.toMillis() : 0;
                appState.boostedUntil = docData.boostedUntil?.toMillis ? docData.boostedUntil.toMillis() : 0;
@@ -1878,7 +1881,7 @@ async function verifyPaymentOnBackend(reference, tier) {
       body: JSON.stringify({ reference, tier }),
     });
     const data = await res.json();
-    if (data.success) return { success: true };
+    if (data.success) return { success: true, level: data.level || '' };
     showToast(data.error || 'Could not confirm payment.', 'error');
     return { success: false };
   } catch (err) {
