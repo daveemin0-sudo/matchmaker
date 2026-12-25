@@ -109,7 +109,7 @@ function createHarness({ port, env = {} }) {
       limit: (n) => query(col, [], { max: n }),
       get: () => query(col, []).get(),
     }),
-    getAll: async (...refs) => Promise.all(refs.map(r => r.get())),
+    getAll: async (...refs) => Promise.all(refs.filter(r => typeof r.get === 'function').map(r => r.get())), // the last one may be { fieldMask }
     batch: () => {
       const ops = [];
       return {

@@ -18162,14 +18162,14 @@ function nameLooksLikeTheApp(name) {
   return /(?:^|[^a-z])(?:the|official|real|admin|team|my)?(?:h[^a-z]*o[^a-z]*o[^a-z]*(?:o[^a-z]*)*k[^a-z]*m[^a-z]*e(?![a-z])|hoo+kme)/.test(plain);
 }
 async function handleDeleteAccount() {
-  if (!(await confirmDialog({ title: 'Delete your account?', message: 'Your profile, matches and messages are permanently deleted. This cannot be undone.', confirmLabel: 'Hold to delete', danger: true, hold: true }))) return;
+  if (!(await confirmDialog({ title: 'Delete your account?', message: 'Your profile, matches and messages are permanently deleted. This cannot be undone.' + (playPlanRenews() ? '\n\nYour Google Play plan keeps charging until you cancel it in Google Play. Cancel it there first.' : ''), confirmLabel: 'Hold to delete', danger: true, hold: true }))) return;
 
   if (typeof fbAuth === 'undefined' || !fbAuth?.currentUser) {
     showToast('Please sign in before deleting your account.', 'error');
     return;
   }
 
-  showToast('Deleting account & data securely...', 'info');
+  showToast('Deleting your account…', 'info');
 
   try {
     const token = await fbAuth.currentUser.getIdToken(true);
@@ -18188,7 +18188,7 @@ async function handleDeleteAccount() {
     localStorage.clear();
     sessionStorage.clear();
     await fbAuth.signOut().catch(() => {});
-    showToast('Your account and associated app data were deleted.', 'success');
+    showToast('Your account is deleted.', 'success');
     setTimeout(() => location.reload(), 500);
   } catch (err) {
     console.error('Account deletion error:', err);

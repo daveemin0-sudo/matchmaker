@@ -2046,6 +2046,28 @@ app.get('/profile-photo/:uid/:file', async (req, res) => {
   }
 });
 
+// Who each member wants to meet (their own private setting), kept half an hour so refreshing
+// Discover doesn't read it again.
+const wantsCache = new Map();
+const WANTS_CACHE_MS = 30 * 60 * 1000;
+async function wantsFor(ids) {
+  const now = Date.now(), out = new Map(), missing = [];
+  for (const id of ids) {
+    const hit = wantsCache.get(id);
+    if (hit && now - hit.at < WANTS_CACHE_MS) out.set(id, hit.wants); else missing.push(id);
+  }
+  if (missing.length) {
+    if (wantsCache.size > 5000) wantsCache.clear();
+    const snaps = await db.getAll(...missing.map(id => db.collection('users').doc(id)), { fieldMask: ['interestedIn'] });
+    for (const s of snaps) {
+      const wants = String(((s.exists && s.data()) || {}).interestedIn || '').toLowerCase();
+      wantsCache.set(s.id, { wants, at: now });
+      out.set(s.id, wants);
+    }
+  }
+  return out;
+}
+
 app.get('/discovery', requireAuth, async (req, res) => {
   try {
     const startedAt = Date.now();
@@ -2079,6 +2101,8 @@ app.get('/discovery', requireAuth, async (req, res) => {
       }
       return { geo, wants };
     })();
+    // The viewer's own gender, from their public profile.
+    const viewerGenderReady = db.collection('public_profiles').doc(uid).get().then(s => String(((s.exists && s.data()) || {}).gender || '').toLowerCase()).catch(() => '');
     // Settings > Distance. People whose distance isn't known are still shown.
     const maxDistance = Number(req.query.maxDistance) >= 1 ? Math.min(Math.floor(Number(req.query.maxDistance)), 20000) : null;
     const verifiedOnly = req.query.verifiedOnly === '1';
@@ -2102,6 +2126,7 @@ app.get('/discovery', requireAuth, async (req, res) => {
     ]);
     const viewerGeo = viewer.geo;
     interestedIn = viewer.wants;
+    const viewerGender = await viewerGenderReady.then(g => (GENDERS_FOR.men.includes(g) || GENDERS_FOR.women.includes(g) ? g : ''));
     const wantGenders = GENDERS_FOR[interestedIn] || null;
     const origin = serverOrigin(req);
     // Super Likes and Platinum likes (with their note) come first, then profiles boosted right now.
@@ -2147,9 +2172,17 @@ app.get('/discovery', requireAuth, async (req, res) => {
     // the distance limit applied) in one read of their saved locations per page.
     const pushProfiles = async (docs) => {
       const fits = docs.filter(fitsViewer);
-      const geo = viewerGeo && fits.length ? await storedGeoFor(fits.map(d => d.id)) : new Map();
+      if (!fits.length) return;
+      const [geo, wants] = await Promise.all([
+        viewerGeo ? storedGeoFor(fits.map(d => d.id)) : new Map(),
+        viewerGender ? wantsFor(fits.map(d => d.id)).catch(() => new Map()) : new Map()
+      ]);
       for (const doc of fits) {
         if (users.length >= limit || excluded.has(doc.id)) continue;
+        // It has to suit both: someone who only wants to meet women isn't shown to men (unless
+        // they liked this person themselves).
+        const theirs = GENDERS_FOR[wants.get(doc.id)];
+        if (theirs && !theirs.includes(viewerGender) && !likedViewer.has(doc.id)) { skip(doc.id, 'theirChoice'); continue; }
         const d = doc.data() || {};
         const dist = viewerGeo ? distanceFields(viewerGeo, geo.get(doc.id) || cityCoords(d.city)) : {};
         if (maxDistance && dist.distanceKm !== undefined && dist.distanceKm > maxDistance) { further.push({ doc, dist }); continue; }
@@ -3402,8 +3435,9 @@ app.post('/swipes/record', requireAuth, async (req, res) => {
     const superRef = db.collection('superlike_weekly').doc(req.user.uid + '_' + weekKey);
 
     const result = await db.runTransaction(async tx => {
-      const [userSnap, targetSnap, blockASnap, blockBSnap, counterSnap, superSnap] = await Promise.all([
-        tx.get(userRef), tx.get(targetRef), tx.get(blockARef), tx.get(blockBRef), tx.get(counterRef), tx.get(superRef)
+      const [userSnap, targetSnap, blockASnap, blockBSnap, counterSnap, superSnap, before] = await Promise.all([
+        tx.get(userRef), tx.get(targetRef), tx.get(blockARef), tx.get(blockBRef), tx.get(counterRef), tx.get(superRef),
+        action === 'pass' ? null : tx.get(db.collection('swipes').where('fromUserId', '==', req.user.uid).where('toUserId', '==', targetUserId))
       ]);
 
       if (!userSnap.exists || !targetSnap.exists) throw Object.assign(new Error('User not found.'), { code: 'USER_NOT_FOUND' });
@@ -3419,14 +3453,17 @@ app.post('/swipes/record', requireAuth, async (req, res) => {
       // The free daily limit counts likes only. Passing is always free, as the app says.
       const isLike = action !== 'pass';
       const currentCount = counterSnap.exists ? Number(counterSnap.data().count || 0) : 0;
-      if (isLike && !vipActive && currentCount >= DAILY_FREE_SWIPES) {
-        return { limited: true };
-      }
-      const platinum = hasVipLevel(userData, 'platinum');
-      if (note && (!platinum || action === 'pass')) return { noteRefused: true };
-
+      // The same like sent again (the phone didn't get our first answer on a weak network) is
+      // already saved: it must not use up a second like, or a second Super Like.
+      const had = new Set((before ? before.docs : []).map(d => (d.data() || {}).action));
       const superAllowance = superLikesPerWeek(userData);
       const superUsed = superSnap.exists ? Number(superSnap.data().count || 0) : 0;
+      if (isLike && !note && (had.has('superlike') || (action === 'like' && had.has('like')))) {
+        return { limited: false, swipesRemaining: vipActive ? null : Math.max(0, DAILY_FREE_SWIPES - currentCount), superLikesLeft: Math.max(0, superAllowance - superUsed) };
+      }
+      if (isLike && !vipActive && currentCount >= DAILY_FREE_SWIPES) return { limited: true };
+      const platinum = hasVipLevel(userData, 'platinum');
+      if (note && (!platinum || action === 'pass')) return { noteRefused: true };
       if (action === 'superlike' && superUsed >= superAllowance) return { superLikesUsed: true, superAllowance };
 
       const swipeRef = db.collection('swipes').doc();
@@ -3627,14 +3664,23 @@ app.get('/likes/received', requireAuth, async (req, res) => {
     });
     const ids = [...latest.keys()].sort((a, b) => latest.get(b).at - latest.get(a).at);
     const canSee = hasVipLevel(me.exists ? me.data() : {}, 'gold');
-    if (!canSee || !ids.length) return res.json({ success: true, count: ids.length, locked: !canSee, likes: [] });
-    const snaps = await db.getAll(...ids.slice(0, 60).map(id => db.collection('public_profiles').doc(id)));
+    if (!ids.length) return res.json({ success: true, count: 0, locked: !canSee, likes: [] });
+    const refs = ids.slice(0, 60).map(id => db.collection('public_profiles').doc(id));
+    if (!canSee) {
+      // Only people who are still here count, so nobody pays to see a like from a closed account.
+      const here = (await db.getAll(...refs, { fieldMask: ['active'] })).filter(s => s.exists && (s.data() || {}).active !== false).length;
+      return res.json({ success: true, count: here + Math.max(0, ids.length - refs.length), locked: true, likes: [] });
+    }
+    const snaps = await db.getAll(...refs);
+    const origin = serverOrigin(req);
     const likes = snaps.filter(s => s.exists && (s.data() || {}).active !== false).map(s => {
       const d = s.data() || {};
       const info = latest.get(s.id);
-      const image = String(d.image || d.avatar || (Array.isArray(d.photos) && d.photos[0]) || '');
+      // Photos as links, like Discover, not inside the list (about 100 KB each).
+      const image = photoLink(origin, s.id, d.image || d.avatar || (Array.isArray(d.photos) && d.photos[0]) || '');
+      const listed = (Array.isArray(d.photos) ? d.photos : []).map(v => photoLink(origin, s.id, v)).filter(Boolean);
       return { id: s.id, name: d.displayName || 'User', age: Number(d.age) || null, image,
-        photos: Array.isArray(d.photos) && d.photos.length ? d.photos : (image ? [image] : []),
+        photos: listed.length ? listed : (image ? [image] : []),
         bio: d.bio || '', tags: Array.isArray(d.interests) ? d.interests : [], city: d.city || '',
         ...profileAnswersForList(d),
         superlike: info.superlike, note: info.note, likedAt: info.at, isVerified: d.verified === true };
@@ -5067,10 +5113,13 @@ app.post('/fcm/call-ended', requireAuth, async (req, res) => {
   try {
     const partnerId = String(toUserId);
     if (!callId) return res.status(400).json({ error: 'callId is required.' });
-    const callSnap = await db.collection('matches').where('users', 'array-contains', req.user.uid).limit(50).get();
-    const match = callSnap.docs.find(doc => doc.data()?.users?.includes(partnerId));
-    if (!match) return res.status(403).json({ error: 'You are not in an active match with this user.' });
-    await assertActiveMatchAccess(req.user.uid, partnerId, match.id);
+    // Straight to this match: looking through the first 50 left the other phone ringing for
+    // anyone with more matches than that.
+    try { await assertActiveMatchAccess(req.user.uid, partnerId, [req.user.uid, partnerId].sort().join('_')); }
+    catch (err) {
+      if (err.code === 'MATCH_ACCESS_DENIED') return res.status(403).json({ error: 'You are not in an active match with this user.' });
+      throw err;
+    }
     await sendPushToUser(partnerId, {
       title: 'Call Ended',
       body: 'The call was ended or missed.',
@@ -5284,7 +5333,7 @@ async function deleteStoragePrefixes(prefixes) {
 
 app.post('/account/delete', requireAuth, async (req, res) => {
   const uid = req.user.uid;
-  if (!rateLimit(`account-delete:${uid}`, 1, 15 * 60 * 1000)) {
+  if (!rateLimit(`account-delete:${uid}`, 3, 15 * 60 * 1000)) {
     return res.status(429).json({ error: 'Account deletion already requested. Please wait.' });
   }
 
