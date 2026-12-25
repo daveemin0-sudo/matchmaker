@@ -5,6 +5,7 @@ const crypto = require('crypto');
 const admin = require('firebase-admin');
 const fetch = require('node-fetch');
 const linkPreview = require('./link-preview');
+const membership = require('./membership');
 
 const app = express();
 const PORT = Number(process.env.PORT || 3001);
@@ -473,11 +474,11 @@ const FREE_REWINDS_PER_DAY = 1;
 /* Incognito (Platinum): only people you like can see you in Discover and search. */
 function incognitoOn(publicData) { return Number(publicData && publicData.incognitoUntil) > Date.now(); }
 
-function expiryForTier(tier, from = new Date()) {
+function expiryForTier(tier) {
   const plan = VIP_PLANS[Number(tier)];
   if (!plan) throw new Error('Invalid VIP tier.');
   if (plan.lifetime) return new Date('2099-12-31T23:59:59.999Z');
-  const date = new Date(from);
+  const date = new Date();
   if (plan.days) date.setUTCDate(date.getUTCDate() + plan.days);
   if (plan.months) date.setUTCMonth(date.getUTCMonth() + plan.months);
   return date;
@@ -495,6 +496,106 @@ async function verifyPaystackReference(reference) {
   return data.data;
 }
 
+// The account's membership record, up to date, read inside a transaction (before any write).
+// See membership.js. Accounts from before the record existed, or changed by hand in the
+// database, get one made from the user document and their Google Play purchases.
+async function loadMembership(tx, uid, cur) {
+  const now = Date.now();
+  const snap = await tx.get(db.collection('memberships').doc(uid));
+  const saved = snap.exists ? snap.data() || {} : null;
+  const endMs = playTsMillis(cur.vipExpiry);
+  const level = VIP_RANK[cur.vipLevel] ? cur.vipLevel : 'gold';
+  if (saved && saved.shown) {
+    const w = saved.shown;
+    if (w.isVip === (cur.isVip === true) && (!w.isVip || (w.level === level && Math.abs(w.endMs - endMs) < 2000))) return membership.settle(saved, now);
+  }
+  const m = membership.empty(now);
+  const purchases = await tx.get(db.collection('play_purchases').where('uid', '==', uid));
+  for (const d of purchases.docs) {
+    const r = d.data() || {};
+    const end = playTsMillis(r.expiry);
+    if (r.voided || r.replaced || !PLAY_PRODUCTS[r.productId] || !PLAY_ENTITLED_STATES.includes(r.state) || !(end > now)) continue;
+    m.play[d.id] = playEntry(r.productId, r.basePlanId, end, r.autoRenew === true);
+  }
+  if (cur.isVip !== true || !(endMs > now)) return m;
+  if (saved && saved.bank) for (const [l, ms] of Object.entries(saved.bank)) if (l !== level) m.bank[l] = ms;
+  const info = { tier: Number(cur.vipTier) || 0, plan: cur.vipPlan || '', source: cur.vipSource || '' };
+  const known = Math.max(0, ...Object.values(m.play).filter(p => p.level === level).map(p => p.endMs));
+  if (cur.vipSource === 'google_play' && !known) {
+    m.play[cur.vipPlayToken || 'legacy'] = { level, endMs, productId: cur.vipProductId || '', autoRenew: cur.vipAutoRenew === true, tier: info.tier, plan: info.plan };
+  } else if (cur.vipSource === 'paystack' || endMs - Math.max(now, known) > 3600 * 1000) {
+    // Time beyond the Google Play plan came from the website or an invite. A website payment that
+    // doesn't reach past it still counts in full.
+    const beyond = endMs - Math.max(now, known);
+    m.bank[level] = beyond > 3600 * 1000 ? beyond : endMs - now;
+    m.info[level] = { ...info, source: info.source === 'google_play' ? '' : info.source };
+  }
+  return m;
+}
+// Saves the record and writes what the member has now to their user document, which the rest of
+// the server and the app read.
+function saveMembership(tx, uid, cur, record, extra = {}, endedReason = 'expired') {
+  const now = Date.now();
+  const m = membership.settle(record, now);
+  const s = membership.status(m, now);
+  const stamp = admin.firestore.FieldValue.serverTimestamp();
+  // The Google Play plan to show in Manage membership: the one in use, else one that renews.
+  const plays = Object.entries(m.play);
+  const live = plays.find(([id]) => s && id === s.tokenId) || plays.find(([, p]) => p.autoRenew) || plays[0] || null;
+  const playFields = {
+    vipPlayToken: live ? live[0] : null, vipProductId: live ? live[1].productId : null,
+    vipAutoRenew: Boolean(live && live[1].autoRenew), vipPlayUntilMs: live ? live[1].endMs : 0
+  };
+  let patch;
+  if (s) {
+    const info = (s.kind === 'play' ? m.play[s.tokenId] : m.info[s.level]) || {};
+    patch = {
+      isVip: true, vipLevel: s.level, vipTier: Number(info.tier) || 0, vipPlan: info.plan || '',
+      vipExpiry: admin.firestore.Timestamp.fromMillis(s.endMs), vipSource: s.kind === 'play' ? 'google_play' : (info.source || 'invite'),
+      vipEndedReason: null, ...playFields
+    };
+    if (cur.isVip !== true || cur.vipLevel !== s.level) patch.vipActivatedAt = stamp;
+  } else {
+    const wasOn = cur.isVip === true;
+    patch = { isVip: false, ...playFields, ...(wasOn ? { incognito: false, vipExpiry: admin.firestore.Timestamp.fromMillis(Math.min(now, playTsMillis(cur.vipExpiry) || now)), vipEndedReason: endedReason, vipEndedAt: stamp } : {}) };
+  }
+  // Incognito comes with Platinum, so it ends when Platinum does.
+  if (cur.isVip === true && cur.vipLevel === 'platinum' && (!s || s.level !== 'platinum')) {
+    patch.incognito = false;
+    tx.set(db.collection('public_profiles').doc(uid), { incognitoUntil: 0 }, { merge: true });
+  }
+  tx.set(db.collection('users').doc(uid), { ...patch, ...extra }, { merge: true });
+  tx.set(db.collection('memberships').doc(uid), {
+    play: m.play, bank: m.bank, info: m.info, asOf: m.asOf,
+    shown: { isVip: Boolean(s), level: s ? s.level : '', endMs: s ? s.endMs : 0 },
+    // When to move on to what comes next (sweepMemberships). Far in the future when nothing does.
+    checkAtMs: s && s.next ? s.endMs : 9e15, updatedAt: stamp
+  });
+  return s ? { level: s.level, expiry: new Date(s.endMs) } : null;
+}
+// Moves members whose level has just ended on to the time they still have at another level.
+async function sweepMemberships() {
+  const due = await db.collection('memberships').where('checkAtMs', '<=', Date.now()).limit(200).get();
+  let moved = 0;
+  for (const d of due.docs) {
+    try {
+      moved += await db.runTransaction(async tx => {
+        const snap = await tx.get(db.collection('users').doc(d.id));
+        if (!snap.exists) { tx.set(d.ref, { checkAtMs: 9e15 }, { merge: true }); return 0; }
+        const cur = snap.data() || {};
+        saveMembership(tx, d.id, cur, await loadMembership(tx, d.id, cur));
+        return 1;
+      });
+    } catch (err) { console.error('membership sweep error:', err.message); }
+  }
+  return moved;
+}
+if (require.main === module) {
+  const run = () => sweepMemberships().then(n => { if (n) console.log('memberships moved to their next level:', n); }).catch(err => console.error('membership sweep error:', err.message));
+  setTimeout(run, 20 * 1000).unref();
+  setInterval(run, 3 * 60 * 1000).unref();
+}
+
 async function grantVip({ reference, uid, tier, payment }) {
   const plan = VIP_PLANS[Number(tier)];
   if (!plan) throw new Error('Invalid VIP tier.');
@@ -509,11 +610,12 @@ async function grantVip({ reference, uid, tier, payment }) {
     const userRef = db.collection('users').doc(uid);
     const userSnap = await tx.get(userRef);
     if (!userSnap.exists) throw new Error('User account not found.');
-    // Paying again for the same level before it ends adds to the days that are left.
     const cur = userSnap.data() || {};
-    const left = cur.isVip === true && cur.vipExpiry && typeof cur.vipExpiry.toDate === 'function' ? cur.vipExpiry.toDate() : null;
-    const sameLevel = (VIP_RANK[cur.vipLevel] ? cur.vipLevel : 'gold') === (plan.level || 'gold');
-    const from = left && left > new Date() && sameLevel ? left : new Date();
+    const m = await loadMembership(tx, uid, cur);
+    // The time paid for is added to what they have; nothing else they paid for is touched.
+    const level = plan.level || 'gold';
+    m.bank[level] = (m.bank[level] || 0) + (expiryForTier(tier).getTime() - Date.now());
+    m.info[level] = { tier: Number(tier), plan: plan.name, source: 'paystack' };
     tx.set(ref, {
       reference: String(reference),
       uid,
@@ -522,19 +624,7 @@ async function grantVip({ reference, uid, tier, payment }) {
       currency: payment.currency || 'NGN',
       processedAt: admin.firestore.FieldValue.serverTimestamp()
     });
-    tx.set(userRef, {
-      isVip: true,
-      vipTier: Number(tier),
-      vipLevel: plan.level || 'gold',
-      vipPlan: plan.name,
-      vipExpiry: admin.firestore.Timestamp.fromDate(expiryForTier(tier, from)),
-      vipActivatedAt: admin.firestore.FieldValue.serverTimestamp(),
-      // From now on this membership is the website payment's. An earlier Google Play plan's
-      // details would let that plan's end or refund switch off what was just paid for.
-      vipSource: 'paystack', vipPlayToken: null, vipProductId: null, vipAutoRenew: false, vipEndedReason: null,
-      paystackReference: String(reference),
-      paystackEmail: payment.customer?.email || ''
-    }, { merge: true });
+    saveMembership(tx, uid, cur, m, { paystackReference: String(reference), paystackEmail: payment.customer?.email || '' });
     return true;
   });
   return result;
@@ -611,54 +701,41 @@ function playSubInfo(sub, productId) {
 async function fetchPlaySubscription(purchaseToken) {
   return playApi('GET', `purchases/subscriptionsv2/tokens/${encodeURIComponent(purchaseToken)}`);
 }
-// The current membership came from this Play purchase. Memberships granted before the token was
-// saved on the account count when they came from Google Play.
-function membershipFromPlayToken(cur, tokenId) {
-  if (cur.vipPlayToken) return cur.vipPlayToken === tokenId;
-  return cur.vipSource === 'google_play';
-}
-// Inside a transaction: grant (or extend) the level a Play purchase pays for. A lower plan never
-// replaces a higher membership that is still running (one paid on the website, say): it starts
-// when that one ends. Changing plan in Google Play is different: the new purchase names the old
-// one it replaces (linkedTokenId), and takes over straight away, up or down.
-function grantPlayMembership(tx, userRef, cur, { level, basePlanId, expiry, tokenId, productId, autoRenew, linkedTokenId }) {
-  const curExpiry = playTsMillis(cur.vipExpiry);
-  const curLevel = cur.isVip && curExpiry > Date.now() ? (VIP_RANK[cur.vipLevel] ? cur.vipLevel : 'gold') : null;
-  const replacesCurrent = Boolean(linkedTokenId && cur.vipPlayToken === linkedTokenId);
-  const higher = curLevel && VIP_RANK[curLevel] > VIP_RANK[level];
-  if (curLevel && !replacesCurrent && (higher || (curLevel === level && curExpiry >= expiry.getTime()))) {
-    // Keep it, but keep the renewal status right when it is this same purchase.
-    if (membershipFromPlayToken(cur, tokenId)) tx.set(userRef, { vipAutoRenew: autoRenew, vipPlayToken: tokenId, vipProductId: productId }, { merge: true });
-    return { kept: true, level: curLevel, expiry: new Date(curExpiry) };
-  }
+function playEntry(productId, basePlanId, endMs, autoRenew) {
+  const level = PLAY_PRODUCTS[productId];
   const basePlan = PLAY_BASE_PLANS[basePlanId] || PLAY_BASE_PLANS.monthly;
-  tx.set(userRef, {
-    isVip: true, vipLevel: level, vipTier: PLAY_LEVEL_BASE[level] + basePlan.tier, vipPlan: `${basePlan.label} ${PLAY_LEVEL_TITLE[level]}`,
-    vipExpiry: admin.firestore.Timestamp.fromDate(expiry), vipActivatedAt: admin.firestore.FieldValue.serverTimestamp(), vipSource: 'google_play',
-    vipPlayToken: tokenId, vipProductId: productId, vipAutoRenew: autoRenew, vipEndedReason: null
-  }, { merge: true });
-  return { level, expiry };
+  return { level, endMs, productId, autoRenew, tier: PLAY_LEVEL_BASE[level] + basePlan.tier, plan: `${basePlan.label} ${PLAY_LEVEL_TITLE[level]}` };
 }
-// Ends a membership that came from this Play purchase, straight away. Running it twice is harmless.
+// Inside a transaction: records what a Play purchase gives now. Changing plan in Google Play makes
+// a new purchase that names the one it replaces (linkedTokenId), which stops counting.
+async function grantPlayMembership(tx, uid, cur, { basePlanId, expiry, tokenId, productId, autoRenew, linkedTokenId }) {
+  const m = await loadMembership(tx, uid, cur);
+  delete m.play.legacy;
+  if (linkedTokenId) {
+    delete m.play[linkedTokenId];
+    tx.set(db.collection('play_purchases').doc(linkedTokenId), { replaced: true }, { merge: true });
+  }
+  m.play[tokenId] = playEntry(productId, basePlanId, expiry.getTime(), autoRenew);
+  return saveMembership(tx, uid, cur, m);
+}
+// Ends what a Play purchase gave, straight away. Time paid for another way carries on. Running it
+// twice is harmless.
 async function endPlayMembership(uid, tokenId, reason) {
   const userRef = db.collection('users').doc(uid);
   const ended = await db.runTransaction(async tx => {
     const snap = await tx.get(userRef);
     if (!snap.exists) return false;
     const cur = snap.data() || {};
-    if (cur.isVip !== true || !membershipFromPlayToken(cur, tokenId)) return false;
-    tx.set(userRef, {
-      isVip: false, incognito: false, vipAutoRenew: false,
-      vipExpiry: admin.firestore.Timestamp.fromDate(new Date()),
-      vipEndedReason: reason, vipEndedAt: admin.firestore.FieldValue.serverTimestamp()
-    }, { merge: true });
+    const m = await loadMembership(tx, uid, cur);
+    // Its time may have run out before Google's message came: then it only needs tidying up.
+    const had = Boolean(m.play[tokenId] || m.play.legacy) || (cur.isVip === true && cur.vipPlayToken === tokenId);
+    if (!had) return false;
+    delete m.play[tokenId];
+    delete m.play.legacy;
+    saveMembership(tx, uid, cur, m, {}, reason);
     return true;
   });
-  if (ended) {
-    // Incognito ends with Platinum.
-    await db.collection('public_profiles').doc(uid).set({ incognitoUntil: 0 }, { merge: true }).catch(() => {});
-    console.log(`Play membership ended (${reason}) for one account.`);
-  }
+  if (ended) console.log(`Play membership ended (${reason}) for one account.`);
   return ended;
 }
 
@@ -684,11 +761,14 @@ app.post('/play/verify', requireAuth, async (req, res) => {
       if (rec.uid && rec.uid !== uid) return { refused: true };
       // A refunded purchase never turns a plan on again.
       if (rec.voided) return { voided: true };
+      if (rec.replaced) return { replaced: true };
       if (!userSnap.exists) throw new Error('User account not found.');
+      const out = await grantPlayMembership(tx, uid, userSnap.data() || {}, { basePlanId: info.basePlanId, expiry: info.expiry, tokenId, productId, autoRenew: info.autoRenew, linkedTokenId: playLinkedTokenId(sub) });
       tx.set(tokenRef, { uid, productId, basePlanId: info.basePlanId, expiry: admin.firestore.Timestamp.fromDate(info.expiry), state: info.state, autoRenew: info.autoRenew, testPurchase: Boolean(sub.testPurchase), updatedAt: admin.firestore.FieldValue.serverTimestamp() }, { merge: true });
-      return grantPlayMembership(tx, userRef, userSnap.data() || {}, { level, basePlanId: info.basePlanId, expiry: info.expiry, tokenId, productId, autoRenew: info.autoRenew, linkedTokenId: playLinkedTokenId(sub) });
+      return out;
     });
     if (granted.refused) return res.status(403).json({ error: 'This purchase belongs to another Hook Me account.' });
+    if (granted.replaced) return res.json({ success: false, active: false, state: 'REPLACED' });
     if (granted.voided) return res.json({ success: false, active: false, state: 'REFUNDED' });
     if (sub.acknowledgementState === 'ACKNOWLEDGEMENT_STATE_PENDING') {
       await playApi('POST', `purchases/subscriptions/${encodeURIComponent(productId)}/tokens/${encodeURIComponent(purchaseToken)}:acknowledge`).catch(e => console.warn('Play acknowledge failed (will retry next check):', e.message));
@@ -728,9 +808,11 @@ async function syncPlayPurchase(purchaseToken, notificationType) {
   if (info.entitled && level) {
     const userRef = db.collection('users').doc(rec.uid);
     const granted = await db.runTransaction(async tx => {
-      const snap = await tx.get(userRef);
-      if (!snap.exists) return null;
-      return grantPlayMembership(tx, userRef, snap.data() || {}, { level, basePlanId: info.basePlanId || rec.basePlanId, expiry: info.expiry, tokenId, productId: rec.productId, autoRenew: info.autoRenew, linkedTokenId: playLinkedTokenId(sub) });
+      const [snap, recNow] = await Promise.all([tx.get(userRef), tx.get(tokenRef)]);
+      const r = recNow.data() || {};
+      // Refunded, or replaced by another plan, since this check began.
+      if (!snap.exists || r.voided || r.replaced) return null;
+      return grantPlayMembership(tx, rec.uid, snap.data() || {}, { basePlanId: info.basePlanId || rec.basePlanId, expiry: info.expiry, tokenId, productId: rec.productId, autoRenew: info.autoRenew, linkedTokenId: playLinkedTokenId(sub) });
     });
     return { result: 'active', level: granted && granted.level };
   }
@@ -863,7 +945,9 @@ app.post('/play/voided-check', async (req, res) => {
   const expected = Buffer.from(CLEANUP_SECRET);
   if (!CLEANUP_SECRET || provided.length !== expected.length || !crypto.timingSafeEqual(provided, expected)) return res.status(401).json({ error: 'Unauthorized' });
   try {
-    return res.json({ success: true, ...(await checkVoidedPlayPurchases()) });
+    // Also moves members on to their next level, in case this server slept through it.
+    const moved = await sweepMemberships();
+    return res.json({ success: true, moved, ...(await checkVoidedPlayPurchases()) });
   } catch (err) {
     console.error('Play refund check error:', playErrorText(err));
     return res.status(502).json({ success: false, error: 'Could not reach Google Play.' });
@@ -939,9 +1023,11 @@ app.post('/webhook/paystack', async (req, res) => {
 // Nobody may be shown as the app itself ("Hook Me Support", "H00k Me by Sam"): that is how people
 // are tricked into sending money or codes. Such a name is replaced wherever others would see it.
 function looksLikeTheApp(name) {
-  const plain = String(name || '').normalize('NFKD').toLowerCase().replace(/[\u0300-\u036f\u200b-\u200f]/g, '').replace(/0/g, 'o').replace(/3/g, 'e');
-  // Whole words only, so a real name such as "Shook Mensah" is fine.
-  return /(?:^|[^a-z])hook[^a-z]*me(?:[^a-z]|$|bysam|support|official|team|admin|help|care|app)/.test(plain);
+  const LOOKALIKES = { 'а': 'a', 'е': 'e', 'о': 'o', 'к': 'k', 'м': 'm', 'н': 'h', 'һ': 'h', 'т': 't', 'с': 'c', 'р': 'p', 'ο': 'o', 'κ': 'k', 'μ': 'm', 'ε': 'e', 'η': 'h', '0': 'o', '3': 'e' };
+  const plain = String(name || '').normalize('NFKD').toLowerCase().replace(/[\p{M}\p{Cf}]/gu, '').replace(/[^a-z]/gu, c => LOOKALIKES[c] || c);
+  // "hook me" however it is spaced, starting a word and with "me" ending one, or run together with
+  // anything after it. A real name such as "Shook Mensah" or "Hook Mensah" is fine.
+  return /(?:^|[^a-z])(?:the|official|real|admin|team|my)?(?:h[^a-z]*o[^a-z]*o[^a-z]*(?:o[^a-z]*)*k[^a-z]*m[^a-z]*e(?![a-z])|hoo+kme)/.test(plain);
 }
 function memberName(name, fallback) { return !name || looksLikeTheApp(name) ? fallback : String(name); }
 
@@ -2544,7 +2630,9 @@ app.post('/payment/verify', requireAuth, async (req, res) => {
       tier: Number(tier),
       payment
     });
-    return res.json({ success: true, alreadyProcessed: !granted });
+    // The level they have now: a lower plan waits until a higher one ends.
+    const now = (await db.collection('users').doc(req.user.uid).get()).data() || {};
+    return res.json({ success: true, alreadyProcessed: !granted, level: vipLevelOf(now) });
   } catch (err) {
     console.error('Payment verification error:', err.message);
     if (/amount or currency/i.test(err.message || '')) {
@@ -3166,6 +3254,7 @@ const USERNAME_TAKEN_MSG = 'That username is taken. Try one of these, or add a f
 const RESERVED_USERNAMES = new Set(['admin', 'administrator', 'hookme', 'hookmebysam', 'hook_me_by_sam',
   'support', 'help', 'official', 'moderator', 'mod', 'staff', 'system', 'security', 'team', 'root',
   'null', 'undefined', 'user', 'username', 'me', 'settings', 'account']);
+const reservedUsername = (name) => RESERVED_USERNAMES.has(name) || looksLikeTheApp(name);
 // Lower-case, no leading @. Returns '' when it doesn't fit the rule.
 function normalizeUsername(raw) {
   const v = String(raw == null ? '' : raw).trim().replace(/^@+/, '').toLowerCase();
@@ -3207,7 +3296,7 @@ async function suggestUsernames(seed, uid, count = 4) {
     `the_${base}`, `${base}_${rnd(100, 999)}`, `${base}${rnd(10, 99)}`, `its_${base}`, `${base}_${rnd(1000, 9999)}`,
     `${base}${rnd(1000, 9999)}`, `${base}_x`];
   const candidates = [...new Set(raw.map(c => c.slice(0, 30)))]
-    .filter(c => normalizeUsername(c) === c && !RESERVED_USERNAMES.has(c));
+    .filter(c => normalizeUsername(c) === c && !reservedUsername(c));
   const free = await freeUsernames(candidates, uid);
   return free.slice(0, count);
 }
@@ -3247,7 +3336,7 @@ app.post('/usernames/check', async (req, res) => {
     }
     const name = normalizeUsername(wanted);
     if (!name) return res.json({ available: false, code: 'invalid', error: USERNAME_RULE_MSG, suggestions: [] });
-    if (RESERVED_USERNAMES.has(name)) {
+    if (reservedUsername(name)) {
       return res.json({ available: false, code: 'reserved', error: 'That username is reserved. Try another one.', suggestions: await suggestUsernames(nameSeed || name, '') });
     }
     if (await otherAccountWithUsername(name, '')) {
@@ -3265,7 +3354,7 @@ app.post('/usernames/claim', requireAuth, async (req, res) => {
   const uid = req.user.uid;
   const name = normalizeUsername(req.body?.username);
   if (!name) return res.status(400).json({ code: 'invalid', error: USERNAME_RULE_MSG });
-  if (RESERVED_USERNAMES.has(name)) return res.status(409).json({ code: 'reserved', error: 'That username is reserved. Try another one.' });
+  if (reservedUsername(name)) return res.status(409).json({ code: 'reserved', error: 'That username is reserved. Try another one.' });
   if (!rateLimit(`username-claim:${uid}`, 20, 10 * 60 * 1000)) {
     return res.status(429).json({ error: 'Too many tries. Please wait a few minutes and try again.' });
   }
@@ -4154,17 +4243,13 @@ function newReferralCode() {
   const bytes = crypto.randomBytes(6);
   return [...bytes].map(b => REFERRAL_ALPHABET[b % REFERRAL_ALPHABET.length]).join('');
 }
-function extendGold(userData, days) {
-  const now = Date.now();
-  const expiry = userData.vipExpiry?.toMillis ? userData.vipExpiry.toMillis() : 0;
-  const active = userData.isVip === true && expiry > now;
-  const level = active && VIP_RANK[userData.vipLevel] >= VIP_RANK.gold ? userData.vipLevel : 'gold';
-  return {
-    isVip: true,
-    vipLevel: level,
-    vipExpiry: admin.firestore.Timestamp.fromMillis(Math.max(now, expiry) + days * 24 * 3600 * 1000),
-    ...(active ? {} : { vipPlan: 'Invite reward', vipTier: 0 })
-  };
+// Invite days go to the level in use when it is Gold or Platinum, otherwise to Gold.
+function addInviteDays(m, days) {
+  const now = membership.status(m, Date.now());
+  const level = now && VIP_RANK[now.level] >= VIP_RANK.gold ? now.level : 'gold';
+  m.bank[level] = (m.bank[level] || 0) + days * 24 * 3600 * 1000;
+  if (!m.info[level]) m.info[level] = { tier: 0, plan: 'Invite reward', source: 'invite' };
+  return m;
 }
 
 app.get('/referral', requireAuth, async (req, res) => {
@@ -4227,14 +4312,15 @@ app.post('/referral/claim', requireAuth, async (req, res) => {
       if (!inviterSnap.exists || !meSnap.exists) return { missing: true };
       const inv = inviterSnap.data() || {};
       const rewardInviter = Number(inv.referralCount || 0) < REFERRAL_MAX && inv.suspended !== true;
+      const mine = await loadMembership(tx, uid, meSnap.data() || {});
+      const theirs = rewardInviter ? await loadMembership(tx, inviter, inv) : null;
       tx.set(claimRef, { inviter, invitee: uid, code, rewarded: rewardInviter, at: admin.firestore.FieldValue.serverTimestamp() });
-      tx.set(meRef, { referredBy: inviter, ...extendGold(meSnap.data() || {}, REFERRAL_DAYS_INVITEE) }, { merge: true });
+      saveMembership(tx, uid, meSnap.data() || {}, addInviteDays(mine, REFERRAL_DAYS_INVITEE), { referredBy: inviter });
       if (rewardInviter) {
-        tx.set(inviterRef, {
-          ...extendGold(inv, REFERRAL_DAYS_INVITER),
+        saveMembership(tx, inviter, inv, addInviteDays(theirs, REFERRAL_DAYS_INVITER), {
           referralCount: Number(inv.referralCount || 0) + 1,
           referralDays: Number(inv.referralDays || 0) + REFERRAL_DAYS_INVITER
-        }, { merge: true });
+        });
       }
       return { ok: true, rewardInviter };
     });
@@ -5120,7 +5206,7 @@ app.post('/calls/claim', callRequestBody, async (req, res) => {
       if (d.status !== 'ringing') return { taken: false, status: String(d.status || '') };
       tx.update(ref, { status: 'connecting', answeredAt: admin.firestore.FieldValue.serverTimestamp(), ...(claimToken ? { claimedBy: claimToken } : {}) });
       const call = {};
-      for (const k of ['offer', 'type', 'callType', 'callerId', 'callerName', 'calleeId']) if (d[k] !== undefined) call[k] = d[k];
+      for (const k of ['offer', 'type', 'callType', 'callerId', 'callerName', 'calleeId']) if (d[k] !== undefined) call[k] = k === 'callerName' ? memberName(d[k], 'Your match') : d[k];
       return { taken: true, call };
     });
     if (!out) return res.status(403).json({ error: 'Not your call.' });
@@ -5259,6 +5345,7 @@ app.post('/account/delete', requireAuth, async (req, res) => {
     await Promise.all([
       db.collection('users').doc(uid).delete().catch(err => { if (err.code !== 5) throw err; }),
       db.collection('public_profiles').doc(uid).delete().catch(err => { if (err.code !== 5) throw err; }),
+      db.collection('memberships').doc(uid).delete().catch(err => { if (err.code !== 5) throw err; }),
       db.collection('user_geo').doc(uid).delete().catch(err => { if (err.code !== 5) throw err; }),
       db.collection('voice_intros').doc(uid).delete().catch(err => { if (err.code !== 5) throw err; }),
       deleteStoragePrefixes([`stories/${uid}/`, `voicenotes/${uid}/`, `voice_intros/${uid}/`, ...matchMediaPrefixes])

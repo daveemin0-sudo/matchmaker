@@ -18,7 +18,7 @@ const read = (f) => fs.readFileSync(path.join(__dirname, '..', f), 'utf8');
 const sha = (t) => crypto.createHash('sha256').update(t).digest('hex');
 const DAY = 86400000;
 const ts = (d) => { const ms = Date.now() + d * DAY; return { toDate: () => new Date(ms), toMillis: () => ms }; };
-const daysLeft = (t) => Math.round(((t._date || t.toDate()).getTime() - Date.now()) / DAY);
+const daysLeft = (t) => Math.round((t.toDate().getTime() - Date.now()) / DAY);
 const ada = () => store.get('users/ada');
 const auth = () => {
   state.idTokens.tok = { uid: 'ada', email: 'ada@example.com' };
@@ -64,7 +64,7 @@ test('an old Google Play plan ending does not end a plan paid for on the website
   store.set('users/ada', { name: 'Ada', isVip: true, vipLevel: 'gold', vipExpiry: ts(2), vipSource: 'google_play', vipPlayToken: sha('old'), vipProductId: 'hookme_gold', vipAutoRenew: true });
   store.set('play_purchases/' + sha('old'), { uid: 'ada', productId: 'hookme_gold' });
   await payOnWebsite(2, 4500);
-  assert.equal(ada().vipSource, 'paystack');
+  assert.equal(daysLeft(ada().vipExpiry) >= 30, true, 'the 2 Google Play days, then the month');
   state.playSubscriptions = { old: playSub('hookme_gold', -1, { subscriptionState: 'SUBSCRIPTION_STATE_EXPIRED' }) };
   const data = Buffer.from(JSON.stringify({ version: '1.0', packageName: 'com.hookmebysam.app', subscriptionNotification: { notificationType: 13, purchaseToken: 'old', subscriptionId: 'hookme_gold' } })).toString('base64');
   const r = await h.request('POST', '/play/rtdn?token=rtdn-secret-unit', { message: { data, messageId: 'm-1' } });
@@ -75,7 +75,7 @@ test('an old Google Play plan ending does not end a plan paid for on the website
 
 test('moving down a plan in Google Play takes effect; the same lower plan bought on its own does not', async () => {
   store.set('users/ada', { name: 'Ada', isVip: true, vipLevel: 'platinum', vipExpiry: ts(20), vipSource: 'google_play', vipPlayToken: sha('plat') });
-  state.playSubscriptions = { plus: playSub('hookme_plus', 40, { linkedPurchaseToken: 'plat' }), alone: playSub('hookme_plus', 40) };
+  state.playSubscriptions = { plus: playSub('hookme_plus', 41, { linkedPurchaseToken: 'plat' }), alone: playSub('hookme_plus', 40) };
   assert.equal((await playVerify('hookme_plus', 'alone')).json.level, 'platinum');
   assert.equal((await playVerify('hookme_plus', 'plus')).json.level, 'plus');
   assert.equal(ada().vipLevel, 'plus');
@@ -107,8 +107,8 @@ const ruleOf = (file, name) => {
 };
 test('the app\'s own name can\'t be used as a member\'s name; real names can, in the app and on the server', () => {
   for (const f of [ruleOf('webhook-server/index.js', 'looksLikeTheApp'), ruleOf('script.js', 'nameLooksLikeTheApp')]) {
-    for (const bad of ['Hook Me', 'Hook Me by Sam', 'HOOKME Support', 'HookMeSupport', 'H00k M3', 'Hook-Me.Team', 'Hóok Me', 'Admin Hook Me by Sam']) assert.equal(f(bad), true, bad);
-    for (const ok of ['Ada', 'Sam', 'Shook Mensah', 'Brook Mercy', 'Hook Mensah', 'Chukwuemeka', '', null]) assert.equal(f(ok), false, String(ok));
+    for (const bad of ['Hook Me', 'Hook Me by Sam', 'HOOKME Support', 'HookMeSupport', 'H00k M3', 'Hook-Me.Team', 'Hóok Me', 'Admin Hook Me by Sam', 'Hооk Me Support', 'HookMeSecurity', 'HookMeNigeria', 'TheHookMe', 'Hoook Me', 'H o o k Me', 'Ho\u00adok Me', 'Hook\u2060Me', 'hookme_support', 'hook_me_official']) assert.equal(f(bad), true, bad);
+    for (const ok of ['Ada', 'Sam', 'Shook Mensah', 'Brook Mercy', 'Hook Mensah', 'Hook Mercy', 'Chukwuemeka', 'Hokmet', 'Аnna', 'chioma_m', '', null]) assert.equal(f(ok), false, String(ok));
   }
 });
 
@@ -123,19 +123,21 @@ test('a profile saved with the app\'s name is published as "User"; the admin acc
 });
 
 /* The app side of a plan change, with Google Play faked. */
-function playApp({ purchases = [], canReplace = true, vipProductId = '' } = {}) {
+function playApp({ purchases = [], canReplace = true, vipProductId = '', level = null, want = 'platinum', agree = true } = {}) {
   const src = read('script.js');
   const cut = (n) => { const at = src.indexOf(`async function ${n}(`); return src.slice(at, src.indexOf('\n}', at) + 2); };
-  const bought = [], toasts = [];
+  const bought = [], toasts = [], asked = [];
   const ctx = vm.createContext({
-    document: { getElementById: () => null }, appState: { selectedVipLevel: 'platinum', selectedPricingTier: 2, vipProductId },
+    document: { getElementById: () => null }, appState: { selectedVipLevel: want, selectedPricingTier: 2, vipProductId, vipSource: 'paystack' },
     fbAuth: { currentUser: { uid: 'ada' } }, PLAY_PRODUCT_FOR: { plus: 'hookme_plus', gold: 'hookme_gold', platinum: 'hookme_platinum' },
+    vipLevel: () => level, VIP_LEVEL_RANK: { plus: 1, gold: 2, platinum: 3 }, VIP_LEVEL_TITLE: { plus: 'Hook Me Plus', gold: 'Hook Me Gold', platinum: 'Hook Me Platinum' },
+    confirmDialog: async (d) => { asked.push(d.message); return agree; },
     nativePlugin: () => ({ queryActive: async () => ({ purchases, ...(canReplace ? { canReplace } : {}) }), purchase: async (o) => { bought.push(o); return { state: 'purchased', productId: o.productId, purchaseToken: 'new' }; } }),
     loadPlayProducts: async () => {}, playPlanFor: () => ({ offerToken: 'offer' }), _sha256Hex: async (v) => 'hash-' + v,
     verifyPlayPurchase: async () => ({}), _applyPlayResult: () => true, completeVipUpgrade() {}, selectPricingTier() {}, restorePlayPurchases() {}, showToast: (m) => toasts.push(m),
   });
   vm.runInContext(cut('currentPlayPurchase') + '\n' + cut('buyWithGooglePlay') + '\nthis.buy = buyWithGooglePlay;', ctx);
-  return { buy: ctx.buy, bought, toasts };
+  return { buy: ctx.buy, bought, toasts, asked };
 }
 const gold = (over = {}) => ({ productId: 'hookme_gold', purchaseToken: 'gold-1', state: 'purchased', accountId: 'hash-ada', ...over });
 
@@ -165,4 +167,24 @@ test('the Android app passes the old purchase on; Platinum members can extend fr
   const app = read('script.js');
   assert.match(app, /else openPaywall\('manage'\)/);
   assert.match(app, /const upgradeEntry = context === 'manage' \|\|/);
+});
+
+test('in the Android app, website days are never sold twice or wasted without saying so', async () => {
+  const same = playApp({ level: 'gold', want: 'gold' });
+  await same.buy();
+  assert.equal(same.bought.length, 1);
+  assert.match(same.asked[0], /days you already have are kept/);
+  const no = playApp({ level: 'gold', want: 'gold', agree: false });
+  await no.buy();
+  assert.equal(no.bought.length, 0);
+  const lower = playApp({ level: 'platinum', want: 'plus' });
+  await lower.buy();
+  assert.equal(lower.bought.length, 0);
+});
+
+test('usernames that pose as the app are refused', async () => {
+  for (const name of ['hookme_support', 'hookmesupport', 'hook_me_official']) {
+    const r = await h.request('POST', '/usernames/claim', { username: name }, auth());
+    assert.equal(r.status, 409, name);
+  }
 });

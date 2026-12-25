@@ -3032,6 +3032,7 @@ async function handleLogin() {
             // For Manage membership: whether a Google Play plan renews, and which Play plan it is.
             appState.vipAutoRenew = uData.vipAutoRenew === false ? false : (uData.vipAutoRenew === true ? true : null);
             appState.vipProductId = typeof uData.vipProductId === 'string' ? uData.vipProductId : '';
+            appState.vipPlayUntilMs = Number(uData.vipPlayUntilMs) || 0;
             appState.vipLevel = appState.isVip ? (['plus', 'gold', 'platinum'].includes(uData.vipLevel) ? uData.vipLevel : 'gold') : null;
             // A renewed Platinum plan gets a new end date; turning Incognito on again once a
             // session moves its end date along with the plan, so it doesn't lapse at the old one.
@@ -9904,6 +9905,7 @@ function patchChatRows(container, parts, sameChat) {
   const old = new Map();
   if (sameChat) (container._chatParts || []).forEach(p => {
     if (!p.els.length || p.els.some(el => el.parentNode !== container)) return; // cleared elsewhere
+    if (p.els.some(el => el.querySelector('img[data-fallback="1"]'))) return; // a photo that didn't load gets another try
     if (old.has(p.src)) old.get(p.src).push(p); else old.set(p.src, [p]);
   });
   const next = parts.filter(Boolean).map(src => {
@@ -10226,6 +10228,7 @@ function renderChatThread() {
         ontouchstart="handleMsgTouchStart(event, '${msgId}')"
         ontouchmove="handleMsgTouchMove(event, '${msgId}')"
         ontouchend="handleMsgTouchEnd(event, '${msgId}')"
+        ontouchcancel="handleMsgTouchEnd(event, '${msgId}')"
         onmousedown="handleMsgMouseDown(event, '${msgId}')"
         ondblclick="startReplyToMessage('${msgId}')">
         <div class="swipe-reply-icon">${ic('reply')}</div>
@@ -10621,7 +10624,8 @@ function handleMsgTouchEnd(e, msgId) {
   }
   const el = _swipeState.el;
   const touch = e.changedTouches ? e.changedTouches[0] : null;
-  const dx = touch ? (touch.clientX - _swipeState.startX) : 0;
+  // Taken over by the phone (a call, a system swipe): the bubble goes back, nothing else happens.
+  const dx = touch && e.type !== 'touchcancel' ? (touch.clientX - _swipeState.startX) : 0;
 
   if (_swipeState.isSwiping && dx >= 22) {
     if (navigator.vibrate) try { navigator.vibrate(30); } catch (_) {}
@@ -18184,8 +18188,11 @@ async function handleLogout(skipConfirm) {
 
 // The server hides these names from everyone else (looksLikeTheApp); saying so here is kinder.
 function nameLooksLikeTheApp(name) {
-  const plain = String(name || '').normalize('NFKD').toLowerCase().replace(/[\u0300-\u036f\u200b-\u200f]/g, '').replace(/0/g, 'o').replace(/3/g, 'e');
-  return /(?:^|[^a-z])hook[^a-z]*me(?:[^a-z]|$|bysam|support|official|team|admin|help|care|app)/.test(plain);
+  const LOOKALIKES = { 'а': 'a', 'е': 'e', 'о': 'o', 'к': 'k', 'м': 'm', 'н': 'h', 'һ': 'h', 'т': 't', 'с': 'c', 'р': 'p', 'ο': 'o', 'κ': 'k', 'μ': 'm', 'ε': 'e', 'η': 'h', '0': 'o', '3': 'e' };
+  const plain = String(name || '').normalize('NFKD').toLowerCase().replace(/[\p{M}\p{Cf}]/gu, '').replace(/[^a-z]/gu, c => LOOKALIKES[c] || c);
+  // "hook me" however it is spaced, starting a word and with "me" ending one, or run together with
+  // anything after it. A real name such as "Shook Mensah" or "Hook Mensah" is fine.
+  return /(?:^|[^a-z])(?:the|official|real|admin|team|my)?(?:h[^a-z]*o[^a-z]*o[^a-z]*(?:o[^a-z]*)*k[^a-z]*m[^a-z]*e(?![a-z])|hoo+kme)/.test(plain);
 }
 async function handleDeleteAccount() {
   if (!(await confirmDialog({ title: 'Delete your account?', message: 'Your profile, matches and messages are permanently deleted. This cannot be undone.', confirmLabel: 'Hold to delete account', danger: true, hold: true }))) return;
@@ -18250,13 +18257,16 @@ const VIP_LEVEL_PERKS = {
 };
 // "Active until 17 Jan 2027" for members, so they know when their plan ends (or renews on Play).
 function membershipUntilText() {
-  const ms = Number(appState.vipExpiryMs || 0);
+  const onPlay = appState.vipSource === 'google_play';
+  const ms = Number((onPlay && appState.vipPlayUntilMs) || appState.vipExpiryMs || 0);
   if (!ms || ms > Date.UTC(2090, 0, 1)) return '';
   const when = new Date(ms).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'Africa/Lagos' });
-  if (appState.vipSource === 'google_play') return appState.vipAutoRenew === false ? `Ends ${when}` : `Renews ${when} unless you cancel in Google Play`;
+  if (onPlay) return appState.vipAutoRenew === false ? `Ends ${when}` : `Renews ${when} unless you cancel in Google Play`;
   return `Active until ${when}`;
 }
 window.membershipUntilText = membershipUntilText;
+// A Google Play plan that will charge again, even while website or invite time is what's in use.
+function playPlanRenews() { return Boolean(appState.vipProductId && appState.vipAutoRenew === true && Number(appState.vipPlayUntilMs || 0) > Date.now()); }
 
 // Manage membership. A Google Play plan is changed or cancelled in Google Play's subscriptions
 // page (opened in the Play Store on Android, or in the browser). A plan paid on the website
@@ -18271,13 +18281,15 @@ window.playSubscriptionsUrl = playSubscriptionsUrl;
 function openManageMembership() {
   const level = vipLevel();
   if (!level) { openPaywall('settings'); return; }
-  const ms = Number(appState.vipExpiryMs || 0);
-  const when = ms && ms < Date.UTC(2090, 0, 1) ? new Date(ms).toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'Africa/Lagos' }) : '';
   const fromPlay = appState.vipSource === 'google_play';
+  const alsoPlay = !fromPlay && playPlanRenews();
+  const ms = Number((fromPlay && appState.vipPlayUntilMs) || appState.vipExpiryMs || 0);
+  const when = ms && ms < Date.UTC(2090, 0, 1) ? new Date(ms).toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'Africa/Lagos' }) : '';
   const endLine = !when ? '' : fromPlay
     ? (appState.vipAutoRenew === false ? `Ends on ${when}. It won’t renew.` : `Renews on ${when}.`)
+    : alsoPlay ? `Active until ${when}. You also have a Google Play plan, which renews and is charged separately.`
     : `Active until ${when}. It doesn’t renew by itself, so nothing more is charged.`;
-  const tip = fromPlay
+  const tip = fromPlay || alsoPlay
     ? 'Cancel, switch plan or change how you pay in Google Play. If you cancel, you keep your plan until the end date.'
     : 'To keep your plan going or move up a level, pick a new plan before the end date.';
   document.getElementById('manageMembershipSheet')?.remove();
@@ -18298,7 +18310,7 @@ function openManageMembership() {
   ov.querySelector('.manage-membership-plan b').textContent = VIP_LEVEL_TITLE[level];
   ov.querySelector('.manage-membership-end').textContent = endLine;
   ov.querySelector('.manage-membership-tip').textContent = tip;
-  ov.querySelector('[data-act="manage"]').textContent = fromPlay ? 'Manage in Google Play' : 'Extend or change plan';
+  ov.querySelector('[data-act="manage"]').textContent = fromPlay || alsoPlay ? 'Manage in Google Play' : 'Extend or change plan';
   const close = () => { if (typeof dialogClosed === 'function') dialogClosed(ov); ov.remove(); };
   ov.addEventListener('click', e => {
     if (e.target === ov) return close();
@@ -18306,7 +18318,7 @@ function openManageMembership() {
     if (act === 'close') close();
     if (act === 'manage') {
       close();
-      if (fromPlay) { try { window.open(playSubscriptionsUrl(appState.vipProductId), '_blank', 'noopener'); } catch (_) {} }
+      if (fromPlay || alsoPlay) { try { window.open(playSubscriptionsUrl(appState.vipProductId), '_blank', 'noopener'); } catch (_) {} }
       else openPaywall('manage');
     }
   });
@@ -18779,11 +18791,21 @@ async function simulatePurchase() {
   const { price, name } = PAYWALL_PLANS[tier];
   const resetCta = () => { selectPricingTier(appState.selectedPricingTier); if (btn) { btn.disabled = false; btn.removeAttribute('aria-busy'); } };
 
-  // The same level adds to the days left. Another level starts now, so say what is given up.
-  const now = vipLevel(), chosen = appState.selectedVipLevel || 'gold', ends = membershipUntilText();
-  if (now && now !== chosen && ends) {
-    const ok = await confirmDialog({ title: `Change to ${VIP_LEVEL_TITLE[chosen]}?`, confirmLabel: 'Change plan',
-      message: `It starts as soon as you pay and replaces ${VIP_LEVEL_TITLE[now]} (${ends.charAt(0).toLowerCase()}${ends.slice(1)}). The days you have left aren’t carried over.` });
+  // A Google Play plan that renews would be charged as well as this, so it is changed there instead.
+  if (playPlanRenews()) {
+    const go = await confirmDialog({ title: 'You have a Google Play plan', confirmLabel: 'Open Google Play',
+      message: 'It renews by itself. Change or cancel it in Google Play first, so you’re not charged for two plans.' });
+    if (go) { try { window.open(playSubscriptionsUrl(appState.vipProductId), '_blank', 'noopener'); } catch (_) {} }
+    return;
+  }
+  // The same level adds to the days left. A higher one starts now and a lower one waits; either
+  // way the days already paid for are kept.
+  const now = vipLevel(), chosen = appState.selectedVipLevel || 'gold';
+  if (now && now !== chosen && membershipUntilText()) {
+    const up = VIP_LEVEL_RANK[chosen] > VIP_LEVEL_RANK[now];
+    const ok = await confirmDialog({ title: up ? `Move up to ${VIP_LEVEL_TITLE[chosen]}?` : `Add ${VIP_LEVEL_TITLE[chosen]} for later?`, confirmLabel: 'Continue',
+      message: up ? `It starts as soon as you pay. Your ${VIP_LEVEL_TITLE[now]} days are kept and carry on when it ends.`
+        : `You have ${VIP_LEVEL_TITLE[now]} now. ${VIP_LEVEL_TITLE[chosen]} starts when that ends.` });
     if (!ok) return;
   }
 
@@ -18799,7 +18821,7 @@ async function simulatePurchase() {
 
       resetCta();
       if (result.success) {
-        appState.vipLevel = appState.selectedVipLevel || 'gold';
+        appState.vipLevel = result.level || appState.selectedVipLevel || 'gold';
         completeVipUpgrade();
       }
     });
@@ -18868,6 +18890,15 @@ async function buyWithGooglePlay() {
     const accountId = await _sha256Hex(uid);
     const old = await currentPlayPurchase(accountId);
     if (old && !old.canReplace) { showToast('To change your plan, update Hook Me by Sam in the Play Store first. That way you’re never charged for two plans.', 'info', 7000); return; }
+    // Days from the website or an invite: a lower Google Play plan would run out underneath them, and
+    // the same or a higher one makes them wait, so say so before Google Play opens.
+    const now = vipLevel();
+    if (now && !old && appState.vipSource !== 'google_play') {
+      if (VIP_LEVEL_RANK[level] < VIP_LEVEL_RANK[now]) { showToast(`You have ${VIP_LEVEL_TITLE[now]} already. Get ${VIP_LEVEL_TITLE[level]} when it ends, so you don’t pay for days you can’t use.`, 'info', 7000); return; }
+      const ok = await confirmDialog({ title: `Start ${VIP_LEVEL_TITLE[level]} on Google Play?`, confirmLabel: 'Continue',
+        message: `It starts now and renews until you cancel. The ${VIP_LEVEL_TITLE[now]} days you already have are kept, and are used after your Google Play plan ends.` });
+      if (!ok) return;
+    }
     const p = await nativePlugin('HookBilling').purchase({ productId: PLAY_PRODUCT_FOR[level], offerToken: plan.offerToken, accountId, oldPurchaseToken: old ? old.purchaseToken : '' });
     if (p.state === 'pending') { showToast('Payment pending. Your membership starts as soon as Google Play confirms it.', 'info', 6000); return; }
     if (label) label.textContent = 'Confirming with Google Play…';

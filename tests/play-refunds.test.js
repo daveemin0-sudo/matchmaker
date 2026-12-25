@@ -158,7 +158,9 @@ test('a renewal moves the end date on; a payment on hold ends the plan and a rec
 
 test('a plan bought another way (Paystack) is never ended by a Play notification', async () => {
   await buy();
+  // As the release before membership records left it.
   store.set('users/ada', { ...user(), vipSource: 'paystack', vipPlayToken: null, isVip: true });
+  store.delete('memberships/ada');
   state.playSubscriptions['pt-1'] = sub({ subscriptionState: 'SUBSCRIPTION_STATE_EXPIRED', lineItems: [{ productId: 'hookme_platinum', expiryTime: inDays(-1) }] });
   await push(subNote('pt-1', 12));
   assert.equal(user().isVip, true);
@@ -209,7 +211,7 @@ test('members get Manage membership: Google Play\'s subscriptions page in the ap
   assert.match(html, /onclick="openManageMembership\(\)"/);
   assert.match(js, /https:\/\/play\.google\.com\/store\/account\/subscriptions\?/);
   assert.match(js, /q\.set\('sku', productId\)/);
-  assert.match(js, /fromPlay \? 'Manage in Google Play' : 'Extend or change plan'/);
+  assert.match(js, /fromPlay \|\| alsoPlay \? 'Manage in Google Play' : 'Extend or change plan'/);
   assert.match(js, /manageRow\.hidden = !myVipLevel/);
   assert.match(js, /appState\.vipAutoRenew === false \? `Ends \$\{when\}`/);
   const rules = read('firestore.rules');

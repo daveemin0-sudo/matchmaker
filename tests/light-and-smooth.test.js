@@ -14,7 +14,7 @@ const app = read('script.js');
 
 /* Just enough of a page for patchChatRows: each row's source is its own element. */
 function page() {
-  const make = (src) => ({ src, parentNode: null, get nextSibling() { const k = this.parentNode.childNodes; return k[k.indexOf(this) + 1] || null; },
+  const make = (src) => ({ src, parentNode: null, broken: false, querySelector() { return this.broken ? {} : null; }, get nextSibling() { const k = this.parentNode.childNodes; return k[k.indexOf(this) + 1] || null; },
     remove() { const k = this.parentNode.childNodes; k.splice(k.indexOf(this), 1); this.parentNode = null; } });
   const container = { childNodes: [], get firstChild() { return this.childNodes[0] || null; },
     insertBefore(el, at) { if (el.parentNode) el.remove(); const i = at ? this.childNodes.indexOf(at) : this.childNodes.length; this.childNodes.splice(i, 0, el); el.parentNode = this; } };
@@ -59,6 +59,17 @@ test('the typing dots stay under the newest message, and leave when another chat
   assert.deepEqual(p.rows(), ['a', 'b', 'typing']);
   p.patch(p.container, ['a', 'z'], false);
   assert.deepEqual(p.rows(), ['a', 'z']);
+});
+
+test('a row whose photo failed to load is built again, so the photo gets another try', () => {
+  const p = page();
+  p.patch(p.container, ['a', 'photo'], false);
+  const [a, photo] = p.container.childNodes;
+  photo.broken = true;
+  p.patch(p.container, ['a', 'photo'], true);
+  assert.equal(p.container.childNodes[0], a);
+  assert.notEqual(p.container.childNodes[1], photo);
+  assert.match(app, /ontouchcancel="handleMsgTouchEnd\(event/);
 });
 
 test('opening another chat never reuses a row from the last one', () => {
