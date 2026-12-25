@@ -184,10 +184,10 @@ test("the picks row draws tiles with the reason and hides when empty", () => {
   assert.equal(empty.els.dailyPicksSection.style.display, 'none');
 });
 
-test("Today's picks sits on the Matches screen above Likes you, styled for both themes", () => {
+test("Today's picks sits on the Matches screen, under Likes you, styled for both themes", () => {
   const picks = html.indexOf('id="dailyPicksSection"');
   const likes = html.indexOf('id="likesYouSection"');
-  assert.ok(picks > 0 && picks < likes);
+  assert.ok(likes > 0 && likes < picks);
   assert.match(html, /id="dailyPicksRow"/);
   for (const sel of ['.pick-tile-reason', '.pick-tile-verified', '.prompt-reply-btn', '.prompt-slot']) assert.ok(css.includes(sel), sel);
   assert.match(js, /if \(screenId === 'matches'\) \{[^}]*renderDailyPicks\(\)/);

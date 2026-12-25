@@ -1827,7 +1827,7 @@ window.loadPaystack = loadPaystack;
 
 async function triggerPaystackPayment(planName, amountInNaira, onSuccessCallback) {
   if (!fbAuth?.currentUser) {
-    showToast("Please sign in before purchasing VIP.", "error");
+    showToast("Sign in to get a membership.", "error");
     return;
   }
   if (!PAYSTACK_PUBLIC_KEY || PAYSTACK_PUBLIC_KEY.includes("REPLACE_WITH_YOUR_LIVE_PAYSTACK_PUBLIC_KEY")) {
@@ -1836,7 +1836,7 @@ async function triggerPaystackPayment(planName, amountInNaira, onSuccessCallback
   }
   const customerEmail = fbAuth.currentUser.email || window.currentUser?.email || (fbAuth.currentUser.phoneNumber ? `${fbAuth.currentUser.phoneNumber.replace(/[^0-9]/g, '')}@hookmebysam.com` : 'user@hookmebysam.com');
   if (!customerEmail) {
-    showToast("Add an email address to your account before purchasing VIP.", "error");
+    showToast("Add an email address to your account first, so we can send your receipt.", "error");
     return;
   }
   if (!(await loadPaystack())) {

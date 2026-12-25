@@ -40,23 +40,23 @@
   <link rel="preconnect" href="https://www.gstatic.com" crossorigin>
   <link rel="preconnect" href="https://firestore.googleapis.com" crossorigin>
   <link rel="preconnect" href="https://matchmaker-ohio.onrender.com" crossorigin>
-  <link rel="stylesheet" href="style.css?v=192.0">
-  <link rel="stylesheet" href="premium.css?v=192.0">
+  <link rel="stylesheet" href="style.css?v=193.0">
+  <link rel="stylesheet" href="premium.css?v=193.0">
   <link rel="preload" href="fonts/plus-jakarta-sans-latin-wght-normal.woff2" as="font" type="font/woff2" crossorigin>
-  <link rel="stylesheet" href="css/tokens.css?v=192.0">
-  <link rel="stylesheet" href="css/base.css?v=192.0">
-  <link rel="stylesheet" href="css/components.css?v=192.0">
-  <link rel="stylesheet" href="css/shell.css?v=192.0">
-  <link rel="stylesheet" href="css/auth.css?v=192.0">
-  <link rel="stylesheet" href="css/discovery.css?v=192.0">
-  <link rel="stylesheet" href="css/matches.css?v=192.0">
-  <link rel="stylesheet" href="css/paywall.css?v=192.0">
-  <link rel="stylesheet" href="css/inbox.css?v=192.0">
-  <link rel="stylesheet" href="css/chat.css?v=192.0">
-  <link rel="stylesheet" href="css/call.css?v=192.0">
-  <link rel="stylesheet" href="css/account.css?v=192.0">
-  <link rel="stylesheet" href="css/social.css?v=192.0">
-  <link rel="stylesheet" href="css/theme-bold.css?v=192.0">
+  <link rel="stylesheet" href="css/tokens.css?v=193.0">
+  <link rel="stylesheet" href="css/base.css?v=193.0">
+  <link rel="stylesheet" href="css/components.css?v=193.0">
+  <link rel="stylesheet" href="css/shell.css?v=193.0">
+  <link rel="stylesheet" href="css/auth.css?v=193.0">
+  <link rel="stylesheet" href="css/discovery.css?v=193.0">
+  <link rel="stylesheet" href="css/matches.css?v=193.0">
+  <link rel="stylesheet" href="css/paywall.css?v=193.0">
+  <link rel="stylesheet" href="css/inbox.css?v=193.0">
+  <link rel="stylesheet" href="css/chat.css?v=193.0">
+  <link rel="stylesheet" href="css/call.css?v=193.0">
+  <link rel="stylesheet" href="css/account.css?v=193.0">
+  <link rel="stylesheet" href="css/social.css?v=193.0">
+  <link rel="stylesheet" href="css/theme-bold.css?v=193.0">
   <meta name="theme-color" content="#0A0710" id="metaThemeColor">
   <!-- No automatic reload when an app update arrives: the service worker fetches the page,
        scripts and styles from the network first, so the app already opened on the newest code.
@@ -254,7 +254,7 @@
       <!-- =====================================================
            SCREEN: LOGIN
            ===================================================== -->
-      <div class="screen auth-screen login-poster" id="loginScreen">
+      <div class="screen auth-screen login-poster" id="loginScreen" data-view="start">
         <div class="auth-wrap">
           <!-- Sign in, "poster" design: the name in huge letters filled with silk art. -->
           <div class="auth-hero lp-hero">
@@ -273,6 +273,10 @@
             <svg class="i" aria-hidden="true"><use href="#i-gift"/></svg>
             <span>A friend invited you. <b>Create an account</b> and finish your profile to get <b>3 days of Gold</b> free.</span>
           </div>
+
+          <!-- Start page: new people first. The Google button (.auth-alt) sits between these two. -->
+          <div class="lp-start lp-start-new"><button type="button" class="btn btn-primary btn-lg btn-block" onclick="goToSignup()">Create an account</button></div>
+          <div class="lp-start lp-start-have"><button type="button" class="btn btn-ghost btn-lg btn-block" onclick="setLoginView('signin')">I already have an account</button></div>
 
           <div class="notice notice-danger" id="loginRateLimitBanner" role="alert" style="display:none">
             <svg class="i" aria-hidden="true"><use href="#i-circle-alert"/></svg>
@@ -439,13 +443,14 @@
             </div>
 
             <div class="field-error auth-error" id="signupError1" role="alert"></div>
-            <p class="auth-switch">Already have an account? <button type="button" class="btn btn-ghost btn-sm" onclick="goToLogin()">Sign in</button></p>
+            <p class="auth-switch">Already have an account? <button type="button" class="btn btn-ghost btn-sm" onclick="goToLogin('signin')">Sign in</button></p>
           </div>
 
           <!-- Step 2: Interests -->
           <div class="signup-step" id="signupStep2">
             <h1 class="signup-step-title">Your interests</h1>
             <p class="signup-step-sub">Pick up to 5. They show on your profile and help people start a conversation.</p>
+            <p class="field-hint" id="signupInterestCount" aria-live="polite">0 of 5 picked</p>
 
             <div class="interest-tags-grid" role="group" aria-label="Interests">
               <button type="button" class="chip chip-choice" aria-pressed="false" onclick="toggleInterest('Music 🎵', this)">Music</button>
@@ -481,7 +486,7 @@
             <div class="field" role="radiogroup" aria-labelledby="intentLabel">
               <span class="field-label" id="intentLabel">What are you looking for?</span>
               <div class="signup-intent-grid" id="signupIntentGrid">
-                <button type="button" class="choice signup-intent-pill selected" role="radio" aria-checked="true" data-intent="relationship" onclick="selectSignupIntent('relationship', this)">
+                <button type="button" class="choice signup-intent-pill" role="radio" aria-checked="false" data-intent="relationship" onclick="selectSignupIntent('relationship', this)">
                   <svg class="i" aria-hidden="true"><use href="#i-heart"/></svg>A serious relationship
                 </button>
                 <button type="button" class="choice signup-intent-pill" role="radio" aria-checked="false" data-intent="long-term dating" onclick="selectSignupIntent('long-term dating', this)">
@@ -751,6 +756,14 @@
             <div class="tile-row" id="storiesScroll" role="list"></div>
           </section>
 
+          <!-- People who liked me (count for everyone, faces with Gold) -->
+          <section class="likes-you-section" id="likesYouSection" aria-labelledby="likesYouHeading" style="display:none">
+            <div class="section-bar">
+              <h2 class="sec-title" id="likesYouHeading">Likes you <span class="count-badge" id="likesYouCount">0</span></h2>
+            </div>
+            <div class="likes-you-row" id="likesYouRow" role="list"></div>
+          </section>
+
           <!-- Today's picks: a small set of best matches, same all day, new tomorrow -->
           <section class="likes-you-section daily-picks-section" id="dailyPicksSection" aria-labelledby="dailyPicksHeading" style="display:none">
             <div class="section-bar">
@@ -760,22 +773,10 @@
             <div class="likes-you-row" id="dailyPicksRow" role="list"></div>
           </section>
 
-          <!-- People who liked me (count for everyone, faces with Gold) -->
-          <section class="likes-you-section" id="likesYouSection" aria-labelledby="likesYouHeading" style="display:none">
-            <div class="section-bar">
-              <h2 class="sec-title" id="likesYouHeading">Likes you <span class="count-badge" id="likesYouCount">0</span></h2>
-            </div>
-            <div class="likes-you-row" id="likesYouRow" role="list"></div>
-          </section>
-
           <!-- Mutual matches -->
           <section class="matches-section" aria-labelledby="matchesHeading">
             <div class="section-bar">
               <h2 class="sec-title" id="matchesHeading">Your matches <span class="count-badge count-badge-quiet" id="matchesCount">0</span></h2>
-              <button type="button" class="btn btn-ghost btn-sm" onclick="switchTab('chatsList')">
-                <svg class="i" aria-hidden="true"><use href="#i-message-circle"/></svg>
-                Open messages
-              </button>
             </div>
             <div class="match-grid" id="matchesGrid"></div>
           </section>
@@ -835,7 +836,7 @@
             </span>
           </button>
           <div class="chat-actions">
-            <button type="button" class="header-btn" onclick="startVideoCall()" aria-label="Video call">
+            <button type="button" class="chat-video-btn header-btn" onclick="startVideoCall()" aria-label="Video call">
               <svg class="i" aria-hidden="true"><use href="#i-video"/></svg>
             </button>
             <button type="button" class="header-btn" onclick="startVoiceCall()" aria-label="Voice call">
@@ -846,6 +847,7 @@
                 <svg class="i" aria-hidden="true"><use href="#i-ellipsis-vertical"/></svg>
               </button>
               <div class="menu chat-dropdown-menu" id="chatDropdownMenu" role="menu" style="display:none">
+                <button type="button" class="menu-item chat-menu-video" role="menuitem" onclick="startVideoCall()"><svg class="i" aria-hidden="true"><use href="#i-video"/></svg>Video call</button>
                 <button type="button" class="menu-item" role="menuitem" onclick="viewCurrentMatchProfile()"><svg class="i" aria-hidden="true"><use href="#i-user"/></svg>View profile</button>
                 <button type="button" class="menu-item" role="menuitem" onclick="toggleChatAiAssistant()" id="chatAiAssistBtn"><svg class="i" aria-hidden="true"><use href="#i-lightbulb"/></svg>Conversation starters</button>
                 <button type="button" class="menu-item" role="menuitem" onclick="openChatSearch()"><svg class="i" aria-hidden="true"><use href="#i-search"/></svg>Search in chat</button>
@@ -1237,12 +1239,6 @@
                 </span>
                 <span class="btn btn-gold btn-sm" id="hkVipCtaBtn" aria-hidden="true">See plans</span>
               </button>
-              <button type="button" class="row" onclick="switchTab('matches')">
-                <span class="row-icon"><svg class="i" aria-hidden="true"><use href="#i-heart"/></svg></span>
-                <span class="row-body"><span class="row-title">Matches</span></span>
-                <span class="count-badge count-badge-quiet" id="statMatches">0</span>
-                <svg class="i row-trail" aria-hidden="true"><use href="#i-chevron-right"/></svg>
-              </button>
               <button type="button" class="row" onclick="openSafetyToolkitModal()">
                 <span class="row-icon"><svg class="i" aria-hidden="true"><use href="#i-shield-check"/></svg></span>
                 <span class="row-body"><span class="row-title">Safety centre</span></span>
@@ -1287,7 +1283,7 @@
 
             <div class="profile-completeness-card" id="profileCompletenessCard">
               <div class="completeness-header">
-                <span class="completeness-title">Profile completeness</span>
+                <span class="completeness-title">Profile strength</span>
                 <span class="completeness-pct" id="profileCompletenessPct">0%</span>
               </div>
               <div class="meter"><div class="meter-fill" id="profileCompletenessFill" style="width:0%"></div></div>
@@ -1548,44 +1544,20 @@
                 <span class="row-body"><span class="row-title">Phone number</span><span class="row-sub" id="settingsPhoneSub">Add and verify your number</span></span>
                 <svg class="i row-trail" aria-hidden="true"><use href="#i-chevron-right"/></svg>
               </button>
+              <button type="button" class="row" onclick="openDiscoveryFilterModal()">
+                <span class="row-icon"><svg class="i" aria-hidden="true"><use href="#i-sliders-horizontal"/></svg></span>
+                <span class="row-body"><span class="row-title">Who you see in Discover</span><span class="row-sub" id="settingsDiscoverySub">Distance and age</span></span>
+                <svg class="i row-trail" aria-hidden="true"><use href="#i-chevron-right"/></svg>
+              </button>
             </div>
           </section>
 
-          <section class="acct-group" aria-labelledby="setGrpDiscovery">
-            <h2 class="section-label" id="setGrpDiscovery">Discovery</h2>
-            <div class="acct-card list">
-              <div class="row acct-slider-row">
-                <div class="acct-slider">
-                  <div class="acct-slider-head">
-                    <label class="row-title" for="distanceSlider">Maximum distance</label>
-                    <output class="acct-value" id="distanceLabel" for="distanceSlider">50 km</output>
-                  </div>
-                  <input class="range" id="distanceSlider" type="range" min="2" max="200" value="50" oninput="updateDistanceSetting()">
-                </div>
-              </div>
-              <div class="row acct-slider-row">
-                <div class="acct-slider">
-                  <div class="acct-slider-head">
-                    <span class="row-title" id="ageRangeTitle">Age range</span>
-                    <output class="acct-value" id="ageRangeLabel">18–50</output>
-                  </div>
-                  <div class="acct-slider-pair" role="group" aria-labelledby="ageRangeTitle">
-                    <label class="acct-mini" for="minAgeSlider">Youngest</label>
-                    <input class="range" id="minAgeSlider" type="range" min="18" max="79" value="18" oninput="updateAgeSetting()">
-                    <label class="acct-mini" for="maxAgeSlider">Oldest</label>
-                    <input class="range" id="maxAgeSlider" type="range" min="19" max="80" value="50" oninput="updateAgeSetting()">
-                  </div>
-                </div>
-              </div>
-            </div>
-          </section>
-
-          <section class="acct-group" aria-labelledby="setGrpApp">
-            <h2 class="section-label" id="setGrpApp">App</h2>
+          <section class="acct-group" aria-labelledby="setGrpLook">
+            <h2 class="section-label" id="setGrpLook">Appearance</h2>
             <div class="acct-card list">
               <div class="row row-stack" id="settingsThemeRow">
                 <span class="row-icon"><svg class="i" aria-hidden="true"><use href="#i-moon"/></svg></span>
-                <span class="row-body"><span class="row-title" id="themeRowTitle">Theme</span><span class="row-sub" id="themeLabel">Follows your phone</span>
+                <span class="row-body"><span class="row-title" id="themeRowTitle">Light or dark</span><span class="row-sub" id="themeLabel">Follows your phone</span>
                   <span class="seg settings-seg" role="radiogroup" aria-labelledby="themeRowTitle">
                     <button type="button" role="radio" data-theme-pref="system" aria-checked="true" onclick="setThemePreference('system')">Automatic</button>
                     <button type="button" role="radio" data-theme-pref="light" aria-checked="false" onclick="setThemePreference('light')">Light</button>
@@ -1595,7 +1567,7 @@
               </div>
               <button type="button" class="row" id="settingsAppThemeRow" onclick="openThemesPage()">
                 <span class="row-icon"><svg class="i" aria-hidden="true"><use href="#i-sparkles"/></svg></span>
-                <span class="row-body"><span class="row-title">App theme</span><span class="row-sub" id="appThemeLabel">Midnight Rose</span></span>
+                <span class="row-body"><span class="row-title">Colour theme</span><span class="row-sub" id="appThemeLabel">Midnight Rose</span></span>
                 <svg class="i row-chev" aria-hidden="true"><use href="#i-chevron-right"/></svg>
               </button>
               <button type="button" class="row" id="settingsTextSizeRow" onclick="openTextSizeSheet()">
@@ -1605,7 +1577,7 @@
               </button>
               <div class="row row-stack" id="settingsWallpaperRow">
                 <span class="row-icon"><svg class="i" aria-hidden="true"><use href="#i-image"/></svg></span>
-                <span class="row-body"><span class="row-title" id="wallpaperTitle">Chat wallpaper</span><span class="row-sub">Changes with light and dark theme</span>
+                <span class="row-body"><span class="row-title" id="wallpaperTitle">Chat wallpaper</span><span class="row-sub">Behind your messages</span>
                   <span class="wp-swatches" role="radiogroup" aria-labelledby="wallpaperTitle">
                     <button type="button" class="wp-swatch" role="radio" data-wp="doodle" aria-checked="true" onclick="setChatWallpaper('doodle')"><span class="wp-swatch-tile" aria-hidden="true"></span>Doodles</button>
                     <button type="button" class="wp-swatch" role="radio" data-wp="plain" aria-checked="false" onclick="setChatWallpaper('plain')"><span class="wp-swatch-tile" aria-hidden="true"></span>Plain</button>
@@ -1616,16 +1588,12 @@
                   </span>
                 </span>
               </div>
-              <div class="row row-stack" id="settingsDataSaverRow">
-                <span class="row-icon"><svg class="i" aria-hidden="true"><use href="#i-wifi-off"/></svg></span>
-                <span class="row-body"><span class="row-title" id="dataSaverTitle">Data saver</span><span class="row-sub" id="dataSaverLabel">Turns on by itself when the connection is slow</span>
-                  <span class="seg settings-seg" role="radiogroup" aria-labelledby="dataSaverTitle">
-                    <button type="button" role="radio" class="active" data-saver-pref="auto" aria-checked="true" onclick="setDataSaverPreference('auto')">Automatic</button>
-                    <button type="button" role="radio" data-saver-pref="on" aria-checked="false" onclick="setDataSaverPreference('on')">On</button>
-                    <button type="button" role="radio" data-saver-pref="off" aria-checked="false" onclick="setDataSaverPreference('off')">Off</button>
-                  </span>
-                </span>
-              </div>
+            </div>
+          </section>
+
+          <section class="acct-group" aria-labelledby="setGrpCalls">
+            <h2 class="section-label" id="setGrpCalls">Notifications, calls and data</h2>
+            <div class="acct-card list">
               <button type="button" class="row" id="settingsNotifRow" onclick="handleNotifRowClick()">
                 <span class="row-icon"><svg class="i" aria-hidden="true"><use href="#i-bell"/></svg></span>
                 <span class="row-body"><span class="row-title">Notifications</span><span class="row-sub" id="settingsNotifSub">Checking…</span></span>
@@ -1646,6 +1614,16 @@
                 <span class="row-body"><span class="row-title">Video call quality</span><span class="row-sub" id="videoQualitySubtext">1080p (uses more data)</span></span>
                 <svg class="i row-trail" aria-hidden="true"><use href="#i-chevron-right"/></svg>
               </button>
+              <div class="row row-stack" id="settingsDataSaverRow">
+                <span class="row-icon"><svg class="i" aria-hidden="true"><use href="#i-wifi-off"/></svg></span>
+                <span class="row-body"><span class="row-title" id="dataSaverTitle">Data saver</span><span class="row-sub" id="dataSaverLabel">Turns on by itself when the connection is slow</span>
+                  <span class="seg settings-seg" role="radiogroup" aria-labelledby="dataSaverTitle">
+                    <button type="button" role="radio" class="active" data-saver-pref="auto" aria-checked="true" onclick="setDataSaverPreference('auto')">Automatic</button>
+                    <button type="button" role="radio" data-saver-pref="on" aria-checked="false" onclick="setDataSaverPreference('on')">On</button>
+                    <button type="button" role="radio" data-saver-pref="off" aria-checked="false" onclick="setDataSaverPreference('off')">Off</button>
+                  </span>
+                </span>
+              </div>
             </div>
           </section>
 
@@ -1691,6 +1669,12 @@
                 <span class="row-body"><span class="row-title">Blur explicit photos</span><span class="row-sub">Photos that may contain nudity are blurred until you tap to view</span></span>
                 <span class="switch"><input type="checkbox" id="toggleBlurExplicit" checked onchange="setNsfwBlurEnabled(this.checked)" aria-label="Blur explicit photos"><span class="track"></span></span>
               </label>
+            </div>
+          </section>
+
+          <section class="acct-group" aria-labelledby="setGrpLegal">
+            <h2 class="section-label" id="setGrpLegal">Legal</h2>
+            <div class="acct-card list">
               <button type="button" class="row" onclick="showLegalModal('privacy')">
                 <span class="row-icon"><svg class="i" aria-hidden="true"><use href="#i-lock"/></svg></span>
                 <span class="row-body"><span class="row-title">Privacy Policy</span><span class="row-sub">What we collect and your rights</span></span>
@@ -1698,7 +1682,12 @@
               </button>
               <button type="button" class="row" onclick="showLegalModal('terms')">
                 <span class="row-icon"><svg class="i" aria-hidden="true"><use href="#i-file"/></svg></span>
-                <span class="row-body"><span class="row-title">Terms and Community Guidelines</span><span class="row-sub">The rules for using Hook Me by Sam</span></span>
+                <span class="row-body"><span class="row-title">Terms of Service</span><span class="row-sub">The rules for using Hook Me by Sam</span></span>
+                <svg class="i row-trail" aria-hidden="true"><use href="#i-chevron-right"/></svg>
+              </button>
+              <button type="button" class="row" onclick="showLegalModal('guidelines')">
+                <span class="row-icon"><svg class="i" aria-hidden="true"><use href="#i-users"/></svg></span>
+                <span class="row-body"><span class="row-title">Community Guidelines</span><span class="row-sub">How we treat each other here</span></span>
                 <svg class="i row-trail" aria-hidden="true"><use href="#i-chevron-right"/></svg>
               </button>
             </div>
@@ -1718,8 +1707,7 @@
 
           <footer class="acct-foot">
             <nav class="acct-foot-links" aria-label="Legal">
-              <!-- Terms and Privacy are rows just above; not repeated here. -->
-              <button type="button" class="link-btn" onclick="showLegalModal('guidelines')">Community Guidelines</button>
+              <!-- Terms, Privacy and Community Guidelines are rows just above; not repeated here. -->
               <button type="button" class="link-btn" onclick="showLegalModal('copyright')">Copyright</button>
               <a class="link-btn" href="/contact">Contact</a>
             </nav>
@@ -1743,7 +1731,7 @@
         <span class="nav-label">Discover</span>
       </button>
       <button type="button" class="nav-tab" data-tab="matches" onclick="switchTab('matches')" aria-label="Matches">
-        <span class="nav-icon-wrap"><svg class="i" aria-hidden="true"><use href="#i-heart"/></svg></span>
+        <span class="nav-icon-wrap"><svg class="i" aria-hidden="true"><use href="#i-heart"/></svg><span class="nav-count-badge count-badge" id="matchesNavBadge" style="display:none">0</span></span>
         <span class="nav-label">Matches</span>
       </button>
       <button type="button" class="nav-tab" data-tab="chatsList" onclick="switchTab('chatsList')" aria-label="Messages">
@@ -1803,13 +1791,13 @@
             <button type="button" class="plan is-selected" id="pricingCard2" role="radio" aria-checked="true" onclick="selectPricingTier(2)">
               <span class="plan-name">1 month</span>
               <span class="plan-price" id="planPrice2">₦4,500</span>
-              <span class="plan-note" id="planNote2">₦1,125 a week</span>
+              <span class="plan-note" id="planNote2">₦1,050 a week</span>
             </button>
             <button type="button" class="plan" id="pricingCard3" role="radio" aria-checked="false" onclick="selectPricingTier(3)">
               <span class="plan-badge plan-badge-value">Best value</span>
               <span class="plan-name">3 months</span>
               <span class="plan-price" id="planPrice3">₦10,500</span>
-              <span class="plan-note" id="planNote3">₦3,500 a month</span>
+              <span class="plan-note" id="planNote3">₦810 a week</span>
             </button>
           </div>
 
@@ -1885,7 +1873,7 @@
           <div class="ctl" role="group" aria-labelledby="filterIntentLabel">
             <div class="ctl-head">
               <span class="ctl-label" id="filterIntentLabel">Looking for</span>
-              <span class="acct-value acct-value-sm" id="filterIntentVal">Open to all</span>
+              <span class="acct-value acct-value-sm" id="filterIntentVal">Anyone</span>
             </div>
             <div class="chip-row" id="filterIntentChips">
               <button type="button" class="chip chip-choice filter-chip active" aria-pressed="true" data-intent="all" onclick="selectFilterIntent('all', this)">Anyone</button>
@@ -2307,7 +2295,7 @@
   <!-- Paystack Inline Payment Gateway SDK -->
 
   <!-- Firebase v9 Compat SDKs (Auth, Firestore, Storage) -->
-  <script src="legal-content.js?v=192.0" defer></script>
+  <script src="legal-content.js?v=193.0" defer></script>
   <script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-app-compat.js"></script>
   <script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-auth-compat.js"></script>
   <script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-firestore-compat.js"></script>
@@ -2315,13 +2303,13 @@
   <script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-storage-compat.js"></script>
 
   <!-- Firebase & Paystack Adapter Module -->
-  <script src="firebase-config.js?v=192.0"></script>
+  <script src="firebase-config.js?v=193.0"></script>
 
   <!-- Main Application Logic -->
-  <script src="script.js?v=192.0"></script>
-  <script src="photo-editor.js?v=192.0"></script>
-  <script src="stickers.js?v=192.0"></script>
-  <script src="profile-view.js?v=192.0"></script>
+  <script src="script.js?v=193.0"></script>
+  <script src="photo-editor.js?v=193.0"></script>
+  <script src="stickers.js?v=193.0"></script>
+  <script src="profile-view.js?v=193.0"></script>
 
     <!-- =====================================================
          MODAL: PREVIEW AS MATCH (Interactive Discovery Card Preview)

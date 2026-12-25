@@ -66,7 +66,7 @@ test('round 2: Discover bar without the report flag, one demo notice, chat keeps
   const css = read('css/theme-bold.css');
   assert.match(css, /\.app-shell:has\(#chatScreen\.active\) #demoModeBanner \{ display: none !important; \}/);
   assert.match(css, /\.chat-send-btn, \.chat-mic-btn \{ display: flex !important; align-items: center; justify-content: center; \}/);
-  assert.match(css, /@media \(max-width: 400px\) \{\s*\.main-header-logo \.brand-word b \{ display: none; \}/);
+  assert.match(css, /@media \(max-width: 379px\) \{\s*\.main-header-logo \.brand-word b \{ display: none; \}/);
 });
 
 test('round 3: no action buttons over the empty Discover, VIP pill off the app name, slim call lines', () => {

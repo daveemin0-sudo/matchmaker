@@ -521,6 +521,7 @@ if (document.readyState === 'loading') {
 // The second run must not blank anything the first one already showed (that was the
 // "loads, goes blank, loads again" effect), and one-time setup only happens once.
 function initMainApp() {
+  setTimeout(() => { try { checkNewLikes(); } catch (_) {} }, 4000); // after the first screen is up
   if (typeof initUserPresenceTracking === 'function') initUserPresenceTracking();
   const firstRun = !window.__mainAppStarted;
   window.__mainAppStarted = true;
@@ -1742,15 +1743,15 @@ function updateHeader(screenId) {
 
   // Exact icon scoping:
   setHeaderBtnVisible(filterBtn, screenId === 'discovery');
-  setHeaderBtnVisible(searchBtn, screenId === 'discovery' || screenId === 'matches');
+  setHeaderBtnVisible(searchBtn, screenId === 'matches');
   setHeaderBtnVisible(matchBtn, screenId === 'discovery');
   // Report lives on each profile (card menu and profile sheet), not in the Discover bar.
   setHeaderBtnVisible(reportBtn, false);
-  setHeaderBtnVisible(upgradeBtn, screenId === 'discovery' || screenId === 'matches');
+  setHeaderBtnVisible(upgradeBtn, screenId === 'matches' && !hasVipLevel('platinum'));
   const showBoost = screenId === 'discovery' && appState.isLoggedIn;
   setHeaderBtnVisible(document.getElementById('boostHeaderBtn'), showBoost);
   document.getElementById('appHeader')?.classList.toggle('has-boost', showBoost);
-  if (screenId === 'matches') { refreshLikesYou(); if (typeof renderDailyPicks === 'function') renderDailyPicks(); }
+  if (screenId === 'matches') { updateLikesNavBadge(); refreshLikesYou(); if (typeof renderDailyPicks === 'function') renderDailyPicks(); }
   // Settings live under Profile (four tabs): a gear in Profile's top bar.
   setHeaderBtnVisible(settingsBtn, screenId === 'profile');
   syncHeaderScrollLine();
@@ -2455,7 +2456,20 @@ function closeAnyOpenModal() {
   // Photo editor over the send preview: back leaves the editor, keeping the photo as it was.
   if (window.PhotoEditor && window.PhotoEditor._state()) { window.PhotoEditor.close(); return true; }
   if (typeof _selectMode !== 'undefined' && _selectMode) { exitSelectMode(); return true; }
+  // A photo about to be sent, the emoji panel, or a voice note being recorded: back deals with
+  // that and stays in the chat.
+  const presend = document.getElementById('mediaSendPreview');
+  if (presend && presend.style.display !== 'none') { closeMediaPreview(); return true; }
+  if (appState.isRecording) {
+    confirmDialog({ title: 'Discard this voice note?', confirmLabel: 'Discard', cancelLabel: 'Keep recording', danger: true })
+      .then(yes => { if (yes && appState.isRecording) cancelVoiceRecording(); });
+    return true;
+  }
+  if (document.getElementById('emojiPickerPanel')?.style.display === 'flex') { closeEmojiPicker(); return true; }
   const _tp = document.getElementById('themesPage'); if (_tp) { _tp.querySelector('[data-act="close"]')?.click(); return true; }
+  // Sign-in form: back to the start page.
+  const loginEl = document.getElementById('loginScreen');
+  if (loginEl?.classList.contains('active') && loginEl.dataset.view === 'signin' && !knownOnThisPhone()) { setLoginView('start'); return true; }
   // 0. Reaction picker / action sheet popup
   if (document.getElementById('reactionPickerPopup') || document.querySelector('.msg-action-backdrop') || (typeof _reactionPickerOpen !== 'undefined' && _reactionPickerOpen)) {
     if (typeof closeReactionPicker === 'function') closeReactionPicker();
@@ -2936,6 +2950,8 @@ function checkPasswordMatch() {
 }
 window.checkPasswordMatch = checkPasswordMatch;
 
+const OFFLINE_SIGN_IN_MESSAGE = 'We can’t connect right now. Check your internet and try again.';
+const WRONG_SIGN_IN_CODES = ['auth/wrong-password', 'auth/user-not-found', 'auth/invalid-credential', 'auth/invalid-login-credentials', 'auth/invalid-email'];
 // EMAIL LOGIN HANDLER
 async function handleLogin() {
   const remaining = getLockoutSecondsRemaining();
@@ -2947,13 +2963,9 @@ async function handleLogin() {
   const email = (document.getElementById('loginEmail')?.value || '').trim();
   const password = document.getElementById('loginPassword')?.value || '';
 
-  // Remember Me support
+  // Remember Me support: kept once they are really signed in (below)
   const rememberMe = document.getElementById('loginRememberMe')?.checked;
-  if (rememberMe && email) {
-    try { localStorage.setItem('hmbs_remember_email', email); } catch (_) {}
-  } else {
-    try { localStorage.removeItem('hmbs_remember_email'); } catch (_) {}
-  }
+  if (!rememberMe) { try { localStorage.removeItem('hmbs_remember_email'); } catch (_) {} }
   const errorEl = document.getElementById('loginError');
   if (errorEl) errorEl.textContent = '';
   ['loginEmail', 'loginPassword'].forEach(id => document.getElementById(id)?.removeAttribute('aria-invalid'));
@@ -3003,6 +3015,7 @@ async function handleLogin() {
     try {
       const userCredential = await fbAuth.signInWithEmailAndPassword(email, password);
       resetFailedLoginAttempts();
+      if (rememberMe) { try { localStorage.setItem('hmbs_remember_email', email); } catch (_) {} }
       currentUser.email = userCredential.user.email;
       currentUser.id = userCredential.user.uid;
       await ensureCacheOwner(userCredential.user.uid);
@@ -3068,13 +3081,15 @@ async function handleLogin() {
       return;
     } catch (err) {
       console.warn("Firebase sign-in error:", err.code);
-      recordFailedLoginAttempt();
+      // Only a wrong email or password counts towards the lockout; a bad connection never does.
+      const wrong = WRONG_SIGN_IN_CODES.includes(err.code);
+      if (wrong) recordFailedLoginAttempt();
       if (err.code === 'auth/too-many-requests') {
         if (errorEl) errorEl.textContent = 'Too many attempts. Please wait a moment or reset your password.';
       } else if (err.code === 'auth/user-disabled') {
         if (errorEl) errorEl.textContent = 'This account is locked. Email hookmebysam@gmail.com with the subject “Appeal” and we’ll look at it.';
       } else {
-        if (errorEl) errorEl.textContent = genericErrorMessage;
+        if (errorEl) errorEl.textContent = wrong ? genericErrorMessage : OFFLINE_SIGN_IN_MESSAGE;
       }
       if (btn) { btn.disabled = false; btn.removeAttribute('aria-busy'); btn.textContent = 'Sign in'; }
       return;
@@ -3082,40 +3097,9 @@ async function handleLogin() {
   }
 
   // ---- LOCAL VERIFIED STORAGE MODE ----
-  // NEVER blindly log in an unknown/random email!
-  const registeredUsers = getRegisteredUsers();
-  const matchedUser = registeredUsers.find(u => u.email && u.email.toLowerCase() === email.toLowerCase());
-
-  // Accounts created through Firebase have no local password, so they can only be signed in
-  // to online. (Previously such an account accepted any password here.)
-  if (matchedUser && !matchedUser.passwordKdf && !matchedUser.passwordHash) {
-    if (errorEl) errorEl.textContent = "Can't reach the server to sign you in. Check your internet connection and try again.";
-    if (btn) { btn.disabled = false; btn.removeAttribute('aria-busy'); btn.textContent = 'Sign in'; }
-    return;
-  }
-
-  let passwordOk = false;
-  try {
-    if (matchedUser && !matchedUser.passwordKdf && matchedUser.passwordHash) await migrateLegacyLocalPasswords();
-    const fresh = matchedUser ? getRegisteredUsers().find(u => u.email && u.email.toLowerCase() === email.toLowerCase()) : null;
-    passwordOk = Boolean(fresh) && await verifyLocalPassword(fresh, password);
-  } catch (_) { passwordOk = false; }
-
-  if (matchedUser && passwordOk) {
-    resetFailedLoginAttempts();
-    currentUser.email = email;
-    currentUser.name = matchedUser.name || currentUser.name || 'User';
-    currentUser.phone = matchedUser.phone || '';
-    appState.isLoggedIn = true;
-    saveToStorage();
-    showScreen('discovery');
-    initMainApp();
-  } else {
-    recordFailedLoginAttempt();
-    if (errorEl) errorEl.textContent = genericErrorMessage;
-  }
-
-  if (btn) { btn.disabled = false; btn.removeAttribute('aria-busy'); btn.textContent = 'Sign in'; }
+  // The sign-in service hasn't loaded, so nobody can be signed in (and no password is "wrong").
+  if (errorEl) errorEl.textContent = OFFLINE_SIGN_IN_MESSAGE;
+  resetLoginButton();
 }
 
 // The sign-in button goes back to "Sign in" once a sign-in has finished, so it never shows
@@ -3496,9 +3480,11 @@ function handleGoogleAuthError(err) {
     handleAccountExistsWithDifferentCredential(err);
     return;
   } else if (code === 'auth/unauthorized-domain') {
-    message = `Google Sign-in failed: domain "${currentHost}" is not authorized in Firebase Console. Please add "${currentHost}" under Firebase Console > Authentication > Settings > Authorized domains.`;
+    console.warn('Google sign-in: this domain is not authorised in Firebase:', currentHost);
+    message = 'Google sign-in isn’t available here. Sign in with your email instead.';
   } else if (code === 'auth/operation-not-allowed') {
-    message = 'Google sign-in is not enabled in Firebase Console. Enable "Google" under Authentication > Sign-in method.';
+    console.warn('Google sign-in is switched off in Firebase.');
+    message = 'Google sign-in isn’t available right now. Sign in with your email instead.';
   } else if (code === 'auth/popup-blocked') {
     message = 'Popup was blocked by your browser. Redirecting to Google sign-in...';
     showToast(message, 'info');
@@ -3689,7 +3675,7 @@ function handleGoogleLogin() {
     return;
   }
 
-  showToast('Firebase Authentication is not available. Please verify your internet connection.', 'error');
+  showToast(OFFLINE_SIGN_IN_MESSAGE, 'error');
   if (btn) { btn.disabled = false; btn.innerHTML = `${googleIconSvg} Continue with Google`; }
 }
 
@@ -3727,14 +3713,29 @@ function togglePasswordVisibility(inputId, btnEl) {
 // AUTH — SIGN UP
 // ==========================================================
 
+// The first screen has two faces: a start page for new people (create an account first), and the
+// sign-in form. Someone who has signed in on this phone before goes straight to the form.
+function setLoginView(view) {
+  const el = document.getElementById('loginScreen');
+  if (!el) return;
+  el.dataset.view = view === 'signin' ? 'signin' : 'start';
+  el.scrollTop = 0;
+}
+function knownOnThisPhone() {
+  try { return Boolean(localStorage.getItem('hmbs_remember_email')) || getRegisteredUsers().length > 0; } catch (_) { return false; }
+}
+window.setLoginView = setLoginView;
+document.addEventListener('DOMContentLoaded', () => { if (knownOnThisPhone()) setLoginView('signin'); });
+
 function goToSignup() {
   appState.signupStep = 1;
   showScreen('signup');
   renderSignupStep();
 }
 
-function goToLogin() {
+function goToLogin(view) {
   showScreen('login');
+  setLoginView(view || (knownOnThisPhone() ? 'signin' : 'start'));
 }
 
 function selectGender(gender, el) {
@@ -3768,6 +3769,8 @@ function toggleInterest(tag, el) {
     el.setAttribute('aria-pressed', 'true');
     appState.signupInterests.push(tag);
   }
+  const picked = document.getElementById('signupInterestCount');
+  if (picked) picked.textContent = `${appState.signupInterests.length} of 5 picked`;
 }
 
 // Edit profile: the same tap-to-pick chips as sign-up instead of a comma-separated text box.
@@ -3964,10 +3967,14 @@ function nextSignupStep() {
       _formFieldError(errorEl, 'Add a photo of yourself to continue. Every profile needs a real photo.', 'signupPhotoGrid');
       return;
     }
+    if (!appState.signupIntent) {
+      _formFieldError(errorEl, 'Choose what you’re looking for.', 'signupIntentGrid');
+      return;
+    }
     currentUser.bio = bio;
     // Location is optional: a blank answer stays blank rather than becoming Lagos.
     currentUser.location = location;
-    currentUser.intent = appState.signupIntent || 'relationship';
+    currentUser.intent = appState.signupIntent;
     if (typeof calculateProfileCompleteness === 'function') {
       calculateProfileCompleteness();
     }
@@ -4671,31 +4678,13 @@ async function completeSignup() {
     return;
   }
 
-  // ---- LOCAL VERIFIED STORAGE MODE ----
-  let passwordKdf;
-  try {
-    passwordKdf = await hashLocalPassword(password);
-  } catch (_) {
-    if (errorEl) errorEl.textContent = "Can't create an account right now. Check your internet connection and try again.";
-    if (btn) { btn.disabled = false; btn.textContent = 'Create account'; }
-    return;
+  // No connection to the server. An account can only be made there, so nothing is pretended:
+  // the answers stay filled in and the person can try again.
+  if (errorEl) {
+    errorEl.textContent = 'We couldn’t reach the server, so your account isn’t made yet. Your answers are still here. Check your internet and try again.';
+    errorEl.scrollIntoView({ block: 'center' });
   }
-  saveRegisteredUser({
-    email: email.toLowerCase(),
-    phone: phone,
-    passwordKdf,
-    name: currentUser.name || 'User',
-    uid: 'local_' + Date.now(),
-    createdAt: Date.now()
-  });
-
-  appState.isLoggedIn = true;
-  saveToStorage();
-  setTimeout(() => {
-    if (btn) { btn.disabled = false; btn.textContent = 'Create account'; }
-    showScreen('signupSuccess');
-    initMainApp();
-  }, 600);
+  if (btn) { btn.disabled = false; btn.textContent = 'Create account'; }
 }
 
 
@@ -4738,7 +4727,7 @@ function normalizeInterestedIn(value) {
 }
 // The Discover filter offers the same five answers as sign-up and Edit profile, in short words.
 const FILTER_INTENT_LABELS = {
-  all: 'Open to all', 'relationship': 'Serious', 'long-term dating': 'Long-term',
+  all: 'Anyone', 'relationship': 'Serious', 'long-term dating': 'Long-term',
   'casual dating': 'Casual', 'friendship': 'Friends', 'figuring it out': 'Not sure yet'
 };
 const EMOJI_RE = /[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}\u{FE0F}]/gu;
@@ -5235,8 +5224,8 @@ window.showEveryoneInDiscover = showEveryoneInDiscover;
 function widenDiscoveryDistance() {
   settings.maxDistance = Math.min(parseInt(settings.maxDistance || DISCOVERY_DEFAULTS.maxDistance, 10) + 50, 200);
   try { if (typeof saveToStorage === 'function') saveToStorage(); } catch (_) {}
-  ['distanceSlider', 'filterDistanceSlider'].forEach(id => { const el = document.getElementById(id); if (el) { el.value = settings.maxDistance; if (typeof updateSliderGradient === 'function') updateSliderGradient(el); } });
-  ['distanceLabel', 'filterDistanceVal'].forEach(id => { const el = document.getElementById(id); if (el) el.textContent = `${settings.maxDistance} km`; });
+  ['filterDistanceSlider'].forEach(id => { const el = document.getElementById(id); if (el) { el.value = settings.maxDistance; if (typeof updateSliderGradient === 'function') updateSliderGradient(el); } });
+  ['filterDistanceVal'].forEach(id => { const el = document.getElementById(id); if (el) el.textContent = `${settings.maxDistance} km`; });
   showToast(`Showing people up to ${settings.maxDistance} km away`, 'info');
   if (typeof updateFilterActiveDot === 'function') updateFilterActiveDot();
   refreshStack();
@@ -6166,6 +6155,22 @@ function updateMatchesNotificationBadge() {
   }
 }
 
+// New likes since Matches was last opened, on the Matches tab.
+function updateLikesNavBadge() {
+  const badge = document.getElementById('matchesNavBadge');
+  if (!badge) return;
+  const key = getScopedStorageKey('likes_seen', resolveCacheUid() || 'guest');
+  let seen = 0;
+  try { seen = Number(localStorage.getItem(key) || 0); } catch (_) {}
+  const count = Number(_likesYou.count) || 0;
+  const onMatches = document.getElementById('matchesScreen')?.classList.contains('active');
+  if (onMatches || count < seen) { seen = count; try { localStorage.setItem(key, String(count)); } catch (_) {} }
+  const fresh = Math.max(0, count - seen);
+  badge.style.display = fresh ? 'inline-block' : 'none';
+  badge.textContent = fresh > 99 ? '99+' : String(fresh);
+  badge.setAttribute('aria-label', `${fresh} new ${fresh === 1 ? 'like' : 'likes'}`);
+}
+
 function getLatestChatTimestamp(user) {
   if (!user || !user.id) return 0;
   const hist = conversations[user.id]?.messages;
@@ -6525,9 +6530,14 @@ function renderMatchesConnectionsGrid() {
   }).join('');
 }
 
+// Matched, but nobody has written yet. They sit in the New matches row; once there is a message
+// (or a draft, a pin or the archive) they are a chat in the list below, never in both places.
+function isNewMatch(u) {
+  // The summary on the match counts too: its messages may not be on this phone yet.
+  return !(conversations[u.id]?.messages || []).length && !String(u.lastMessage || '').trim() && !pinnedChatIds.has(String(u.id)) && !archivedChatIds.has(u.id) && !getChatDraft(u.id);
+}
 function newMatchesTilesHtml() {
-  // People you matched with but have not messaged yet come first; everyone is reachable.
-  return matchedUsers.map(u => {
+  return matchedUsers.filter(isNewMatch).map(u => {
     const idArg = escHtml(JSON.stringify(String(u.id)));
     const unread = typeof getUnreadMessagesCount === 'function' ? getUnreadMessagesCount(u.id) > 0 : false;
     return `
@@ -6544,7 +6554,7 @@ function renderNewMatchesBubbles() {
   const row = document.getElementById('chatsNewMatchesRow');
   const section = document.getElementById('chatsNewMatchesSection');
   if (!row) return;
-  const has = matchedUsers.length > 0;
+  const has = matchedUsers.some(isNewMatch);
   if (section) section.hidden = !has;
   row.innerHTML = has ? newMatchesTilesHtml() : '';
 }
@@ -7456,7 +7466,7 @@ function renderChatsInbox(filterQuery) {
   const matchesRow = document.getElementById('chatsNewMatchesRow');
   const matchesSection = document.getElementById('chatsNewMatchesSection');
   if (matchesRow) {
-    const show = matchedUsers.length > 0 && !filterQuery;
+    const show = matchedUsers.some(isNewMatch) && !filterQuery;
     if (matchesSection) matchesSection.hidden = !show;
     matchesRow.innerHTML = show ? newMatchesTilesHtml() : '';
   }
@@ -7490,7 +7500,8 @@ function renderChatsInbox(filterQuery) {
       </button>`;
   }
 
-  const listToRender = (filterQuery ? matchedUsers : unarchivedUsers).slice()
+  const listToRender = (filterQuery ? matchedUsers : unarchivedUsers.filter(u => !isNewMatch(u)))
+    .slice()
     .sort((a, b) => (pinnedChatIds.has(String(b.id)) ? 1 : 0) - (pinnedChatIds.has(String(a.id)) ? 1 : 0));
   // The official Hook Me by Sam chat isn't pinned: like any chat (and WhatsApp's official
   // account), it sits by the time of its newest message.
@@ -12751,8 +12762,14 @@ function startCallTimer(type) {
   }, 1000);
 }
 
+// The person's own choice; otherwise the sharpest picture, or the light one while Data saver is on.
+function videoCallQuality() {
+  const chosen = localStorage.getItem('videoCallQuality');
+  if (chosen) return chosen;
+  return typeof dataSaverActive === 'function' && dataSaverActive() ? '480p' : '1080p';
+}
 function getVideoCallConstraints(facingMode = 'user') {
-  const quality = localStorage.getItem('videoCallQuality') || '1080p';
+  const quality = videoCallQuality();
   if (quality === '1080p') {
     return {
       facingMode: facingMode,
@@ -14477,7 +14494,7 @@ function resetCallExtras(type) {
 // in every frame: the same sharp picture for about a fifth less data.
 function tuneCallSdp(sdp) {
   if (!sdp || typeof sdp !== 'string') return sdp;
-  const quality = localStorage.getItem('videoCallQuality') || '1080p';
+  const quality = videoCallQuality();
   const max = quality === '1080p' ? 2000 : (quality === '720p' ? 1200 : 500);
   const start = Math.min(1200, max);
   const lines = sdp.split('\r\n');
@@ -14497,7 +14514,7 @@ function tuneCallSdp(sdp) {
 
 function tuneVideoSender(sender) {
   if (!sender || !sender.track || sender.track.kind !== 'video') return;
-  const quality = localStorage.getItem('videoCallQuality') || '1080p';
+  const quality = videoCallQuality();
   const maxBitrate = quality === '1080p' ? 2000000 : (quality === '720p' ? 1200000 : 500000);
   try {
     const params = sender.getParameters();
@@ -16527,6 +16544,7 @@ function openEditProfileModal() {
     }
 
     fillEditProfileForm();
+    watchEditProfile(modal);
     refreshEditAnswersFromAccount();
 
     const editErr = document.getElementById('editProfileError');
@@ -16539,8 +16557,23 @@ function openEditProfileModal() {
   }
 }
 
-function closeEditProfileModal() {
+// Changes that aren't saved yet: anything typed or picked, an interest, or a photo.
+let _editTouched = false, _editStart = '';
+const _editNow = () => JSON.stringify([_editProfilePhotos, document.getElementById('editInterests')?.value || '']);
+function watchEditProfile(modal) {
+  _editTouched = false;
+  _editStart = _editNow();
+  if (modal._watched) return;
+  modal._watched = true;
+  const touched = (e) => { if (e.target && e.target.type !== 'file') _editTouched = true; };
+  modal.addEventListener('input', touched);
+  modal.addEventListener('change', touched);
+}
+async function closeEditProfileModal(saved) {
   const modal = document.getElementById('editProfileModal');
+  if (modal && saved !== true && modal.style.display === 'flex' && (_editTouched || _editNow() !== _editStart)) {
+    if (!(await confirmDialog({ title: 'Leave without saving?', message: 'Your changes to your profile will be lost.', confirmLabel: 'Discard changes', cancelLabel: 'Keep editing', danger: true }))) return;
+  }
   if (modal) {
     modal.style.display = 'none';
     document.body.style.overflow = '';
@@ -16936,7 +16969,7 @@ function saveProfile() {
   }
 
   showToast('Profile saved.', 'success');
-  closeEditProfileModal();
+  closeEditProfileModal(true);
 }
 
 // ==========================================================
@@ -17125,17 +17158,8 @@ function renderSettingsScreen() {
   applyThemePreference();
   applyFontPreference();
 
-  const distSlider = document.getElementById('distanceSlider');
-  const distLabel = document.getElementById('distanceLabel');
-  if (distSlider) { distSlider.value = settings.maxDistance; updateSliderGradient(distSlider); }
-  if (distLabel) distLabel.textContent = `${settings.maxDistance} km`;
-
-  const minAgeSlider = document.getElementById('minAgeSlider');
-  const maxAgeSlider = document.getElementById('maxAgeSlider');
-  const ageLabel = document.getElementById('ageRangeLabel');
-  if (minAgeSlider) { minAgeSlider.value = settings.minAge; updateSliderGradient(minAgeSlider); }
-  if (maxAgeSlider) { maxAgeSlider.value = settings.maxAge; updateSliderGradient(maxAgeSlider); }
-  if (ageLabel) ageLabel.textContent = `${settings.minAge}–${settings.maxAge}`;
+  const discoverySub = document.getElementById('settingsDiscoverySub');
+  if (discoverySub) discoverySub.textContent = `Up to ${settings.maxDistance} km, ages ${settings.minAge}–${settings.maxAge}`;
 
   const toggleIds = {
     notifMatches: 'toggleNotifMatches',
@@ -17219,12 +17243,12 @@ function renderSettingsScreen() {
   }
 
   // Video call streaming quality subtext
-  const currentQuality = localStorage.getItem('videoCallQuality') || '1080p';
+  const currentQuality = videoCallQuality();
   const qualitySub = document.getElementById('videoQualitySubtext');
   if (qualitySub) {
-    if (currentQuality === '1080p') qualitySub.textContent = '1080p (uses more data)';
-    else if (currentQuality === '720p') qualitySub.textContent = '720p (balanced)';
-    else qualitySub.textContent = '480p (saves data)';
+    if (currentQuality === '1080p') qualitySub.textContent = 'Best picture';
+    else if (currentQuality === '720p') qualitySub.textContent = 'Balanced';
+    else qualitySub.textContent = 'Saves data';
   }
 
   renderNotifRow();
@@ -17399,32 +17423,6 @@ async function saveCustomUsername() {
 }
 window.saveCustomUsername = saveCustomUsername;
 
-function updateDistanceSetting() {
-  const slider = document.getElementById('distanceSlider');
-  const label = document.getElementById('distanceLabel');
-  if (!slider) return;
-  settings.maxDistance = parseInt(slider.value);
-  if (label) label.textContent = `${settings.maxDistance} km`;
-  updateSliderGradient(slider);
-  saveToStorage();
-  if (typeof applyDiscoveryFilters === 'function') applyDiscoveryFilters();
-  if (typeof refetchDiscoveryForDistance === 'function') refetchDiscoveryForDistance();
-}
-
-function updateAgeSetting() {
-  const minSlider = document.getElementById('minAgeSlider');
-  const maxSlider = document.getElementById('maxAgeSlider');
-  const label = document.getElementById('ageRangeLabel');
-  settings.minAge = parseInt(minSlider?.value || 20);
-  settings.maxAge = parseInt(maxSlider?.value || 35);
-  if (settings.minAge >= settings.maxAge) settings.maxAge = settings.minAge + 1;
-  if (label) label.textContent = `${settings.minAge}–${settings.maxAge}`;
-  if (minSlider) updateSliderGradient(minSlider);
-  if (maxSlider) updateSliderGradient(maxSlider);
-  saveToStorage();
-  if (typeof applyDiscoveryFilters === 'function') applyDiscoveryFilters();
-}
-
 function updateToggleSetting(key, el) {
   settings[key] = el.checked;
   saveToStorage();
@@ -17501,6 +17499,8 @@ function openDiscoveryFilterModal() {
 window.openDiscoveryFilterModal = openDiscoveryFilterModal;
 
 function closeDiscoveryFilterModal() {
+  // Opened from Settings: its row shows the distance and ages just chosen.
+  if (document.getElementById('settingsScreen')?.classList.contains('active')) setTimeout(renderSettingsScreen, 0);
   const modal = document.getElementById('discoveryFilterModal');
   if (!modal) return;
   modal.classList.remove('open');
@@ -17604,28 +17604,6 @@ function applyDiscoveryFiltersAndClose() {
   settings.intent = _pendingFilterIntent || 'all';
   settings.verifiedOnly = Boolean(document.getElementById('filterVerifiedOnly')?.checked);
 
-  // Sync with Settings screen controls if present
-  const distSlider = document.getElementById('distanceSlider');
-  const distLabel = document.getElementById('distanceLabel');
-  if (distSlider) {
-    distSlider.value = dist;
-    if (distLabel) distLabel.textContent = `${dist} km`;
-    updateSliderGradient(distSlider);
-  }
-  const minSlider = document.getElementById('minAgeSlider');
-  const maxSlider = document.getElementById('maxAgeSlider');
-  const ageLabel = document.getElementById('ageRangeLabel');
-  if (minSlider) {
-    minSlider.value = minAge;
-    updateSliderGradient(minSlider);
-  }
-  if (maxSlider) {
-    maxSlider.value = maxAge;
-    updateSliderGradient(maxSlider);
-  }
-  if (ageLabel) ageLabel.textContent = `${minAge}–${maxAge}`;
-
-
   saveToStorage();
   // Real accounts: preferences are applied on the server, so fetch a fresh pool.
   if (isRealUserLoggedIn() && typeof loadProfilesForDiscovery === 'function') {
@@ -17675,17 +17653,6 @@ function resetDiscoveryFilters() {
     c.setAttribute('aria-pressed', String(on));
   });
 
-  // Sync settings screen
-  const distSlider2 = document.getElementById('distanceSlider');
-  const distLabel2 = document.getElementById('distanceLabel');
-  if (distSlider2) { distSlider2.value = D.maxDistance; if (distLabel2) distLabel2.textContent = `${D.maxDistance} km`; }
-  const minSlider2 = document.getElementById('minAgeSlider');
-  const maxSlider2 = document.getElementById('maxAgeSlider');
-  const ageLabel2 = document.getElementById('ageRangeLabel');
-  if (minSlider2) minSlider2.value = D.minAge;
-  if (maxSlider2) maxSlider2.value = D.maxAge;
-  if (ageLabel2) ageLabel2.textContent = `${D.minAge}–${D.maxAge}`;
-
   // Clear swiped in session so all profiles can be seen again
   if (window._swipedProfileIds) window._swipedProfileIds.clear();
 
@@ -17724,7 +17691,7 @@ function discoveryEmptyReason() {
   if (why.failed === 'email') return { title: 'Confirm your email to start', sub: 'Enter the 6-digit code we emailed you. Then tap Refresh to see people.' };
   if (why.failed === 'busy') return { title: 'Discover is catching its breath', sub: 'Too many refreshes in a minute. Wait a moment, then tap Refresh to try again.' };
   if (why.failed) return { title: "Couldn't load people", sub: 'Check your connection, then tap Refresh to try again.' };
-  if (hidden.intent) return { title: `Your "Looking for" filter hides ${people(hidden.intent)}`, sub: 'Set it to Open to all in Filters to see them.' };
+  if (hidden.intent) return { title: `Your "Looking for" filter hides ${people(hidden.intent)}`, sub: 'Set it to Anyone in Filters to see them.' };
   if (hidden.age) return { title: `Your age range hides ${people(hidden.age)}`, sub: 'Widen the age range in Filters to see them.' };
   if (hidden.distance) return { title: `${people(hidden.distance)} are past your distance`, sub: 'Raise the distance in Filters to see them.' };
   if (why.age) return { title: `Your age range hides ${people(why.age)}`, sub: 'Widen the age range in Filters to see them.' };
@@ -18142,7 +18109,7 @@ function openReportFromDetailSheet(profileId) {
 window.openReportFromDetailSheet = openReportFromDetailSheet;
 
 async function handleLogout(skipConfirm) {
-  if (skipConfirm !== true && !(await confirmDialog({ title: 'Log out?', message: 'You will need to sign in again to use your account.', confirmLabel: 'Log out' }))) return;
+  if (skipConfirm !== true && !(await confirmDialog({ title: 'Sign out?', message: 'You’ll need to sign in again to use your account.', confirmLabel: 'Sign out' }))) return;
 
   // Back up profile data before clearing session so returning sign-ins are instant
   if (currentUser && currentUser.email && currentUser.name && !currentUser.name.includes('@')) {
@@ -18195,7 +18162,7 @@ function nameLooksLikeTheApp(name) {
   return /(?:^|[^a-z])(?:the|official|real|admin|team|my)?(?:h[^a-z]*o[^a-z]*o[^a-z]*(?:o[^a-z]*)*k[^a-z]*m[^a-z]*e(?![a-z])|hoo+kme)/.test(plain);
 }
 async function handleDeleteAccount() {
-  if (!(await confirmDialog({ title: 'Delete your account?', message: 'Your profile, matches and messages are permanently deleted. This cannot be undone.', confirmLabel: 'Hold to delete account', danger: true, hold: true }))) return;
+  if (!(await confirmDialog({ title: 'Delete your account?', message: 'Your profile, matches and messages are permanently deleted. This cannot be undone.', confirmLabel: 'Hold to delete', danger: true, hold: true }))) return;
 
   if (typeof fbAuth === 'undefined' || !fbAuth?.currentUser) {
     showToast('Please sign in before deleting your account.', 'error');
@@ -18403,8 +18370,10 @@ function selectVipLevel(level) {
   const set = (id, t) => { const el = document.getElementById(id); if (el) el.textContent = t; };
   set('planPrice1', week.label); set('planPrice2', month.label); set('planPrice3', quarter.label);
   set('planNote1', '7 days of access');
-  set('planNote2', `${fmt(month.price / 4)} a week`);
-  set('planNote3', `${fmt(quarter.price / 3)} a month`);
+  // All three by the week, to the nearest ₦10, so they can be compared at a glance.
+  const byWeek = (price, days) => `${fmt(Math.round(price / days * 7 / 10) * 10)} a week`;
+  set('planNote2', byWeek(month.price, 30));
+  set('planNote3', byWeek(quarter.price, 91));
   // In the Play Store app, Google Play's own prices (in the person's currency) replace ours.
   if (playBillingAvailable() && _playProducts) {
     [1, 2, 3].forEach(i => { const plan = playPlanFor(appState.selectedVipLevel, i); if (plan) set('planPrice' + i, plan.price); });
@@ -18467,6 +18436,15 @@ async function refreshLikesYou() {
   })();
 }
 window.refreshLikesYou = refreshLikesYou;
+// New likes show on the Matches tab without opening it: checked when the app opens and when the
+// person comes back to it, at most every 10 minutes (each check reads their likes on the server).
+let _likesCheckedAt = 0;
+function checkNewLikes() {
+  if (document.visibilityState === 'hidden' || !isRealUserLoggedIn() || Date.now() - _likesCheckedAt < 10 * 60 * 1000) return;
+  _likesCheckedAt = Date.now();
+  refreshLikesYou();
+}
+document.addEventListener('visibilitychange', checkNewLikes);
 
 function renderLikesYou() {
   const section = document.getElementById('likesYouSection');
@@ -18474,6 +18452,7 @@ function renderLikesYou() {
   const countEl = document.getElementById('likesYouCount');
   if (!section || !row) return;
   const { count, locked, likes } = _likesYou;
+  updateLikesNavBadge();
   section.style.display = count > 0 ? '' : 'none';
   if (countEl) countEl.textContent = String(count);
   if (!count) { row.innerHTML = ''; return; }
@@ -19739,7 +19718,7 @@ function showTypingIndicator() {
     if (!statusEl.dataset.prevStatus) {
       statusEl.dataset.prevStatus = statusEl.textContent;
     }
-    statusEl.textContent = `${pName} is typing...`;
+    statusEl.textContent = 'typing…';
     statusEl.style.color = 'var(--success)';
   }
 
@@ -19826,7 +19805,6 @@ function reportUser() {
     row.className = 'choice choice-radio';
     const input = document.createElement('input');
     input.type = 'radio'; input.name = 'reportReason'; input.value = value;
-    if (i === 0) input.checked = true;
     const text = document.createElement('span');
     text.textContent = label;
     row.append(input, text);
@@ -19841,7 +19819,11 @@ function reportUser() {
     foot: '<div class="dlg-actions"><button type="button" class="btn btn-danger-fill btn-block" data-hold="report">Hold to report and block</button><div class="dlg-grid-2"><button type="button" class="btn btn-secondary" data-hold="block">Hold to block</button><button type="button" class="btn btn-ghost" data-act="cancel">Cancel</button></div></div>'
   });
   const ov = document.getElementById('reportModalOverlay');
-  setupHoldToConfirm(ov.querySelector('[data-hold="report"]'), () => executeReportAndBlock(userId, name));
+  const reportBtn = ov.querySelector('[data-hold="report"]');
+  setupHoldToConfirm(reportBtn, () => executeReportAndBlock(userId, name));
+  // A report needs a reason, picked by the person and not by us.
+  reportBtn.disabled = true;
+  group.addEventListener('change', () => { reportBtn.disabled = false; });
   setupHoldToConfirm(ov.querySelector('[data-hold="block"]'), () => blockUser(userId, name));
   ov.querySelector('.sheet-foot').addEventListener('click', (e) => {
     const act = e.target.closest('[data-act]')?.dataset.act;
@@ -20153,13 +20135,29 @@ window.promptBlockActiveUser = promptBlockActiveUser;
 
 function openEmergencyHelp() {
   closeSafetyToolkit();
-  confirmDialog({
-    title: 'If you are in danger',
-    message: 'Call your local emergency number now. In Nigeria that is 112.\n\nTo report a person or a safety problem to us, use Report in the app or email hookmebysam@gmail.com.',
-    confirmLabel: 'Close', cancelLabel: null
+  const { overlay } = openSheetDialog({
+    id: 'urgentHelpSheet', title: 'If you are in danger', sub: 'Get somewhere safe, then call. 112 is the emergency number in Nigeria.',
+    body: `<div class="dlg-stack">
+      <a class="btn btn-danger-fill btn-lg btn-block" href="tel:112">${svgIcon('phone')}Call 112</a>
+      <button type="button" class="btn btn-secondary btn-lg btn-block" data-act="where">${svgIcon('map-pin')}Send my location to a friend</button>
+      <p class="dlg-text">To report someone, open your chat with them and choose Report or block. You can also email hookmebysam@gmail.com.</p></div>`
   });
+  overlay.querySelector('[data-act="where"]').addEventListener('click', (e) => sendMyLocation(e.currentTarget));
 }
 window.openEmergencyHelp = openEmergencyHelp;
+// The chat menu closes once something in it is tapped.
+document.addEventListener('click', (e) => { const menu = e.target.closest && e.target.closest('#chatDropdownMenu'); if (menu && e.target.closest('.menu-item')) menu.style.display = 'none'; });
+// Where I am now, as a map link, to a friend of my choice. Read once, never stored or sent to us.
+async function sendMyLocation(btn) {
+  if (btn) btn.disabled = true;
+  try {
+    const pos = await new Promise((ok, no) => navigator.geolocation ? navigator.geolocation.getCurrentPosition(ok, no, { enableHighAccuracy: true, timeout: 12000, maximumAge: 60000 }) : no(new Error('no location')));
+    const at = `${pos.coords.latitude.toFixed(5)},${pos.coords.longitude.toFixed(5)}`;
+    await sendToTrustedFriend(`I need help. This is where I am: https://maps.google.com/?q=${at}`);
+  } catch (_) {
+    showToast('We couldn’t get your location. Turn on Location for this app, or call 112 and say where you are.', 'error', 7000);
+  } finally { if (btn) btn.disabled = false; }
+}
 
 // ==========================================================
 // SHARE MY DATE: tell a trusted friend who you're meeting, where and when,
@@ -21095,6 +21093,11 @@ function showReactionPicker(event, matchId, msgId) {
   picker.appendChild(actionsList);
 
   shell.appendChild(picker);
+  // Placed again from its real height: how many choices it has depends on the message.
+  const room = shellRect.height - 24;
+  picker.style.maxHeight = `${room}px`;
+  const realH = Math.min(picker.offsetHeight, room);
+  picker.style.top = `${Math.round(Math.max(12, Math.min((relY > shellRect.height * 0.52) ? (relY - realH - 12) : (relY + 12), shellRect.height - realH - 12)))}px`;
   _reactionPickerOpen = true;
 }
 
@@ -22658,11 +22661,11 @@ if (typeof document !== 'undefined') {
 
 // Video Call Quality Selection Modal
 function openVideoQualityModal() {
-  const current = localStorage.getItem('videoCallQuality') || '1080p';
+  const current = videoCallQuality();
   const options = [
-    ['1080p', '1080p', 'Sharpest picture (1920×1080). Uses the most data.'],
-    ['720p', '720p', 'Balanced picture (1280×720). Moderate data use.'],
-    ['480p', '480p', 'Lowest data use (640×480). Best on slow connections.']
+    ['1080p', 'Best picture', 'Sharpest (1080p). Uses the most data.'],
+    ['720p', 'Balanced', 'Clear picture (720p). Uses less data.'],
+    ['480p', 'Save data', 'Softer picture (480p). Best on a slow connection.']
   ];
   const body = document.createElement('div');
   body.className = 'choice-list';
