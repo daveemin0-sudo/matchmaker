@@ -15,7 +15,7 @@
       "permanent": true
     }
   ],
-  "buildCommand": "echo \"Static frontend: no build step required\"",
+  "buildCommand": "node deploy/minify-site.js",
   "outputDirectory": ".",
   "headers": [
     {

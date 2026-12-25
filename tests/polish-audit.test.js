@@ -78,7 +78,8 @@ test('Afterglow look: one signature gradient, readable, used for sending and act
 });
 
 test('back-to-back messages from one person are grouped', () => {
-  assert.match(src, /container\.innerHTML = html;\n  groupMessageRows\(container\);/);
+  assert.match(src, /patchChatRows\(container, parts, _sameChat\);\n  groupMessageRows\(container\);/);
+  assert.match(src, /el\.classList\.remove\('grp-cont', 'grp-more'\);/, 'a row kept from the last redraw loses its old grouping first');
   const bold = fs.readFileSync(path.join(__dirname, '..', 'css', 'theme-bold.css'), 'utf8');
   assert.match(bold, /\.msg-row\.sent\.grp-cont \.msg-bubble/);
 });

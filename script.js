@@ -8079,7 +8079,7 @@ const EMOJI_KEYWORDS = {
   '💏': 'kiss couple romantic kissing lovers intimacy love affair romance date',
   '💑': 'couple love dating partners companion together soulmates romance lovers',
   '💍': 'ring diamond jewelry wedding marriage engage engagement propose promise golden bride',
-  '💎': 'gem stone diamond jewelry precious luxury shiny expensive crystal sapphire carat rich',
+  '💎': 'gem stone diamond jewelry precious luxury shiny expensive crystal sapphire carat rich jewel sparkly',
   '💐': 'bouquet flowers floral gift present valentine wedding romance roses celebration bunch',
   '🌹': 'rose red flower petal romance love beauty valentine date floral scent bloom',
   '🥀': 'wilted flower dying rose dead drooping sad wilt faded grief romance sorrow',
@@ -8273,7 +8273,6 @@ const EMOJI_KEYWORDS = {
   '💵': 'dollar banknote paper currency money cash payment purchase greenback bill wallet capital bucks',
   '💰': 'money bag sack wealth rich coins dollars jackpot treasury fortune cash gold profit loot',
   '💳': 'credit card payment visa mastercard debit shopping transaction checkout swipe debt plastic bank purchase',
-  '💎': 'gem stone diamond jewel sapphire precious crystal expensive rich sparkly jewelry luxury gem'
 };
 
 const SMILEY_SVG = `<svg class="i" aria-hidden="true"><use href="#i-smile"/></svg>`;
@@ -9894,6 +9893,33 @@ function showWholeChat() {
 }
 window.loadEarlierMessages = loadEarlierMessages;
 
+// Puts the chat on screen, keeping every row whose HTML is the same as last time. A tick, a reaction
+// or a new message then redraws one row instead of all 60, so sending is quick on cheap phones,
+// photos don't flicker, and a voice note that is playing carries on.
+function patchChatRows(container, parts, sameChat) {
+  const old = new Map();
+  if (sameChat) (container._chatParts || []).forEach(p => {
+    if (!p.els.length || p.els.some(el => el.parentNode !== container)) return; // cleared elsewhere
+    if (old.has(p.src)) old.get(p.src).push(p); else old.set(p.src, [p]);
+  });
+  const next = parts.filter(Boolean).map(src => {
+    const kept = old.get(src)?.shift();
+    if (kept) return kept;
+    const tpl = document.createElement('template');
+    tpl.innerHTML = src;
+    return { src, els: Array.from(tpl.content.children) };
+  });
+  const want = next.flatMap(p => p.els);
+  // The "typing…" dots stay under the newest message.
+  const typing = sameChat ? document.getElementById('typingIndicator') : null;
+  if (typing && typing.parentNode === container) want.push(typing);
+  const keep = new Set(want);
+  Array.from(container.childNodes).forEach(n => { if (!keep.has(n)) n.remove(); });
+  let at = container.firstChild;
+  want.forEach(el => { if (el === at) at = at.nextSibling; else container.insertBefore(el, at); });
+  container._chatParts = next;
+}
+
 function renderChatThread() {
   const container = document.getElementById('chatMessages');
   if (!container) return;
@@ -9947,9 +9973,10 @@ function renderChatThread() {
 
   const ic = (name, cls = '') => `<svg class="i ${cls}" aria-hidden="true"><use href="#i-${name}"/></svg>`;
   let lastDateHeader = null;
-  let html = '';
+  // One piece of HTML per message (or date line), so only the ones that changed are redrawn.
+  const parts = [];
   const _start = Math.max(0, hist.length - (_chatWindow[partnerId] || CHAT_PAGE));
-  if (_start > 0) html += `<button type="button" class="chat-load-earlier" onclick="loadEarlierMessages()">Earlier messages</button>`;
+  if (_start > 0) parts.push(`<button type="button" class="chat-load-earlier" onclick="loadEarlierMessages()">Earlier messages</button>`);
 
   hist.forEach((msg, idx) => {
     if (idx < _start) return;
@@ -9977,7 +10004,7 @@ function renderChatThread() {
     const dateHeader = getWhatsAppDateHeader(msg.timestamp, msg.time);
     if (dateHeader && dateHeader !== lastDateHeader) {
       lastDateHeader = dateHeader;
-      html += `<div class="chat-date-separator" data-date="${escHtml(dateHeader)}"><span>${escHtml(dateHeader)}</span></div>`;
+      parts.push(`<div class="chat-date-separator" data-date="${escHtml(dateHeader)}"><span>${escHtml(dateHeader)}</span></div>`);
     }
 
     // Reactions
@@ -10035,7 +10062,7 @@ function renderChatThread() {
     if (msg.deleted) {
       // Deleted for everyone: a note in its place, like WhatsApp. Tap it to clear it from your chat.
       const note = deletedNoteText(msg);
-      html += `
+      parts.push(`
       <div data-msg-id="${msgId}" class="msg-row ${isSent ? 'sent' : 'received'} is-deleted-msg">
         <div class="msg-line">
           <button type="button" class="msg-bubble msg-deleted ${isSent ? 'sent' : 'received'}" aria-label="${escHtml(note)}. Tap to remove it from your chat" onclick="event.stopPropagation();removeDeletedNote('${matchId}','${msgId}')">
@@ -10045,7 +10072,7 @@ function renderChatThread() {
             </span>
           </button>
         </div>
-      </div>`;
+      </div>`);
       return;
     }
 
@@ -10189,8 +10216,8 @@ function renderChatThread() {
       </button>` : '';
 
     // Light safety banner sits just above the message it is about (at most once per chat).
-    html += scamShieldHtml(msg, msgId, isSent, partnerId, partner?.name || '');
-    html += `
+    parts.push(scamShieldHtml(msg, msgId, isSent, partnerId, partner?.name || ''));
+    parts.push(`
       <div class="msg-row ${isSent ? 'sent' : 'received'} ${isFailed ? 'is-failed-msg' : ''}" data-msg-id="${msgId}"
         ontouchstart="handleMsgTouchStart(event, '${msgId}')"
         ontouchmove="handleMsgTouchMove(event, '${msgId}')"
@@ -10206,10 +10233,10 @@ function renderChatThread() {
         </div>
         ${reactionBar}
         ${failedRetryHtml}
-      </div>`;
+      </div>`);
   });
 
-  container.innerHTML = html;
+  patchChatRows(container, parts, _sameChat);
   groupMessageRows(container);
   hydrateLinkPreviews(container);
   if (_selectMode) _applySelection();
