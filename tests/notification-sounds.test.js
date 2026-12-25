@@ -112,12 +112,12 @@ test('Settings → Notifications opens the in-app page in the app, and the phone
   assert.match(row, /openNotificationSoundsSheet\(\)\.then\(\(opened\) => \{\s*if \(!opened && !openAppNotificationSettings\(\)\)/);
 });
 
-test('versions: website 193.0, Android 1.1.8 (17)', () => {
-  assert.match(read('sw.js'), /const SW_VERSION = "v193\.0";/);
-  assert.doesNotMatch(read('index.html'), /\?v=192\.0/);
+test('versions: website 194.0, Android 1.1.9 (18)', () => {
+  assert.match(read('sw.js'), /const SW_VERSION = "v194\.0";/);
+  assert.doesNotMatch(read('index.html'), /\?v=193\.0/);
   const gradle = read('android/app/build.gradle');
-  assert.match(gradle, /versionCode 17\b/);
-  assert.match(gradle, /versionName "1\.1\.8"/);
+  assert.match(gradle, /versionCode 18\b/);
+  assert.match(gradle, /versionName "1\.1\.9"/);
 });
 
 // ---- The tab bar and the keyboard ----

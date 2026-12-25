@@ -40,23 +40,23 @@
   <link rel="preconnect" href="https://www.gstatic.com" crossorigin>
   <link rel="preconnect" href="https://firestore.googleapis.com" crossorigin>
   <link rel="preconnect" href="https://matchmaker-ohio.onrender.com" crossorigin>
-  <link rel="stylesheet" href="style.css?v=193.0">
-  <link rel="stylesheet" href="premium.css?v=193.0">
+  <link rel="stylesheet" href="style.css?v=194.0">
+  <link rel="stylesheet" href="premium.css?v=194.0">
   <link rel="preload" href="fonts/plus-jakarta-sans-latin-wght-normal.woff2" as="font" type="font/woff2" crossorigin>
-  <link rel="stylesheet" href="css/tokens.css?v=193.0">
-  <link rel="stylesheet" href="css/base.css?v=193.0">
-  <link rel="stylesheet" href="css/components.css?v=193.0">
-  <link rel="stylesheet" href="css/shell.css?v=193.0">
-  <link rel="stylesheet" href="css/auth.css?v=193.0">
-  <link rel="stylesheet" href="css/discovery.css?v=193.0">
-  <link rel="stylesheet" href="css/matches.css?v=193.0">
-  <link rel="stylesheet" href="css/paywall.css?v=193.0">
-  <link rel="stylesheet" href="css/inbox.css?v=193.0">
-  <link rel="stylesheet" href="css/chat.css?v=193.0">
-  <link rel="stylesheet" href="css/call.css?v=193.0">
-  <link rel="stylesheet" href="css/account.css?v=193.0">
-  <link rel="stylesheet" href="css/social.css?v=193.0">
-  <link rel="stylesheet" href="css/theme-bold.css?v=193.0">
+  <link rel="stylesheet" href="css/tokens.css?v=194.0">
+  <link rel="stylesheet" href="css/base.css?v=194.0">
+  <link rel="stylesheet" href="css/components.css?v=194.0">
+  <link rel="stylesheet" href="css/shell.css?v=194.0">
+  <link rel="stylesheet" href="css/auth.css?v=194.0">
+  <link rel="stylesheet" href="css/discovery.css?v=194.0">
+  <link rel="stylesheet" href="css/matches.css?v=194.0">
+  <link rel="stylesheet" href="css/paywall.css?v=194.0">
+  <link rel="stylesheet" href="css/inbox.css?v=194.0">
+  <link rel="stylesheet" href="css/chat.css?v=194.0">
+  <link rel="stylesheet" href="css/call.css?v=194.0">
+  <link rel="stylesheet" href="css/account.css?v=194.0">
+  <link rel="stylesheet" href="css/social.css?v=194.0">
+  <link rel="stylesheet" href="css/theme-bold.css?v=194.0">
   <meta name="theme-color" content="#0A0710" id="metaThemeColor">
   <!-- No automatic reload when an app update arrives: the service worker fetches the page,
        scripts and styles from the network first, so the app already opened on the newest code.
@@ -483,6 +483,33 @@
             <h1 class="signup-step-title">Your profile</h1>
             <p class="signup-step-sub">A clear bio and a good photo get the most replies.</p>
 
+            <div class="field">
+              <span class="field-label" id="photosLabel">Photos</span>
+              <span class="field-hint">Add at least one clear photo of yourself. The first one is your main photo.</span>
+              <div class="photo-grid" id="signupPhotoGrid" role="group" aria-labelledby="photosLabel">
+                <div class="photo-slot primary" id="signupSlot0">
+                  <button type="button" class="photo-slot-btn" id="signupSlotInner0" onclick="triggerPhotoSlot(0)" aria-label="Add main photo"><svg class="i i-lg" aria-hidden="true"><use href="#i-image-plus"/></svg></button>
+                  <div class="photo-slot-tag">Main</div>
+                </div>
+                <div class="photo-slot" id="signupSlot1">
+                  <button type="button" class="photo-slot-btn" id="signupSlotInner1" onclick="triggerPhotoSlot(1)" aria-label="Add photo 2"><svg class="i" aria-hidden="true"><use href="#i-plus"/></svg></button>
+                </div>
+                <div class="photo-slot" id="signupSlot2">
+                  <button type="button" class="photo-slot-btn" id="signupSlotInner2" onclick="triggerPhotoSlot(2)" aria-label="Add photo 3"><svg class="i" aria-hidden="true"><use href="#i-plus"/></svg></button>
+                </div>
+                <div class="photo-slot" id="signupSlot3">
+                  <button type="button" class="photo-slot-btn" id="signupSlotInner3" onclick="triggerPhotoSlot(3)" aria-label="Add photo 4"><svg class="i" aria-hidden="true"><use href="#i-plus"/></svg></button>
+                </div>
+                <div class="photo-slot" id="signupSlot4">
+                  <button type="button" class="photo-slot-btn" id="signupSlotInner4" onclick="triggerPhotoSlot(4)" aria-label="Add photo 5"><svg class="i" aria-hidden="true"><use href="#i-plus"/></svg></button>
+                </div>
+                <div class="photo-slot" id="signupSlot5">
+                  <button type="button" class="photo-slot-btn" id="signupSlotInner5" onclick="triggerPhotoSlot(5)" aria-label="Add photo 6"><svg class="i" aria-hidden="true"><use href="#i-plus"/></svg></button>
+                </div>
+              </div>
+              <input type="file" id="signupPhotoFile" accept="image/*" style="display:none" onchange="handleSignupPhotoUpload(event)">
+            </div>
+
             <div class="field" role="radiogroup" aria-labelledby="intentLabel">
               <span class="field-label" id="intentLabel">What are you looking for?</span>
               <div class="signup-intent-grid" id="signupIntentGrid">
@@ -516,33 +543,6 @@
                 <svg class="i" aria-hidden="true"><use href="#i-map-pin"/></svg>
                 <input class="input" id="signupLocation" type="text" placeholder="City, e.g. Lagos" autocomplete="address-level2">
               </div>
-            </div>
-
-            <div class="field">
-              <span class="field-label" id="photosLabel">Photos</span>
-              <span class="field-hint">Add at least one clear photo of yourself. The first one is your main photo.</span>
-              <div class="photo-grid" id="signupPhotoGrid" role="group" aria-labelledby="photosLabel">
-                <div class="photo-slot primary" id="signupSlot0">
-                  <button type="button" class="photo-slot-btn" id="signupSlotInner0" onclick="triggerPhotoSlot(0)" aria-label="Add main photo"><svg class="i i-lg" aria-hidden="true"><use href="#i-image-plus"/></svg></button>
-                  <div class="photo-slot-tag">Main</div>
-                </div>
-                <div class="photo-slot" id="signupSlot1">
-                  <button type="button" class="photo-slot-btn" id="signupSlotInner1" onclick="triggerPhotoSlot(1)" aria-label="Add photo 2"><svg class="i" aria-hidden="true"><use href="#i-plus"/></svg></button>
-                </div>
-                <div class="photo-slot" id="signupSlot2">
-                  <button type="button" class="photo-slot-btn" id="signupSlotInner2" onclick="triggerPhotoSlot(2)" aria-label="Add photo 3"><svg class="i" aria-hidden="true"><use href="#i-plus"/></svg></button>
-                </div>
-                <div class="photo-slot" id="signupSlot3">
-                  <button type="button" class="photo-slot-btn" id="signupSlotInner3" onclick="triggerPhotoSlot(3)" aria-label="Add photo 4"><svg class="i" aria-hidden="true"><use href="#i-plus"/></svg></button>
-                </div>
-                <div class="photo-slot" id="signupSlot4">
-                  <button type="button" class="photo-slot-btn" id="signupSlotInner4" onclick="triggerPhotoSlot(4)" aria-label="Add photo 5"><svg class="i" aria-hidden="true"><use href="#i-plus"/></svg></button>
-                </div>
-                <div class="photo-slot" id="signupSlot5">
-                  <button type="button" class="photo-slot-btn" id="signupSlotInner5" onclick="triggerPhotoSlot(5)" aria-label="Add photo 6"><svg class="i" aria-hidden="true"><use href="#i-plus"/></svg></button>
-                </div>
-              </div>
-              <input type="file" id="signupPhotoFile" accept="image/*" style="display:none" onchange="handleSignupPhotoUpload(event)">
             </div>
 
             <div class="field-error auth-error" id="signupError3" role="alert"></div>
@@ -586,7 +586,7 @@
                   <div class="pw-strength-bar" id="pwBar3"></div>
                   <div class="pw-strength-bar" id="pwBar4"></div>
                 </div>
-                <div class="pw-strength-text">Strength: <strong id="pwStrengthLabel">Too weak</strong></div>
+                <div class="pw-strength-text"><strong id="pwStrengthLabel">Use 8 or more characters</strong></div>
                 <ul class="pw-req-list">
                   <li class="pw-req-item" id="reqLength"></li>
                   <li class="pw-req-item" id="reqUpper"></li>
@@ -717,8 +717,8 @@
             <p class="empty-text" id="emptySub">New people join every day. They'll show up here.</p>
             <div class="empty-next" id="emptyNext"></div>
             <div class="empty-actions">
-              <button type="button" class="btn btn-primary" onclick="openDiscoveryFilterModal()">Adjust filters</button>
-              <button type="button" class="btn btn-secondary" onclick="refreshStack()">Refresh</button>
+              <button type="button" class="btn btn-primary" id="emptyMainBtn" onclick="openDiscoveryFilterModal()">Adjust filters</button>
+              <button type="button" class="btn btn-secondary" id="emptyOtherBtn" onclick="refreshStack()">Refresh</button>
             </div>
           </div>
         </div>
@@ -1934,35 +1934,29 @@
     <!-- =====================================================
          MATCH POPUP (shown when two people like each other)
          ===================================================== -->
-    <div class="sheet-overlay match-overlay" id="matchPopup" style="display:none;" onclick="if(event.target===this)closeMatchPopup()">
+    <div class="sheet-overlay match-overlay" id="matchPopup" style="display:none;">
+      <canvas id="matchConfettiCanvas" aria-hidden="true"></canvas>
       <div class="sheet match-sheet" role="dialog" aria-modal="true" aria-labelledby="matchPopupTitle" aria-describedby="matchPopupDesc">
-        <div class="sheet-grabber" aria-hidden="true"></div>
-        <div class="sheet-body match-body">
-          <div class="match-avatars" aria-hidden="true">
-            <span class="avatar avatar-xl" id="matchMePhoto"></span>
-            <svg class="i i-lg i-fill match-heart"><use href="#i-heart"/></svg>
-            <span class="avatar avatar-xl" id="matchThemPhoto"></span>
+        <div class="match-body">
+          <div class="match-cards" aria-hidden="true">
+            <span class="match-photo match-photo-me" id="matchMePhoto"></span>
+            <span class="match-photo match-photo-them" id="matchThemPhoto"></span>
           </div>
-          <h2 class="match-title" id="matchPopupTitle">It's a match</h2>
-          <p class="match-sub" id="matchPopupDesc">You both liked each other.</p>
+          <h2 class="match-title" id="matchPopupTitle">Hooked.</h2>
+          <p class="match-sub" id="matchPopupDesc">You like each other</p>
           <p class="match-reason" id="matchCompatBadge" hidden></p>
           <span id="matchPopupName" hidden></span>
-
-          <div class="match-start" id="matchIcebreakerContainer">
-            <h3 class="section-label">Start with a line</h3>
-            <div class="chip-row match-chips" id="matchIcebreakerChips"></div>
-          </div>
-
+        </div>
+        <div class="match-foot">
+          <div class="chip-row match-chips" id="matchIcebreakerChips" role="group" aria-label="Lines to start with"></div>
           <form class="match-compose" id="matchQuickComposer" onsubmit="sendQuickMessageFromMatch();return false;">
             <input type="text" class="input" id="matchQuickInput" placeholder="Write a message" aria-label="Message" maxlength="250" autocomplete="off">
             <button type="submit" class="btn btn-primary btn-icon" id="matchQuickSendBtn" aria-label="Send message"><svg class="i" aria-hidden="true"><use href="#i-send"/></svg></button>
           </form>
-        </div>
-        <div class="sheet-foot">
-          <button type="button" class="btn btn-secondary" onclick="closeMatchPopup()" data-close>Keep swiping</button>
-          <button type="button" class="btn btn-primary" id="matchChatBtn" onclick="goToChatFromMatch()">Open chat</button>
+          <button type="button" class="btn btn-ghost btn-block match-later" onclick="closeMatchPopup()" data-close>Keep swiping</button>
         </div>
       </div>
+    </div>
     </div>
 
     <!-- =====================================================
@@ -2295,7 +2289,7 @@
   <!-- Paystack Inline Payment Gateway SDK -->
 
   <!-- Firebase v9 Compat SDKs (Auth, Firestore, Storage) -->
-  <script src="legal-content.js?v=193.0" defer></script>
+  <script src="legal-content.js?v=194.0" defer></script>
   <script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-app-compat.js"></script>
   <script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-auth-compat.js"></script>
   <script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-firestore-compat.js"></script>
@@ -2303,13 +2297,13 @@
   <script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-storage-compat.js"></script>
 
   <!-- Firebase & Paystack Adapter Module -->
-  <script src="firebase-config.js?v=193.0"></script>
+  <script src="firebase-config.js?v=194.0"></script>
 
   <!-- Main Application Logic -->
-  <script src="script.js?v=193.0"></script>
-  <script src="photo-editor.js?v=193.0"></script>
-  <script src="stickers.js?v=193.0"></script>
-  <script src="profile-view.js?v=193.0"></script>
+  <script src="script.js?v=194.0"></script>
+  <script src="photo-editor.js?v=194.0"></script>
+  <script src="stickers.js?v=194.0"></script>
+  <script src="profile-view.js?v=194.0"></script>
 
     <!-- =====================================================
          MODAL: PREVIEW AS MATCH (Interactive Discovery Card Preview)
@@ -2325,23 +2319,7 @@
           <button type="button" class="btn btn-icon btn-ghost" onclick="closeProfileCardPreview()" aria-label="Close"><svg class="i" aria-hidden="true"><use href="#i-x"/></svg></button>
         </div>
         <div class="sheet-body">
-          <div class="preview-card" id="hkPreviewCard">
-            <div class="preview-bars" id="hkPreviewBars"></div>
-            <div class="preview-photo" id="hkPreviewPhotoWrap">
-              <img id="hkPreviewPhotoImg" alt="Your profile photo">
-              <div class="preview-empty" id="hkPreviewEmpty"><svg class="i i-lg" aria-hidden="true"><use href="#i-user"/></svg><span>No photo yet</span></div>
-              <button type="button" class="preview-tap preview-tap-left" aria-label="Previous photo" onclick="hkPrevPreviewPhoto(event)"></button>
-              <button type="button" class="preview-tap preview-tap-right" aria-label="Next photo" onclick="hkNextPreviewPhoto(event)"></button>
-            </div>
-            <div class="preview-info">
-              <div class="preview-name-row">
-                <span class="preview-name" id="hkPreviewName"></span>
-              </div>
-              <div class="preview-loc" id="hkPreviewLoc"></div>
-              <div class="preview-bio" id="hkPreviewBio"></div>
-              <div class="preview-tags" id="hkPreviewTags"></div>
-            </div>
-          </div>
+          <div class="my-card" id="hkPreviewCard"></div>
         </div>
         <div class="sheet-foot">
           <button type="button" class="btn btn-primary btn-block" onclick="closeProfileCardPreview();openEditProfileModal()">Edit details and photos</button>
@@ -2401,8 +2379,8 @@
     <div class="wiz-bar">
       <button type="button" class="btn btn-icon btn-ghost" id="obBackBtn" onclick="obBackCurrent()" style="visibility:hidden" aria-label="Go back"><svg class="i" aria-hidden="true"><use href="#i-arrow-left"/></svg></button>
       <div class="wiz-progress">
-        <span class="wiz-step-label" id="obStepLabel" aria-live="polite">Step 1 of 5</span>
-        <div class="meter" role="progressbar" aria-valuemin="1" aria-valuemax="5" aria-valuenow="1" id="obProgress"><div class="meter-fill" id="obProgressFill" style="width:20%"></div></div>
+        <span class="wiz-step-label" id="obStepLabel" aria-live="polite">Step 1 of 6</span>
+        <div class="meter" role="progressbar" aria-valuemin="1" aria-valuemax="6" aria-valuenow="1" id="obProgress"><div class="meter-fill" id="obProgressFill" style="width:16.6%"></div></div>
       </div>
       <button type="button" class="btn btn-ghost btn-sm" onclick="skipOnboarding()" id="obSkipBtn">Skip</button>
     </div>
@@ -2411,7 +2389,7 @@
       <!-- Step 1: name and age -->
       <section class="ob-step active" id="obStep1" aria-labelledby="obTitle">
         <h1 class="wiz-title" id="obTitle">Welcome to Hook Me by Sam</h1>
-        <p class="wiz-sub">Set up your profile in a minute. Everything except your name and age is optional.</p>
+        <p class="wiz-sub">Set up your profile in a minute. It’s how people here will know you.</p>
         <div class="field">
           <label class="field-label" for="obNameInput">First name</label>
           <input class="input" id="obNameInput" type="text" autocomplete="given-name" maxlength="30">
@@ -2458,9 +2436,18 @@
         </div>
       </section>
 
-      <!-- Step 3: what you are looking for -->
+      <!-- Step 3: photos -->
       <section class="ob-step" id="obStep3" aria-labelledby="obTitle3">
-        <h1 class="wiz-title" id="obTitle3">What are you looking for?</h1>
+        <h1 class="wiz-title" id="obTitle3">Add your photos</h1>
+        <p class="wiz-sub">Start with a clear one of your face. Profiles with three photos give people more to talk about.</p>
+        <div class="photo-grid ob-photo-grid" id="obPhotoGrid" role="group" aria-label="Photos"></div>
+        <p class="field-error" id="obPhotoError" role="alert"></p>
+        <input type="file" id="obPhotoFile" accept="image/*" style="display:none" onchange="handleObPhoto(event)">
+      </section>
+
+      <!-- Step 4: what you are looking for -->
+      <section class="ob-step" id="obStep4" aria-labelledby="obTitle4">
+        <h1 class="wiz-title" id="obTitle4">What are you looking for?</h1>
         <p class="wiz-sub">People with the same goal are easier to connect with.</p>
         <div class="choice-list" id="obIntentGrid" role="radiogroup" aria-label="What are you looking for">
           <button type="button" class="choice" role="radio" aria-checked="false" data-intent="relationship" onclick="selectObIntent(this)"><svg class="i" aria-hidden="true"><use href="#i-heart"/></svg>A serious relationship</button>
@@ -2471,9 +2458,9 @@
         </div>
       </section>
 
-      <!-- Step 4: interests -->
-      <section class="ob-step" id="obStep4" aria-labelledby="obTitle4">
-        <h1 class="wiz-title" id="obTitle4">What are you into?</h1>
+      <!-- Step 5: interests -->
+      <section class="ob-step" id="obStep5" aria-labelledby="obTitle5">
+        <h1 class="wiz-title" id="obTitle5">What are you into?</h1>
         <p class="wiz-sub">Pick up to 5. They show on your profile and help start conversations.</p>
         <div class="chip-row" id="obInterestsGrid">
           <button type="button" class="chip chip-choice" aria-pressed="false" onclick="toggleObInterest(this)">Music</button>
@@ -2500,15 +2487,17 @@
         <p class="wiz-count" id="obInterestCount" role="status">0 of 5 selected</p>
       </section>
 
-      <!-- Step 5: bio -->
-      <section class="ob-step" id="obStep5" aria-labelledby="obTitle5">
-        <h1 class="wiz-title" id="obTitle5">Write a short bio</h1>
-        <p class="wiz-sub">A sentence or two about you. You can add photos from your profile after this.</p>
+      <!-- Step 6: bio -->
+      <section class="ob-step" id="obStep6" aria-labelledby="obTitle6">
+        <h1 class="wiz-title" id="obTitle6">Write a short bio</h1>
+        <p class="wiz-sub">A sentence or two about you. It gives people something to reply to.</p>
         <div class="field">
           <label class="field-label" for="obBioInput">Bio</label>
-          <textarea class="textarea" id="obBioInput" rows="4" maxlength="200"></textarea>
+          <textarea class="textarea" id="obBioInput" rows="3" maxlength="200"></textarea>
           <p class="field-hint"><span id="obBioCount">0</span>/200</p>
         </div>
+        <p class="field-label">Your card</p>
+        <div class="my-card my-card-sm" id="obCard"></div>
       </section>
     </div>
 
@@ -2517,10 +2506,6 @@
     </div>
   </div>
 
-  <!-- =====================================================
-       MATCH CONFETTI CELEBRATION CANVAS
-       ===================================================== -->
-  <canvas id="matchConfettiCanvas" style="position:fixed;inset:0;width:100%;height:100%;pointer-events:none;z-index:99999;display:none"></canvas>
 
   <!-- =====================================================
        SUPER LIKE STARBURST FX OVERLAY

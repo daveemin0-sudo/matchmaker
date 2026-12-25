@@ -1353,7 +1353,7 @@ function getStorageBucket() {
   return admin.storage().bucket(resolveStorageBucketName());
 }
 
-const MEDIA_UPLOAD_ROOTS = new Set(['stories', 'voicenotes', 'chat_media', 'chat_images', 'chat_videos', 'verification', 'announcements']);
+const MEDIA_UPLOAD_ROOTS = new Set(['stories', 'voicenotes', 'chat_media', 'chat_images', 'chat_videos', 'verification', 'announcements', 'profile_photos']);
 
 // Cloudinary: media hosting without a Firebase Blaze plan (free tier, no card). Configure with
 // the single CLOUDINARY_URL value from the Cloudinary dashboard: cloudinary://KEY:SECRET@CLOUD.
