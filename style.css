@@ -730,24 +730,14 @@ body[data-theme="light"] {
 }
 
 /* Common headings, subtitles, empty states and section labels */
-[data-theme="light"] h1,
-[data-theme="light"] h2,
-[data-theme="light"] h3,
-[data-theme="light"] h4 {
-  color: var(--text, #15121A) !important;
-}
-
-/* Follows the theme's own colours (a fixed grey here was unreadable on the light Gold themes). */
-[data-theme="light"] p {
-  color: var(--text-2, #3C3C43) !important;
-}
-
+/* Headings and text take each screen's own colour. (Fixed colours here once made the caller's name
+   black on the black call screen.) */
 /* Forms */
 [data-theme="light"] input,
 [data-theme="light"] textarea,
 [data-theme="light"] select {
   color: #15121A !important;
-  background: #FFFFFF !important;
+  background-color: #FFFFFF !important; /* not "background": that removed the arrow on dropdowns */
   border-color: #D8D2DE !important;
 }
 

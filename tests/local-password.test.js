@@ -55,9 +55,10 @@ test('no code path stores or compares btoa(password) any more', () => {
   assert.doesNotMatch(src, /passwordHash:\s*btoa/);
 });
 
-test('offline sign-in refuses accounts that have no local password', () => {
+test('without the server nobody is signed in or signed up, whatever this phone has stored', () => {
   const login = src.slice(src.indexOf('async function handleLogin()'), src.indexOf('// PHONE NUMBER SIGN-IN HANDLER'));
-  assert.doesNotMatch(login, /!matchedUser\.passwordHash \|\|/, 'the old "no hash means any password" check is gone');
-  assert.match(login, /matchedUser && !matchedUser\.passwordKdf && !matchedUser\.passwordHash\) \{[\s\S]{0,200}Check your internet connection[\s\S]{0,200}return;/);
-  assert.match(login, /if \(matchedUser && passwordOk\)/);
+  const offline = login.slice(login.indexOf('// ---- LOCAL VERIFIED STORAGE MODE ----'), login.indexOf('function resetLoginButton'));
+  assert.match(offline, /OFFLINE_SIGN_IN_MESSAGE/);
+  assert.doesNotMatch(offline, /isLoggedIn = true|recordFailedLoginAttempt/);
+  assert.doesNotMatch(src, /uid: 'local_' \+ Date\.now\(\)/, 'sign-up never makes an account that exists only on the phone');
 });

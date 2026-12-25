@@ -17,7 +17,7 @@ test('a notification for chat "uidA_uidB" opens the chat with the other person',
 });
 
 test('sharper video: the stream starts at a good bitrate instead of ~300 kbps', () => {
-  const tune = new Function('localStorage', `${pick('tuneCallSdp')}; return tuneCallSdp;`)({ getItem: () => '1080p' });
+  const tune = new Function('localStorage', `${pick('tuneCallSdp')}; return tuneCallSdp;`.replace(/^/, `${pick('videoCallQuality')};`))({ getItem: () => '1080p' });
   const sdp = ['v=0', 'm=audio 9 UDP/TLS/RTP/SAVPF 111', 'a=rtpmap:111 opus/48000/2', 'a=fmtp:111 minptime=10;useinbandfec=1',
     'm=video 9 UDP/TLS/RTP/SAVPF 96 102', 'a=rtpmap:96 VP8/90000', 'a=rtpmap:102 H264/90000', 'a=fmtp:102 profile-level-id=42e01f', 'a=fmtp:96 x-foo=1'].join('\r\n');
   const out = tune(sdp);

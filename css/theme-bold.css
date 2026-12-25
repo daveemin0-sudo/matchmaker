@@ -534,7 +534,7 @@ h1, h2, h3,
 .like-note-input { width: 100%; resize: none; }
 .like-note-count { text-align: right; font-size: var(--fs-xs); color: var(--text-3); margin-top: 4px; }
 /* Room for the Boost button on phones: the logo keeps "Hook Me", drops "by Sam" */
-@media (max-width: 440px) { .app-header.has-boost .brand-word b { display: none; } }
+@media (max-width: 379px) { .app-header.has-boost .brand-word b { display: none; } }
 
 /* ---------- Scam shield: one slim banner above the message, once per chat ---------- */
 .scam-shield {
@@ -610,7 +610,7 @@ h1, h2, h3,
 .invite-card-icon { flex: 0 0 44px; width: 44px; height: 44px; border-radius: 14px; display: grid; place-items: center; background: var(--gold, #f5c451); color: #1a1300; }
 .invite-card-icon .i { width: 22px; height: 22px; }
 .invite-card-body { flex: 1; display: flex; flex-direction: column; gap: 2px; }
-.invite-card-body span { font-size: var(--fs-sm); color: var(--text-2); }
+.invite-card-body span { font-size: var(--fs-sm); color: var(--text); }
 .invite-body { display: flex; flex-direction: column; gap: var(--s-3); text-align: center; align-items: center; }
 .invite-body p { margin: 0; }
 .invite-hero { width: 72px; height: 72px; border-radius: 24px; display: grid; place-items: center; background: var(--gold, #f5c451); color: #1a1300; box-shadow: 0 14px 30px -12px var(--gold, #f5c451); }
@@ -1419,3 +1419,73 @@ html[data-scene] .stack-empty { background: color-mix(in srgb, var(--bg) 72%, tr
   .hold-btn.hold-nudge, .skeleton-card.sk-leaving, .match-grid.mc-handoff > * { animation: none; }
   .hold-btn > .hold-fill, .bottom-nav.has-pill .nav-pill { transition: none; }
 }
+
+/* ==========================================================================
+   Release 193: whole-app review
+   ========================================================================== */
+/* Start page and sign-in form (setLoginView) */
+#loginScreen.login-poster .auth-wrap { min-height: 100%; box-sizing: border-box; }
+#loginScreen[data-view="signin"] .lp-start,
+#loginScreen[data-view="start"] :is(.auth-form, .auth-methods, .auth-divider, .auth-switch, .auth-native-note) { display: none !important; }
+#loginScreen[data-view="start"] .lp-start-new { order: 2; margin-top: auto; }
+#loginScreen[data-view="start"] #loginRateLimitBanner { order: 1; }
+#loginScreen[data-view="start"] .auth-alt { order: 3; }
+#loginScreen[data-view="start"] .lp-start-have { order: 4; }
+#loginScreen[data-view="start"] .auth-contact { order: 5; }
+#loginScreen[data-view="start"] .auth-wrap { gap: 12px; }
+#loginScreen .lp-start .btn { min-height: 58px; border-radius: 999px; font-weight: 800; }
+#loginScreen .lp-start-new .btn { background: #fff !important; color: #08060B !important; box-shadow: 0 14px 34px rgba(255,79,123,.18) !important; }
+#loginScreen .lp-start-have .btn { color: #fff; background: transparent !important; }
+/* The form keeps a small poster, so the whole form fits on a small phone */
+#loginScreen[data-view="signin"] .lp-word { flex-direction: row; font-size: min(19vw, 84px); gap: .16em; }
+#loginScreen[data-view="signin"] :is(.lp-sticker, .lp-by, .lp-lede) { display: none; }
+@media (max-height: 700px) {
+  #loginScreen .lp-word { font-size: min(27vw, 120px); }
+  #loginScreen .lp-lede { margin-top: 14px; padding-top: 12px; font-size: 1.35rem; }
+  #loginScreen.login-poster .auth-wrap { gap: 12px; padding-bottom: calc(14px + var(--safe-bottom, 0px)); }
+}
+
+/* Dialogs in the middle of the screen are round on every corner; long labels get their own line */
+.confirm-overlay .confirm-sheet { border-radius: 24px; overflow: hidden; }
+.confirm-sheet .sheet-foot { flex-wrap: wrap; }
+.confirm-sheet .sheet-foot .btn { flex: 1 1 130px; min-width: 0; white-space: normal; }
+
+/* The same 16px edge as everything else */
+.likes-you-row { padding-inline: var(--s-4); }
+.invite-card { margin: var(--s-4) var(--s-4) var(--s-5); width: auto; align-self: stretch; }
+
+/* Options with two lines of text have room around them */
+.choice-radio { padding-block: var(--s-3); }
+.meet-option { justify-content: center; }
+#signupIntentGrid[aria-invalid="true"] .choice { border-color: var(--danger); }
+
+/* Message menu: scrolls when a phone is too short for all of it */
+.reaction-picker-popup { overflow-y: auto; overscroll-behavior: contain; }
+
+/* Small controls keep their look; the area that takes the tap is at least 44px */
+.vn-speed-btn::after, .reaction-btn::after { content: ""; position: absolute; inset: -11px -6px; }
+.reaction-btn { position: relative; }
+.range { min-height: 44px; }
+
+/* Chat header on narrow phones: the name comes first */
+@media (max-width: 380px) {
+  .chat-partner { gap: var(--s-2); padding: 0; }
+  .chat-partner-avatar { width: 34px; height: 34px; }
+  .chat-actions .chat-icon-btn { width: 40px !important; margin: 0; }
+}
+/* On narrow phones Video call is in the chat menu, so the person's name can be read */
+.chat-menu-video { display: none !important; }
+@media (max-width: 360px) {
+  .chat-video-btn { display: none !important; }
+  .chat-menu-video { display: flex !important; }
+}
+@media (max-width: 350px) { #loginScreen[data-view="start"] .lp-sticker { top: 34%; width: 70px; height: 70px; } #loginScreen .lp-by { font-size: 22px; } }
+/* The official chat reads at the same size as every other chat */
+.convo-official-top b { font-size: 1.0625rem; font-weight: 700; }
+.convo-official-preview { font-size: var(--fs-base); }
+
+/* Discover has two buttons now, so the whole name fits; the logo stands alone on the narrowest */
+@media (max-width: 340px) { .main-header-logo .brand-word { font-size: 1.05rem; } }
+
+/* Plans before the list of benefits on short phones, so the prices are seen first */
+@media (max-height: 700px) { #paywallModal .sheet-body { display: flex; flex-direction: column; } #paywallModal :is(.level-perks, .compare, .paywall-terms) { order: 1; } }

@@ -51,7 +51,7 @@ test('welcome screen carries no invented statistics', () => {
 test('the browser never stores a recoverable copy of the password in the Firebase sign-up path', () => {
   const js = read('script.js');
   const start = js.indexOf('createUserWithEmailAndPassword');
-  const end = js.indexOf('LOCAL VERIFIED STORAGE MODE', start);
+  const end = js.indexOf('INTELLIGENT MATCHMAKING', start);
   assert.ok(start > 0 && end > start);
   assert.doesNotMatch(js.slice(start, end), /passwordHash|btoa\(password\)/);
 });
