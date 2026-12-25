@@ -473,11 +473,11 @@ const FREE_REWINDS_PER_DAY = 1;
 /* Incognito (Platinum): only people you like can see you in Discover and search. */
 function incognitoOn(publicData) { return Number(publicData && publicData.incognitoUntil) > Date.now(); }
 
-function expiryForTier(tier) {
+function expiryForTier(tier, from = new Date()) {
   const plan = VIP_PLANS[Number(tier)];
   if (!plan) throw new Error('Invalid VIP tier.');
   if (plan.lifetime) return new Date('2099-12-31T23:59:59.999Z');
-  const date = new Date();
+  const date = new Date(from);
   if (plan.days) date.setUTCDate(date.getUTCDate() + plan.days);
   if (plan.months) date.setUTCMonth(date.getUTCMonth() + plan.months);
   return date;
@@ -509,6 +509,11 @@ async function grantVip({ reference, uid, tier, payment }) {
     const userRef = db.collection('users').doc(uid);
     const userSnap = await tx.get(userRef);
     if (!userSnap.exists) throw new Error('User account not found.');
+    // Paying again for the same level before it ends adds to the days that are left.
+    const cur = userSnap.data() || {};
+    const left = cur.isVip === true && cur.vipExpiry && typeof cur.vipExpiry.toDate === 'function' ? cur.vipExpiry.toDate() : null;
+    const sameLevel = (VIP_RANK[cur.vipLevel] ? cur.vipLevel : 'gold') === (plan.level || 'gold');
+    const from = left && left > new Date() && sameLevel ? left : new Date();
     tx.set(ref, {
       reference: String(reference),
       uid,
@@ -522,8 +527,11 @@ async function grantVip({ reference, uid, tier, payment }) {
       vipTier: Number(tier),
       vipLevel: plan.level || 'gold',
       vipPlan: plan.name,
-      vipExpiry: admin.firestore.Timestamp.fromDate(expiryForTier(tier)),
+      vipExpiry: admin.firestore.Timestamp.fromDate(expiryForTier(tier, from)),
       vipActivatedAt: admin.firestore.FieldValue.serverTimestamp(),
+      // From now on this membership is the website payment's. An earlier Google Play plan's
+      // details would let that plan's end or refund switch off what was just paid for.
+      vipSource: 'paystack', vipPlayToken: null, vipProductId: null, vipAutoRenew: false, vipEndedReason: null,
       paystackReference: String(reference),
       paystackEmail: payment.customer?.email || ''
     }, { merge: true });
@@ -585,6 +593,8 @@ const playErrorText = (err) => (err && (err.status === 401 || err.status === 403
   : (err && err.message));
 // Purchase tokens are stored only as a hash.
 const playTokenId = (token) => crypto.createHash('sha256').update(String(token)).digest('hex');
+// The purchase this one replaced, when someone changed plan in Google Play.
+const playLinkedTokenId = (sub) => (sub && sub.linkedPurchaseToken ? playTokenId(sub.linkedPurchaseToken) : '');
 const playTsMillis = (v) => (v && typeof v.toMillis === "function" ? v.toMillis() : v && typeof v.toDate === 'function' ? v.toDate().getTime() : 0);
 function playLineItem(sub, productId) {
   const items = (sub && sub.lineItems) || [];
@@ -607,12 +617,16 @@ function membershipFromPlayToken(cur, tokenId) {
   if (cur.vipPlayToken) return cur.vipPlayToken === tokenId;
   return cur.vipSource === 'google_play';
 }
-// Inside a transaction: grant (or extend) the level a Play purchase pays for. A shorter or lower
-// plan never cuts short a higher or longer membership the person already has.
-function grantPlayMembership(tx, userRef, cur, { level, basePlanId, expiry, tokenId, productId, autoRenew }) {
+// Inside a transaction: grant (or extend) the level a Play purchase pays for. A lower plan never
+// replaces a higher membership that is still running (one paid on the website, say): it starts
+// when that one ends. Changing plan in Google Play is different: the new purchase names the old
+// one it replaces (linkedTokenId), and takes over straight away, up or down.
+function grantPlayMembership(tx, userRef, cur, { level, basePlanId, expiry, tokenId, productId, autoRenew, linkedTokenId }) {
   const curExpiry = playTsMillis(cur.vipExpiry);
   const curLevel = cur.isVip && curExpiry > Date.now() ? (VIP_RANK[cur.vipLevel] ? cur.vipLevel : 'gold') : null;
-  if (curLevel && VIP_RANK[curLevel] >= VIP_RANK[level] && curExpiry >= expiry.getTime()) {
+  const replacesCurrent = Boolean(linkedTokenId && cur.vipPlayToken === linkedTokenId);
+  const higher = curLevel && VIP_RANK[curLevel] > VIP_RANK[level];
+  if (curLevel && !replacesCurrent && (higher || (curLevel === level && curExpiry >= expiry.getTime()))) {
     // Keep it, but keep the renewal status right when it is this same purchase.
     if (membershipFromPlayToken(cur, tokenId)) tx.set(userRef, { vipAutoRenew: autoRenew, vipPlayToken: tokenId, vipProductId: productId }, { merge: true });
     return { kept: true, level: curLevel, expiry: new Date(curExpiry) };
@@ -672,7 +686,7 @@ app.post('/play/verify', requireAuth, async (req, res) => {
       if (rec.voided) return { voided: true };
       if (!userSnap.exists) throw new Error('User account not found.');
       tx.set(tokenRef, { uid, productId, basePlanId: info.basePlanId, expiry: admin.firestore.Timestamp.fromDate(info.expiry), state: info.state, autoRenew: info.autoRenew, testPurchase: Boolean(sub.testPurchase), updatedAt: admin.firestore.FieldValue.serverTimestamp() }, { merge: true });
-      return grantPlayMembership(tx, userRef, userSnap.data() || {}, { level, basePlanId: info.basePlanId, expiry: info.expiry, tokenId, productId, autoRenew: info.autoRenew });
+      return grantPlayMembership(tx, userRef, userSnap.data() || {}, { level, basePlanId: info.basePlanId, expiry: info.expiry, tokenId, productId, autoRenew: info.autoRenew, linkedTokenId: playLinkedTokenId(sub) });
     });
     if (granted.refused) return res.status(403).json({ error: 'This purchase belongs to another Hook Me account.' });
     if (granted.voided) return res.json({ success: false, active: false, state: 'REFUNDED' });
@@ -716,7 +730,7 @@ async function syncPlayPurchase(purchaseToken, notificationType) {
     const granted = await db.runTransaction(async tx => {
       const snap = await tx.get(userRef);
       if (!snap.exists) return null;
-      return grantPlayMembership(tx, userRef, snap.data() || {}, { level, basePlanId: info.basePlanId || rec.basePlanId, expiry: info.expiry, tokenId, productId: rec.productId, autoRenew: info.autoRenew });
+      return grantPlayMembership(tx, userRef, snap.data() || {}, { level, basePlanId: info.basePlanId || rec.basePlanId, expiry: info.expiry, tokenId, productId: rec.productId, autoRenew: info.autoRenew, linkedTokenId: playLinkedTokenId(sub) });
     });
     return { result: 'active', level: granted && granted.level };
   }
@@ -922,6 +936,15 @@ app.post('/webhook/paystack', async (req, res) => {
  * Firestore for one key and checks the remaining words here, so a phone never downloads the
  * whole public_profiles collection.
  */
+// Nobody may be shown as the app itself ("Hook Me Support", "H00k Me by Sam"): that is how people
+// are tricked into sending money or codes. Such a name is replaced wherever others would see it.
+function looksLikeTheApp(name) {
+  const plain = String(name || '').normalize('NFKD').toLowerCase().replace(/[\u0300-\u036f\u200b-\u200f]/g, '').replace(/0/g, 'o').replace(/3/g, 'e');
+  // Whole words only, so a real name such as "Shook Mensah" is fine.
+  return /(?:^|[^a-z])hook[^a-z]*me(?:[^a-z]|$|bysam|support|official|team|admin|help|care|app)/.test(plain);
+}
+function memberName(name, fallback) { return !name || looksLikeTheApp(name) ? fallback : String(name); }
+
 function searchWords(text) {
   return String(text || '').toLowerCase().normalize('NFKD').replace(/[\u0300-\u036f]/g, '')
     .split(/[^a-z0-9]+/).filter(Boolean);
@@ -1181,7 +1204,8 @@ app.post('/profiles/sync', requireAuth, async (req, res) => {
         ? safePhotoList(body.photos)
         : (finalImage ? [finalImage] : []));
 
-    const publicName = String(d.displayName || d.name || body.displayName || body.name || 'User').slice(0,80);
+    const chosenName = String(d.displayName || d.name || body.displayName || body.name || 'User').slice(0,80);
+    const publicName = d.role === 'admin' ? chosenName : memberName(chosenName, 'User');
     const modCase = await db.collection('moderation_cases').doc(uid).get().catch(() => null);
     const hiddenByModeration = Boolean(modCase && modCase.exists && modCase.data().hidden === true);
     // Only photos that passed the nudity check are published; new ones are checked now.
@@ -2902,28 +2926,33 @@ async function sendEmailCode(req, res, email, { mustBeNew = false } = {}) {
 }
 
 // Checks a code. Answers { ok } or { ok:false, status, body }. A right code is used up.
+// Counted in a transaction: guesses sent at the same moment each use up a try, so they can't
+// slip past the limit together.
 async function checkEmailCode(req, email, code) {
   const ref = db.collection('email_codes').doc(emailKey(email));
-  const snap = await ref.get();
-  const d = snap.exists ? (snap.data() || {}) : null;
-  const expired = { ok: false, status: 400, body: { success: false, code: 'code_expired', error: 'That code has expired. Tap Resend for a new one.' } };
-  if (!d || !d.codeHash) return expired;
-  if (Date.now() > tsMillis(d.expiresAt)) { await ref.set({ codeHash: '' }, { merge: true }); return expired; }
-  if (Number(d.tries || 0) >= EMAIL_CODE_MAX_TRIES) {
-    return { ok: false, status: 429, body: { success: false, code: 'too_many_tries', error: 'Too many wrong tries. Tap Resend for a new code.' } };
-  }
-  if (!sameHash(hashCode(code, d.salt), d.codeHash)) {
-    const tries = Number(d.tries || 0) + 1;
-    await ref.set({ tries }, { merge: true });
-    securityEvent('email_code_failed', { req, target: email });
-    const left = EMAIL_CODE_MAX_TRIES - tries;
-    return { ok: false, status: 400, body: left > 0
-      ? { success: false, code: 'wrong_code', triesLeft: left, error: `That code isn’t right. ${left} ${left === 1 ? 'try' : 'tries'} left.` }
-      : { success: false, code: 'too_many_tries', error: 'Too many wrong tries. Tap Resend for a new code.' } };
-  }
-  // Used up. sentAt stays so the resend wait still counts. The caller waits for this write
-  // together with its own, so the right code is answered a little sooner.
-  return { ok: true, usedUp: ref.set({ codeHash: '', tries: 0 }, { merge: true }) };
+  const result = await db.runTransaction(async tx => {
+    const snap = await tx.get(ref);
+    const d = snap.exists ? (snap.data() || {}) : null;
+    if (!d || !d.codeHash) return { state: 'expired' };
+    if (Date.now() > tsMillis(d.expiresAt)) { tx.set(ref, { codeHash: '' }, { merge: true }); return { state: 'expired' }; }
+    if (Number(d.tries || 0) >= EMAIL_CODE_MAX_TRIES) return { state: 'spent' };
+    if (!sameHash(hashCode(code, d.salt), d.codeHash)) {
+      const tries = Number(d.tries || 0) + 1;
+      tx.set(ref, { tries }, { merge: true });
+      return { state: 'wrong', left: EMAIL_CODE_MAX_TRIES - tries };
+    }
+    // Used up. sentAt stays so the resend wait still counts.
+    tx.set(ref, { codeHash: '', tries: 0 }, { merge: true });
+    return { state: 'right' };
+  });
+  if (result.state === 'right') return { ok: true };
+  if (result.state === 'expired') return { ok: false, status: 400, body: { success: false, code: 'code_expired', error: 'That code has expired. Tap Resend for a new one.' } };
+  if (result.state === 'spent') return { ok: false, status: 429, body: { success: false, code: 'too_many_tries', error: 'Too many wrong tries. Tap Resend for a new code.' } };
+  securityEvent('email_code_failed', { req, target: email });
+  const left = result.left;
+  return { ok: false, status: 400, body: left > 0
+    ? { success: false, code: 'wrong_code', triesLeft: left, error: `That code isn’t right. ${left} ${left === 1 ? 'try' : 'tries'} left.` }
+    : { success: false, code: 'too_many_tries', error: 'Too many wrong tries. Tap Resend for a new code.' } };
 }
 
 async function markEmailConfirmed(uid) {
@@ -2982,19 +3011,16 @@ app.post('/auth/email-code/verify', async (req, res) => {
     const result = await checkEmailCode(req, email, code);
     if (!result.ok) return res.status(result.status).json(result.body);
     if (me) {
-      await Promise.all([result.usedUp, markEmailConfirmed(me.uid)]);
+      await markEmailConfirmed(me.uid);
       return res.json({ success: true, verified: true });
     }
     // Sign-up: a one-time proof the app hands back once the account exists.
     const proof = crypto.randomBytes(24).toString('hex');
-    await Promise.all([
-      result.usedUp,
-      db.collection('email_proofs').doc(emailKey(email)).set({
-        proofHash: hashCode(proof, 'proof'),
-        expiresAt: admin.firestore.Timestamp.fromMillis(Date.now() + EMAIL_PROOF_TTL_MS),
-        createdAt: admin.firestore.FieldValue.serverTimestamp()
-      })
-    ]);
+    await db.collection('email_proofs').doc(emailKey(email)).set({
+      proofHash: hashCode(proof, 'proof'),
+      expiresAt: admin.firestore.Timestamp.fromMillis(Date.now() + EMAIL_PROOF_TTL_MS),
+      createdAt: admin.firestore.FieldValue.serverTimestamp()
+    });
     return res.json({ success: true, proof, proofExpiresIn: Math.round(EMAIL_PROOF_TTL_MS / 1000) });
   } catch (err) {
     console.error('Email code verify error:', err.message);
@@ -4428,7 +4454,7 @@ app.post('/fcm/new-match', requireAuth, async (req, res) => {
       return res.status(403).json({ error: 'You are not part of this match.' });
     }
 
-    const matchedUserName = matchedUserDoc.data()?.displayName || matchedUserDoc.data()?.name || 'someone';
+    const matchedUserName = memberName(matchedUserDoc.data()?.displayName || matchedUserDoc.data()?.name, 'someone');
     await Promise.all([
       sendPushToUser(req.user.uid, {
         title: '💕 New Match!',
@@ -4471,7 +4497,7 @@ app.post('/fcm/new-message', requireAuth, async (req, res) => {
     const partnerId = String(toUserId);
     await assertActiveMatchAccess(req.user.uid, partnerId, matchId);
     const senderDoc = await db.collection('users').doc(req.user.uid).get();
-    const senderName = senderDoc.data()?.displayName || senderDoc.data()?.name || 'Your match';
+    const senderName = memberName(senderDoc.data()?.displayName || senderDoc.data()?.name, 'Your match');
     const preview = req.body?.messageText ? String(messageText).slice(0, 60) : '📷 Photo';
     if (dedupeKey && alreadyNotified(dedupeKey)) return res.json({ success: true, duplicate: true });
     await sendPushToUser(partnerId, {
@@ -4666,7 +4692,7 @@ app.post('/push/reply', async (req, res) => {
     // Replying means you've seen theirs, like WhatsApp.
     await markMatchReadFor(t.uid, t.matchId).catch(() => {});
     const me = await db.collection('users').doc(t.uid).get();
-    const myName = me.data()?.displayName || me.data()?.name || 'Your match';
+    const myName = memberName(me.data()?.displayName || me.data()?.name, 'Your match');
     await sendPushToUser(t.partnerId, {
       title: `💬 ${String(myName).slice(0, 80)}`,
       body: text.slice(0, 60),
@@ -4769,7 +4795,7 @@ app.post('/viewonce/send', requireAuth, async (req, res) => {
     const preview = kind === 'video' ? '📹 Video (view once)' : '📷 Photo (view once)';
     await db.collection('matches').doc(matchId).set({ lastMessage: preview, lastSender: uid, lastUpdated: ts }, { merge: true });
     const me = await db.collection('users').doc(uid).get();
-    const myName = me.data()?.displayName || me.data()?.name || 'Your match';
+    const myName = memberName(me.data()?.displayName || me.data()?.name, 'Your match');
     await sendPushToUser(partnerId, {
       title: `💬 ${String(myName).slice(0, 80)}`, body: preview,
       data: { type: 'new_message', matchId, fromUserId: uid, actionToken: makePushActionToken(partnerId, matchId), ...(await chatMutedFor(partnerId, uid) ? { silent: '1' } : {}) }
@@ -4911,7 +4937,7 @@ app.post('/fcm/incoming-call', requireAuth, async (req, res) => {
     const partnerId = String(toUserId);
     await assertActiveMatchAccess(req.user.uid, partnerId, matchId);
     const callerDoc = await db.collection('users').doc(req.user.uid).get();
-    const callerName = callerDoc.data()?.displayName || callerDoc.data()?.name || 'Your match';
+    const callerName = memberName(callerDoc.data()?.displayName || callerDoc.data()?.name, 'Your match');
     const isVideo = callType === 'video';
     const title = `${isVideo ? '📹 Incoming Video Call' : '📞 Incoming Voice Call'}`;
     const body = `${callerName} is calling you... Tap to answer!`;
@@ -5276,8 +5302,8 @@ app.post('/admin/migrate-public-profiles', requireAuth, requireAdmin, async (req
       const publicRef = db.collection('public_profiles').doc(doc.id);
       batch.set(publicRef, {
         id: doc.id,
-        name: d.name || d.displayName || 'User',
-        displayName: d.displayName || d.name || 'User',
+        name: d.role === 'admin' ? (d.name || d.displayName) : memberName(d.name || d.displayName, 'User'),
+        displayName: d.role === 'admin' ? (d.displayName || d.name) : memberName(d.displayName || d.name, 'User'),
         searchKeys: profileSearchKeys(d.displayName || d.name),
         // Never invent an age: Discovery and search drop profiles without a real adult age.
         ...(Number.isFinite(Number(d.age)) && Number(d.age) >= 18 ? { age: Math.floor(Number(d.age)) } : {}),

@@ -10,6 +10,7 @@ const path = require('node:path');
 const SERVER_FILE = path.resolve(__dirname, '../../webhook-server/index.js');
 
 function createHarness({ port, env = {} }) {
+  let txQueue = Promise.resolve();
   const store = new Map(); // "collection/doc" -> data
   const state = {
     faceJobs: [], faceCheck: null, photoJobs: [], explicitUrls: null,
@@ -36,7 +37,12 @@ function createHarness({ port, env = {} }) {
     return {
       _key: key,
       id,
-      get: async () => ({ id, exists: store.has(key), data: () => store.get(key), ref: docRef(col, id) }),
+      // A read is a snapshot; slowReads makes it take a moment, as over a network, so races show.
+      get: async () => {
+        const exists = store.has(key), value = store.get(key);
+        if (state.slowReads) await new Promise((r) => setTimeout(r, state.slowReads));
+        return { id, exists, data: () => value, ref: docRef(col, id) };
+      },
       set: async (data, opts) => {
         const prev = opts && opts.merge ? (store.get(key) || {}) : {};
         store.set(key, { ...prev, ...data });
@@ -113,13 +119,18 @@ function createHarness({ port, env = {} }) {
         commit: async () => { for (const op of ops) await op(); }
       };
     },
-    runTransaction: async (fn) => fn({
-      get: async (ref) => ref.get(),
-      set: (ref, data, opts) => {
-        const prev = opts && opts.merge ? (store.get(ref._key) || {}) : {};
-        store.set(ref._key, { ...prev, ...data });
-      },
-    }),
+    // One at a time, so requests that arrive together see each other's writes, like Firestore.
+    runTransaction: (fn) => {
+      const run = txQueue.then(() => fn({
+        get: async (ref) => ref.get(),
+        set: (ref, data, opts) => {
+          const prev = opts && opts.merge ? (store.get(ref._key) || {}) : {};
+          store.set(ref._key, { ...prev, ...data });
+        },
+      }));
+      txQueue = run.catch(() => {});
+      return run;
+    },
   };
 
   const auth = {
@@ -259,7 +270,7 @@ function createHarness({ port, env = {} }) {
     });
   }
 
-  const reset = () => { state.faceJobs = []; state.faceCheck = null; state.photoJobs = []; state.explicitUrls = null; store.clear(); state.paystackVerifyResponse = null; state.fetchUrls = []; state.fetchBodies = []; state.termiiEmail = null; state.playSubscription = null; state.playStatus = 200; state.playAcks = []; state.playSubscriptions = null; state.playVoided = null; state.oidcTokens = {}; state.authUsers = {}; state.idTokens = {}; state.authCalls = []; state.storageSaves = []; state.pushes = []; state.pushFail = null; state.defaultBucketConfigured = false; state.bucketMissing = false; };
+  const reset = () => { state.slowReads = 0; state.faceJobs = []; state.faceCheck = null; state.photoJobs = []; state.explicitUrls = null; store.clear(); state.paystackVerifyResponse = null; state.fetchUrls = []; state.fetchBodies = []; state.termiiEmail = null; state.playSubscription = null; state.playStatus = 200; state.playAcks = []; state.playSubscriptions = null; state.playVoided = null; state.oidcTokens = {}; state.authUsers = {}; state.idTokens = {}; state.authCalls = []; state.storageSaves = []; state.pushes = []; state.pushFail = null; state.defaultBucketConfigured = false; state.bucketMissing = false; };
   const stop = () => setTimeout(() => process.exit(0), 50).unref();
 
   return { store, state, start, request, reset, stop };

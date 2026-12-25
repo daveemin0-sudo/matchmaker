@@ -3901,6 +3901,10 @@ function nextSignupStep() {
       _formFieldError(errorEl, 'Enter your first name (at least 2 letters).', 'signupName');
       return;
     }
+    if (nameLooksLikeTheApp(name)) {
+      _formFieldError(errorEl, 'Use your own name. Names like ours are kept for the app.', 'signupName');
+      return;
+    }
     if (isNaN(age) || age < 18 || age > 99) {
       _formFieldError(errorEl, 'Enter an age from 18 to 99.', 'signupAge');
       return;
@@ -16858,6 +16862,7 @@ function saveProfile() {
   };
 
   if (!name) return setErr('Enter your name.', 'editName');
+  if (nameLooksLikeTheApp(name)) return setErr('Use your own name. Names like ours are kept for the app.', 'editName');
   if (!Number.isFinite(age) || age < 18 || age > 80) return setErr('Enter an age between 18 and 80.', 'editAge');
   if (!bio) return setErr('Write a short bio.', 'editBio');
   setErr('', '');
@@ -18177,6 +18182,11 @@ async function handleLogout(skipConfirm) {
   location.reload();
 }
 
+// The server hides these names from everyone else (looksLikeTheApp); saying so here is kinder.
+function nameLooksLikeTheApp(name) {
+  const plain = String(name || '').normalize('NFKD').toLowerCase().replace(/[\u0300-\u036f\u200b-\u200f]/g, '').replace(/0/g, 'o').replace(/3/g, 'e');
+  return /(?:^|[^a-z])hook[^a-z]*me(?:[^a-z]|$|bysam|support|official|team|admin|help|care|app)/.test(plain);
+}
 async function handleDeleteAccount() {
   if (!(await confirmDialog({ title: 'Delete your account?', message: 'Your profile, matches and messages are permanently deleted. This cannot be undone.', confirmLabel: 'Hold to delete account', danger: true, hold: true }))) return;
 
@@ -18297,7 +18307,7 @@ function openManageMembership() {
     if (act === 'manage') {
       close();
       if (fromPlay) { try { window.open(playSubscriptionsUrl(appState.vipProductId), '_blank', 'noopener'); } catch (_) {} }
-      else openPaywall('settings');
+      else openPaywall('manage');
     }
   });
   document.body.appendChild(ov);
@@ -18329,7 +18339,8 @@ function openPaywall(context) {
   const neededFor = { likes_you: 'gold', boost: 'gold', note: 'platinum', priority: 'platinum', incognito: 'platinum',
     super_like: current === 'gold' ? 'platinum' : 'gold' };
   const needed = neededFor[context] || 'gold';
-  const upgradeEntry = ['upgrade', 'header', 'settings', 'profile_screen'].includes(context) && current !== 'platinum';
+  // From Manage membership anyone can buy more time, Platinum members too.
+  const upgradeEntry = context === 'manage' || (['upgrade', 'header', 'settings', 'profile_screen'].includes(context) && current !== 'platinum');
   if (current && VIP_LEVEL_RANK[current] >= VIP_LEVEL_RANK[needed] && !upgradeEntry) {
     showToast(`${VIP_LEVEL_TITLE[current].replace('Hook Me ', '')} is active on your account.`, 'success');
     return;
@@ -18348,13 +18359,14 @@ function openPaywall(context) {
     boost: 'Be seen first: a Boost puts you at the front of Discover for 30 minutes.',
     note: 'Say something before you match: add a note to your like.',
     priority: 'Platinum likes are shown first, with your note.',
+    manage: 'Buy more time on your plan, or change level.',
     default: 'Get more matches, faster.'
   };
   if (reasonEl) reasonEl.textContent = reasons[context] || reasons.default;
 
   modal.style.display = 'flex';
   modal.classList.add('open');
-  const start = current && VIP_LEVEL_RANK[current] >= VIP_LEVEL_RANK[needed]
+  const start = context === 'manage' && current ? current : current && VIP_LEVEL_RANK[current] >= VIP_LEVEL_RANK[needed]
     ? (current === 'plus' ? 'gold' : 'platinum') : needed;
   selectVipLevel(start);
   dialogOpened(modal, { close: closePaywall, focus: '.plan.is-selected' });
@@ -18758,7 +18770,7 @@ function selectPricingTier(n) {
   }
 }
 
-function simulatePurchase() {
+async function simulatePurchase() {
   // The Play Store app must sell memberships through Google Play; the website keeps Paystack.
   if (playBillingAvailable()) { buyWithGooglePlay(); return; }
   const btn = document.getElementById('paywallCta');
@@ -18766,6 +18778,14 @@ function simulatePurchase() {
   const tier = PAYWALL_PLANS[_planId()] ? _planId() : 2;
   const { price, name } = PAYWALL_PLANS[tier];
   const resetCta = () => { selectPricingTier(appState.selectedPricingTier); if (btn) { btn.disabled = false; btn.removeAttribute('aria-busy'); } };
+
+  // The same level adds to the days left. Another level starts now, so say what is given up.
+  const now = vipLevel(), chosen = appState.selectedVipLevel || 'gold', ends = membershipUntilText();
+  if (now && now !== chosen && ends) {
+    const ok = await confirmDialog({ title: `Change to ${VIP_LEVEL_TITLE[chosen]}?`, confirmLabel: 'Change plan',
+      message: `It starts as soon as you pay and replaces ${VIP_LEVEL_TITLE[now]} (${ends.charAt(0).toLowerCase()}${ends.slice(1)}). The days you have left aren’t carried over.` });
+    if (!ok) return;
+  }
 
   if (typeof triggerPaystackPayment === "function") {
     triggerPaystackPayment(name, price, async (response) => {
@@ -18825,6 +18845,14 @@ function _applyPlayResult(r) {
   if (typeof currentUser !== 'undefined' && currentUser) { currentUser.isVip = true; currentUser.vipLevel = r.level; }
   return true;
 }
+// The plan this account already has on this phone's Google Play. A new plan replaces it; bought
+// beside it, both would keep charging. A plan bought for another Hook Me account is left alone.
+async function currentPlayPurchase(accountId) {
+  const r = await nativePlugin('HookBilling').queryActive();
+  const mine = ((r && r.purchases) || []).filter(p => p.state === 'purchased' && Object.values(PLAY_PRODUCT_FOR).includes(p.productId) && (!p.accountId || p.accountId === accountId));
+  const found = mine.find(p => p.productId === appState.vipProductId) || mine[0] || null;
+  return found && { ...found, canReplace: r.canReplace === true };
+}
 async function buyWithGooglePlay() {
   const btn = document.getElementById('paywallCta');
   const label = document.getElementById('paywallCtaLabel');
@@ -18837,7 +18865,10 @@ async function buyWithGooglePlay() {
     await loadPlayProducts();
     const plan = playPlanFor(level, appState.selectedPricingTier || 2);
     if (!plan) { showToast('This plan isn’t available on Google Play yet.', 'error'); return; }
-    const p = await nativePlugin('HookBilling').purchase({ productId: PLAY_PRODUCT_FOR[level], offerToken: plan.offerToken, accountId: await _sha256Hex(uid) });
+    const accountId = await _sha256Hex(uid);
+    const old = await currentPlayPurchase(accountId);
+    if (old && !old.canReplace) { showToast('To change your plan, update Hook Me by Sam in the Play Store first. That way you’re never charged for two plans.', 'info', 7000); return; }
+    const p = await nativePlugin('HookBilling').purchase({ productId: PLAY_PRODUCT_FOR[level], offerToken: plan.offerToken, accountId, oldPurchaseToken: old ? old.purchaseToken : '' });
     if (p.state === 'pending') { showToast('Payment pending. Your membership starts as soon as Google Play confirms it.', 'info', 6000); return; }
     if (label) label.textContent = 'Confirming with Google Play…';
     const r = await verifyPlayPurchase(p.productId, p.purchaseToken);
