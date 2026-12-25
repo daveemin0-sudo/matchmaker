@@ -525,6 +525,7 @@ function initMainApp() {
   if (typeof initUserPresenceTracking === 'function') initUserPresenceTracking();
   const firstRun = !window.__mainAppStarted;
   window.__mainAppStarted = true;
+  if (firstRun) setTimeout(() => sendWhatWasLeft().catch(() => {}), 12000);
   if (isRealUserLoggedIn()) {
     // Purge any guest/demo dummy AI profiles so the logged-in user only interacts with 100% real users
     matchedUsers = (matchedUsers || []).filter(u => !DUMMY_USER_IDS.includes(u.id));
@@ -2930,7 +2931,7 @@ function evaluatePasswordStrength(password) {
 
   // Bars and colours come from CSS via data-score (see css/auth.css).
   if (container) container.dataset.score = String(score);
-  if (label) label.textContent = password ? `Strength: ${labels[score]}` : 'Use 8 or more characters';
+  if (label) label.textContent = password ? `Strength: ${labels[score]}` : 'Use 8 or more, with a capital letter, a number and a symbol';
 
   return score === 4;
 }
@@ -5209,8 +5210,14 @@ function renderDiscoverEmptyNext() {
   // Couldn't load: the only useful thing is to try again.
   const failed = Boolean((window._discoveryWhy || {}).failed) && isRealUserLoggedIn();
   const main = document.getElementById('emptyMainBtn'), other = document.getElementById('emptyOtherBtn');
+  const needsCode = failed && (window._discoveryWhy || {}).failed === 'email';
+  if (needsCode && main && other) {
+    main.textContent = 'Enter code'; main.onclick = () => openEmailCodeModal();
+    other.hidden = false; other.textContent = 'Try again';
+    box.innerHTML = ''; return;
+  }
   if (main) { main.textContent = failed ? 'Try again' : 'Adjust filters'; main.onclick = failed ? () => refreshStack() : () => openDiscoveryFilterModal(); }
-  if (other) other.hidden = failed;
+  if (other) { other.hidden = failed; other.textContent = 'Refresh'; }
   if (failed) { box.innerHTML = ''; return; }
   const rows = [];
   if (settings.verifiedOnly) rows.push(['badge-check', 'Showing verified people only', 'Show everyone', 'showEveryoneInDiscover()']);
@@ -5516,6 +5523,7 @@ function onDragStart(e) {
   appState.currentX = pt.clientX;
   appState.currentY = pt.clientY;
   const card = appState.activeCard;
+  appState.dragCard = card;
   const box = card.getBoundingClientRect();
   // Held low, a card swings the other way, like a real one.
   card._tilt = pt.clientY > box.top + box.height * 0.62 ? -1 : 1;
@@ -5525,7 +5533,7 @@ function onDragStart(e) {
 }
 
 function onDragMove(e) {
-  if (!appState.isDragging || !appState.activeCard) return;
+  if (!appState.isDragging || !appState.activeCard || appState.activeCard !== appState.dragCard) return;
   const card = appState.activeCard;
   const pt = e.touches ? e.touches[0] : e;
   appState.currentX = pt.clientX;
@@ -5591,7 +5599,10 @@ function onDragEnd() {
   // Pulling it back at the end means "no": the finger's last move has to agree.
   const lastMove = trail.length > 1 ? last.x - trail[trail.length - 2].x : 0;
   if (lastMove * speed < 0) speed = 0;
-  const choice = swipeChoice(dx, dy, speed);
+  // Only ever about the person who was picked up: if the pile was refreshed under the finger, or
+  // Discover was left meanwhile, letting go decides nothing.
+  const same = card === appState.dragCard && (!profileStack[0] || card.id === `card_${profileStack[0].id}`) && appState.currentScreen === 'discovery';
+  const choice = same ? swipeChoice(dx, dy, speed) : null;
 
   if (choice === 'right' || choice === 'left') {
     card._leaving = true;
@@ -16698,10 +16709,8 @@ async function handleEditProfilePhotoUpload(event) {
         avatar: currentUser.avatar || '',
         photos: currentUser.photos || [],
         updatedAt: firebase.firestore.FieldValue.serverTimestamp()
-      }, { merge: true }).catch(err => console.warn('Could not sync photo to Firestore:', err));
-      syncPublicProfileToFirestore().catch(err => console.warn('Could not sync public profile:', err));
+      }, { merge: true }).then(() => hostProfilePhotos({ publish: true })).catch(err => console.warn('Could not sync photo to Firestore:', err));
     }
-    hostProfilePhotos();
 
   } catch (err) {
     console.error('Edit photo upload error:', err);
@@ -16846,25 +16855,59 @@ async function profilePhotoFrom(file, who) {
     if (!framed) return '';
   }
   const small = await compressImage(framed || file, 720, 0.82);
-  if (framed) _sharpPhotos.set(small, framed);
+  if (framed) { _sharpPhotos.set(small, framed); keepSharp(small, framed); }
   return small;
 }
+// Sharp photos still waiting to upload are kept on this phone, so closing the app or losing the
+// network doesn't leave someone with the small copy for good.
+function sharpBox(mode, work) {
+  return new Promise((resolve) => {
+    try {
+      const open = indexedDB.open('hmbs_sharp_photos', 1);
+      open.onupgradeneeded = () => open.result.createObjectStore('photos');
+      open.onerror = open.onblocked = () => resolve(null);
+      open.onsuccess = () => {
+        const box = open.result, tx = box.transaction('photos', mode);
+        const ask = work(tx.objectStore('photos'));
+        tx.oncomplete = () => { box.close(); resolve(ask ? ask.result : null); };
+        tx.onerror = tx.onabort = () => { box.close(); resolve(null); };
+      };
+    } catch (_) { resolve(null); }
+  });
+}
+const keepSharp = (small, file) => sharpBox('readwrite', b => b.put(file, small));
+const dropSharp = (small) => sharpBox('readwrite', b => b.delete(small));
+const clearSharp = () => { _sharpPhotos.clear(); return sharpBox('readwrite', b => b.clear()); };
+
 let _hostingPhotos = null;
-async function hostProfilePhotos() {
-  if (_hostingPhotos) await _hostingPhotos;
-  _hostingPhotos = _hostProfilePhotosNow().catch(err => console.warn('Sharp photo upload failed; the small copy is kept:', err && err.message)).finally(() => { _hostingPhotos = null; });
+// publish: the photos just changed, so others must get them once, sharp if possible, small if not.
+async function hostProfilePhotos({ publish = false } = {}) {
+  while (_hostingPhotos) await _hostingPhotos;
+  _hostingPhotos = _hostProfilePhotosNow().catch(err => { console.warn('Sharp photo upload failed; the small copy is kept:', err && err.message); return false; })
+    .then(done => (done || !publish) ? done : syncPublicProfileToFirestore().catch(err => console.warn('Could not sync public photo:', err && err.message)))
+    .finally(() => { _hostingPhotos = null; });
   return _hostingPhotos;
+}
+window.addEventListener('online', () => setTimeout(hostProfilePhotos, 3000));
+// A little after the app opens: anything the last visit could not send.
+async function sendWhatWasLeft() {
+  const uid = (typeof fbAuth !== 'undefined' && fbAuth?.currentUser?.uid) || '';
+  if (!uid) return;
+  let unsent = ''; try { unsent = localStorage.getItem('hmbs_profile_unsent') || ''; } catch (_) {}
+  if (unsent === uid && currentUser.onboardingComplete && await saveUserProfileToFirestore(currentUser)) { try { localStorage.removeItem('hmbs_profile_unsent'); } catch (_) {} }
+  await hostProfilePhotos();
 }
 async function _hostProfilePhotosNow() {
   const uid = typeof fbAuth !== 'undefined' && fbAuth && fbAuth.currentUser ? fbAuth.currentUser.uid : '';
-  if (!uid || typeof fbDb === 'undefined' || !fbDb || typeof uploadDirectToCloudinary !== 'function' || !window._backendMediaUpload) return;
+  if (!uid || typeof fbDb === 'undefined' || !fbDb || typeof uploadDirectToCloudinary !== 'function' || !window._backendMediaUpload) return false;
   let changed = false;
   for (const small of (currentUser.photos || []).slice()) {
-    const sharp = _sharpPhotos.get(small);
+    if (!String(small).startsWith('data:')) continue;
+    const sharp = _sharpPhotos.get(small) || await sharpBox('readonly', b => b.get(small));
     if (!sharp) continue;
     const url = await uploadDirectToCloudinary(sharp, 'profile_photos', 'image');
-    if (!/^https:\/\//.test(url || '') || fbAuth.currentUser?.uid !== uid) return;
-    _sharpPhotos.delete(small);
+    if (!/^https:\/\//.test(url || '') || fbAuth.currentUser?.uid !== uid) break; // keep what did go through
+    _sharpPhotos.delete(small); dropSharp(small);
     // Only where that same photo still is: they may have removed or moved it meanwhile.
     const swap = (v) => (v === small ? url : v);
     currentUser.photos = (currentUser.photos || []).map(swap);
@@ -16877,12 +16920,13 @@ async function _hostProfilePhotosNow() {
     }
     changed = true;
   }
-  if (!changed) return;
+  if (!changed || fbAuth.currentUser?.uid !== uid) return false;
   saveToStorage();
   renderProfileScreen();
   await fbDb.collection('users').doc(uid).set({ image: currentUser.image || '', avatar: currentUser.avatar || '', photos: currentUser.photos || [],
     updatedAt: firebase.firestore.FieldValue.serverTimestamp() }, { merge: true });
   await syncPublicProfileToFirestore();
+  return true;
 }
 
 async function handleProfilePhotoUpload(event) {
@@ -16900,6 +16944,8 @@ async function handleProfilePhotoUpload(event) {
     if (!dataUrl) return;
     currentUser.image = dataUrl;
     currentUser.avatar = dataUrl;
+    // The camera button changes the main photo, which is the first of their photos.
+    currentUser.photos = [dataUrl, ...(currentUser.photos || []).slice(1)].filter(Boolean);
 
     const avatar = document.getElementById('profileAvatar');
     if (avatar) {
@@ -16920,15 +16966,12 @@ async function handleProfilePhotoUpload(event) {
 
     // Immediately sync real photo to Firestore so other members see it
     if (typeof fbDb !== 'undefined' && fbDb && typeof fbAuth !== 'undefined' && fbAuth?.currentUser) {
-      fbDb.collection('users').doc(fbAuth.currentUser.uid).set({
-        image: dataUrl,
-        avatar: dataUrl,
+      const saving = fbDb.collection('users').doc(fbAuth.currentUser.uid).set({
+        image: dataUrl, avatar: dataUrl, photos: currentUser.photos,
         updatedAt: firebase.firestore.FieldValue.serverTimestamp()
-      }, { merge: true }).catch(err => console.warn('Could not sync photo to Firestore:', err));
-      // The avatar button changes the main photo, so it is also the first of their photos.
-      currentUser.photos = [dataUrl, ...(currentUser.photos || []).slice(1)].filter(Boolean);
-      hostProfilePhotos();
-       syncPublicProfileToFirestore({ image: dataUrl, avatar: dataUrl }).catch(err => console.warn('Could not sync public photo:', err));
+      }, { merge: true });
+      showToast('Main photo changed.', 'success');
+      saving.then(() => hostProfilePhotos({ publish: true })).catch(err => console.warn('Could not sync photo to Firestore:', err));
     }
 
   } catch (err) {
@@ -17817,7 +17860,7 @@ function discoveryEmptyReason() {
   const why = window._discoveryWhy || {};
   const hidden = window._discoveryHidden || {};
   const people = (n) => (n === 1 ? '1 person' : `${n} people`);
-  if (why.failed === 'email') return { title: 'Confirm your email to start', sub: 'Enter the 6-digit code we emailed you. Then tap Try again to see people.' };
+  if (why.failed === 'email') return { title: 'Confirm your email to start', sub: 'Enter the 6-digit code we emailed you, and people will show here.' };
   if (why.failed === 'busy') return { title: 'Discover is catching its breath', sub: 'Too many refreshes in a minute. Wait a moment, then try again.' };
   if (why.failed) return { title: "Couldn't load people", sub: 'Check your connection, then try again.' };
   if (hidden.intent) return { title: `Your "Looking for" filter hides ${people(hidden.intent)}`, sub: 'Set it to Anyone in Filters to see them.' };
@@ -17955,7 +17998,6 @@ function openProfileDetailSheet(profileId, event, opts = {}) {
   if (!profile && typeof PROFILES_DATA !== 'undefined') profile = PROFILES_DATA.find(p => p.id === profileId);
   if (!profile && typeof PREMIUM_MATCHES !== 'undefined') profile = PREMIUM_MATCHES.find(p => p.id === profileId);
   if (!profile && typeof matchedUsers !== 'undefined') profile = matchedUsers.find(p => p.id === profileId);
-  if (!profile && typeof profileStack !== 'undefined' && profileStack.length > 0) profile = profileStack[0];
 
   if (!profile) {
     if (typeof showToast === 'function') showToast('Profile details unavailable', 'info');
@@ -18273,6 +18315,7 @@ async function handleLogout(skipConfirm) {
   // as unavailable instead of ringing with no one there.
   try { await markSignedOutPresence(); } catch (_) {}
 
+  try { await clearSharp(); localStorage.removeItem('hmbs_profile_unsent'); } catch (_) {}
   // Purge all user-scoped data, in-memory state, IndexedDB, and listeners
   try {
     if (typeof purgeUserScopedData === 'function') {
@@ -18330,6 +18373,7 @@ async function handleDeleteAccount() {
       throw new Error(data.error || 'Account deletion failed.');
     }
 
+    await clearSharp();
     localStorage.clear();
     sessionStorage.clear();
     await fbAuth.signOut().catch(() => {});
@@ -22490,6 +22534,8 @@ function myCard(who) {
     photos, tags: (who.interests || []).filter(t => typeof t === 'string' && t.trim()), verified: Boolean(who.isVerified || who.verified),
   }, 0);
   card.querySelectorAll('.card-info-btn, .card-common, .card-distance-badge, .stamp').forEach(el => el.remove());
+  const info = card.querySelector('.card-info');
+  if (info) info.replaceWith(info.cloneNode(true)); // a copy without the tap that opens a profile
   return card;
 }
 
@@ -23273,13 +23319,16 @@ async function obFinish() {
   appState.isLoggedIn = true;
   saveToStorage();
 
-  try {
-    await saveUserProfileToFirestore(currentUser);
-  } catch (err) {
-    console.warn('obFinish saveUserProfileToFirestore notice:', err.message);
-  }
+  // The save carries on by itself: with a network that doesn't answer, nobody waits here longer
+  // than a moment. If it never arrives, it is sent again the next time the app opens.
+  const uid = (typeof fbAuth !== 'undefined' && fbAuth?.currentUser?.uid) || '';
+  try { if (uid) localStorage.setItem('hmbs_profile_unsent', uid); } catch (_) {}
+  const saving = saveUserProfileToFirestore(currentUser).then((ok) => {
+    if (ok) { try { localStorage.removeItem('hmbs_profile_unsent'); } catch (_) {} }
+    return hostProfilePhotos();
+  }).catch(err => console.warn('obFinish saveUserProfileToFirestore notice:', err.message));
+  await Promise.race([saving, new Promise(done => setTimeout(done, 3000))]);
 
-  hostProfilePhotos();
   _obCloseWizard();
   if (btn) { btn.disabled = false; btn.textContent = 'Finish'; }
 
@@ -23330,10 +23379,12 @@ async function saveUserProfileToFirestore(user) {
   const goal = normalizeIntent(target.intent);
   if (goal) payload.intent = goal;
 
+  let saved = true;
   if (typeof fbDb !== 'undefined' && fbDb) {
     try {
       await fbDb.collection('users').doc(uid).set(payload, { merge: true });
     } catch (e) {
+      saved = false;
       console.warn('Could not save user profile to Firestore:', e.message);
     }
   }
@@ -23345,7 +23396,7 @@ async function saveUserProfileToFirestore(user) {
       console.warn('Could not sync public profile after save:', e.message);
     }
   }
-  return true;
+  return saved;
 }
 window.saveUserProfileToFirestore = saveUserProfileToFirestore;
 

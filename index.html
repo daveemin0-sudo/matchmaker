@@ -586,7 +586,7 @@
                   <div class="pw-strength-bar" id="pwBar3"></div>
                   <div class="pw-strength-bar" id="pwBar4"></div>
                 </div>
-                <div class="pw-strength-text"><strong id="pwStrengthLabel">Use 8 or more characters</strong></div>
+                <div class="pw-strength-text"><strong id="pwStrengthLabel">Use 8 or more, with a capital letter, a number and a symbol</strong></div>
                 <ul class="pw-req-list">
                   <li class="pw-req-item" id="reqLength"></li>
                   <li class="pw-req-item" id="reqUpper"></li>
@@ -2091,7 +2091,7 @@
         <!-- Action Row (for other users' stories: Reply & Like) -->
         <div class="story-action-row" id="storyCommunityActionRow">
           <div class="story-reply-wrap">
-            <input type="text" class="story-reply-input" id="storyMsgInput" placeholder="Reply..." onkeydown="handleStoryKeydown(event)">
+            <input type="text" class="story-reply-input" id="storyMsgInput" placeholder="Reply" aria-label="Reply to this story" onkeydown="handleStoryKeydown(event)">
             <button class="story-send-btn" onclick="sendStoryReply()" aria-label="Send reply">
               <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor"><path d="M2.01 21L23 12 2.01 3 2 10l15 2-15 2z"/></svg>
             </button>

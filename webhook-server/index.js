@@ -1238,6 +1238,7 @@ app.post('/profiles/sync', requireAuth, async (req, res) => {
     if (!(await persistentRateLimit('profile-sync:' + uid, 20, 10 * 60 * 1000))) return res.status(429).json({ success:false, error:'Too many profile sync requests.' });
     // A new email account shows in Discover only once its email is confirmed with a code.
     if (await needsEmailCode(req.userRecord)) return emailUnverified(res);
+    wantsCache.delete(uid);
     const snap = await db.collection('users').doc(uid).get();
     let d = snap.exists ? (snap.data() || {}) : {};
     const body = (req.body && typeof req.body === 'object') ? req.body : {};
@@ -2046,10 +2047,10 @@ app.get('/profile-photo/:uid/:file', async (req, res) => {
   }
 });
 
-// Who each member wants to meet (their own private setting), kept half an hour so refreshing
-// Discover doesn't read it again.
+// Who each member wants to meet (their own private setting), kept ten minutes so refreshing
+// Discover doesn't read it again. Changing it, or saving a profile, counts straight away.
 const wantsCache = new Map();
-const WANTS_CACHE_MS = 30 * 60 * 1000;
+const WANTS_CACHE_MS = 10 * 60 * 1000;
 async function wantsFor(ids) {
   const now = Date.now(), out = new Map(), missing = [];
   for (const id of ids) {
@@ -2103,6 +2104,7 @@ app.get('/discovery', requireAuth, async (req, res) => {
     })();
     // The viewer's own gender, from their public profile.
     const viewerGenderReady = db.collection('public_profiles').doc(uid).get().then(s => String(((s.exists && s.data()) || {}).gender || '').toLowerCase()).catch(() => '');
+    if (['men', 'women', 'everyone'].includes(interestedIn)) wantsCache.set(uid, { wants: interestedIn, at: Date.now() });
     // Settings > Distance. People whose distance isn't known are still shown.
     const maxDistance = Number(req.query.maxDistance) >= 1 ? Math.min(Math.floor(Number(req.query.maxDistance)), 20000) : null;
     const verifiedOnly = req.query.verifiedOnly === '1';

@@ -484,14 +484,29 @@
      The frame is the shape of a Discover card with their name on it, so what they line up is
      what other people see. Drag to move; pinch, the slider or the wheel to zoom. */
   const FRAME_R = 3 / 4, FRAME_OUT_W = 1080;
-  let F = null;
+  let F = null, turn = 0;
+  // A JPEG that stopped part-way (a broken download or copy) opens with its last rows empty.
+  function cutOff(img, file) {
+    if (!/jpe?g/i.test(file.type || '')) return false;
+    try {
+      const c = document.createElement('canvas'); c.width = 8; c.height = 64;
+      const x = c.getContext('2d'); x.drawImage(img, 0, 0, 8, 64);
+      const row = x.getImageData(0, 62, 8, 1).data;
+      return row[3] < 128 && row[31] < 128;
+    } catch (_) { return false; }
+  }
   function frame(file, who = {}) {
     if (F) F.end(null);
+    const mine = ++turn; // only the newest photo opens; one still loading steps aside
     return new Promise((resolve) => {
       const url = URL.createObjectURL(file), img = new Image();
       const fail = () => { URL.revokeObjectURL(url); if (typeof showToast === 'function') showToast('We couldn’t open that photo. Try another one.', 'error'); resolve(null); };
       img.onerror = fail;
-      img.onload = () => {
+      img.onload = async () => {
+        // A damaged file can still report its size: make sure it can really be drawn.
+        try { await img.decode(); } catch (_) { return fail(); }
+        if (cutOff(img, file)) return fail();
+        if (mine !== turn) { URL.revokeObjectURL(url); resolve(null); return; }
         const W = img.naturalWidth, H = img.naturalHeight;
         if (!W || !H) return fail();
         const wrap = el('div', 'pf-overlay');
@@ -538,13 +553,15 @@
         box.addEventListener('wheel', e => { e.preventDefault(); st.z *= e.deltaY < 0 ? 1.06 : 0.94; draw(); }, { passive: false });
         slider.addEventListener('input', () => { st.z = Number(slider.value) / 100; draw(); });
         const onKey = e => { if (e.key === 'Escape') { e.stopPropagation(); end(null); } };
+        let closed = false;
         const end = (out) => {
-          if (!F) return;
-          F = null;
+          if (closed) return;
+          closed = true;
+          if (F === me) F = null;
           window.removeEventListener('resize', draw); document.removeEventListener('keydown', onKey, true);
           wrap.remove(); URL.revokeObjectURL(url); resolve(out);
         };
-        F = { end };
+        const me = F = { end };
         wrap.querySelector('[data-act="cancel"]').onclick = () => end(null);
         wrap.querySelector('[data-act="use"]').onclick = () => {
           clamp();
