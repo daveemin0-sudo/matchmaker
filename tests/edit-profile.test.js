@@ -62,7 +62,7 @@ function makePage(user) {
   vm.runInContext([
     "const DEFAULT_PROFILE_PROMPT = 'My ideal Sunday looks like...';",
     js.slice(js.indexOf('const INTENT_LABELS = {'), js.indexOf('const EMOJI_RE')),
-    fnSource('profileStrength'), fnSource('fillEditProfileForm'), fnSource('renderProfileScreen'), fnSource('saveProfile'),
+    fnSource('profileStrength'), fnSource('fillEditProfileForm'), fnSource('renderProfileScreen'), fnSource('nameLooksLikeTheApp'), fnSource('saveProfile'),
     js.slice(js.indexOf('const EDIT_ANSWER_FIELDS'), js.indexOf('async function refreshEditAnswersFromAccount')),
     'async ' + fnSource('refreshEditAnswersFromAccount'),
   ].join('\n'), ctx);

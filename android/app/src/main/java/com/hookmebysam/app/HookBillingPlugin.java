@@ -1,5 +1,6 @@
 package com.hookmebysam.app;
 
+import com.android.billingclient.api.AccountIdentifiers;
 import com.android.billingclient.api.BillingClient;
 import com.android.billingclient.api.BillingClientStateListener;
 import com.android.billingclient.api.BillingFlowParams;
@@ -119,6 +120,7 @@ public class HookBillingPlugin extends Plugin implements PurchasesUpdatedListene
         String productId = call.getString("productId", "");
         String offerToken = call.getString("offerToken", "");
         String accountId = call.getString("accountId", "");
+        String oldPurchaseToken = call.getString("oldPurchaseToken", "");
         ProductDetails pd = details.get(productId);
         if (pd == null || offerToken.isEmpty()) { call.reject("Load the plans first"); return; }
         if (pendingPurchase != null) { call.reject("A purchase is already open"); return; }
@@ -128,6 +130,12 @@ public class HookBillingPlugin extends Plugin implements PurchasesUpdatedListene
             BillingFlowParams.Builder flow = BillingFlowParams.newBuilder().setProductDetailsParamsList(items);
             // Ties the purchase to this Hook Me account (a hash of the user id), checked by the backend.
             if (!accountId.isEmpty()) flow.setObfuscatedAccountId(accountId);
+            // Changing plan: the new one takes the old one's place, and Google turns what is left of
+            // the old plan into time on the new one. Without this both would keep charging.
+            if (!oldPurchaseToken.isEmpty()) {
+                flow.setSubscriptionUpdateParams(BillingFlowParams.SubscriptionUpdateParams.newBuilder()
+                        .setOldPurchaseToken(oldPurchaseToken).build());
+            }
             getBridge().saveCall(call);
             pendingPurchase = call;
             BillingResult r = client.launchBillingFlow(getActivity(), flow.build());
@@ -172,6 +180,7 @@ public class HookBillingPlugin extends Plugin implements PurchasesUpdatedListene
                     for (Purchase p : list) out.put(purchaseJson(p));
                     JSObject ret = new JSObject();
                     ret.put("purchases", out);
+                    ret.put("canReplace", true); // this version of the app can swap one plan for another
                     call.resolve(ret);
                 }));
     }
@@ -183,6 +192,8 @@ public class HookBillingPlugin extends Plugin implements PurchasesUpdatedListene
         o.put("state", p.getPurchaseState() == Purchase.PurchaseState.PURCHASED ? "purchased"
                 : p.getPurchaseState() == Purchase.PurchaseState.PENDING ? "pending" : "unknown");
         o.put("acknowledged", p.isAcknowledged());
+        AccountIdentifiers ids = p.getAccountIdentifiers();
+        o.put("accountId", ids != null && ids.getObfuscatedAccountId() != null ? ids.getObfuscatedAccountId() : "");
         o.put("autoRenewing", p.isAutoRenewing());
         return o;
     }
