@@ -55,6 +55,6 @@
 .plan-badge {
   position: absolute; top: -9px; right: 8px;
   padding: 2px 8px; border-radius: 999px;
-  font-size: 10px; font-weight: 800; letter-spacing: 0.04em; text-transform: uppercase;
+  font-size: var(--fs-xs); font-weight: 800; letter-spacing: 0.04em; text-transform: uppercase;
   background: var(--gold); color: #1a1300;
 }

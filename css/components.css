@@ -72,7 +72,7 @@
   color: var(--text);
   border: 1px solid var(--border-strong);
   border-radius: var(--r-sm);
-  font-size: 1rem;                 /* 16px: stops iOS zoom-on-focus */
+  font-size: var(--fs-md);                 /* 16px: stops iOS zoom-on-focus */
   transition: border-color var(--dur-1), box-shadow var(--dur-1);
 }
 .textarea { padding: var(--s-3); min-height: 96px; line-height: var(--lh-body); resize: vertical; }
@@ -157,7 +157,7 @@
 .badge-primary { background: var(--primary-soft); color: var(--primary-text); border-color: transparent; }
 .count-badge {
   min-width: 18px; height: 18px; padding: 0 5px; border-radius: var(--r-pill);
-  background: var(--primary); color: var(--on-primary); font-size: 11px; font-weight: 800; line-height: 18px; text-align: center;
+  background: var(--primary); color: var(--on-primary); font-size: var(--fs-xs); font-weight: 800; line-height: 18px; text-align: center;
 }
 
 /* ---------- Avatar ---------- */
@@ -337,7 +337,7 @@ a.row:hover { background: var(--surface-raised); }
   position: absolute; top: -4px; right: -4px;
   min-width: 18px; height: 18px; padding: 0 4px; border-radius: var(--r-pill);
   background: var(--gold); color: var(--on-gold);
-  font-size: 11px; font-weight: 800; line-height: 18px; text-align: center;
+  font-size: var(--fs-xs); font-weight: 800; line-height: 18px; text-align: center;
   box-shadow: 0 0 0 2px var(--bg);
 }
 .limit-badge.is-empty { background: var(--danger-fill); color: #fff; }
@@ -501,5 +501,5 @@ a.row:hover { background: var(--surface-raised); }
 /* ---------- Reactions sheet ---------- */
 .reaction-tabs { flex: none; padding: var(--s-3) var(--s-4); border-bottom: 1px solid var(--border); overflow-x: auto; flex-wrap: nowrap; }
 .reaction-tabs .chip { flex: none; }
-.reaction-emoji { font-size: 1.5rem; line-height: 1; }
+.reaction-emoji { font-size: var(--fs-xl); line-height: 1; }
 #reactionSheetList .row { padding-left: var(--s-4); padding-right: var(--s-4); }

@@ -65,12 +65,10 @@ test('boost: Gold and up, once a week, puts the profile in front for 30 minutes'
   assert.equal(again.json.code, 'boost_used');
 });
 
-test('a note with a like is Platinum only, and Platinum likes come first in Discover with the note', async () => {
+test('a comment with a like is free; Platinum likes come first in Discover with it', async () => {
   const gold = user('g', vip('gold'));
   user('t');
-  const refused = await h.request('POST', '/swipes/record', { targetUserId: 't', action: 'like', note: 'Hi!' }, gold);
-  assert.equal(refused.status, 403);
-  assert.equal(refused.json.code, 'platinum_required');
+  assert.equal((await h.request('POST', '/swipes/record', { targetUserId: 't', action: 'like', note: 'Hi there!' }, gold)).status, 200);
 
   const plat = user('zz_plat', vip('platinum'));
   const ok = await h.request('POST', '/swipes/record', { targetUserId: 't', action: 'like', note: '  Love your smile  ' }, plat);
