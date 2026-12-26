@@ -225,3 +225,10 @@ test('"only verified people can message me": an unverified sender is refused, a 
 test('with the setting off (the default), anyone in the match can message', async () => {
   await assertSucceeds(setDoc(doc(as('alice'), `matches/${MATCH}/messages/n4`), { sender: 'alice', text: 'hey', read: false, timestamp: Timestamp.now() }));
 });
+
+test('a plan to meet can only come from the server, and nobody can answer for the other person', async () => {
+  const mine = { sender: 'alice', text: 'Link-up', read: false, timestamp: Timestamp.now() };
+  await assertFails(setDoc(doc(as('alice'), `matches/${MATCH}/messages/linkup_x`), { ...mine, linkup: { in: ['alice', 'bob'], state: 'open' } }));
+  await assertSucceeds(setDoc(doc(as('alice'), `matches/${MATCH}/messages/plain`), mine));
+  await assertFails(updateDoc(doc(as('alice'), `matches/${MATCH}/messages/plain`), { linkup: { in: ['alice', 'bob'], state: 'open' } }));
+});

@@ -6618,7 +6618,6 @@ function renderMatchesConnectionsGrid() {
             ${u.image ? `<img src="${escHtml(mediaUrl(u.image, 'thumb'))}" alt="" loading="lazy">` : '<svg class="i" aria-hidden="true"><use href="#i-user"/></svg>'}
             ${online ? '<span class="match-card-online"><span class="dot" aria-hidden="true"></span>Online</span>' : ''}
           </span>
-          <span class="match-cloth" data-cloth="${Cloth.of(u)}" aria-hidden="true"></span>
           <span class="match-card-body">
             <span class="match-card-name"><span class="mc-name">${escHtml(u.name)}</span>${u.age ? `<span class="mc-age">${escHtml(u.age)}</span>` : ''}${u.verified ? '<svg class="i verified-icon" role="img" aria-label="Verified"><use href="#i-badge-check"/></svg>' : ''}</span>
             ${subtitle ? `<span class="match-card-sub">${escHtml(subtitle)}</span>` : ''}
@@ -6627,7 +6626,6 @@ function renderMatchesConnectionsGrid() {
         </button>
       </article>`;
   }).join('');
-  grid.querySelectorAll('.match-cloth').forEach(el => Cloth.paint(el, el.dataset.cloth, 28));
 }
 
 // Matched, but nobody has written yet. They sit in the New matches row; once there is a message
@@ -6642,7 +6640,7 @@ function newMatchesTilesHtml() {
     const unread = typeof getUnreadMessagesCount === 'function' ? getUnreadMessagesCount(u.id) > 0 : false;
     return `
       <button type="button" class="tile" role="listitem" onclick="openChat(${idArg})" aria-label="Message ${escHtml(u.name)}">
-        <span class="tile-avatar is-cloth ${unread ? 'is-unseen' : 'is-seen'}" style="${Cloth.style(Cloth.of(u), 22)}">
+        <span class="tile-avatar ${unread ? 'is-unseen' : 'is-seen'}">
           ${u.image ? `<img src="${escHtml(mediaUrl(u.image, 'thumb'))}" alt="" loading="lazy">` : '<svg class="i" aria-hidden="true"><use href="#i-user"/></svg>'}
         </span>
         <span class="tile-name">${escHtml(u.name)}</span>
@@ -7055,6 +7053,7 @@ function matchLastMessagePreview(u) {
   else if (/^(🎥\s*|📹\s*)?video$/.test(low)) icon = 'video';
   else if (/^(🎤\s*)?voice (note|message)$/.test(low)) icon = 'mic';
   else if (low === 'sticker') icon = 'sticker';
+  else if (low.startsWith('link-up: ')) icon = 'calendar';
   else if (/(voice|video) call/.test(low)) icon = /video/.test(low) ? 'video' : 'phone';
   // The newest message was deleted for everyone: the sender reads "You deleted this message".
   if (low === 'this message was deleted') {
@@ -7101,6 +7100,7 @@ function _buildConvoItemHtml(u, filterQuery) {
       previewIcon = 'image'; lastMsgRaw = 'Photo';
     } else {
       lastMsgRaw = last.text || '';
+      if (last.linkup) previewIcon = 'calendar';
     }
   }
   // No local copy yet (fresh install, cleared cache, or the chat was never opened on this phone):
@@ -7182,7 +7182,7 @@ function _buildConvoItemHtml(u, filterQuery) {
         onmousedown="handleConvoMouseDown(event, ${idArg}, ${nameArg})"
         oncontextmenu="event.preventDefault();openConvoActionSheet(${idArg}, ${nameArg});">
         <button type="button" class="convo-open">
-          <span class="convo-avatar-wrap" style="${Cloth.style(Cloth.of(u), 20)}">
+          <span class="convo-avatar-wrap">
             ${u.image ? `<img class="convo-avatar" src="${escHtml(mediaUrl(u.image, 'thumb'))}" alt="" loading="lazy">` : '<span class="convo-avatar convo-avatar-empty"><svg class="i" aria-hidden="true"><use href="#i-user"/></svg></span>'}
             ${isOnline ? '<span class="convo-online-dot" role="img" aria-label="Online"></span>' : ''}
           </span>
@@ -8669,6 +8669,7 @@ function mapRemoteChatMessage(m, uid, profileId) {
               audioUrl: m.audioUrl || '',
               imageUrl: m.imageUrl || '',
               sticker: m.sticker === true,
+              linkup: m.linkup ? readLinkup(m) : null,
               videoUrl: m.videoUrl || '',
               isVideo: Boolean(m.isVideo || m.videoUrl),
               duration: m.duration || '0:05',
@@ -10197,12 +10198,14 @@ function renderChatThread() {
     // Calls
     const rawText = typeof msg.text === 'string' ? msg.text : '';
     const lowerText = rawText.toLowerCase();
-    const isCallMsg = msg.isCall ||
+    const isCallMsg = !msg.linkup && (msg.isCall ||
       rawText.startsWith('Voice call') || rawText.startsWith('Video call') ||
       rawText.startsWith('Missed') || rawText.startsWith('Declined') || rawText.startsWith('Cancelled') ||
-      lowerText.includes('voice call') || lowerText.includes('video call') || lowerText.includes('call (');
+      lowerText.includes('voice call') || lowerText.includes('video call') || lowerText.includes('call ('));
 
-    if (isCallMsg) {
+    if (msg.linkup) {
+      bubbleHtml = linkupCardHtml(msg, msgId, partner, pressEvents);
+    } else if (isCallMsg) {
       const isVideo = msg.callType === 'video' || lowerText.includes('video');
       const isDeclined = msg.callStatus === 'declined' || lowerText.includes('declined');
       const isNoAnswer = msg.callStatus === 'no_answer' || msg.callStatus === 'cancelled' || lowerText.includes('cancelled') || lowerText.includes('no answer');
@@ -11044,6 +11047,7 @@ function onChatInputChange() {
   const hasText = text.trim().length > 0;
   if (sendBtn) sendBtn.style.display = hasText ? 'flex' : 'none';
   if (micBtn) micBtn.style.display = hasText ? 'none' : 'flex';
+  document.getElementById('chatLinkupBtn')?.toggleAttribute('hidden', hasText);
 }
 window.onChatInputChange = onChatInputChange;
 
@@ -20473,13 +20477,14 @@ async function sendToTrustedFriend(text, phone) {
   }
 }
 
-function openShareMyDate(targetProfileId) {
+function openShareMyDate(targetProfileId, from = null) { // from: { place, startAt }, a link-up in the chat
   if (typeof hideChatDropdown === 'function') hideChatDropdown();
   if (typeof closeSafetyToolkit === 'function') closeSafetyToolkit();
   const partnerId = targetProfileId || appState.currentChatId || appState.activeSafetyPartner?.id || null;
   const partner = partnerId ? (matchedUsers.find(u => u.id === partnerId) || PROFILES_DATA.find(u => u.id === partnerId) || null) : null;
   const existing = getDatePlan();
-  const plan = existing && (!partner || existing.partnerId === partner.id) ? existing : null;
+  const same = existing && (!partner || existing.partnerId === partner.id) ? existing : null;
+  const plan = from ? { ...(same || {}), ...from, checkInAt: from.startAt + (same ? same.checkInAt - same.startAt : 3 * 3600000) } : same;
   const friend = _getTrustedFriend();
 
   // Default: the next round hour, at least an hour from now; back home three hours later.
@@ -20522,7 +20527,7 @@ function openShareMyDate(targetProfileId) {
 
   const foot = `
     <button type="button" class="btn btn-primary btn-block" id="dateShareSend"><svg class="i" aria-hidden="true"><use href="#i-share-2"/></svg>Share with my friend</button>
-    ${plan ? '<button type="button" class="btn btn-secondary btn-block" id="dateShareSafe"><svg class="i" aria-hidden="true"><use href="#i-circle-check"/></svg>I’m home safe</button>' : ''}`;
+    ${same ? '<button type="button" class="btn btn-secondary btn-block" id="dateShareSafe"><svg class="i" aria-hidden="true"><use href="#i-circle-check"/></svg>I’m home safe</button>' : ''}`;
 
   const { overlay, close } = openSheetDialog({
     id: 'dateShareModal',
@@ -21212,7 +21217,7 @@ function showReactionPicker(event, matchId, msgId) {
   // A deleted message has nothing to react to, reply to or copy: the only thing left is clearing it.
   if (msg && msg.deleted) { removeDeletedNote(matchId, msgId); return; }
   const isSent = msg ? (msg.sender === 'me') : false;
-  const isText = msg ? (!msg.imageUrl && !msg.isVoice && msg.text) : true;
+  const isText = msg ? (!msg.imageUrl && !msg.isVoice && !msg.linkup && msg.text) : true;
 
   const shell = document.querySelector('.app-shell') || document.body;
   const shellRect = shell.getBoundingClientRect();

@@ -8,6 +8,7 @@ const linkPreview = require('./link-preview');
 const membership = require('./membership');
 const gistFeature = require('./gist');
 const padiFeature = require('./padi');
+const linkupFeature = require('./linkup');
 
 const app = express();
 const PORT = Number(process.env.PORT || 3001);
@@ -5915,6 +5916,17 @@ const gist = gistFeature.install(app, {
 });
 
 const padi = padiFeature.install(app, { db, requireAuth, rateLimit, limited: persistentRateLimit, photoLink, serverOrigin, sendPushToUser });
+
+linkupFeature.install(app, {
+  db, admin, requireAuth, limited: persistentRateLimit, assertActiveMatchAccess,
+  tellChat: async (from, to, matchId, body) => {
+    const me = (await db.collection('users').doc(from).get()).data() || {};
+    return sendPushToUser(to, {
+      title: String(memberName(me.displayName || me.name, 'Your match')).slice(0, 80), body: body.slice(0, 100),
+      data: { type: 'new_message', matchId, fromUserId: from, actionToken: makePushActionToken(to, matchId), ...(await chatMutedFor(to, from) ? { silent: '1' } : {}) }
+    });
+  }
+});
 
 app.get('/health', async (req, res) => {
   if (!rateLimit('health:' + req.ip, 30, 60 * 1000)) return res.status(429).json({ ok: false, error: 'Too many requests.' });

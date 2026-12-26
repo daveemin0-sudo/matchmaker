@@ -214,6 +214,8 @@ service cloud.firestore {
           && inMatch(matchId)
           && notBlocked(matchId)
           && verifiedGateOk(matchId)
+          // Plans to meet come from the server, so nobody can say "I'm in" for the other person.
+          && !request.resource.data.keys().hasAny(['linkup', 'linkupOpen'])
           && (!('text' in request.resource.data) || request.resource.data.text.size() <= 5000);
         // The sender may edit or soft-delete their own message; either participant may mark it
         // read or react. Nobody can rewrite the other person's words or change who sent it.
