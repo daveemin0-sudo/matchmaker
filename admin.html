@@ -709,6 +709,14 @@ function trustLabel(t) {
 }
 // View once media a reporter received from this person, kept for review (photos open in the
 // in-page viewer, videos play inline).
+function saidHtml(r) {
+  const a = r.gistAnswer, lines = [];
+  if (a && a.text) lines.push(`Answered “${esc(a.question)}”: <b>${esc(a.text)}</b>`);
+  if (a && a.audioUrl && /^https:\/\/res\.cloudinary\.com\//.test(a.audioUrl)) lines.push(`Said, for “${esc(a.question)}”: <audio src="${esc(a.audioUrl)}" controls preload="none"></audio>`);
+  (r.gistReplies || []).forEach(x => lines.push(`Replied to the reporter’s gist: <b>${esc(x.text)}</b>`));
+  (r.padiNotes || []).forEach(n => lines.push(`Friend’s note on their profile, by ${esc(n.name)}: <b>${esc(n.text)}</b>`));
+  return lines.map(l => `<div class="meta">${l}</div>`).join("");
+}
 function evidenceHtml(r, g) {
   const ev = (r.evidence || []).filter(e => e && e.url);
   if (!ev.length) return "";
@@ -735,7 +743,7 @@ function caseCardHtml(c, i) {
       ${closed && c.decision === "auto_dismissed" ? '<span class="chip">Closed automatically</span>' : ""}
     </div>
     <div class="reasons">${reasons}</div>
-    <div class="case-reports">${(c.reports || []).map(r => `<div class="case-report"><b>${esc(REASON_LABEL[r.reason] || r.reason)}</b>${r.details ? ` <span>“${esc(r.details)}”</span>` : ""}${evidenceHtml(r, g)}
+    <div class="case-reports">${(c.reports || []).map(r => `<div class="case-report"><b>${esc(REASON_LABEL[r.reason] || r.reason)}</b>${r.details ? ` <span>“${esc(r.details)}”</span>` : ""}${saidHtml(r)}${evidenceHtml(r, g)}
       <div class="meta">${esc(timeAgo(r.createdAt))}${trustLabel(r.trust)}</div></div>`).join("") || '<span class="faint">No details.</span>'}</div>
     ${closed ? "" : `<div class="ractions" style="justify-content:flex-end">
       <button class="btn btn-ghost btn-sm" data-case="restore">${c.suspendedBy === "auto" ? "Lift suspension" : c.hidden ? "Restore profile" : "Dismiss reports"}</button>

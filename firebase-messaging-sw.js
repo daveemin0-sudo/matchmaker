@@ -82,6 +82,14 @@ self.addEventListener('notificationclick', (event) => {
     event.waitUntil(clients.openWindow ? clients.openWindow(self.location.origin + '/') : Promise.resolve());
     return;
   }
+  if (notifData.type === 'gist_reply' || notifData.type === 'padi_note') {
+    event.waitUntil(clients.matchAll({ type: 'window', includeUncontrolled: true }).then((open) => {
+      const app = open.find(c => c.url.startsWith(self.location.origin) && 'focus' in c);
+      if (app) { app.postMessage({ type: 'OPEN_FROM_PUSH', open: notifData.type }); return app.focus(); }
+      return clients.openWindow ? clients.openWindow(self.location.origin + '/#open/' + notifData.type) : undefined;
+    }));
+    return;
+  }
   const partnerId = notifData.callerId || notifData.matchId;
   const isAnswer = event.action === 'answer';
   const queryParams = isAnswer

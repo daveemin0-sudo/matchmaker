@@ -1089,7 +1089,7 @@ html[data-scene] .acct-gold > .i:first-child { color: #FFD27A !important; }
 .acct-avatar-wrap { padding: 0 !important; background: none !important; box-shadow: none !important; }
 .chat-partner-avatar, .chat-match-milestone .avatar-xl, .convo-official-avatar { box-shadow: none !important; }
 .match-avatars .avatar { border: 0 !important; }
-.tile-avatar:not(.is-empty) { border: 0 !important; padding: 0 !important; background: none !important; box-shadow: none !important; }
+.tile-avatar:not(.is-empty):not(.is-cloth) { border: 0 !important; padding: 0 !important; background: none !important; box-shadow: none !important; }
 .tile-avatar.is-unseen img, .tile-avatar img { box-shadow: none !important; }
 /* A new match you haven't opened yet: a small dot instead of a ring. */
 .tile-avatar.is-unseen { position: relative; overflow: visible; }

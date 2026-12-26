@@ -11,6 +11,9 @@ function padiNotesHtml(list) {
 }
 const padiKnown = (k) => k === 'We’re family' ? 'Family' : `Friends for ${k.charAt(0).toLowerCase()}${k.slice(1)}`;
 
+function resetPadi() { _padi = null; _padiState = 'idle'; _padiAt = 0; renderPadi(); }
+window.resetPadi = resetPadi;
+
 async function loadPadi(force) {
   const real = typeof fbAuth !== 'undefined' && fbAuth?.currentUser;
   if (!real) { _padi = { notes: [], maxShown: 3 }; _padiState = 'ready'; renderPadi(); return; }
@@ -18,6 +21,7 @@ async function loadPadi(force) {
   _padiState = 'loading'; renderPadi();
   try {
     const r = await gistRequest('GET', '/padi');
+    if (fbAuth.currentUser?.uid !== real.uid) return; // someone else signed in while it loaded
     if (r.ok) { _padi = r; _padiAt = Date.now(); _padiState = 'ready'; keepMyPadi(); } else _padiState = 'failed';
   } catch (_) { _padiState = 'failed'; }
   renderPadi();
@@ -42,7 +46,7 @@ function renderPadi() {
         <div class="padi-acts"><span class="padi-state">${n.shown ? 'On your profile' : 'Only you can see this'}</span>
           <button type="button" class="btn btn-sm btn-ghost" data-padi="delete" aria-label="Delete ${escHtml(n.name)}’s note">Delete</button>
           <button type="button" class="btn btn-sm ${n.shown ? 'btn-secondary' : 'btn-primary'}" data-padi="${n.shown ? 'hide' : 'show'}">${n.shown ? 'Hide' : 'Show it'}</button></div></div>`).join('')
-    + `<button type="button" class="btn btn-primary btn-lg btn-block" data-padi="ask">${notes.length ? 'Ask another friend' : 'Ask a friend'}</button>`;
+    + `<button type="button" class="btn btn-secondary btn-lg btn-block" data-padi="ask">${notes.length ? 'Ask another friend' : 'Ask a friend'}</button>`;
 }
 
 async function askPadi(renew) {

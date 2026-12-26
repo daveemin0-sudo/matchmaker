@@ -51,6 +51,9 @@
     el.style.backgroundSize = `${size}px ${size}px`;
   }
 
+  // The same, for HTML that is written as text.
+  const style = (code, size) => `background-image:${url(60, 60, square(code, false)).replace(/"/g, '&quot;')};background-size:${size}px ${size}px`;
+
   // Two cloths, over and under. The order comes from the ids, so both phones draw the same one.
   function weave(el, one, two, size = 30) {
     if (!el) return;
@@ -67,5 +70,5 @@
     el.replaceChildren(under, over);
   }
 
-  window.Cloth = { of, fromId, paint, weave, COLOURS, PATTERNS, valid: (c) => CODE.test(c || '') };
+  window.Cloth = { of, fromId, paint, style, weave, COLOURS, PATTERNS, valid: (c) => CODE.test(c || '') };
 })();

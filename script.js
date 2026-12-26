@@ -520,12 +520,14 @@ if (document.readyState === 'loading') {
 // Runs at start-up from saved data, and again once Firebase has restored the session.
 // The second run must not blank anything the first one already showed (that was the
 // "loads, goes blank, loads again" effect), and one-time setup only happens once.
+const OPEN_AT_START = location.hash.startsWith('#open/') ? location.hash.slice(6) : ''; // before the app writes its own address
 function initMainApp() {
   setTimeout(() => { try { checkNewLikes(); } catch (_) {} }, 4000); // after the first screen is up
   if (typeof initUserPresenceTracking === 'function') initUserPresenceTracking();
   const firstRun = !window.__mainAppStarted;
   window.__mainAppStarted = true;
   updateGistBadge();
+  if (firstRun && OPEN_AT_START) setTimeout(() => openFromPush(OPEN_AT_START), 600);
   if (firstRun) setTimeout(() => sendWhatWasLeft().catch(() => {}), 12000);
   if (isRealUserLoggedIn()) {
     // Purge any guest/demo dummy AI profiles so the logged-in user only interacts with 100% real users
@@ -1139,7 +1141,11 @@ function getScopedStorageKey(baseKey, uid) {
 }
 window.getScopedStorageKey = getScopedStorageKey;
 
+// A name too long for one line of a card is shown as the first name; the profile has all of it.
+const cardName = (name) => { const n = String(name || 'User').trim(); return n.length > 14 ? n.split(/\s+/)[0] : n; };
+
 async function purgeUserScopedData() {
+  try { resetGist(); resetPadi(); } catch (_) {}
   try {
     if (typeof window._activeMatchesListener === 'function') {
       window._activeMatchesListener();
@@ -5389,7 +5395,7 @@ function buildProfileCard(p, idx) {
     <div class="card-cloth" aria-hidden="true"></div>
     <div class="card-info">
       <div class="card-name-row">
-        <h2>${escHtml(p.name || 'User')}${p.age ? `, ${escHtml(p.age)}` : ''}</h2>
+        <h2${cardName(p.name).length > 11 ? ' class="is-long"' : ''}><span class="mc-name">${escHtml(cardName(p.name))}</span>${p.age ? `<span class="mc-age">${escHtml(p.age)}</span>` : ''}</h2>
         ${isVerified ? '<svg class="i verified-icon" role="img" aria-label="Photo verified"><use href="#i-badge-check"/></svg>' : ''}
         <button type="button" class="card-info-btn" aria-label="View ${escHtml(p.name || 'profile')}'s full profile" onclick="event.stopPropagation();openProfileDetailSheet('${p.id}', event)">
           <svg class="i" aria-hidden="true"><use href="#i-info"/></svg>
@@ -6636,7 +6642,7 @@ function newMatchesTilesHtml() {
     const unread = typeof getUnreadMessagesCount === 'function' ? getUnreadMessagesCount(u.id) > 0 : false;
     return `
       <button type="button" class="tile" role="listitem" onclick="openChat(${idArg})" aria-label="Message ${escHtml(u.name)}">
-        <span class="tile-avatar ${unread ? 'is-unseen' : 'is-seen'}">
+        <span class="tile-avatar is-cloth ${unread ? 'is-unseen' : 'is-seen'}" style="${Cloth.style(Cloth.of(u), 22)}">
           ${u.image ? `<img src="${escHtml(mediaUrl(u.image, 'thumb'))}" alt="" loading="lazy">` : '<svg class="i" aria-hidden="true"><use href="#i-user"/></svg>'}
         </span>
         <span class="tile-name">${escHtml(u.name)}</span>
@@ -7176,7 +7182,7 @@ function _buildConvoItemHtml(u, filterQuery) {
         onmousedown="handleConvoMouseDown(event, ${idArg}, ${nameArg})"
         oncontextmenu="event.preventDefault();openConvoActionSheet(${idArg}, ${nameArg});">
         <button type="button" class="convo-open">
-          <span class="convo-avatar-wrap">
+          <span class="convo-avatar-wrap" style="${Cloth.style(Cloth.of(u), 20)}">
             ${u.image ? `<img class="convo-avatar" src="${escHtml(mediaUrl(u.image, 'thumb'))}" alt="" loading="lazy">` : '<span class="convo-avatar convo-avatar-empty"><svg class="i" aria-hidden="true"><use href="#i-user"/></svg></span>'}
             ${isOnline ? '<span class="convo-online-dot" role="img" aria-label="Online"></span>' : ''}
           </span>
@@ -13135,6 +13141,7 @@ async function startPeerCall(type) {
     const nameEl = document.getElementById(type === 'video' ? 'videoCallName' : 'callName');
     const avatarEl = document.getElementById(type === 'video' ? 'videoCallAvatar' : 'callAvatar');
     if (nameEl) nameEl.textContent = partner.name || 'Match';
+    if (type !== 'video') Cloth.weave(document.getElementById('callWeave'), meForCloth(), partner, 48);
     if (avatarEl && (partner.image || partner.photos?.[0] || partner.avatar)) {
       avatarEl.src = mediaUrl(partner.image || partner.photos?.[0] || partner.avatar, 'thumb');
     }
@@ -13880,6 +13887,7 @@ async function acceptIncomingCall(incomingOverride) {
     const nameEl = document.getElementById(type === 'video' ? 'videoCallName' : 'callName');
     const avatarEl = document.getElementById('callAvatar');
     if (nameEl) nameEl.textContent = partner.name || 'Match';
+    if (type !== 'video') Cloth.weave(document.getElementById('callWeave'), meForCloth(), partner, 48);
     if (avatarEl && type !== 'video') {
       const photo = partner.image || partner.photos?.[0] || partner.avatar || '';
       if (photo) avatarEl.src = mediaUrl(photo, 'thumb'); else avatarEl.removeAttribute('src');
@@ -18116,7 +18124,7 @@ function openProfileDetailSheet(profileId, event, opts = {}) {
 
     ${section('About', profile.bio ? `<p class="detail-bio-text">${escHtml(profile.bio)}</p>` : '')}
     ${section('Details', detailsHTML ? `<div class="detail-facts">${detailsHTML}</div>` : '')}
-    ${section('My padi says', padiHTML)}
+    ${section('My padi says', padiHTML && `${padiHTML}<p class="padi-empty">Written by friends. Hook Me doesn’t check who they are.</p>`)}
     ${section('Prompts and photos', streamHTML)}
     ${section('Interests', tagsHTML ? `<div class="detail-tags-cloud">${tagsHTML}</div>` : '')}
 
@@ -18551,7 +18559,7 @@ function openPaywall(context) {
     note: 'Say something before you match: add a note to your like.',
     priority: 'Platinum likes are shown first, with your note.',
     manage: 'Buy more time on your plan, or change level.',
-    default: 'Get more matches, faster.'
+    default: 'See who already likes you, and never run out of likes.'
   };
   if (reasonEl) reasonEl.textContent = reasons[context] || reasons.default;
 
@@ -20856,6 +20864,7 @@ function triggerSystemNotification(title, options = {}) {
 // Handle notification tap messages sent from Service Worker
 if ('serviceWorker' in navigator) {
   navigator.serviceWorker.addEventListener('message', async (event) => {
+    if (event.data?.type === 'OPEN_FROM_PUSH') { openFromPush(event.data.open); return; }
     if (event.data?.type === 'PUSH_NOTIFICATION_CLICK' && event.data.matchId) {
       if (typeof openChat === 'function') {
         openChat(event.data.matchId);
@@ -23158,11 +23167,11 @@ function showOnboardingWizard(prefillName) {
   const obTitle = document.getElementById('obTitle');
   const obSub = document.querySelector('#obStep1 .wiz-sub');
   if (targetName && (!targetAge || !_obState.gender || !_obState.username)) {
-    if (obTitle) obTitle.textContent = `Complete your profile, ${targetName}`;
-    if (obSub) obSub.textContent = 'An adult age (18+), gender, and username are required so people can discover you.';
+    if (obTitle) obTitle.textContent = `Good to have you, ${String(targetName).trim().split(/\s+/)[0]}`;
+    if (obSub) obSub.textContent = 'Six quick steps. Your cloth fills in as you go.';
   } else {
-    if (obTitle) obTitle.textContent = 'Welcome to Hook Me by Sam';
-    if (obSub) obSub.textContent = 'Set up your profile in a minute. Everything except your name, username, and age is optional.';
+    if (obTitle) obTitle.textContent = 'What should we call you?';
+    if (obSub) obSub.textContent = 'Six quick steps. Your cloth fills in as you go.';
   }
 
   _obState.currentStep = 1;
@@ -23185,6 +23194,15 @@ function showOnboardingWizard(prefillName) {
   }
 }
 // The last welcome step shows the finished card, and the bio lands on it as it is typed.
+// Another cloth, on the card and across the top at once. It is saved with the rest of the profile.
+function obNextCloth() {
+  const [c, p] = Cloth.of(meForCloth()).split('-').map(Number), n = Cloth.PATTERNS.length;
+  const next = (c * n + p + 7) % (n * Cloth.COLOURS.length); // both change, and every cloth comes round
+  currentUser.cloth = `${Math.floor(next / n)}-${next % n}`;
+  Cloth.paint(document.getElementById('obProgressFill'), currentUser.cloth, 64);
+  document.getElementById('obCard')?.replaceChildren();
+  renderObCard();
+}
 function renderObCard() {
   const box = document.getElementById('obCard');
   if (!box) return;
@@ -23212,7 +23230,7 @@ function _obShowStep(stepNum) {
   const label = document.getElementById('obStepLabel');
   if (label) label.textContent = `Step ${stepNum} of ${OB_STEPS}`;
   const fill = document.getElementById('obProgressFill');
-  if (fill) fill.style.width = (stepNum / OB_STEPS * 100) + '%';
+  if (fill) { fill.style.width = (stepNum / OB_STEPS * 100) + '%'; Cloth.paint(fill, Cloth.of(meForCloth()), 64); }
   document.getElementById('obProgress')?.setAttribute('aria-valuenow', String(stepNum));
 
   const skipBtn = document.getElementById('obSkipBtn');
@@ -23464,6 +23482,7 @@ async function saveUserProfileToFirestore(user) {
   if (meet) payload.interestedIn = meet;
   const goal = normalizeIntent(target.intent);
   if (goal) payload.intent = goal;
+  if (typeof Cloth !== 'undefined' && Cloth.valid(target.cloth)) payload.cloth = target.cloth;
 
   let saved = true;
   if (typeof fbDb !== 'undefined' && fbDb) {
