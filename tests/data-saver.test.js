@@ -61,7 +61,7 @@ test('photos, avatars, chat media, stories and the viewer all go through mediaUr
     /escHtml\(mediaUrl\(mediaSrc, 'card'\)\)\}" class="msg-chat-img"/,
     /videoFrameSrc\(mediaUrl\(mediaSrc, 'video'\)\)/,
     /preload="\$\{dataSaverActive\(\) \? 'none' : 'metadata'\}"/,
-    /photoArea\.style\.backgroundImage = `url\("\$\{safeCssUrl\(mediaUrl\(photos\[0\], 'card'\)\)\}"\)`/,
+    /data-src="\$\{escHtml\(mediaUrl\(photos\[0\], 'card'\)\)\}"/,
     /<img class="convo-avatar" src="\$\{escHtml\(mediaUrl\(u\.image, 'thumb'\)\)\}"/,
     /storyVid\.src = mediaUrl\(story\.video \|\| story\.image, 'video'\)/,
     /bgImg\.style\.backgroundImage = `url\('\$\{safeCssUrl\(mediaUrl\(story\.image, 'card'\)\)\}'\)`/,

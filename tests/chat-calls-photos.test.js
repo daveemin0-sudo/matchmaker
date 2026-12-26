@@ -52,7 +52,7 @@ test('voice note: slide left cancels in hold mode (followed on the window) and t
 });
 
 test('photos: one tap moves one photo on the card; the profile gallery fills the width and swipes', () => {
-  assert.match(app, /if \(now - lastFlipAt < 450\) return;/);
+  assert.match(app, /if \(now - lastFlipAt < 350\) return;/);
   assert.match(app, /class="detail-carousel" id="detailCarousel"/);
   const css = fs.readFileSync(path.join(__dirname, '..', 'css', 'theme-bold.css'), 'utf8');
   assert.match(css, /\.detail-hero-photo-wrap \{ width: 100%; aspect-ratio: auto; height: min\(62dvh, 125vw\)/);

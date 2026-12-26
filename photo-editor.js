@@ -479,5 +479,106 @@
     img.src = url;
   }
 
-  window.PhotoEditor = { open, close, _state: () => S };
+  /* ---------- Framing a profile photo ----------
+     PhotoEditor.frame(file, { name, age }) -> a sharp 3:4 JPEG File, or null if they closed it.
+     The frame is the shape of a Discover card with their name on it, so what they line up is
+     what other people see. Drag to move; pinch, the slider or the wheel to zoom. */
+  const FRAME_R = 3 / 4, FRAME_OUT_W = 1080;
+  let F = null, turn = 0;
+  // A JPEG that stopped part-way (a broken download or copy) opens with its last rows empty.
+  function cutOff(img, file) {
+    if (!/jpe?g/i.test(file.type || '')) return false;
+    try {
+      const c = document.createElement('canvas'); c.width = 8; c.height = 64;
+      const x = c.getContext('2d'); x.drawImage(img, 0, 0, 8, 64);
+      const row = x.getImageData(0, 62, 8, 1).data;
+      return row[3] < 128 && row[31] < 128;
+    } catch (_) { return false; }
+  }
+  function frame(file, who = {}) {
+    if (F) F.end(null);
+    const mine = ++turn; // only the newest photo opens; one still loading steps aside
+    return new Promise((resolve) => {
+      const url = URL.createObjectURL(file), img = new Image();
+      const fail = () => { URL.revokeObjectURL(url); if (typeof showToast === 'function') showToast('We couldn’t open that photo. Try another one.', 'error'); resolve(null); };
+      img.onerror = fail;
+      img.onload = async () => {
+        // A damaged file can still report its size: make sure it can really be drawn.
+        try { await img.decode(); } catch (_) { return fail(); }
+        if (cutOff(img, file)) return fail();
+        if (mine !== turn) { URL.revokeObjectURL(url); resolve(null); return; }
+        const W = img.naturalWidth, H = img.naturalHeight;
+        if (!W || !H) return fail();
+        const wrap = el('div', 'pf-overlay');
+        wrap.setAttribute('role', 'dialog'); wrap.setAttribute('aria-modal', 'true'); wrap.setAttribute('aria-labelledby', 'pfTitle');
+        wrap.innerHTML = `
+          <div class="pf-head"><button type="button" class="pe-btn" data-act="cancel" aria-label="Cancel">${ico('i-x')}</button>
+            <div><h2 id="pfTitle">Line up your photo</h2><p>This is how people see you</p></div></div>
+          <div class="pf-stage"><div class="pf-frame"><img alt="" draggable="false"><div class="pf-name">${esc(who.name || 'You')}${who.age ? `, ${esc(who.age)}` : ''}</div></div></div>
+          <div class="pf-foot"><label class="pf-zoom"><span>Zoom</span><input type="range" class="range" min="100" max="400" value="100" aria-label="Zoom"></label>
+            <button type="button" class="btn btn-primary btn-lg btn-block" data-act="use">Use this photo</button></div>`;
+        document.body.appendChild(wrap);
+        const box = wrap.querySelector('.pf-frame'), pic = box.querySelector('img'), slider = wrap.querySelector('input');
+        pic.src = url;
+        // cx, cy: the point of the photo in the middle of the frame, 0 to 1. z: 1 just fills it.
+        // Starts a little above the middle of a tall photo, where faces usually are.
+        const st = { z: 1, cx: 0.5, cy: W / H < FRAME_R ? 0.38 : 0.5 };
+        const cover = () => Math.max(1 / W, 1 / (FRAME_R * H)); // frame widths per photo pixel
+        const clamp = () => {
+          st.z = Math.min(4, Math.max(1, st.z));
+          const k = cover() * st.z, hw = 0.5 / (W * k), hh = 0.5 / FRAME_R / (H * k);
+          st.cx = Math.min(1 - hw, Math.max(hw, st.cx)); st.cy = Math.min(1 - hh, Math.max(hh, st.cy));
+        };
+        const draw = () => {
+          clamp();
+          const bw = box.clientWidth, bh = box.clientHeight, k = cover() * st.z * bw;
+          pic.style.width = `${W * k}px`; pic.style.height = `${H * k}px`;
+          pic.style.transform = `translate(${bw / 2 - st.cx * W * k}px, ${bh / 2 - st.cy * H * k}px)`;
+          slider.value = String(Math.round(st.z * 100));
+          slider.style.setProperty('--val', `${(st.z - 1) / 3 * 100}%`);
+        };
+        const fingers = new Map(); let gap = 0;
+        const spread = () => { const [a, b] = [...fingers.values()]; return Math.hypot(a.x - b.x, a.y - b.y); };
+        box.addEventListener('pointerdown', e => { try { box.setPointerCapture(e.pointerId); } catch (_) {} fingers.set(e.pointerId, { x: e.clientX, y: e.clientY }); if (fingers.size === 2) gap = spread(); });
+        box.addEventListener('pointermove', e => {
+          const f = fingers.get(e.pointerId); if (!f) return;
+          const k = cover() * st.z * box.clientWidth, n = fingers.size;
+          st.cx -= (e.clientX - f.x) / n / (W * k); st.cy -= (e.clientY - f.y) / n / (H * k);
+          f.x = e.clientX; f.y = e.clientY;
+          if (n === 2) { const now = spread(); if (gap > 0) st.z *= now / gap; gap = now; }
+          draw();
+        });
+        const lift = e => { fingers.delete(e.pointerId); };
+        ['pointerup', 'pointercancel'].forEach(t => box.addEventListener(t, lift));
+        box.addEventListener('wheel', e => { e.preventDefault(); st.z *= e.deltaY < 0 ? 1.06 : 0.94; draw(); }, { passive: false });
+        slider.addEventListener('input', () => { st.z = Number(slider.value) / 100; draw(); });
+        const onKey = e => { if (e.key === 'Escape') { e.stopPropagation(); end(null); } };
+        let closed = false;
+        const end = (out) => {
+          if (closed) return;
+          closed = true;
+          if (F === me) F = null;
+          window.removeEventListener('resize', draw); document.removeEventListener('keydown', onKey, true);
+          wrap.remove(); URL.revokeObjectURL(url); resolve(out);
+        };
+        const me = F = { end };
+        wrap.querySelector('[data-act="cancel"]').onclick = () => end(null);
+        wrap.querySelector('[data-act="use"]').onclick = () => {
+          clamp();
+          const k = cover() * st.z, sw = 1 / k, sh = 1 / FRAME_R / k; // the framed part, in photo pixels
+          const outW = Math.round(Math.max(480, Math.min(FRAME_OUT_W, sw))), c = document.createElement('canvas');
+          c.width = outW; c.height = Math.round(outW / FRAME_R);
+          const x = c.getContext('2d'); x.imageSmoothingQuality = 'high';
+          x.fillStyle = '#fff'; x.fillRect(0, 0, c.width, c.height);
+          x.drawImage(img, st.cx * W - sw / 2, st.cy * H - sh / 2, sw, sh, 0, 0, c.width, c.height);
+          c.toBlob(b => { if (!b) { end(null); fail(); return; } end(new File([b], 'photo.jpg', { type: 'image/jpeg' })); }, 'image/jpeg', 0.86);
+        };
+        window.addEventListener('resize', draw); document.addEventListener('keydown', onKey, true);
+        requestAnimationFrame(() => { draw(); wrap.querySelector('[data-act="use"]').focus({ preventScroll: true }); });
+      };
+      img.src = url;
+    });
+  }
+
+  window.PhotoEditor = { open, close, frame, _state: () => S, _framing: () => F };
 })();

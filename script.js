@@ -525,6 +525,7 @@ function initMainApp() {
   if (typeof initUserPresenceTracking === 'function') initUserPresenceTracking();
   const firstRun = !window.__mainAppStarted;
   window.__mainAppStarted = true;
+  if (firstRun) setTimeout(() => sendWhatWasLeft().catch(() => {}), 12000);
   if (isRealUserLoggedIn()) {
     // Purge any guest/demo dummy AI profiles so the logged-in user only interacts with 100% real users
     matchedUsers = (matchedUsers || []).filter(u => !DUMMY_USER_IDS.includes(u.id));
@@ -2454,6 +2455,7 @@ function closeAnyOpenModal() {
     }
   } catch (_) {}
   // Photo editor over the send preview: back leaves the editor, keeping the photo as it was.
+  if (window.PhotoEditor && window.PhotoEditor._framing && window.PhotoEditor._framing()) { window.PhotoEditor._framing().end(null); return true; }
   if (window.PhotoEditor && window.PhotoEditor._state()) { window.PhotoEditor.close(); return true; }
   if (typeof _selectMode !== 'undefined' && _selectMode) { exitSelectMode(); return true; }
   // A photo about to be sent, the emoji panel, or a voice note being recorded: back deals with
@@ -2929,7 +2931,7 @@ function evaluatePasswordStrength(password) {
 
   // Bars and colours come from CSS via data-score (see css/auth.css).
   if (container) container.dataset.score = String(score);
-  if (label) label.textContent = labels[score];
+  if (label) label.textContent = password ? `Strength: ${labels[score]}` : 'Use 8 or more, with a capital letter, a number and a symbol';
 
   return score === 4;
 }
@@ -3881,7 +3883,7 @@ function _formFieldError(errorEl, message, target) {
   }
   if (el.matches('input, textarea, select')) {
     el.setAttribute('aria-invalid', 'true');
-    el.addEventListener('input', () => el.removeAttribute('aria-invalid'), { once: true });
+    el.addEventListener('input', () => { el.removeAttribute('aria-invalid'); if (errorEl.textContent === message) errorEl.textContent = ''; }, { once: true });
     try { el.focus({ preventScroll: true }); } catch (_) { el.focus(); }
   }
   try { (field || el).scrollIntoView({ block: 'center', behavior: 'smooth' }); } catch (_) {}
@@ -4674,6 +4676,7 @@ async function completeSignup() {
     const err5 = document.getElementById('signupError5');
     if (err5) err5.textContent = '';
     showScreen('signupSuccess');
+    hostProfilePhotos();
     initMainApp();
     return;
   }
@@ -5121,6 +5124,7 @@ function renderCardStack() {
       card.style.zIndex = '10';
       card.style.pointerEvents = '';
       card.removeAttribute('aria-hidden');
+      card.inert = false;
       appState.activeCard = card;
       attachDragListeners(card);
     } else {
@@ -5130,6 +5134,7 @@ function renderCardStack() {
       card.style.zIndex = String(10 - depth);
       card.style.pointerEvents = 'none';
       card.setAttribute('aria-hidden', 'true');
+      card.inert = true; // Tab and screen readers go to the person in front only
     }
     // Put it in its place only when it isn't there already (moving a card redraws it).
     const want = stack.children[shown.length - 1 - i];
@@ -5202,6 +5207,18 @@ function cardMetaLine(p) {
 function renderDiscoverEmptyNext() {
   const box = document.getElementById('emptyNext');
   if (!box) return;
+  // Couldn't load: the only useful thing is to try again.
+  const failed = Boolean((window._discoveryWhy || {}).failed) && isRealUserLoggedIn();
+  const main = document.getElementById('emptyMainBtn'), other = document.getElementById('emptyOtherBtn');
+  const needsCode = failed && (window._discoveryWhy || {}).failed === 'email';
+  if (needsCode && main && other) {
+    main.textContent = 'Enter code'; main.onclick = () => openEmailCodeModal();
+    other.hidden = false; other.textContent = 'Try again';
+    box.innerHTML = ''; return;
+  }
+  if (main) { main.textContent = failed ? 'Try again' : 'Adjust filters'; main.onclick = failed ? () => refreshStack() : () => openDiscoveryFilterModal(); }
+  if (other) { other.hidden = failed; other.textContent = 'Refresh'; }
+  if (failed) { box.innerHTML = ''; return; }
   const rows = [];
   if (settings.verifiedOnly) rows.push(['badge-check', 'Showing verified people only', 'Show everyone', 'showEveryoneInDiscover()']);
   const liked = (typeof _likesYou !== 'undefined' && _likesYou.count) || 0;
@@ -5251,7 +5268,7 @@ function renderProfileNudge() {
   try { until = Number(localStorage.getItem('hmbs_nudge_until') || 0); } catch (_) {}
   const real = typeof isRealUserLoggedIn === 'function' && isRealUserLoggedIn();
   const n = real && Date.now() > until ? profileNudge(typeof currentUser !== 'undefined' ? currentUser : window.currentUser) : null;
-  el.hidden = !n;
+  el.hidden = !n || Boolean(document.getElementById('notifPermBanner')); // one notice at a time
   if (!n) return;
   document.getElementById('profileNudgeText').textContent = n.text;
   const btn = document.getElementById('profileNudgeBtn');
@@ -5284,6 +5301,28 @@ function maybeShowDiscoverCoach() {
   el.addEventListener('click', (e) => { if (e.target.closest('[data-act="close"]')) close(); });
   host.parentElement.appendChild(el);
   if (typeof dialogOpened === 'function') dialogOpened(el, { close, focus: '.coach-ok' });
+}
+
+// A card's photo fades in over the person's initial. One that can't load leaves the initial (never
+// a grey box) and is tried once more after a moment, and again when the connection is back.
+function showCardPhoto(img, src) {
+  if (!img || !src) return;
+  img._want = src;
+  img.dataset.fallback = '1'; // this has its own placeholder, not the app's general one
+  img.classList.remove('is-in');
+  let tries = 0;
+  const load = () => {
+    if (img._want !== src) return;
+    img.onload = () => { if (img._want === src) img.classList.add('is-in'); };
+    img.onerror = () => {
+      if (img._want !== src) return;
+      if (tries++ < 1) { setTimeout(load, 2500); return; }
+      window.addEventListener('online', () => { tries = 0; load(); }, { once: true });
+    };
+    img.src = src;
+    if (img.complete && img.naturalWidth) img.classList.add('is-in');
+  };
+  load();
 }
 
 function buildProfileCard(p, idx) {
@@ -5327,11 +5366,14 @@ function buildProfileCard(p, idx) {
 
   card.innerHTML = `
     <div class="card-photo-area">
+      <span class="card-initial" aria-hidden="true">${escHtml(String(p.name || '?').trim().charAt(0).toUpperCase())}</span>
+      ${photos.length ? `<img class="card-photo" alt="" draggable="false" decoding="async" data-src="${escHtml(mediaUrl(photos[0], 'card'))}">` : ''}
       ${dotsHTML ? `<div class="card-photo-dots" aria-hidden="true">${dotsHTML}</div>` : ''}
       ${distance ? `<div class="card-distance-badge"><svg class="i i-sm" aria-hidden="true"><use href="#i-map-pin"/></svg>${escHtml(distance)}</div>` : ''}
       ${voiceIntroBtnHtml}
       <div class="stamp stamp-like" aria-hidden="true">LIKE</div>
       <div class="stamp stamp-nope" aria-hidden="true">PASS</div>
+      <div class="stamp stamp-super" aria-hidden="true">SUPER</div>
       ${photos.length > 1 ? '<div class="card-photo-tap-prev"></div><div class="card-photo-tap-next"></div>' : ''}
     </div>
     <div class="card-info">
@@ -5351,11 +5393,8 @@ function buildProfileCard(p, idx) {
   `;
 
   const photoArea = card.querySelector('.card-photo-area');
-  if (photoArea && photos.length > 0) {
-    photoArea.style.backgroundImage = `url("${safeCssUrl(mediaUrl(photos[0], 'card'))}")`;
-    photoArea.style.backgroundSize = 'cover';
-    photoArea.style.backgroundPosition = 'center';
-  }
+  const cardImg = photoArea && photoArea.querySelector('.card-photo');
+  if (cardImg) showCardPhoto(cardImg, cardImg.dataset.src);
 
   if (photos.length > 1) {
     const prevZone = card.querySelector('.card-photo-tap-prev');
@@ -5363,7 +5402,8 @@ function buildProfileCard(p, idx) {
     const setCardPhoto = (newIdx) => {
       const i = (newIdx + photos.length) % photos.length;
       card._photoIndex = i;
-      if (photoArea) photoArea.style.backgroundImage = `url("${safeCssUrl(mediaUrl(photos[i], 'card'))}")`;
+      if (cardImg) showCardPhoto(cardImg, mediaUrl(photos[i], 'card'));
+      if (photos.length > 2) { const ahead = new Image(); ahead.src = mediaUrl(photos[(i + 1) % photos.length], 'card'); } // the next tap is instant
       card.querySelectorAll('.photo-dot').forEach((dot, di) => dot.classList.toggle('active', di === i));
       if (typeof haptic === 'function') haptic('light');
     };
@@ -5377,8 +5417,11 @@ function buildProfileCard(p, idx) {
     let lastFlipAt = 0;
     const handleTap = (zone, dir, e) => {
       if (e) e.stopPropagation();
+      // The tap also began a drag; end it here, because the card never hears about this touch
+      // ending. (Left open, Like, Pass and Super Like stopped working.)
+      onDragEnd();
       const now = Date.now();
-      if (now - lastFlipAt < 450) return;
+      if (now - lastFlipAt < 350) return;
       lastFlipAt = now;
       setCardPhoto((card._photoIndex || 0) + dir);
     };
@@ -5446,11 +5489,25 @@ function buildProfileCard(p, idx) {
   return card;
 }
 
+/*
+ * Swiping. A swipe counts when the card is far enough (SWIPE_FAR) or thrown fast enough
+ * (SWIPE_FLICK, for a quick flick that doesn't travel far). Straight up is a Super Like.
+ */
+const SWIPE_FAR = 110, SWIPE_FLICK = 0.5, SWIPE_FLICK_MIN = 40, SWIPE_UP = 150;
+function swipeChoice(dx, dy, speedX) {
+  if (dy < -SWIPE_UP && Math.abs(dx) < Math.abs(dy) * 0.5) return 'super';
+  if (Math.abs(dx) < Math.abs(dy) * 0.6) return null;
+  const thrown = Math.abs(speedX) >= SWIPE_FLICK && Math.abs(dx) >= SWIPE_FLICK_MIN && Math.sign(speedX) === Math.sign(dx);
+  if (Math.abs(dx) > SWIPE_FAR || thrown) return dx > 0 ? 'right' : 'left';
+  return null;
+}
 function attachDragListeners(card) {
   card.addEventListener('touchstart', onDragStart, { passive: true });
   card.addEventListener('touchmove', onDragMove, { passive: true });
   card.addEventListener('touchend', onDragEnd);
+  card.addEventListener('touchcancel', onDragCancel);
   card.addEventListener('mousedown', onDragStart);
+  // On the page, and left there: a mouse can leave the card. (Adding them again is a no-op.)
   document.addEventListener('mousemove', onDragMove);
   document.addEventListener('mouseup', onDragEnd);
 }
@@ -5458,93 +5515,114 @@ function attachDragListeners(card) {
 function onDragStart(e) {
   // A card that's already on its way out can't be grabbed again.
   if (!appState.activeCard || appState.activeCard._leaving) return;
+  if (e.touches && e.touches.length > 1) return;
   appState.isDragging = true;
   const pt = e.touches ? e.touches[0] : e;
   appState.startX = pt.clientX;
   appState.startY = pt.clientY;
   appState.currentX = pt.clientX;
   appState.currentY = pt.clientY;
-  if (appState.activeCard) {
-    appState.activeCard.style.transition = 'none';
-  }
+  const card = appState.activeCard;
+  appState.dragCard = card;
+  const box = card.getBoundingClientRect();
+  // Held low, a card swings the other way, like a real one.
+  card._tilt = pt.clientY > box.top + box.height * 0.62 ? -1 : 1;
+  card._trail = [{ x: pt.clientX, t: Date.now() }];
+  card._choice = null;
+  card.style.transition = 'none';
 }
 
 function onDragMove(e) {
-  if (!appState.isDragging || !appState.activeCard) return;
+  if (!appState.isDragging || !appState.activeCard || appState.activeCard !== appState.dragCard) return;
+  const card = appState.activeCard;
   const pt = e.touches ? e.touches[0] : e;
   appState.currentX = pt.clientX;
   appState.currentY = pt.clientY;
+  const now = Date.now();
+  card._trail = (card._trail || []).filter(p => now - p.t < 120).concat({ x: pt.clientX, t: now });
 
   const dx = appState.currentX - appState.startX;
   const dy = appState.currentY - appState.startY;
-  const rot = dx / 14;
+  card.style.transform = `translate3d(${dx}px, ${dy}px, 0) rotate(${(dx / 16) * (card._tilt || 1)}deg)`;
 
-  appState.activeCard.style.transform = `translate3d(${dx}px, ${dy}px, 0) rotate(${rot}deg)`;
+  const up = dy < -30 && Math.abs(dx) < Math.abs(dy) * 0.5;
+  const norm = up ? 0 : Math.min(Math.abs(dx) / SWIPE_FAR, 1);
+  const show = (sel, v) => { const el = card.querySelector(sel); if (el) el.style.opacity = v; };
+  show('.stamp-like', dx > 0 ? norm : 0);
+  show('.stamp-nope', dx < 0 ? norm : 0);
+  show('.stamp-super', up ? Math.min(-dy / SWIPE_UP, 1) : 0);
 
-  const stampLike = appState.activeCard.querySelector('.stamp-like');
-  const stampNope = appState.activeCard.querySelector('.stamp-nope');
-  const norm = Math.min(Math.abs(dx) / 90, 1);
-
-  if (dx > 0) {
-    if (stampLike) stampLike.style.opacity = norm;
-    if (stampNope) stampNope.style.opacity = 0;
-  } else {
-    if (stampNope) stampNope.style.opacity = norm;
-    if (stampLike) stampLike.style.opacity = 0;
+  // The button for what letting go would do grows; one small tap in the hand when it is reached.
+  const choice = swipeChoice(dx, dy, 0);
+  if (choice !== card._choice) {
+    card._choice = choice;
+    markSwipeButton(choice);
+    if (choice && typeof haptic === 'function') haptic('light');
   }
 
-  // Smooth Card Stack Depth: Interpolate the card directly behind forward!
-  const cardStack = document.getElementById('cardStack');
-  if (cardStack) {
-    const cards = cardStack.querySelectorAll('.profile-card');
-    if (cards.length > 1) {
-      const nextCard = cards[cards.length - 2];
-      if (nextCard && nextCard !== appState.activeCard) {
-        const nextScale = 0.96 + norm * 0.04;
-        const nextTy = -10 + norm * 10;
-        nextCard.style.transform = `scale(${nextScale}) translateY(${nextTy}px)`;
-      }
-    }
+  // The card behind comes forward as this one leaves.
+  const cards = document.getElementById('cardStack')?.querySelectorAll('.profile-card') || [];
+  const nextCard = cards.length > 1 ? cards[cards.length - 2] : null;
+  if (nextCard && nextCard !== card) {
+    const lift = up ? Math.min(-dy / SWIPE_UP, 1) : norm;
+    nextCard.style.transform = `scale(${0.96 + lift * 0.04}) translateY(${-10 + lift * 10}px)`;
   }
 }
 
+function markSwipeButton(choice) {
+  const row = document.getElementById('actionRow');
+  if (!row) return;
+  for (const [dir, sel] of [['left', '.btn-pass'], ['right', '.btn-like'], ['super', '.btn-super']]) row.querySelector(sel)?.classList.toggle('is-near', choice === dir);
+}
+
+// The phone took the touch over (a call, a system swipe): the card goes back, nothing is decided.
+function onDragCancel() {
+  appState.currentX = appState.startX;
+  appState.currentY = appState.startY;
+  if (appState.activeCard) appState.activeCard._trail = [];
+  onDragEnd();
+}
+
 function onDragEnd() {
-  if (!appState.isDragging || !appState.activeCard) return;
+  if (!appState.isDragging) return;
   appState.isDragging = false;
+  markSwipeButton(null);
+  const card = appState.activeCard;
+  if (!card || card._leaving) return;
 
   const dx = appState.currentX - appState.startX;
+  const dy = appState.currentY - appState.startY;
+  const now = Date.now();
+  const trail = (card._trail || []).filter(p => now - p.t < 160);
+  const first = trail[0], last = trail[trail.length - 1];
+  let speed = first && last && last.t > first.t ? (last.x - first.x) / (last.t - first.t) : 0;
+  // Pulling it back at the end means "no": the finger's last move has to agree.
+  const lastMove = trail.length > 1 ? last.x - trail[trail.length - 2].x : 0;
+  if (lastMove * speed < 0) speed = 0;
+  // Only ever about the person who was picked up: if the pile was refreshed under the finger, or
+  // Discover was left meanwhile, letting go decides nothing.
+  const same = card === appState.dragCard && (!profileStack[0] || card.id === `card_${profileStack[0].id}`) && appState.currentScreen === 'discovery';
+  const choice = same ? swipeChoice(dx, dy, speed) : null;
 
-  if (dx > 110) {
-    appState.activeCard._leaving = true;
-    playLiquidHeart(document.querySelector('#actionRow .btn-like'));
-    doSwipe('right');
-  } else if (dx < -110) {
-    appState.activeCard._leaving = true;
-    doSwipe('left');
-  } else {
-    appState.activeCard.style.transition = 'transform 0.35s cubic-bezier(0.175, 0.885, 0.32, 1.275)';
-    appState.activeCard.style.transform = 'translate3d(0,0,0) rotate(0deg)';
-    const stampLike = appState.activeCard.querySelector('.stamp-like');
-    const stampNope = appState.activeCard.querySelector('.stamp-nope');
-    if (stampLike) stampLike.style.opacity = 0;
-    if (stampNope) stampNope.style.opacity = 0;
-
-    // Reset card behind back to rest depth
-    const cardStack = document.getElementById('cardStack');
-    if (cardStack) {
-      const cards = cardStack.querySelectorAll('.profile-card');
-      if (cards.length > 1) {
-        const nextCard = cards[cards.length - 2];
-        if (nextCard) {
-          nextCard.style.transition = 'transform 0.35s cubic-bezier(0.175, 0.885, 0.32, 1.275)';
-          nextCard.style.transform = 'scale(0.96) translateY(-10px)';
-        }
-      }
-    }
+  if (choice === 'right' || choice === 'left') {
+    card._leaving = true;
+    if (choice === 'right') playLiquidHeart(document.querySelector('#actionRow .btn-like'));
+    doSwipe(choice);
+    return;
   }
-
-  document.removeEventListener('mousemove', onDragMove);
-  document.removeEventListener('mouseup', onDragEnd);
+  // Nothing decided (or a Super Like, which plays its own move from the middle): the card and
+  // the one behind go back to rest.
+  const spring = 'transform 0.35s cubic-bezier(0.175, 0.885, 0.32, 1.275)';
+  card.style.transition = spring;
+  card.style.transform = 'translate3d(0,0,0) rotate(0deg)';
+  ['.stamp-like', '.stamp-nope', '.stamp-super'].forEach(sel => { const el = card.querySelector(sel); if (el) el.style.opacity = 0; });
+  const cards = document.getElementById('cardStack')?.querySelectorAll('.profile-card') || [];
+  const nextCard = cards.length > 1 ? cards[cards.length - 2] : null;
+  if (nextCard && nextCard !== card) {
+    nextCard.style.transition = spring;
+    nextCard.style.transform = 'scale(0.96) translateY(-10px)';
+  }
+  if (choice === 'super') superLikeTopCard();
 }
 
 // ==========================================================
@@ -6334,17 +6412,17 @@ function triggerMatchPopup(profile) {
 
   const myImg = currentUser?.image || currentUser?.avatar || '';
   const themImg = profile.image || (Array.isArray(profile.photos) && profile.photos[0]) || '';
-  const fillAvatar = (el, img) => {
+  const fillPhoto = (el, img, name) => {
     if (!el) return;
-    el.style.backgroundImage = img ? `url("${safeCssUrl(img)}")` : '';
-    el.innerHTML = img ? '' : '<svg class="i i-lg" aria-hidden="true"><use href="#i-user"/></svg>';
+    el.innerHTML = `<span class="card-initial">${escHtml(String(name || '').trim().charAt(0).toUpperCase() || '♥')}</span>${img ? '<img class="card-photo" alt="">' : ''}`;
+    if (img) showCardPhoto(el.querySelector('img'), mediaUrl(img, 'card'));
   };
-  fillAvatar(mePhoto, myImg);
-  fillAvatar(themPhoto, themImg);
+  fillPhoto(mePhoto, myImg, currentUser?.name);
+  fillPhoto(themPhoto, themImg, profile.name);
 
   const pName = profile.name || 'your match';
   if (matchName) matchName.textContent = pName;
-  if (matchDesc) matchDesc.textContent = `You and ${pName} liked each other.`;
+  if (matchDesc) matchDesc.textContent = `You and ${pName} like each other`;
   if (chatBtn) chatBtn.textContent = 'Open chat';
   if (input) {
     input.value = '';
@@ -6367,7 +6445,7 @@ function triggerMatchPopup(profile) {
           'What is your go-to weekend plan?',
           'What is the story behind your favourite photo?'
         ]);
-    chipsContainer.innerHTML = icebreakers.map(line => `
+    chipsContainer.innerHTML = icebreakers.slice(0, 2).map(line => `
       <button type="button" class="chip" onclick="selectIcebreakerInMatch(this.textContent.trim())">${escHtml(String(line).replace(/^"|"$/g, ''))}</button>
     `).join('');
   }
@@ -6391,6 +6469,7 @@ function closeMatchPopup() {
   if (!popup) return;
   const wasOpen = popup.style.display === 'flex';
   popup.style.display = 'none';
+  stopMatchConfetti();
   appState.activeMatchProfile = null;
   // Just after a match is a good moment to ask for a rating, if it's due.
   if (wasOpen && typeof checkShowRatingPrompt === 'function') setTimeout(checkShowRatingPrompt, 1500);
@@ -6521,7 +6600,7 @@ function renderMatchesConnectionsGrid() {
             ${online ? '<span class="match-card-online"><span class="dot" aria-hidden="true"></span>Online</span>' : ''}
           </span>
           <span class="match-card-body">
-            <span class="match-card-name">${escHtml(u.name)}${u.age ? `, ${escHtml(u.age)}` : ''}${u.verified ? '<svg class="i verified-icon" role="img" aria-label="Verified"><use href="#i-badge-check"/></svg>' : ''}</span>
+            <span class="match-card-name"><span class="mc-name">${escHtml(u.name)}</span>${u.age ? `<span class="mc-age">${escHtml(u.age)}</span>` : ''}${u.verified ? '<svg class="i verified-icon" role="img" aria-label="Verified"><use href="#i-badge-check"/></svg>' : ''}</span>
             ${subtitle ? `<span class="match-card-sub">${escHtml(subtitle)}</span>` : ''}
             ${inCommon ? `<span class="match-card-sub match-card-common">${inCommon} interest${inCommon === 1 ? '' : 's'} in common</span>` : '<span class="match-card-sub match-card-common is-empty" aria-hidden="true">&nbsp;</span>'}
           </span>
@@ -13046,7 +13125,7 @@ async function startPeerCall(type) {
     if (overlay) overlay.style.display = 'flex';
     callScreenMode(true);
     resetCallTimerUi();
-    updateCallUi(type, 'Calling... 📞');
+    updateCallUi(type, 'Calling…');
     playRingtone();
 
     // If partner is a seed/demo contact (e.g. Samantha Gonzalez), simulate a realistic call experience!
@@ -14025,7 +14104,7 @@ function minimizeCall() {
       if (activeCallSeconds > 0) {
         fcbTimer.textContent = formatCallClock(activeCallSeconds);
       } else {
-        fcbTimer.textContent = activeCallIsRinging ? 'Calling...' : 'Active Call';
+        fcbTimer.textContent = activeCallIsRinging ? 'Calling…' : 'On a call';
       }
     }
   }
@@ -15130,23 +15209,24 @@ function sendMessage() {
 
   // Send via real-time Firebase if logged in, otherwise handle local demo mode
   if (typeof sendRealtimeMessage === 'function' && typeof fbAuth !== 'undefined' && fbAuth?.currentUser) {
-    const matchId = [fbAuth.currentUser.uid, appState.currentChatId].sort().join('_');
+    const chatId = appState.currentChatId; // the answer may come after they leave this chat
+    const matchId = [fbAuth.currentUser.uid, chatId].sort().join('_');
     sendRealtimeMessage(matchId, text, false, "", "", replyPayload, "", false, localMsgId)
       .then(delivered => {
         if (!delivered) {
-          const target = conversations[appState.currentChatId]?.messages?.find(m => m.id === localMsgId);
+          const target = conversations[chatId]?.messages?.find(m => m.id === localMsgId);
           if (target) {
             target._uploadFailed = true;
-            renderChatThread();
+            if (appState.currentChatId === chatId) renderChatThread();
             saveToStorage();
           }
         }
       }).catch(err => {
         console.warn('sendMessage real-time error:', err);
-        const target = conversations[appState.currentChatId]?.messages?.find(m => m.id === localMsgId);
+        const target = conversations[chatId]?.messages?.find(m => m.id === localMsgId);
         if (target) {
           target._uploadFailed = true;
-          renderChatThread();
+          if (appState.currentChatId === chatId) renderChatThread();
           saveToStorage();
         }
       });
@@ -16603,7 +16683,8 @@ async function handleEditProfilePhotoUpload(event) {
   if (await rejectIfAiPhoto(file, event.target)) return;
 
   try {
-    const dataUrl = await compressImage(file, 720, 0.85);
+    const dataUrl = await profilePhotoFrom(file, currentUser);
+    if (!dataUrl) return; // they closed the framing step
     _editProfilePhotos[_activeEditPhotoSlot] = dataUrl;
 
     if (_activeEditPhotoSlot === 0) {
@@ -16628,8 +16709,7 @@ async function handleEditProfilePhotoUpload(event) {
         avatar: currentUser.avatar || '',
         photos: currentUser.photos || [],
         updatedAt: firebase.firestore.FieldValue.serverTimestamp()
-      }, { merge: true }).catch(err => console.warn('Could not sync photo to Firestore:', err));
-      syncPublicProfileToFirestore().catch(err => console.warn('Could not sync public profile:', err));
+      }, { merge: true }).then(() => hostProfilePhotos({ publish: true })).catch(err => console.warn('Could not sync photo to Firestore:', err));
     }
 
   } catch (err) {
@@ -16761,6 +16841,94 @@ function compressImage(file, maxDimension = 600, quality = 0.82) {
   });
 }
 
+/*
+ * Profile photos. The person frames the photo themselves (PhotoEditor.frame, the same 3:4 shape
+ * as a Discover card). A small copy is saved straight away, so nothing waits on the network; the
+ * sharp one is then uploaded and its link takes the small copy's place (hostProfilePhotos). If
+ * that upload fails, the small copy stays and still works.
+ */
+const _sharpPhotos = new Map(); // small copy -> the sharp file
+async function profilePhotoFrom(file, who) {
+  let framed = null;
+  if (window.PhotoEditor && typeof window.PhotoEditor.frame === 'function') {
+    framed = await window.PhotoEditor.frame(file, { name: who && who.name, age: who && who.age });
+    if (!framed) return '';
+  }
+  const small = await compressImage(framed || file, 720, 0.82);
+  if (framed) { _sharpPhotos.set(small, framed); keepSharp(small, framed); }
+  return small;
+}
+// Sharp photos still waiting to upload are kept on this phone, so closing the app or losing the
+// network doesn't leave someone with the small copy for good.
+function sharpBox(mode, work) {
+  return new Promise((resolve) => {
+    try {
+      const open = indexedDB.open('hmbs_sharp_photos', 1);
+      open.onupgradeneeded = () => open.result.createObjectStore('photos');
+      open.onerror = open.onblocked = () => resolve(null);
+      open.onsuccess = () => {
+        const box = open.result, tx = box.transaction('photos', mode);
+        const ask = work(tx.objectStore('photos'));
+        tx.oncomplete = () => { box.close(); resolve(ask ? ask.result : null); };
+        tx.onerror = tx.onabort = () => { box.close(); resolve(null); };
+      };
+    } catch (_) { resolve(null); }
+  });
+}
+const keepSharp = (small, file) => sharpBox('readwrite', b => b.put(file, small));
+const dropSharp = (small) => sharpBox('readwrite', b => b.delete(small));
+const clearSharp = () => { _sharpPhotos.clear(); return sharpBox('readwrite', b => b.clear()); };
+
+let _hostingPhotos = null;
+// publish: the photos just changed, so others must get them once, sharp if possible, small if not.
+async function hostProfilePhotos({ publish = false } = {}) {
+  while (_hostingPhotos) await _hostingPhotos;
+  _hostingPhotos = _hostProfilePhotosNow().catch(err => { console.warn('Sharp photo upload failed; the small copy is kept:', err && err.message); return false; })
+    .then(done => (done || !publish) ? done : syncPublicProfileToFirestore().catch(err => console.warn('Could not sync public photo:', err && err.message)))
+    .finally(() => { _hostingPhotos = null; });
+  return _hostingPhotos;
+}
+window.addEventListener('online', () => setTimeout(hostProfilePhotos, 3000));
+// A little after the app opens: anything the last visit could not send.
+async function sendWhatWasLeft() {
+  const uid = (typeof fbAuth !== 'undefined' && fbAuth?.currentUser?.uid) || '';
+  if (!uid) return;
+  let unsent = ''; try { unsent = localStorage.getItem('hmbs_profile_unsent') || ''; } catch (_) {}
+  if (unsent === uid && currentUser.onboardingComplete && await saveUserProfileToFirestore(currentUser)) { try { localStorage.removeItem('hmbs_profile_unsent'); } catch (_) {} }
+  await hostProfilePhotos();
+}
+async function _hostProfilePhotosNow() {
+  const uid = typeof fbAuth !== 'undefined' && fbAuth && fbAuth.currentUser ? fbAuth.currentUser.uid : '';
+  if (!uid || typeof fbDb === 'undefined' || !fbDb || typeof uploadDirectToCloudinary !== 'function' || !window._backendMediaUpload) return false;
+  let changed = false;
+  for (const small of (currentUser.photos || []).slice()) {
+    if (!String(small).startsWith('data:')) continue;
+    const sharp = _sharpPhotos.get(small) || await sharpBox('readonly', b => b.get(small));
+    if (!sharp) continue;
+    const url = await uploadDirectToCloudinary(sharp, 'profile_photos', 'image');
+    if (!/^https:\/\//.test(url || '') || fbAuth.currentUser?.uid !== uid) break; // keep what did go through
+    _sharpPhotos.delete(small); dropSharp(small);
+    // Only where that same photo still is: they may have removed or moved it meanwhile.
+    const swap = (v) => (v === small ? url : v);
+    currentUser.photos = (currentUser.photos || []).map(swap);
+    currentUser.image = swap(currentUser.image);
+    currentUser.avatar = swap(currentUser.avatar);
+    if (typeof _editProfilePhotos !== 'undefined' && Array.isArray(_editProfilePhotos)) {
+      const untouched = typeof _editNow === 'function' && _editNow() === _editStart;
+      _editProfilePhotos = _editProfilePhotos.map(swap);
+      if (untouched) _editStart = _editNow();
+    }
+    changed = true;
+  }
+  if (!changed || fbAuth.currentUser?.uid !== uid) return false;
+  saveToStorage();
+  renderProfileScreen();
+  await fbDb.collection('users').doc(uid).set({ image: currentUser.image || '', avatar: currentUser.avatar || '', photos: currentUser.photos || [],
+    updatedAt: firebase.firestore.FieldValue.serverTimestamp() }, { merge: true });
+  await syncPublicProfileToFirestore();
+  return true;
+}
+
 async function handleProfilePhotoUpload(event) {
   const file = event.target.files && event.target.files[0];
   if (!file) return;
@@ -16772,9 +16940,12 @@ async function handleProfilePhotoUpload(event) {
   if (await rejectIfAiPhoto(file, event.target)) return;
 
   try {
-    const dataUrl = await compressImage(file, 600, 0.82);
+    const dataUrl = await profilePhotoFrom(file, currentUser);
+    if (!dataUrl) return;
     currentUser.image = dataUrl;
     currentUser.avatar = dataUrl;
+    // The camera button changes the main photo, which is the first of their photos.
+    currentUser.photos = [dataUrl, ...(currentUser.photos || []).slice(1)].filter(Boolean);
 
     const avatar = document.getElementById('profileAvatar');
     if (avatar) {
@@ -16795,12 +16966,12 @@ async function handleProfilePhotoUpload(event) {
 
     // Immediately sync real photo to Firestore so other members see it
     if (typeof fbDb !== 'undefined' && fbDb && typeof fbAuth !== 'undefined' && fbAuth?.currentUser) {
-      fbDb.collection('users').doc(fbAuth.currentUser.uid).set({
-        image: dataUrl,
-        avatar: dataUrl,
+      const saving = fbDb.collection('users').doc(fbAuth.currentUser.uid).set({
+        image: dataUrl, avatar: dataUrl, photos: currentUser.photos,
         updatedAt: firebase.firestore.FieldValue.serverTimestamp()
-      }, { merge: true }).catch(err => console.warn('Could not sync photo to Firestore:', err));
-       syncPublicProfileToFirestore({ image: dataUrl, avatar: dataUrl }).catch(err => console.warn('Could not sync public photo:', err));
+      }, { merge: true });
+      showToast('Main photo changed.', 'success');
+      saving.then(() => hostProfilePhotos({ publish: true })).catch(err => console.warn('Could not sync photo to Firestore:', err));
     }
 
   } catch (err) {
@@ -16831,7 +17002,8 @@ async function handleSignupPhotoUpload(event) {
   if (await rejectIfAiPhoto(file, event.target)) return;
 
   try {
-    const dataUrl = await compressImage(file, 720, 0.85);
+    const dataUrl = await profilePhotoFrom(file, { name: document.getElementById('signupName')?.value, age: document.getElementById('signupAge')?.value });
+    if (!dataUrl) return;
     window._signupPhotos[_activePhotoSlot] = dataUrl;
 
     // Apply to main profile fields if this is slot 0 (primary)
@@ -17688,9 +17860,9 @@ function discoveryEmptyReason() {
   const why = window._discoveryWhy || {};
   const hidden = window._discoveryHidden || {};
   const people = (n) => (n === 1 ? '1 person' : `${n} people`);
-  if (why.failed === 'email') return { title: 'Confirm your email to start', sub: 'Enter the 6-digit code we emailed you. Then tap Refresh to see people.' };
-  if (why.failed === 'busy') return { title: 'Discover is catching its breath', sub: 'Too many refreshes in a minute. Wait a moment, then tap Refresh to try again.' };
-  if (why.failed) return { title: "Couldn't load people", sub: 'Check your connection, then tap Refresh to try again.' };
+  if (why.failed === 'email') return { title: 'Confirm your email to start', sub: 'Enter the 6-digit code we emailed you, and people will show here.' };
+  if (why.failed === 'busy') return { title: 'Discover is catching its breath', sub: 'Too many refreshes in a minute. Wait a moment, then try again.' };
+  if (why.failed) return { title: "Couldn't load people", sub: 'Check your connection, then try again.' };
   if (hidden.intent) return { title: `Your "Looking for" filter hides ${people(hidden.intent)}`, sub: 'Set it to Anyone in Filters to see them.' };
   if (hidden.age) return { title: `Your age range hides ${people(hidden.age)}`, sub: 'Widen the age range in Filters to see them.' };
   if (hidden.distance) return { title: `${people(hidden.distance)} are past your distance`, sub: 'Raise the distance in Filters to see them.' };
@@ -17826,7 +17998,6 @@ function openProfileDetailSheet(profileId, event, opts = {}) {
   if (!profile && typeof PROFILES_DATA !== 'undefined') profile = PROFILES_DATA.find(p => p.id === profileId);
   if (!profile && typeof PREMIUM_MATCHES !== 'undefined') profile = PREMIUM_MATCHES.find(p => p.id === profileId);
   if (!profile && typeof matchedUsers !== 'undefined') profile = matchedUsers.find(p => p.id === profileId);
-  if (!profile && typeof profileStack !== 'undefined' && profileStack.length > 0) profile = profileStack[0];
 
   if (!profile) {
     if (typeof showToast === 'function') showToast('Profile details unavailable', 'info');
@@ -17948,6 +18119,19 @@ function openProfileDetailSheet(profileId, event, opts = {}) {
     b.addEventListener('click', () => startChatWithIcebreaker(profile.id, compat.icebreakers[Number(b.dataset.icebreaker)]));
   });
 
+  // Past the photo, a slim bar keeps their name in view (and the close button off the text).
+  let bar = document.getElementById('detailMiniBar');
+  if (!bar && sheet) {
+    bar = document.createElement('div');
+    bar.id = 'detailMiniBar'; bar.className = 'detail-mini-bar'; bar.setAttribute('aria-hidden', 'true');
+    sheet.appendChild(bar);
+    content.addEventListener('scroll', () => {
+      const hero = content.querySelector('.detail-hero-photo-wrap');
+      bar.classList.toggle('is-on', Boolean(hero) && content.scrollTop > hero.offsetHeight - 40);
+    }, { passive: true });
+  }
+  if (bar) bar.innerHTML = `${photos[0] ? `<img src="${escHtml(mediaUrl(photos[0], 'thumb'))}" alt="">` : ''}<span>${escHtml(profile.name || 'User')}${profile.age ? `, ${escHtml(profile.age)}` : ''}</span>`;
+
   // Photo gallery: swipe sideways, or tap the left / right side; dots and "2 / 4" follow.
   const carousel = content.querySelector('#detailCarousel');
   if (carousel && photos.length > 1) {
@@ -17994,6 +18178,9 @@ function openProfileDetailSheet(profileId, event, opts = {}) {
 
   // Open modal
   modal.style.display = 'flex';
+  // Only now: a hidden sheet ignores this, and the next person opened half-way down.
+  content.scrollTop = 0;
+  content.dispatchEvent(new Event('scroll'));
   requestAnimationFrame(() => {
     modal.classList.add('open');
     if (sheet) sheet.classList.add('open');
@@ -18128,6 +18315,7 @@ async function handleLogout(skipConfirm) {
   // as unavailable instead of ringing with no one there.
   try { await markSignedOutPresence(); } catch (_) {}
 
+  try { await clearSharp(); localStorage.removeItem('hmbs_profile_unsent'); } catch (_) {}
   // Purge all user-scoped data, in-memory state, IndexedDB, and listeners
   try {
     if (typeof purgeUserScopedData === 'function') {
@@ -18162,14 +18350,14 @@ function nameLooksLikeTheApp(name) {
   return /(?:^|[^a-z])(?:the|official|real|admin|team|my)?(?:h[^a-z]*o[^a-z]*o[^a-z]*(?:o[^a-z]*)*k[^a-z]*m[^a-z]*e(?![a-z])|hoo+kme)/.test(plain);
 }
 async function handleDeleteAccount() {
-  if (!(await confirmDialog({ title: 'Delete your account?', message: 'Your profile, matches and messages are permanently deleted. This cannot be undone.', confirmLabel: 'Hold to delete', danger: true, hold: true }))) return;
+  if (!(await confirmDialog({ title: 'Delete your account?', message: 'Your profile, matches and messages are permanently deleted. This cannot be undone.' + (playPlanRenews() ? '\n\nYour Google Play plan keeps charging until you cancel it in Google Play. Cancel it there first.' : ''), confirmLabel: 'Hold to delete', danger: true, hold: true }))) return;
 
   if (typeof fbAuth === 'undefined' || !fbAuth?.currentUser) {
     showToast('Please sign in before deleting your account.', 'error');
     return;
   }
 
-  showToast('Deleting account & data securely...', 'info');
+  showToast('Deleting your account…', 'info');
 
   try {
     const token = await fbAuth.currentUser.getIdToken(true);
@@ -18185,10 +18373,11 @@ async function handleDeleteAccount() {
       throw new Error(data.error || 'Account deletion failed.');
     }
 
+    await clearSharp();
     localStorage.clear();
     sessionStorage.clear();
     await fbAuth.signOut().catch(() => {});
-    showToast('Your account and associated app data were deleted.', 'success');
+    showToast('Your account is deleted.', 'success');
     setTimeout(() => location.reload(), 500);
   } catch (err) {
     console.error('Account deletion error:', err);
@@ -19715,7 +19904,7 @@ function showTypingIndicator() {
   const pName = partner ? partner.name : 'Match';
   const statusEl = document.getElementById('chatPartnerStatus');
   if (statusEl) {
-    if (!statusEl.dataset.prevStatus) {
+    if (statusEl.dataset.prevStatus === undefined) {
       statusEl.dataset.prevStatus = statusEl.textContent;
     }
     statusEl.textContent = 'typing…';
@@ -19743,7 +19932,7 @@ function removeTypingIndicator() {
   appState.isTypingVisible = false;
 
   const statusEl = document.getElementById('chatPartnerStatus');
-  if (statusEl && statusEl.dataset.prevStatus) {
+  if (statusEl && statusEl.dataset.prevStatus !== undefined) {
     statusEl.textContent = statusEl.dataset.prevStatus;
     statusEl.style.color = '';
     delete statusEl.dataset.prevStatus;
@@ -20558,6 +20747,7 @@ function requestNotificationPermission() {
     </div>
   `;
   slot.appendChild(banner);
+  if (typeof renderProfileNudge === 'function') renderProfileNudge();
 }
 
 function allowNotifications() {
@@ -20578,6 +20768,7 @@ function allowNotifications() {
 
 function dismissNotifBanner(snooze) {
   document.getElementById('notifPermBanner')?.remove();
+  if (typeof renderProfileNudge === 'function') renderProfileNudge();
   if (snooze === true) {
     try { localStorage.setItem(NOTIF_PROMPT_SNOOZE_KEY, String(Date.now() + 7 * 24 * 3600 * 1000)); } catch (_) {}
   }
@@ -22332,42 +22523,31 @@ if (document.readyState === 'loading') {
 // =====================================================
 // HOOKME PROFILE PREVIEW & SAFETY TOOLKIT LOGIC
 // =====================================================
-let _hkPreviewPhotoIndex = 0;
-let _hkPreviewPhotosList = [];
+// Your own card, drawn by the same code that draws everyone in Discover, so what you check is
+// exactly what people get. Nothing on it opens or swipes; tapping still turns the photos.
+function myCard(who) {
+  const photos = (who.photos || []).filter(Boolean);
+  const age = Number(who.age);
+  const card = buildProfileCard({
+    id: 'mine', name: who.name || 'You', age: age >= 18 ? age : '', bio: String(who.bio || '').trim(),
+    occupation: who.occupation || who.job || '', location: String(who.location || '').replace(/^[📍\s]+/, '').trim(),
+    photos, tags: (who.interests || []).filter(t => typeof t === 'string' && t.trim()), verified: Boolean(who.isVerified || who.verified),
+  }, 0);
+  card.querySelectorAll('.card-info-btn, .card-common, .card-distance-badge, .stamp').forEach(el => el.remove());
+  const info = card.querySelector('.card-info');
+  if (info) info.replaceWith(info.cloneNode(true)); // a copy without the tap that opens a profile
+  return card;
+}
 
 function openProfileCardPreview() {
   const modal = document.getElementById('profilePreviewModal');
-  if (!modal) return;
-
-  _hkPreviewPhotosList = Array.isArray(currentUser.photos) && currentUser.photos.length > 0
-    ? currentUser.photos.filter(Boolean)
-    : (currentUser.image ? [currentUser.image] : []);
-
-  _hkPreviewPhotoIndex = 0;
-
-  const nameEl = document.getElementById('hkPreviewName');
-  const locEl = document.getElementById('hkPreviewLoc');
-  const bioEl = document.getElementById('hkPreviewBio');
-  const tagsEl = document.getElementById('hkPreviewTags');
-
-  const displayName = currentUser.name || currentUser.displayName || 'You';
-  const rawAge = Number(currentUser.age);
-  const displayAge = Number.isFinite(rawAge) && rawAge >= 18 ? rawAge : null;
-  const displayLoc = String(currentUser.location || '').replace(/^[📍\s]+/, '').trim();
-  const displayBio = String(currentUser.bio || '').trim();
-  const displayInterests = Array.isArray(currentUser.interests)
-    ? currentUser.interests.filter(t => typeof t === 'string' && t.trim())
-    : [];
-
-  if (nameEl) nameEl.textContent = displayAge ? displayName + ', ' + displayAge : displayName;
-  if (locEl) { locEl.textContent = displayLoc; locEl.style.display = displayLoc ? '' : 'none'; }
-  if (bioEl) { bioEl.textContent = displayBio; bioEl.style.display = displayBio ? '' : 'none'; }
-  if (tagsEl) {
-    tagsEl.innerHTML = displayInterests.map(t => `<span class="preview-tag">${escHtml(t)}</span>`).join('');
-  }
-
-
-  _renderPreviewCardPhoto();
+  const box = document.getElementById('hkPreviewCard');
+  if (!modal || !box) return;
+  const photos = (currentUser.photos || []).filter(Boolean);
+  box.replaceChildren(myCard({
+    ...currentUser, name: currentUser.name || currentUser.displayName,
+    photos: photos.length ? photos : [currentUser.image].filter(Boolean),
+  }));
   modal.style.display = 'flex';
 }
 
@@ -22376,47 +22556,6 @@ function closeProfileCardPreview() {
   if (modal) modal.style.display = 'none';
 }
 
-function _renderPreviewCardPhoto() {
-  const imgEl = document.getElementById('hkPreviewPhotoImg');
-  const barsEl = document.getElementById('hkPreviewBars');
-  const emptyEl = document.getElementById('hkPreviewEmpty');
-  const hasPhotos = _hkPreviewPhotosList.length > 0;
-
-  if (imgEl && !hasPhotos) imgEl.removeAttribute('src');
-  if (imgEl && hasPhotos) {
-    const currentUrl = _hkPreviewPhotosList[_hkPreviewPhotoIndex] || _hkPreviewPhotosList[0];
-    imgEl.src = currentUrl;
-  }
-  if (imgEl) imgEl.hidden = !hasPhotos;
-  if (emptyEl) emptyEl.hidden = hasPhotos;
-  document.querySelectorAll('#hkPreviewPhotoWrap .preview-tap').forEach(b => { b.hidden = _hkPreviewPhotosList.length < 2; });
-
-  if (barsEl) {
-    if (_hkPreviewPhotosList.length > 1) {
-      barsEl.style.display = 'flex';
-      barsEl.innerHTML = _hkPreviewPhotosList.map((_, i) => `
-        <span class="preview-bar${i === _hkPreviewPhotoIndex ? ' active' : ''}"></span>
-      `).join('');
-    } else {
-      barsEl.style.display = 'none';
-      barsEl.innerHTML = '';
-    }
-  }
-}
-
-function hkNextPreviewPhoto(e) {
-  if (e) e.stopPropagation();
-  if (_hkPreviewPhotosList.length <= 1) return;
-  _hkPreviewPhotoIndex = (_hkPreviewPhotoIndex + 1) % _hkPreviewPhotosList.length;
-  _renderPreviewCardPhoto();
-}
-
-function hkPrevPreviewPhoto(e) {
-  if (e) e.stopPropagation();
-  if (_hkPreviewPhotosList.length <= 1) return;
-  _hkPreviewPhotoIndex = (_hkPreviewPhotoIndex - 1 + _hkPreviewPhotosList.length) % _hkPreviewPhotosList.length;
-  _renderPreviewCardPhoto();
-}
 
 function openSafetyToolkitModal() {
   if (typeof openSafetyToolkit === 'function') {
@@ -22793,7 +22932,7 @@ window.loadProfilesForDiscovery = async function() {
 // ONBOARDING WIZARD: 5 steps for a new account. Nothing is pre-selected and
 // only what the person chose is saved.
 // ==========================================================
-const OB_STEPS = 5;
+const OB_STEPS = 6; // 1 name, 2 you, 3 photos, 4 goal, 5 interests, 6 bio
 const _obState = {
   currentStep: 1,
   name: '',
@@ -22803,8 +22942,39 @@ const _obState = {
   interestedIn: '',
   intent: '',
   interests: [],
-  bio: ''
+  bio: '',
+  photos: []
 };
+
+// Photos in the welcome steps (accounts made with Google never had this step).
+function renderObPhotos() {
+  const grid = document.getElementById('obPhotoGrid');
+  if (!grid) return;
+  grid.innerHTML = [0, 1, 2].map(i => {
+    const src = _obState.photos[i];
+    return `<div class="photo-slot${i ? '' : ' primary'}${src ? ' filled' : ''}"><button type="button" class="photo-slot-btn" data-slot="${i}" aria-label="${src ? 'Change' : 'Add'} ${i ? `photo ${i + 1}` : 'main photo'}">${src ? '' : `<svg class="i" aria-hidden="true"><use href="#i-${i ? 'plus' : 'image-plus'}"/></svg>`}</button>${i ? '' : '<div class="photo-slot-tag">Main</div>'}</div>`;
+  }).join('');
+  grid.querySelectorAll('[data-slot]').forEach(b => {
+    const src = _obState.photos[Number(b.dataset.slot)];
+    if (src) b.style.backgroundImage = `url("${safeCssUrl(src)}")`;
+    b.onclick = () => { _obState.slot = Number(b.dataset.slot); const f = document.getElementById('obPhotoFile'); if (f) { f.value = ''; f.click(); } };
+  });
+}
+async function handleObPhoto(event) {
+  const file = event.target.files && event.target.files[0];
+  if (!file) return;
+  if (!file.type.startsWith('image/')) { showToast('Choose a photo.', 'error'); return; }
+  if (await rejectIfAiPhoto(file, event.target)) return;
+  try {
+    const small = await profilePhotoFrom(file, { name: _obState.name, age: _obState.age });
+    if (!small) return;
+    _obState.photos[Math.min(_obState.slot || 0, _obState.photos.length)] = small; // no gaps
+    renderObPhotos();
+    const err = document.getElementById('obPhotoError');
+    if (err) err.textContent = '';
+  } catch (_) { showToast('We couldn’t open that photo. Try another one.', 'error'); }
+}
+window.handleObPhoto = handleObPhoto;
 
 function showOnboardingWizard(prefillName) {
   const wiz = document.getElementById('onboardingWizard');
@@ -22824,6 +22994,8 @@ function showOnboardingWizard(prefillName) {
   _obState.intent = curUser.intent || '';
   _obState.interests = Array.isArray(curUser.interests) ? [...curUser.interests] : [];
   _obState.bio = curUser.bio || '';
+  _obState.photos = (Array.isArray(curUser.photos) && curUser.photos.filter(Boolean).length ? curUser.photos.filter(Boolean) : [curUser.image || curUser.avatar].filter(Boolean)).slice(0, 6);
+  renderObPhotos();
 
   const nameInput = document.getElementById('obNameInput');
   if (nameInput) nameInput.value = _obState.name;
@@ -22922,8 +23094,22 @@ function showOnboardingWizard(prefillName) {
     bioInput.addEventListener('input', () => {
       const count = document.getElementById('obBioCount');
       if (count) count.textContent = bioInput.value.length;
+      renderObCard();
     });
   }
+}
+// The last welcome step shows the finished card, and the bio lands on it as it is typed.
+function renderObCard() {
+  const box = document.getElementById('obCard');
+  if (!box) return;
+  const val = (id) => (document.getElementById(id)?.value || '').trim();
+  const bio = val('obBioInput');
+  const line = box.querySelector('.card-bio');
+  if (line && bio) { line.textContent = bio; return; } // no redraw, so the photo never blinks
+  box.replaceChildren(myCard({
+    name: val('obNameInput') || _obState.name, age: val('obAgeInput') || _obState.age, bio,
+    location: currentUser.location, photos: _obState.photos, interests: _obState.interests,
+  }));
 }
 window.showOnboardingWizard = showOnboardingWizard;
 
@@ -22944,7 +23130,7 @@ function _obShowStep(stepNum) {
   document.getElementById('obProgress')?.setAttribute('aria-valuenow', String(stepNum));
 
   const skipBtn = document.getElementById('obSkipBtn');
-  if (skipBtn) skipBtn.style.visibility = stepNum < OB_STEPS ? 'visible' : 'hidden';
+  if (skipBtn) skipBtn.style.visibility = stepNum > 3 && stepNum < OB_STEPS ? 'visible' : 'hidden'; // the first three are needed
   const backBtn = document.getElementById('obBackBtn');
   if (backBtn) backBtn.style.visibility = stepNum > 1 ? 'visible' : 'hidden';
   const nextBtn = document.getElementById('obNextBtn');
@@ -22952,6 +23138,7 @@ function _obShowStep(stepNum) {
 
   document.querySelector('#onboardingWizard .wiz-scroll')?.scrollTo(0, 0);
   _obState.currentStep = stepNum;
+  if (stepNum === OB_STEPS) { document.getElementById('obCard')?.replaceChildren(); renderObCard(); }
   const heading = target?.querySelector('h1');
   if (heading) { heading.setAttribute('tabindex', '-1'); if (stepNum > 1) heading.focus({ preventScroll: true }); }
 }
@@ -23077,10 +23264,13 @@ function obNext(fromStep) {
     _obShowStep(2);
   } else if (fromStep === 2) {
     if (!_obState.gender) {
-      if (typeof showToast === 'function') showToast('Please select your gender to continue.', 'error');
+      if (typeof showToast === 'function') showToast('Choose what describes you to continue.', 'error');
       return;
     }
     _obShowStep(3);
+  } else if (fromStep === 3 && !_obState.photos.length) {
+    const err = document.getElementById('obPhotoError');
+    if (err) err.textContent = 'Add at least one photo of yourself. People without one aren’t shown in Discover.';
   } else if (fromStep < OB_STEPS) {
     _obShowStep(fromStep + 1);
   } else {
@@ -23089,6 +23279,11 @@ function obNext(fromStep) {
 }
 window.obNext = obNext;
 
+function obTakePhotos() {
+  if (!_obState.photos.length) return;
+  currentUser.photos = _obState.photos.slice();
+  currentUser.image = currentUser.avatar = _obState.photos[0];
+}
 async function obFinish() {
   const bioInput = document.getElementById('obBioInput');
   _obState.bio = (bioInput?.value || '').trim();
@@ -23114,6 +23309,7 @@ async function obFinish() {
   currentUser.onboardingComplete = true;
   currentUser.accountStatus = 'active';
 
+  obTakePhotos();
   if (!currentUser.image && currentUser.avatar) currentUser.image = currentUser.avatar;
   if (!currentUser.avatar && currentUser.image) currentUser.avatar = currentUser.image;
   if (!Array.isArray(currentUser.photos) || currentUser.photos.length === 0) {
@@ -23123,11 +23319,15 @@ async function obFinish() {
   appState.isLoggedIn = true;
   saveToStorage();
 
-  try {
-    await saveUserProfileToFirestore(currentUser);
-  } catch (err) {
-    console.warn('obFinish saveUserProfileToFirestore notice:', err.message);
-  }
+  // The save carries on by itself: with a network that doesn't answer, nobody waits here longer
+  // than a moment. If it never arrives, it is sent again the next time the app opens.
+  const uid = (typeof fbAuth !== 'undefined' && fbAuth?.currentUser?.uid) || '';
+  try { if (uid) localStorage.setItem('hmbs_profile_unsent', uid); } catch (_) {}
+  const saving = saveUserProfileToFirestore(currentUser).then((ok) => {
+    if (ok) { try { localStorage.removeItem('hmbs_profile_unsent'); } catch (_) {} }
+    return hostProfilePhotos();
+  }).catch(err => console.warn('obFinish saveUserProfileToFirestore notice:', err.message));
+  await Promise.race([saving, new Promise(done => setTimeout(done, 3000))]);
 
   _obCloseWizard();
   if (btn) { btn.disabled = false; btn.textContent = 'Finish'; }
@@ -23179,10 +23379,12 @@ async function saveUserProfileToFirestore(user) {
   const goal = normalizeIntent(target.intent);
   if (goal) payload.intent = goal;
 
+  let saved = true;
   if (typeof fbDb !== 'undefined' && fbDb) {
     try {
       await fbDb.collection('users').doc(uid).set(payload, { merge: true });
     } catch (e) {
+      saved = false;
       console.warn('Could not save user profile to Firestore:', e.message);
     }
   }
@@ -23194,24 +23396,13 @@ async function saveUserProfileToFirestore(user) {
       console.warn('Could not sync public profile after save:', e.message);
     }
   }
-  return true;
+  return saved;
 }
 window.saveUserProfileToFirestore = saveUserProfileToFirestore;
 
+// Skipping the optional steps keeps everything given so far.
 function skipOnboarding() {
-  const age = Number(currentUser.age);
-  const isComplete = Number.isFinite(age) && age >= 18 && currentUser.gender && currentUser.username;
-  if (!isComplete) {
-    showToast('Age (18+), gender, and username are required before entering Discovery.', 'error');
-    return;
-  }
-  _obCloseWizard();
-  currentUser.onboardingComplete = true;
-  currentUser.accountStatus = 'active';
-  appState.isLoggedIn = true;
-  saveToStorage();
-  showScreen('discovery');
-  initMainApp();
+  return obFinish();
 }
 window.skipOnboarding = skipOnboarding;
 
@@ -23403,90 +23594,47 @@ window.doSwipe = async function(dir) {
 // ==========================================================
 // MATCH CONFETTI CELEBRATION ENGINE
 // ==========================================================
+// Rose, gold and white pieces behind the match screen for just over a second.
+let _confettiFrame = 0;
+function stopMatchConfetti() {
+  cancelAnimationFrame(_confettiFrame);
+  _confettiFrame = 0;
+  const canvas = document.getElementById('matchConfettiCanvas');
+  if (canvas) canvas.style.display = 'none';
+}
 function launchMatchConfetti() {
   const canvas = document.getElementById('matchConfettiCanvas');
-  if (!canvas) return;
-  const ctx = canvas.getContext('2d');
+  const ctx = canvas && canvas.getContext('2d');
   if (!ctx) return;
-
+  stopMatchConfetti();
   canvas.width = window.innerWidth;
   canvas.height = window.innerHeight;
   canvas.style.display = 'block';
-
-  const colors = ['#FF2E70', '#E3B34D', '#FF6584', '#21B06B', '#7000FF', '#FFFFFF', '#00C6FF'];
-  const particles = [];
-  const count = 110;
-
-  for (let i = 0; i < count; i++) {
-    particles.push({
-      x: canvas.width / 2 + (Math.random() - 0.5) * 80,
-      y: canvas.height * 0.45 + (Math.random() - 0.5) * 60,
-      vx: (Math.random() - 0.5) * 16,
-      vy: (Math.random() * -17) - 4,
-      size: Math.random() * 8 + 4,
-      color: colors[Math.floor(Math.random() * colors.length)],
-      rotation: Math.random() * 360,
-      rotSpeed: (Math.random() - 0.5) * 10,
-      shape: Math.random() > 0.6 ? 'rect' : (Math.random() > 0.5 ? 'heart' : 'circle'),
-      opacity: 1
-    });
-  }
-
-  let animationFrame;
-  const startTime = Date.now();
-
-  function render() {
-    const elapsed = Date.now() - startTime;
+  const colors = ['#FF4F7B', '#FFC94D', '#FFFFFF', '#C21E50'];
+  const bits = Array.from({ length: 44 }, () => ({
+    x: canvas.width / 2 + (Math.random() - 0.5) * 60, y: canvas.height * 0.34,
+    vx: (Math.random() - 0.5) * 15, vy: -Math.random() * 13 - 3, w: Math.random() * 7 + 5,
+    color: colors[Math.floor(Math.random() * colors.length)], a: Math.random() * 6, va: (Math.random() - 0.5) * 0.3
+  }));
+  const start = performance.now();
+  let before = start;
+  const draw = (now) => {
+    const age = now - start, k = Math.min((now - before) / 16.7, 3); // the same speed on slow phones
+    before = now;
+    if (age > 1700) { stopMatchConfetti(); return; }
     ctx.clearRect(0, 0, canvas.width, canvas.height);
-
-    let activeParticles = 0;
-    particles.forEach(p => {
-      p.x += p.vx;
-      p.y += p.vy;
-      p.vy += 0.42; // gravity
-      p.vx *= 0.985; // air drag
-      p.rotation += p.rotSpeed;
-
-      if (elapsed > 1800) {
-        p.opacity -= 0.025;
-      }
-
-      if (p.opacity > 0 && p.y < canvas.height + 50) {
-        activeParticles++;
-        ctx.save();
-        ctx.translate(p.x, p.y);
-        ctx.rotate((p.rotation * Math.PI) / 180);
-        ctx.globalAlpha = Math.max(0, p.opacity);
-        ctx.fillStyle = p.color;
-
-        if (p.shape === 'rect') {
-          ctx.fillRect(-p.size / 2, -p.size / 2, p.size, p.size * 0.6);
-        } else if (p.shape === 'heart') {
-          const s = p.size * 0.65;
-          ctx.beginPath();
-          ctx.moveTo(0, s * 0.3);
-          ctx.bezierCurveTo(-s, -s * 0.5, -s * 1.2, s * 0.3, 0, s * 1.1);
-          ctx.bezierCurveTo(s * 1.2, s * 0.3, s, -s * 0.5, 0, s * 0.3);
-          ctx.fill();
-        } else {
-          ctx.beginPath();
-          ctx.arc(0, 0, p.size / 2, 0, Math.PI * 2);
-          ctx.fill();
-        }
-        ctx.restore();
-      }
-    });
-
-    if (activeParticles > 0 && elapsed < 3500) {
-      animationFrame = requestAnimationFrame(render);
-    } else {
-      ctx.clearRect(0, 0, canvas.width, canvas.height);
-      canvas.style.display = 'none';
-      if (animationFrame) cancelAnimationFrame(animationFrame);
+    ctx.globalAlpha = age < 1100 ? 1 : 1 - (age - 1100) / 600;
+    for (const b of bits) {
+      b.x += b.vx * k; b.y += b.vy * k; b.vy += 0.4 * k; b.a += b.va * k;
+      ctx.save();
+      ctx.translate(b.x, b.y); ctx.rotate(b.a);
+      ctx.fillStyle = b.color;
+      ctx.fillRect(-b.w / 2, -b.w / 4, b.w, b.w / 2);
+      ctx.restore();
     }
-  }
-
-  animationFrame = requestAnimationFrame(render);
+    _confettiFrame = requestAnimationFrame(draw);
+  };
+  _confettiFrame = requestAnimationFrame(draw);
 }
 window.launchMatchConfetti = launchMatchConfetti;
 

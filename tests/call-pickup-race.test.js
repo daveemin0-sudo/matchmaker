@@ -121,7 +121,7 @@ test('answering starts the microphone, the call servers and taking the call toge
 test('a new call starts at 0:00: the last call\'s time is never left next to "Calling…"', () => {
   assert.match(src, /function resetCallTimerUi\(\) \{[\s\S]{0,200}callLiveTimer[\s\S]{0,80}textContent = '0:00'; aEl\.style\.display = 'none';/);
   const start = extract('async function startPeerCall(', '\n// The ringing stops everywhere');
-  assert.match(start, /resetCallTimerUi\(\);\s*updateCallUi\(type, 'Calling\.\.\. /);
+  assert.match(start, /resetCallTimerUi\(\);\s*updateCallUi\(type, 'Calling…'\)/);
   const accept = extract('async function acceptIncomingCall(', 'async function declineIncomingCall(');
   assert.match(accept, /resetCallTimerUi\(\);\s*updateCallUi\(type, 'Connecting…'\)/);
   const end = extract('function endCall(', 'function endVideoCall(');
