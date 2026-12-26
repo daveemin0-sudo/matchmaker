@@ -9,6 +9,7 @@ const membership = require('./membership');
 const gistFeature = require('./gist');
 const padiFeature = require('./padi');
 const linkupFeature = require('./linkup');
+const commentsFeature = require('./comments');
 
 const app = express();
 const PORT = Number(process.env.PORT || 3001);
@@ -431,7 +432,7 @@ const VIP_PLANS = {
   // can't cover a member's calls and media for ever (lifetime members keep theirs).
   //   Plus:     unlimited likes and rewinds
   //   Gold:     + see who liked you, + one free Boost a week
-  //   Platinum: + a note with your like, and your likes show first in their Discover
+  //   Platinum: + your likes, and what you wrote with them, show first in their Discover
   1: { name: '1 Week VIP Gold', amount: 1500, days: 7, level: 'gold' },
   2: { name: '1 Month VIP Gold', amount: 4500, months: 1, level: 'gold' },
   3: { name: '3 Months VIP Gold', amount: 10500, months: 3, level: 'gold' },
@@ -2563,6 +2564,8 @@ app.post('/reports', requireAuth, async (req, res) => {
     if (gistSaid) await reportRef.set(gistSaid, { merge: true }).catch(() => {});
     const padiSaid = await padi.evidence(reportedUserId).catch(() => []);
     if (padiSaid.length) await reportRef.set({ padiNotes: padiSaid }, { merge: true }).catch(() => {});
+    const wrote = await comments.evidence(reportedUserId, reporterId).catch(() => []);
+    if (wrote.length) await reportRef.set({ likeComments: wrote }, { merge: true }).catch(() => {});
     await updateReportCase(reportedUserId, req).catch(err => console.error('report case update failed:', err.message));
     res.json({success:true,reportId:reportRef.id,blocked:true});
   } catch(err) {
@@ -3426,7 +3429,7 @@ app.post('/usernames/claim', requireAuth, async (req, res) => {
 app.post('/swipes/record', requireAuth, async (req, res) => {
   const targetUserId = String(req.body?.targetUserId || '');
   const action = String(req.body?.action || '');
-  const note = String(req.body?.note || '').replace(/\s+/g, ' ').trim().slice(0, 140);
+  const comment = String(req.body?.note || '').replace(/\s+/g, ' ').trim();
   if (!targetUserId || targetUserId === req.user.uid || !['like','pass','superlike'].includes(action)) {
     return res.status(400).json({ success: false, error: 'Invalid swipe.' });
   }
@@ -3436,7 +3439,20 @@ app.post('/swipes/record', requireAuth, async (req, res) => {
     return res.status(429).json({ success: false, code: 'slow_down', error: 'You’re swiping very fast. Wait a moment and try again.' });
   }
 
+  // A comment with the like: free, and held to the same rules as a reply in Gist.
+  let note = '';
+  if (comment && action !== 'pass') {
+    if ([...comment].length > commentsFeature.MAX_COMMENT) return res.status(400).json({ success: false, code: 'comment', error: `Keep it to ${commentsFeature.MAX_COMMENT} characters.` });
+    const checked = gistFeature.checkText(comment, true);
+    if (checked.error) return res.status(400).json({ success: false, code: 'comment', error: checked.error });
+    note = checked.text;
+  }
+
   try {
+    if (note && !(await persistentRateLimit('like-comment:' + req.user.uid, 40, 60 * 60 * 1000))) {
+      return res.status(429).json({ success: false, code: 'comment', error: 'That’s a lot of comments. You can still like people, or try again later.' });
+    }
+    const noteAbout = note && req.body?.about ? await commentAbout(req, targetUserId, req.body.about) : null;
     const userRef = db.collection('users').doc(req.user.uid);
     const targetRef = db.collection('users').doc(targetUserId);
     const blockARef = db.collection('blocks').doc(req.user.uid + '_' + targetUserId);
@@ -3471,12 +3487,12 @@ app.post('/swipes/record', requireAuth, async (req, res) => {
       const had = new Set((before ? before.docs : []).map(d => (d.data() || {}).action));
       const superAllowance = superLikesPerWeek(userData);
       const superUsed = superSnap.exists ? Number(superSnap.data().count || 0) : 0;
-      if (isLike && !note && (had.has('superlike') || (action === 'like' && had.has('like')))) {
+      const saidAlready = note && (before ? before.docs : []).some(d => (d.data() || {}).note === note);
+      if (isLike && (!note || saidAlready) && (had.has('superlike') || (action === 'like' && had.has('like')))) {
         return { limited: false, swipesRemaining: vipActive ? null : Math.max(0, DAILY_FREE_SWIPES - currentCount), superLikesLeft: Math.max(0, superAllowance - superUsed) };
       }
       if (isLike && !vipActive && currentCount >= DAILY_FREE_SWIPES) return { limited: true };
       const platinum = hasVipLevel(userData, 'platinum');
-      if (note && (!platinum || action === 'pass')) return { noteRefused: true };
       if (action === 'superlike' && superUsed >= superAllowance) return { superLikesUsed: true, superAllowance };
 
       const swipeRef = db.collection('swipes').doc();
@@ -3486,7 +3502,7 @@ app.post('/swipes/record', requireAuth, async (req, res) => {
         action,
         // Platinum likes and every Super Like show first in the other person's Discover.
         ...((platinum && isLike) || action === 'superlike' ? { priority: true } : {}),
-        ...(note && platinum && isLike ? { note } : {}),
+        ...(note ? { note, ...(noteAbout ? { noteAbout } : {}) } : {}),
         timestamp: admin.firestore.FieldValue.serverTimestamp()
       });
       if (isLike) {
@@ -3515,9 +3531,6 @@ app.post('/swipes/record', requireAuth, async (req, res) => {
       });
     }
 
-    if (result.noteRefused) {
-      return res.status(403).json({ success: false, code: 'platinum_required', error: 'Sending a note with a like is part of Platinum.' });
-    }
     if (result.limited) {
       return res.status(429).json({
         success: false,
@@ -3551,6 +3564,7 @@ app.post('/swipes/record', requireAuth, async (req, res) => {
         } catch (err) {
           if (err.code !== 6) throw err;
         }
+        await comments.onMatch(req.user.uid, targetUserId, serverOrigin(req)).catch(err => console.warn('like comments to chat failed:', err.message));
         matched = true;
       }
     }
@@ -3674,7 +3688,7 @@ app.get('/likes/received', requireAuth, async (req, res) => {
       if (!from || d.unmatched || answered.has(from) || !['like', 'superlike'].includes(d.action)) return;
       const at = d.timestamp?.toMillis ? d.timestamp.toMillis() : 0;
       const prev = latest.get(from);
-      if (!prev || at > prev.at) latest.set(from, { at, superlike: d.action === 'superlike', note: d.note ? String(d.note) : '' });
+      if (!prev || at > prev.at) latest.set(from, { at, superlike: d.action === 'superlike', note: d.note ? String(d.note) : '', about: d.noteAbout || null });
     });
     const ids = [...latest.keys()].sort((a, b) => latest.get(b).at - latest.get(a).at);
     const canSee = hasVipLevel(me.exists ? me.data() : {}, 'gold');
@@ -3697,7 +3711,7 @@ app.get('/likes/received', requireAuth, async (req, res) => {
         photos: listed.length ? listed : (image ? [image] : []),
         bio: d.bio || '', tags: Array.isArray(d.interests) ? d.interests : [], city: d.city || '',
         ...profileAnswersForList(d),
-        superlike: info.superlike, note: info.note, likedAt: info.at, isVerified: d.verified === true };
+        superlike: info.superlike, note: info.note, ...(info.note && info.about ? { about: { kind: info.about.kind, text: info.about.text || '' } } : {}), likedAt: info.at, isVerified: d.verified === true };
     });
     return res.json({ success: true, count: likes.length, locked: false, likes });
   } catch (err) {
@@ -5549,7 +5563,7 @@ app.get('/admin/report-cases', requireAuth, requireAdmin, async (req, res) => {
         .filter(r => (Number(r.createdAtMs) || Date.now()) > since)
         .sort((a, b) => (b.createdAtMs || 0) - (a.createdAtMs || 0)).slice(0, 8)
         .map(r => ({ id: r.id, reason: r.reason, details: r.details || '', reporterId: r.reporterId || r.reportedBy || '', trust: r.trust ?? null, createdAt: Number(r.createdAtMs) || null, status: r.status, evidence: Array.isArray(r.viewOnceEvidence) ? r.viewOnceEvidence : [],
-          gistAnswer: r.gistAnswer || null, gistReplies: Array.isArray(r.gistReplies) ? r.gistReplies : [], padiNotes: Array.isArray(r.padiNotes) ? r.padiNotes : [] }));
+          gistAnswer: r.gistAnswer || null, gistReplies: Array.isArray(r.gistReplies) ? r.gistReplies : [], padiNotes: Array.isArray(r.padiNotes) ? r.padiNotes : [], likeComments: Array.isArray(r.likeComments) ? r.likeComments : [] }));
       const p = pub.exists ? pub.data() : {};
       const strikes = countStrikes(await memberActions(c.uid));
       const suggestedRule = ruleFromReasons(c.reasons || {});
@@ -5913,6 +5927,17 @@ const gist = gistFeature.install(app, {
 });
 
 const padi = padiFeature.install(app, { db, requireAuth, rateLimit, limited: persistentRateLimit, photoLink, serverOrigin, sendPushToUser });
+
+// Their photos as this server links to them, each with a short key that outlives a new order.
+function photoLinks(origin, uid, d = {}) {
+  const all = Array.isArray(d.photos) && d.photos.length ? d.photos : [d.image || d.avatar];
+  return all.filter(Boolean).map(v => ({ key: photoLinkHash(v), link: photoLink(origin, uid, v) }));
+}
+async function commentAbout(req, uid, about) {
+  const snap = await db.collection('public_profiles').doc(uid).get(), d = snap.exists ? snap.data() || {} : {};
+  return commentsFeature.pickAbout(about, { bio: d.bio, ...profileAnswersForList(d) }, photoLinks(serverOrigin(req), uid, d));
+}
+const comments = commentsFeature.install({ db, admin, photoLinks, memberName });
 
 linkupFeature.install(app, {
   db, admin, requireAuth, limited: persistentRateLimit, assertActiveMatchAccess,

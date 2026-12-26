@@ -1145,7 +1145,7 @@ window.getScopedStorageKey = getScopedStorageKey;
 const cardName = (name) => { const n = String(name || 'User').trim(); return n.length > 14 ? n.split(/\s+/)[0] : n; };
 
 async function purgeUserScopedData() {
-  try { resetGist(); resetPadi(); } catch (_) {}
+  try { resetGist(); resetPadi(); _commentDrafts.clear(); } catch (_) {}
   try {
     if (typeof window._activeMatchesListener === 'function') {
       window._activeMatchesListener();
@@ -5987,10 +5987,7 @@ async function doSwipe(dir, opts = {}) {
   // Record swipe through the authenticated backend so limits and blocks are enforced server-side.
   // (A swipe in the first second after opening waits for the session to be restored.)
   if (typeof recordSwipeInBackend === 'function' && typeof fbAuth !== 'undefined' && fbAuth && isRealUserLoggedIn()) {
-    // A Platinum note travels with the like it was written for.
-    const pendingNote = window._pendingLikeNote && window._pendingLikeNote.profileId === profile.id && dir === 'right' ? window._pendingLikeNote.note : '';
-    window._pendingLikeNote = null;
-    lastAction.done = recordSwipeInBackend(profile.id, superLike ? 'superlike' : (dir === 'right' ? 'like' : 'pass'), pendingNote);
+    lastAction.done = recordSwipeInBackend(profile.id, superLike ? 'superlike' : (dir === 'right' ? 'like' : 'pass'));
     const result = await lastAction.done;
     if (!result.success) {
       if (appState.lastAction === lastAction) appState.lastAction = null; // nothing to rewind
@@ -18076,19 +18073,30 @@ function openProfileDetailSheet(profileId, event, opts = {}) {
       <span class="detail-fact-val">${escHtml(val)}</span>
     </div>`).join('');
 
-  // The person's own prompts, with further photos between them.
+  // Their own words and their photos take turns, and each has its own reply button.
   const prompts = Array.isArray(profile.prompts) ? profile.prompts.filter(pr => pr && pr.answer) : [];
-  const padiHTML = typeof padiNotesHtml === 'function' ? padiNotesHtml(profile.padi) : '';
-  let streamHTML = '';
-  prompts.forEach((pr, pIdx) => {
-    streamHTML += `
-      <figure class="detail-prompt-card">
-        <figcaption class="prompt-question">${escHtml(pr.question || '')}</figcaption>
-        <p class="prompt-answer">${escHtml(pr.answer)}</p>
-        ${alreadyMatched ? `<button type="button" class="btn btn-sm btn-secondary prompt-reply-btn" data-prompt-reply="${pIdx}" aria-label="Reply to ${escHtml(pr.question || 'this prompt')}">${icon('message-circle')}Reply</button>` : ''}
-      </figure>`;
-  });
-  // (All photos are in the swipeable gallery at the top, so they are not repeated here.)
+  const padi = (Array.isArray(profile.padi) ? profile.padi : []).filter(n => n && n.text && n.name).slice(0, 3);
+  const who = String(profile.name || 'them').trim().split(/\s+/)[0];
+  const items = [];   // what each reply button is about
+  const canReply = !opts.hideActions;
+  const replyBtn = (about, label) => {
+    if (!canReply) return '';
+    items.push(about);
+    return `<button type="button" class="pf-reply" data-about="${items.length - 1}" aria-label="${escHtml(label)}">${icon('message-circle-heart', '')}</button>`;
+  };
+  const words = [
+    profile.gist && profile.gist.answer ? { kind: 'gist', q: profile.gist.question, a: profile.gist.answer } : null,
+    ...prompts.map(pr => ({ kind: 'prompt', q: pr.question, a: pr.answer })),
+    ...padi.map(n => ({ kind: 'padi', q: `${n.name}, a friend, says`, a: n.text }))
+  ].filter(Boolean);
+  const wordsHtml = (w) => `<figure class="pf-words"><figcaption>${escHtml(w.q || '')}</figcaption><blockquote>${escHtml(w.a)}</blockquote>${replyBtn({ kind: w.kind, text: w.a, q: w.q }, `Reply to: ${w.q || 'this'}`)}</figure>`;
+  const photoHtml = (ph, i) => `<figure class="pf-photo"><img src="${escHtml(mediaUrl(ph, 'card'))}" alt="Photo ${i + 1} of ${photos.length} of ${escHtml(profile.name || 'this person')}" class="detail-hero-photo" data-photo="${i}" ${i ? 'loading="lazy"' : ''} decoding="async">${replyBtn({ kind: 'photo', text: ph }, `Reply to photo ${i + 1}`)}</figure>`;
+  const streamAfter = [];  // everything after the first answer and the facts
+  const firstWords = words.length ? wordsHtml(words[0]) : '';
+  for (let i = 1; i < Math.max(words.length, photos.length); i++) {
+    if (photos[i]) streamAfter.push(photoHtml(photos[i], i));
+    if (words[i]) streamAfter.push(wordsHtml(words[i]));
+  }
 
   const tags = Array.isArray(profile.tags) ? profile.tags : (Array.isArray(profile.interests) ? profile.interests : []);
   const sharedSet = new Set(compat.sharedTags.map(t => t));
@@ -18097,15 +18105,7 @@ function openProfileDetailSheet(profileId, event, opts = {}) {
   const section = (title, body) => body ? `<section class="detail-section"><h2 class="detail-section-title">${title}</h2>${body}</section>` : '';
 
   content.innerHTML = `
-    <div class="detail-hero-photo-wrap${photos.length ? '' : ' no-photo'}">
-      ${photos.length ? `<div class="detail-carousel" id="detailCarousel" aria-label="Photos of ${escHtml(profile.name || 'this person')}, swipe to see more">
-        ${photos.map((ph, i) => `<img src="${escHtml(mediaUrl(ph, 'card'))}" alt="Photo ${i + 1} of ${photos.length} of ${escHtml(profile.name || 'this person')}" class="detail-hero-photo" ${i ? 'loading="lazy"' : ''}>`).join('')}
-      </div>` : ''}
-      ${photos.length > 1 ? `<div class="detail-dots" aria-hidden="true">${photos.map((_, i) => `<span class="${i ? '' : 'active'}"></span>`).join('')}</div>
-      <span class="detail-photo-count-badge" id="detailPhotoCount">${icon('images')}1 / ${photos.length}</span>
-      <button type="button" class="detail-photo-nav prev" aria-label="Previous photo" onclick="stepDetailPhoto(-1)">${icon('chevron-left', '')}</button>
-      <button type="button" class="detail-photo-nav next" aria-label="Next photo" onclick="stepDetailPhoto(1)">${icon('chevron-right', '')}</button>` : ''}
-    </div>
+    <div class="detail-hero-photo-wrap${photos.length ? '' : ' no-photo'}">${photos.length ? photoHtml(photos[0], 0) : ''}</div>
 
     <div class="detail-header-info">
       <div class="detail-name-row">
@@ -18119,6 +18119,9 @@ function openProfileDetailSheet(profileId, event, opts = {}) {
       </div>
     </div>
 
+    ${opts.note ? `<div class="pf-theirs"><p>${escHtml(who)} wrote${opts.about ? ` about ${opts.about.kind === 'photo' ? 'your photo' : opts.about.kind === 'bio' ? 'your bio' : `“${escHtml(opts.about.text)}”`}` : ''}</p><blockquote>${escHtml(opts.note)}</blockquote></div>` : ''}
+    ${firstWords}
+
     ${section('In common', compat.reasons.length ? `<ul class="detail-common-list">${compat.reasons.map(r => `<li>${icon('check')}${escHtml(r)}</li>`).join('')}</ul>` : '')}
 
     ${profile.voiceIntro ? section('Voice intro', `
@@ -18130,8 +18133,8 @@ function openProfileDetailSheet(profileId, event, opts = {}) {
 
     ${section('About', profile.bio ? `<p class="detail-bio-text">${escHtml(profile.bio)}</p>` : '')}
     ${section('Details', detailsHTML ? `<div class="detail-facts">${detailsHTML}</div>` : '')}
-    ${section('My padi says', padiHTML && `${padiHTML}<p class="padi-empty">Written by friends. Hook Me doesn’t check who they are.</p>`)}
-    ${section('Prompts and photos', streamHTML)}
+    ${streamAfter.join('')}
+    ${padi.length ? '<p class="pf-small">Friends write their own notes. Hook Me doesn’t check who they are.</p>' : ''}
     ${section('Interests', tagsHTML ? `<div class="detail-tags-cloud">${tagsHTML}</div>` : '')}
 
     ${section('Say hello', alreadyMatched && compat.icebreakers.length ? `
@@ -18146,8 +18149,16 @@ function openProfileDetailSheet(profileId, event, opts = {}) {
     </div>
   `;
 
-  content.querySelectorAll('[data-prompt-reply]').forEach(b => {
-    b.addEventListener('click', () => replyToPrompt(profile.id, prompts[Number(b.dataset.promptReply)]));
+  // Matched already: the reply starts in the chat. Otherwise it goes with a like.
+  content.querySelectorAll('[data-about]').forEach(b => {
+    b.addEventListener('click', () => {
+      const about = items[Number(b.dataset.about)];
+      if (alreadyMatched) replyToPrompt(profile.id, { question: about.kind === 'photo' ? 'your photo' : about.q });
+      else likeWithNote(profile, about, { likerId: opts.likerId || null });
+    });
+  });
+  content.querySelectorAll('img[data-photo]').forEach(img => {
+    img.addEventListener('click', () => { if (typeof openPhotoViewer === 'function') openPhotoViewer(photos, Number(img.dataset.photo), profile.name || ''); });
   });
   content.querySelectorAll('[data-icebreaker]').forEach(b => {
     b.addEventListener('click', () => startChatWithIcebreaker(profile.id, compat.icebreakers[Number(b.dataset.icebreaker)]));
@@ -18166,28 +18177,6 @@ function openProfileDetailSheet(profileId, event, opts = {}) {
   }
   if (bar) bar.innerHTML = `${photos[0] ? `<img src="${escHtml(mediaUrl(photos[0], 'thumb'))}" alt="">` : ''}<span>${escHtml(profile.name || 'User')}${profile.age ? `, ${escHtml(profile.age)}` : ''}</span>`;
 
-  // Photo gallery: swipe sideways, or tap the left / right side; dots and "2 / 4" follow.
-  const carousel = content.querySelector('#detailCarousel');
-  if (carousel && photos.length > 1) {
-    // A tap (not a swipe) on the left or right third moves one photo.
-    carousel.addEventListener('click', (e) => {
-      const r = carousel.getBoundingClientRect();
-      const x = (e.clientX - r.left) / r.width;
-      if (x < 0.33) stepDetailPhoto(-1);
-      else if (x > 0.67) stepDetailPhoto(1);
-    });
-    let raf = 0;
-    carousel.addEventListener('scroll', () => {
-      cancelAnimationFrame(raf);
-      raf = requestAnimationFrame(() => {
-        const i = Math.round(carousel.scrollLeft / Math.max(1, carousel.clientWidth));
-        content.querySelectorAll('.detail-dots span').forEach((d, di) => d.classList.toggle('active', di === i));
-        const count = content.querySelector('#detailPhotoCount');
-        if (count) count.lastChild.textContent = `${i + 1} / ${photos.length}`;
-      });
-    }, { passive: true });
-  }
-
   // Reset scroll to top
   content.scrollTop = 0;
   const detailActions = document.getElementById('detailSheetActionsBar');
@@ -18205,10 +18194,7 @@ function openProfileDetailSheet(profileId, event, opts = {}) {
     msgBtn.onclick = () => { const pid = profile.id; closeProfileDetailSheet(); if (!(appState.currentScreen === 'chat' && appState.currentChatId === pid)) openChat(pid); };
     msgBtn.hidden = !alreadyMatched;
   }
-  // Someone from "Likes you" already liked me: no note needed, a like is a match.
   appState.detailLikerId = opts.likerId || null;
-  const noteBtn = document.getElementById('detailNoteBtn');
-  if (noteBtn) noteBtn.hidden = Boolean(opts.likerId);
 
   // Open modal
   modal.style.display = 'flex';
@@ -18250,7 +18236,6 @@ function actionFromDetailSheet(action) {
   const detailId = appState.activeDetailProfileId;
   closeProfileDetailSheet();
   if (likerId) { answerLiker(likerId, action === 'like' || action === 'superlike'); return; }
-  if (action === 'note') { setTimeout(() => likeWithNote(detailId), 260); return; }
 
   // Opened from search (or anywhere else) for someone who isn't the top Discover card:
   // like or pass THAT person, not whoever is on top of the pile.
@@ -18272,7 +18257,8 @@ function actionFromDetailSheet(action) {
 }
 window.actionFromDetailSheet = actionFromDetailSheet;
 
-async function likeOrPassDirectly(profile, likeOrAction, note = '') {
+// done: the server's answer, when the like was already sent (a like with a comment).
+async function likeOrPassDirectly(profile, likeOrAction, done = null) {
   if (!profile || !profile.id) return;
   const action = typeof likeOrAction === 'string' ? likeOrAction : (likeOrAction ? 'like' : 'pass');
   const like = action !== 'pass';
@@ -18290,7 +18276,7 @@ async function likeOrPassDirectly(profile, likeOrAction, note = '') {
     showToast(like ? 'Sign in to like people.' : 'Passed.', 'info');
     return;
   }
-  const result = await recordSwipeInBackend(profile.id, action, note);
+  const result = done || await recordSwipeInBackend(profile.id, action);
   if (!result || !result.success) {
     window._swipedProfileIds.delete(profile.id);
     if (stackIndex >= 0 && Array.isArray(profileStack) && !profileStack.some(p => p && p.id === profile.id)) {
@@ -18313,8 +18299,8 @@ async function likeOrPassDirectly(profile, likeOrAction, note = '') {
     })).catch(() => {});
   } else if (action === 'superlike') {
     showToast(`You super liked ${profile.name || 'them'}. You’ll be shown first in their Discover.`, 'success');
-  } else if (note) {
-    showToast(`Your like and note are on their way to ${profile.name || 'them'}.`, 'success');
+  } else if (done) {
+    showToast(`Sent. If ${profile.name || 'they'} likes you back, it opens your chat.`, 'success');
   } else {
     showToast(`You liked ${profile.name || 'them'}. If they like you back, you can start chatting.`, 'success');
   }
@@ -18446,7 +18432,7 @@ const VIP_LEVEL_TITLE = { plus: 'Hook Me Plus', gold: 'Hook Me Gold', platinum: 
 const VIP_LEVEL_PERKS = {
   plus: ['Unlimited likes', 'Unlimited rewinds', '3 Super Likes a week'],
   gold: ['Unlimited likes and rewinds', '5 Super Likes a week', 'See who liked you', '1 free Boost every week: 30 minutes at the front of Discover', '30+ Gold themes: Shattered, Eclipse, Kintsugi, Adire and more'],
-  platinum: ['Everything in Gold', '10 Super Likes a week', 'Add a note to your like, before you match', 'Your likes are shown first in their Discover', 'Incognito: only people you like can see you']
+  platinum: ['Everything in Gold', '10 Super Likes a week', 'Your likes and comments are shown first in their Discover', 'Incognito: only people you like can see you']
 };
 // "Active until 17 Jan 2027" for members, so they know when their plan ends (or renews on Play).
 function membershipUntilText() {
@@ -18541,7 +18527,7 @@ function openPaywall(context) {
   // Which level answers what they tapped; a member is offered the next level up.
   const current = vipLevel();
   // More Super Likes: offer the level above the one they have.
-  const neededFor = { likes_you: 'gold', boost: 'gold', note: 'platinum', priority: 'platinum', incognito: 'platinum',
+  const neededFor = { likes_you: 'gold', boost: 'gold', priority: 'platinum', incognito: 'platinum',
     super_like: current === 'gold' ? 'platinum' : 'gold' };
   const needed = neededFor[context] || 'gold';
   // From Manage membership anyone can buy more time, Platinum members too.
@@ -18562,8 +18548,7 @@ function openPaywall(context) {
     incognito: 'Go Incognito: only people you like can see you.',
     likes_you: 'See everyone who liked you, and match with one tap.',
     boost: 'Be seen first: a Boost puts you at the front of Discover for 30 minutes.',
-    note: 'Say something before you match: add a note to your like.',
-    priority: 'Platinum likes are shown first, with your note.',
+    priority: 'Platinum likes are shown first, with what you wrote.',
     manage: 'Buy more time on your plan, or change level.',
     default: 'See who already likes you, and never run out of likes.'
   };
@@ -18704,8 +18689,8 @@ function renderLikesYou() {
 function openLikerProfile(uid) {
   const l = (_likesYou.likes || []).find(x => x.id === uid);
   if (!l) return;
-  const profile = { id: l.id, name: l.name, age: l.age, image: l.image, photos: l.photos, bio: l.bio, tags: l.tags, city: l.city, isRealUser: true, likedYou: true };
-  if (typeof openProfileDetailSheet === 'function') openProfileDetailSheet(uid, null, { likerId: uid, profile });
+  const profile = { id: l.id, name: l.name, age: l.age, image: l.image, photos: l.photos, bio: l.bio, tags: l.tags, city: l.city, prompts: l.prompts, gist: l.gist, padi: l.padi, occupation: l.occupation, education: l.education, height: l.height, workout: l.workout, drinking: l.drinking, smoking: l.smoking, intent: l.intent, isVerified: l.isVerified, isRealUser: true, likedYou: true };
+  if (typeof openProfileDetailSheet === 'function') openProfileDetailSheet(uid, null, { likerId: uid, profile, note: l.note, about: l.about });
 }
 
 // ---------- Today's picks ----------
@@ -18824,13 +18809,13 @@ function openDailyPick(uid) {
 window.openDailyPick = openDailyPick;
 
 // Like back = match straight away; pass = they leave the list.
-async function answerLiker(uid, like) {
+async function answerLiker(uid, like, done = null) {
   const l = (_likesYou.likes || []).find(x => x.id === uid);
   _likesYou.likes = (_likesYou.likes || []).filter(x => x.id !== uid);
   _likesYou.count = Math.max(0, (_likesYou.count || 1) - 1);
   renderLikesYou();
   if (typeof recordSwipeInBackend !== 'function') return;
-  const result = await recordSwipeInBackend(uid, like ? 'like' : 'pass');
+  const result = done || await recordSwipeInBackend(uid, like ? 'like' : 'pass');
   if (!result || !result.success) {
     // Not saved: put them back in the list.
     if (l && !(_likesYou.likes || []).some(x => x.id === uid)) {
@@ -18894,44 +18879,60 @@ async function startBoost() {
 }
 window.startBoost = startBoost;
 
-// ---------- Like with a note (Platinum) ----------
-async function likeWithNote(profileId) {
-  if (!hasVipLevel('platinum')) { openPaywall('note'); return; }
-  const p = findKnownProfile(profileId) || {};
+// ---------- A comment with a like: about one photo or one answer. Free ----------
+const _commentDrafts = new Map(); // words not sent yet, by person and what they are about
+
+function likeWithNote(profileId, about = null, opts = {}) {
+  const p = (profileId && typeof profileId === 'object' ? profileId : findKnownProfile(profileId)) || {};
+  if (!p.id) return;
+  if (!(typeof fbAuth !== 'undefined' && fbAuth?.currentUser)) { showToast('Sign in to like people.', 'info'); return; }
+  const name = String(p.name || 'them').trim().split(/\s+/)[0], owner = fbAuth.currentUser.uid;
+  const key = `${owner}|${p.id}|${about ? about.kind + about.text : ''}`;
   document.getElementById('likeNoteSheet')?.remove();
   const ov = document.createElement('div');
   ov.id = 'likeNoteSheet';
   ov.className = 'sheet-overlay open';
   ov.style.display = 'flex';
+  const what = !about ? '' : about.kind === 'photo'
+    ? `<img class="cm-photo" src="${escHtml(mediaUrl(about.text, 'card'))}" alt="The photo you’re replying to">`
+    : `<div class="cm-words"><small>${escHtml(about.q || '')}</small><p>${escHtml(about.text)}</p></div>`;
   ov.innerHTML = `<div class="sheet" role="dialog" aria-modal="true" aria-labelledby="likeNoteTitle">
       <div class="sheet-grabber" aria-hidden="true"></div>
-      <div class="sheet-head"><h2 class="sheet-title" id="likeNoteTitle">Like ${escHtml(p.name || 'them')} with a note</h2></div>
-      <div class="sheet-body">
-        <p class="field-hint">They’ll see your note before you match, and your like is shown first.</p>
-        <textarea class="input like-note-input" id="likeNoteInput" maxlength="140" rows="3" placeholder="Say something nice…"></textarea>
+      <div class="sheet-head"><h2 class="sheet-title" id="likeNoteTitle">Reply to ${escHtml(name)}</h2><button type="button" class="btn btn-icon btn-ghost" data-act="cancel" aria-label="Close">${svgIcon('x')}</button></div>
+      <div class="sheet-body">${what}
+        <textarea class="input like-note-input" id="likeNoteInput" maxlength="140" rows="2" placeholder="Say something about it" aria-label="Your reply"></textarea>
         <div class="like-note-count"><span id="likeNoteCount">0</span>/140</div>
+        <p class="field-error" id="likeNoteError" role="alert"></p>
+        <p class="field-hint">${opts.likerId ? `${escHtml(name)} already likes you, so this opens your chat.` : `Goes with a like. If ${escHtml(name)} likes you back, it opens your chat.`}</p>
       </div>
-      <div class="sheet-foot"><button type="button" class="btn btn-secondary" data-act="cancel">Cancel</button><button type="button" class="btn btn-primary" data-act="send">Send like</button></div>
+      <div class="sheet-foot"><button type="button" class="btn btn-primary btn-lg btn-block" data-act="send">${svgIcon('heart')}Like and send</button></div>
     </div>`;
-  const input = ov.querySelector('#likeNoteInput');
-  input.addEventListener('input', () => { ov.querySelector('#likeNoteCount').textContent = String(input.value.length); });
-  const close = () => ov.remove();
+  const input = ov.querySelector('#likeNoteInput'), error = ov.querySelector('#likeNoteError'), send = ov.querySelector('[data-act="send"]');
+  const count = () => { ov.querySelector('#likeNoteCount').textContent = String(input.value.length); };
+  input.value = _commentDrafts.get(key) || ''; count();
+  input.addEventListener('input', () => { count(); error.textContent = ''; _commentDrafts.set(key, input.value); });
+  const close = () => { dialogClosed(ov); ov.remove(); };
+  let sending = false;
   ov.addEventListener('click', async (e) => {
     if (e.target === ov || e.target.closest('[data-act="cancel"]')) { close(); return; }
-    if (!e.target.closest('[data-act="send"]')) return;
+    if (!e.target.closest('[data-act="send"]') || sending) return;
     const note = input.value.trim();
-    if (!note) { input.focus(); return; }
-    close();
-    if (typeof closeProfileDetailSheet === 'function') { try { closeProfileDetailSheet(); } catch (_) {} }
-    // The note goes with a like for THIS person. Only swipe the top card when it's them;
-    // from Today's picks or search, like them directly.
-    const top = Array.isArray(profileStack) ? profileStack[0] : null;
-    if (top && top.id === profileId && appState.activeCard && typeof triggerManualSwipe === 'function') {
-      window._pendingLikeNote = { profileId, note };
-      triggerManualSwipe('right');
-    } else if (p && p.id) {
-      likeOrPassDirectly(p, 'like', note);
+    if (note.length < 2) { error.textContent = 'Write a few words first.'; input.focus(); return; }
+    // Sent while the sheet is still open, so a refused or lost comment keeps its words.
+    sending = true; send.disabled = true;
+    const result = await recordSwipeInBackend(p.id, 'like', note, about ? { kind: about.kind, text: about.text } : null);
+    sending = false; send.disabled = false;
+    if (fbAuth.currentUser?.uid !== owner) { close(); return; }
+    if (!result.success) {
+      if (result.limited) { close(); closeProfileDetailSheet(); setTimeout(() => openPaywall('swipe_limit'), 300); return; }
+      error.textContent = result.error || 'That didn’t go through. Check your internet and try again.';
+      return;
     }
+    _commentDrafts.delete(key);
+    if (ov.isConnected) close();
+    closeProfileDetailSheet();
+    // The like is for THIS person, whoever is on top of Discover.
+    if (opts.likerId) answerLiker(p.id, true, result); else likeOrPassDirectly(p, 'like', result);
   });
   (document.querySelector('.app-shell') || document.body).appendChild(ov);
   dialogOpened(ov, { close }); // Back closes it
@@ -21134,15 +21135,6 @@ window.canEditMessage = canEditMessage;
 
 const REACTION_EMOJIS_SET = ['\u2764\uFE0F', '\uD83D\uDE02', '\uD83D\uDE2E', '\uD83D\uDE22', '\uD83D\uDC4D', '\uD83D\uDD25'];
 
-function stepDetailPhoto(dir) {
-  const c = document.getElementById('detailCarousel');
-  if (!c) return;
-  const n = c.children.length;
-  const i = Math.round(c.scrollLeft / Math.max(1, c.clientWidth));
-  const next = Math.max(0, Math.min(n - 1, i + dir));
-  c.scrollTo({ left: next * c.clientWidth, behavior: 'smooth' });
-}
-window.stepDetailPhoto = stepDetailPhoto;
 
 function getMessageInfo(msgId) {
   const currentChatId = appState.currentChatId;

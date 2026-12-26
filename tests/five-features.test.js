@@ -87,9 +87,9 @@ test('starting a chat from a profile closes the profile sheet that is really the
 
 // ---------- Prompts matches can reply to ----------
 
-test('Reply on a prompt and Say hello show only for a match', () => {
+test('a match replies in the chat, anyone else replies with a like; Say hello is only for a match', () => {
   const sheet = fn('openProfileDetailSheet');
-  assert.match(sheet, /alreadyMatched \? `<button type="button" class="btn btn-sm btn-secondary prompt-reply-btn"/);
+  assert.match(sheet, /if \(alreadyMatched\) replyToPrompt\([\s\S]{0,120}else likeWithNote\(profile, about/);
   assert.match(sheet, /section\('Say hello', alreadyMatched &&/);
   assert.match(sheet, /replyToPrompt\(/);
 });

@@ -51,12 +51,11 @@ test('voice note: slide left cancels in hold mode (followed on the window) and t
   assert.match(html, /id="voiceRecordBar"[^>]*onpointerdown="handleVoiceBarPointerDown\(event\)"/);
 });
 
-test('photos: one tap moves one photo on the card; the profile gallery fills the width and swipes', () => {
+test('photos: one tap moves one photo on the card; every photo on a profile fills the width', () => {
   assert.match(app, /if \(now - lastFlipAt < 350\) return;/);
-  assert.match(app, /class="detail-carousel" id="detailCarousel"/);
-  const css = fs.readFileSync(path.join(__dirname, '..', 'css', 'theme-bold.css'), 'utf8');
-  assert.match(css, /\.detail-hero-photo-wrap \{ width: 100%; aspect-ratio: auto; height: min\(62dvh, 125vw\)/);
-  assert.match(css, /scroll-snap-type: x mandatory/);
+  assert.match(app, /<figure class="pf-photo">/);
+  const css = fs.readFileSync(path.join(__dirname, '..', 'css', 'look.css'), 'utf8');
+  assert.match(css, /\.pf-photo img \{ [^}]*width: 100%/);
 });
 
 test('composer: after sending a text the mic comes back in place of the send button', () => {

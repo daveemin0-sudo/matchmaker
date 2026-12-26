@@ -881,7 +881,8 @@ function listenToAuthChanges() {
 // SWIPES & MATCHING
 // ----------------------------------------------------------
 
-async function recordSwipeInBackend(targetUserId, action, note = '') {
+// With a comment, a refusal comes back to the sheet that sent it instead of a passing message.
+async function recordSwipeInBackend(targetUserId, action, note = '', about = null) {
   if (!fbAuth?.currentUser) await waitForAuthUser();
   if (!fbAuth?.currentUser) return { success: false, matched: false, error: 'Sign in required.' };
 
@@ -890,7 +891,7 @@ async function recordSwipeInBackend(targetUserId, action, note = '') {
     const res = await fetch(BACKEND_URL + '/swipes/record', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + token },
-      body: JSON.stringify({ targetUserId, action, ...(note ? { note } : {}) })
+      body: JSON.stringify({ targetUserId, action, ...(note ? { note, ...(about ? { about } : {}) } : {}) })
     });
     const data = await res.json().catch(() => ({}));
 
@@ -898,6 +899,7 @@ async function recordSwipeInBackend(targetUserId, action, note = '') {
       return { success: true, matched: Boolean(data.matched), matchId: data.matchId || null, swipesRemaining: data.swipesRemaining, superLikesLeft: data.superLikesLeft };
     }
 
+    if (note && data.code === 'comment') return { success: false, matched: false, error: data.error };
     // Only the free daily limit opens the paywall. A 429 without "limited" means "slow down",
     // which can happen to paying members too.
     if (res.status === 429 && data.limited) {
@@ -922,6 +924,7 @@ async function recordSwipeInBackend(targetUserId, action, note = '') {
     return { success: false, matched: false, error: data.error || 'Swipe failed.' };
   } catch (err) {
     console.warn('Backend swipe request failed:', err.message);
+    if (note) return { success: false, matched: false, error: 'No connection. Your words are still here, so try again.' };
     showToast('Connection problem. Please try again.', 'error');
     return { success: false, matched: false, error: 'Backend unavailable.' };
   }

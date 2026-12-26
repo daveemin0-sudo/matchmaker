@@ -169,10 +169,11 @@ test('a like from the profile sheet is not lost when it fails', () => {
   assert.match(f, /openPaywall\('swipe_limit'\)/);
 });
 
-test('a Platinum note goes to the person it was written for, not the top Discover card', () => {
-  const f = js.slice(js.indexOf('async function likeWithNote'), js.indexOf('window.likeWithNote'));
-  assert.match(f, /top && top\.id === profileId/);
-  assert.match(f, /likeOrPassDirectly\(p, 'like', note\)/);
+test('a comment goes to the person it was written for, not the top Discover card', () => {
+  const f = js.slice(js.indexOf('function likeWithNote'), js.indexOf('window.likeWithNote'));
+  assert.match(f, /recordSwipeInBackend\(p\.id, 'like', note/);
+  assert.match(f, /likeOrPassDirectly\(p, 'like', result\)/);
+  assert.doesNotMatch(f, /openPaywall\('note'\)|hasVipLevel/, 'free for everyone');
   assert.doesNotMatch(f, /PROFILES_DATA\.find/, 'real profiles are found, not only demo ones');
 });
 

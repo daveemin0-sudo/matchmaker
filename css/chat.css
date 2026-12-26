@@ -103,7 +103,7 @@
 .msg-text-wrap { display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: flex-end; gap: 2px var(--s-3); }
 .msg-text { flex: 1 1 auto; white-space: pre-wrap; min-width: 0; }
 .msg-edited { margin-left: 4px; font-size: var(--fs-xs); opacity: 0.9; }
-.msg-time-badge { display: inline-flex; align-items: center; gap: 3px; margin-left: auto; font-size: 11px; line-height: 1; white-space: nowrap; }
+.msg-time-badge { display: inline-flex; align-items: center; gap: 3px; margin-left: auto; font-size: var(--fs-xs); line-height: 1; white-space: nowrap; }
 .msg-bubble.received .msg-time-badge { color: var(--text-3); }
 .msg-bubble.sent .msg-time-badge { color: var(--on-primary); }
 /* Deleted for everyone: a quiet note in the message's place (tap it to clear it from your chat). */
@@ -160,7 +160,7 @@ button.msg-bubble.msg-deleted.sent { border: 0; }
   display: inline-flex; align-items: center; gap: 4px;
   min-height: 26px; padding: 0 7px;
   border: 2px solid var(--bg); border-radius: var(--r-pill);
-  background: var(--surface-2, var(--surface)); color: var(--text); font-size: 15px; line-height: 1;
+  background: var(--surface-2, var(--surface)); color: var(--text); font-size: var(--fs-base); line-height: 1;
   box-shadow: 0 1px 3px rgba(0,0,0,.25);
   animation: reactPop .28s cubic-bezier(.3,1.6,.5,1) both;
 }
@@ -175,9 +175,9 @@ button.msg-bubble.msg-deleted.sent { border: 0; }
 /* Emoji-only messages: big, no bubble, like WhatsApp */
 .msg-bubble.msg-jumbo { background: transparent !important; box-shadow: none !important; border: 0 !important; padding: 2px 2px 0; }
 .msg-bubble.msg-jumbo::before, .msg-bubble.msg-jumbo::after { display: none !important; }
-.msg-bubble.msg-jumbo .msg-text { font-size: 44px; line-height: 1.15; }
+.msg-bubble.msg-jumbo .msg-text { font-size: var(--fs-3xl); line-height: 1.15; }
 .msg-bubble.msg-jumbo-1 .msg-text { font-size: 56px; }
-.msg-bubble.msg-jumbo-3 .msg-text { font-size: 38px; }
+.msg-bubble.msg-jumbo-3 .msg-text { font-size: var(--fs-2xl); }
 .msg-bubble.msg-jumbo .msg-time-badge {
   display: inline-flex; align-self: flex-end; padding: 2px 8px; border-radius: var(--r-pill);
   background: color-mix(in srgb, var(--surface) 85%, transparent); color: var(--text-2);
@@ -237,7 +237,7 @@ button.msg-bubble.msg-deleted.sent { border: 0; }
 .call-card-title { font-weight: 700; }
 .call-card-title.missed { color: var(--danger); }
 .call-card-sub { font-size: var(--fs-sm); color: var(--text-2); }
-.call-card-meta { align-self: flex-start; font-size: 11px; color: var(--text-3); }
+.call-card-meta { align-self: flex-start; font-size: var(--fs-xs); color: var(--text-3); }
 
 /* ---------- Voice note ---------- */
 .audio-bubble { min-width: 230px; padding: var(--s-2) var(--s-3); }
@@ -257,9 +257,9 @@ button.msg-bubble.msg-deleted.sent { border: 0; }
 .vn-track-wrap { height: 4px; border-radius: 2px; background: rgba(127, 127, 127, 0.35); cursor: pointer; }
 .vn-track-fill { height: 100%; width: 0; border-radius: 2px; background: currentColor; position: relative; }
 .vn-track-knob { position: absolute; right: -5px; top: -3px; width: 10px; height: 10px; border-radius: 50%; background: currentColor; }
-.vn-meta-row { display: flex; align-items: center; gap: var(--s-2); font-size: 11px; }
+.vn-meta-row { display: flex; align-items: center; gap: var(--s-2); font-size: var(--fs-xs); }
 .vn-duration { font-variant-numeric: tabular-nums; white-space: nowrap; }
-.vn-speed-btn { position: relative; min-width: 32px; height: 22px; padding: 0 6px; border: 1px solid currentColor; border-radius: var(--r-pill); background: none; color: inherit; font-size: 11px; font-weight: 700; }
+.vn-speed-btn { position: relative; min-width: 32px; height: 22px; padding: 0 6px; border: 1px solid currentColor; border-radius: var(--r-pill); background: none; color: inherit; font-size: var(--fs-xs); font-weight: 700; }
 .vn-meta-row .msg-time-badge { margin-left: auto; }
 .vn-avatar-badge { position: relative; flex: none; width: 36px; height: 36px; border-radius: 50%; display: grid; place-items: center; background: var(--surface-sunken); color: var(--text-2); overflow: hidden; }
 .vn-avatar-badge img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
@@ -312,7 +312,7 @@ button.msg-bubble.msg-deleted.sent { border: 0; }
   flex: 1; min-width: 0; align-self: center;
   max-height: 110px; padding: 10px 0; margin: 0;
   border: 0; outline: none !important; background: transparent; color: var(--text);
-  font: inherit; font-size: 1rem; line-height: 1.4; resize: none;
+  font: inherit; font-size: var(--fs-md); line-height: 1.4; resize: none;
 }
 .chat-field::placeholder { color: var(--text-3); opacity: 1; }
 .chat-send-btn, .chat-mic-btn {
@@ -350,10 +350,10 @@ button.msg-bubble.msg-deleted.sent { border: 0; }
 /* ---------- Emoji panel ---------- */
 .emoji-picker-panel { flex: none; flex-direction: column; height: 280px; background: var(--surface); border-top: 1px solid var(--border); }
 .emoji-category-tabs { display: flex; overflow-x: auto; border-bottom: 1px solid var(--border); scrollbar-width: none; }
-.emoji-cat-btn { flex: 1 0 44px; min-height: var(--tap); border: 0; border-bottom: 2px solid transparent; background: none; font-size: 1.3rem; }
+.emoji-cat-btn { flex: 1 0 44px; min-height: var(--tap); border: 0; border-bottom: 2px solid transparent; background: none; font-size: var(--fs-lg); }
 .emoji-cat-btn.active { border-bottom-color: var(--primary-text); background: var(--primary-soft); }
 .emoji-grid { flex: 1; min-height: 0; overflow-y: auto; display: grid; grid-template-columns: repeat(auto-fill, minmax(44px, 1fr)); align-content: start; padding: var(--s-2); }
-.emoji-cell { min-height: 44px; border: 0; border-radius: var(--r-sm); background: none; font-size: 1.6rem; }
+.emoji-cell { min-height: 44px; border: 0; border-radius: var(--r-sm); background: none; font-size: var(--fs-xl); }
 .emoji-cell:hover { background: var(--surface-raised); }
 .emoji-bottom-bar { display: flex; align-items: center; gap: var(--s-2); padding: var(--s-2) var(--s-3); border-top: 1px solid var(--border); }
 .emoji-search-box { flex: 1; }
@@ -364,7 +364,7 @@ button.msg-bubble.msg-deleted.sent { border: 0; }
 .mpx-filmstrip { flex: none; display: flex; gap: var(--s-2); overflow-x: auto; max-width: 100%; }
 .mpx-thumb { position: relative; flex: none; width: 56px; height: 56px; border-radius: var(--r-xs); background: #1c1820 center / cover no-repeat; border: 2px solid transparent; cursor: pointer; }
 .mpx-thumb-active { border-color: #fff; }
-.mpx-thumb-video-badge { position: absolute; left: 2px; bottom: 2px; font-size: 10px; font-weight: 700; color: #fff; }
+.mpx-thumb-video-badge { position: absolute; left: 2px; bottom: 2px; font-size: var(--fs-xs); font-weight: 700; color: #fff; }
 .mpx-thumb-remove { position: absolute; top: -6px; right: -6px; width: 22px; height: 22px; padding: 0; display: grid; place-items: center; border: 0; border-radius: 50%; background: #fff; color: #000; }
 .mpx-thumb-remove .i { width: 12px; height: 12px; }
 .mpx-bottom { flex: none; display: flex; align-items: center; gap: var(--s-2); padding: var(--s-3) var(--s-3) calc(var(--s-3) + var(--safe-bottom)); background: rgba(0, 0, 0, 0.72); }
@@ -383,7 +383,7 @@ button.msg-bubble.msg-deleted.sent { border: 0; }
 .lightbox-bottom-bar { position: relative; z-index: 2; padding-bottom: calc(var(--s-2) + var(--safe-bottom)); }
 .lightbox-bottom-bar .input { flex: 1; min-width: 0; }
 .lightbox-quick-emojis { display: flex; gap: 2px; }
-.lightbox-emoji-btn { width: 40px; height: 40px; border: 0; border-radius: 50%; background: none; font-size: 1.35rem; }
+.lightbox-emoji-btn { width: 40px; height: 40px; border: 0; border-radius: 50%; background: none; font-size: var(--fs-lg); }
 
 /* ---------- Message options popover ---------- */
 .msg-action-backdrop { position: absolute; inset: 0; z-index: 998; background: var(--scrim); }
@@ -398,7 +398,7 @@ button.msg-bubble.msg-deleted.sent { border: 0; }
   box-sizing: border-box;
 }
 .reaction-row { display: flex; justify-content: space-between; padding-bottom: var(--s-2); border-bottom: 1px solid var(--border); }
-.reaction-btn { width: 36px; height: 40px; padding: 0; border: 0; border-radius: var(--r-sm); background: none; font-size: 1.4rem; transition: transform var(--dur-1); }
+.reaction-btn { width: 36px; height: 40px; padding: 0; border: 0; border-radius: var(--r-sm); background: none; font-size: var(--fs-xl); transition: transform var(--dur-1); }
 .reaction-btn:hover, .reaction-btn:focus-visible { transform: scale(1.2); background: var(--primary-soft); }
 .reaction-actions { display: flex; flex-direction: column; }
 
@@ -498,7 +498,7 @@ html[data-wallpaper="plain"] #chatScreen { background-image: none; }
 /* Full emoji keyboard: taller panel like WhatsApp, empty search state, search in the reaction sheet */
 .emoji-picker-panel { height: 320px; }
 .emoji-grid { grid-template-columns: repeat(auto-fill, minmax(42px, 1fr)); }
-.emoji-cell { font-size: 1.55rem; line-height: 1; }
+.emoji-cell { font-size: var(--fs-xl); line-height: 1; }
 .emoji-empty { grid-column: 1 / -1; padding: var(--s-6) var(--s-3); text-align: center; color: var(--text-3); font-size: var(--fs-sm); }
 .emoji-sheet-search { margin: 0 var(--s-3) var(--s-2); }
 
@@ -512,7 +512,7 @@ html[data-wallpaper="plain"] #chatScreen { background-image: none; }
 .mpx-topbar .viewer-title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .mpx-edit-tools { display: flex; gap: 4px; flex: none; }
 .mpx-edit-tools[hidden] { display: none; }
-.mpx-aa, .pe-aa { font-family: var(--font-heading); font-weight: 800; font-size: 17px; letter-spacing: -0.02em; }
+.mpx-aa, .pe-aa { font-family: var(--font-heading); font-weight: 800; font-size: var(--fs-md); letter-spacing: -0.02em; }
 
 .pe-overlay {
   position: fixed; inset: 0; z-index: calc(var(--z-modal) + 20);
@@ -581,7 +581,7 @@ html[data-wallpaper="plain"] #chatScreen { background-image: none; }
 .pe-text-input {
   margin: auto 0; width: min(100%, 520px); resize: none; border: 0; outline: 0;
   padding: 8px 14px; border-radius: 14px; text-align: center;
-  font-family: "Bricolage Grotesque", var(--font-ui); font-weight: 800; font-size: 30px; line-height: 1.2;
+  font-family: "Bricolage Grotesque", var(--font-ui); font-weight: 800; font-size: var(--fs-2xl); line-height: 1.2;
   text-shadow: 0 1px 6px rgba(0,0,0,.35); caret-color: #fff; user-select: text; -webkit-user-select: text;
 }
 .pe-text-input, .pe-text-input:focus { border: 0 !important; box-shadow: none !important; outline: 0 !important; }
@@ -597,7 +597,7 @@ html[data-wallpaper="plain"] #chatScreen { background-image: none; }
 @keyframes peUp { from { transform: translateY(30%); opacity: 0; } to { transform: none; opacity: 1; } }
 .pe-emoji-head { display: flex; align-items: center; justify-content: space-between; padding: var(--s-3) var(--s-4) var(--s-2); font-weight: 800; }
 .pe-emoji-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(52px, 1fr)); gap: 4px; padding: 0 var(--s-3) var(--s-4); overflow-y: auto; }
-.pe-emoji { height: 52px; border: 0; border-radius: 14px; background: transparent; font-size: 32px; cursor: pointer; }
+.pe-emoji { height: 52px; border: 0; border-radius: 14px; background: transparent; font-size: var(--fs-2xl); cursor: pointer; }
 .pe-emoji:active { background: rgba(255,255,255,.12); transform: scale(.9); }
 @media (prefers-reduced-motion: reduce) { .pe-overlay, .pe-emoji-sheet { animation: none; } }
 
@@ -631,8 +631,8 @@ html[data-wallpaper="plain"] #chatScreen { background-image: none; }
 .lp-img img { width: 100%; height: 100%; object-fit: cover; display: block; }
 .lp-body { display: flex; flex-direction: column; gap: 2px; padding: 8px 10px 9px; min-width: 0; }
 .lp-title { font-weight: 800; font-size: var(--fs-sm); line-height: 1.3; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
-.lp-desc { font-size: 12.5px; opacity: .85; line-height: 1.35; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
-.lp-site { font-size: 11.5px; opacity: .7; }
+.lp-desc { font-size: var(--fs-xs); opacity: .85; line-height: 1.35; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.lp-site { font-size: var(--fs-xs); opacity: .7; }
 .link-safety-host { display: flex; align-items: center; gap: 8px; margin: 0 0 4px; font-size: var(--fs-md); }
 .link-safety-host .i { width: 20px; height: 20px; color: var(--text-2); }
 .link-safety-url { margin: 0 0 var(--s-4); font-size: var(--fs-sm); color: var(--text-3); overflow-wrap: anywhere; }
