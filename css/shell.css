@@ -54,6 +54,14 @@ body { height: 100dvh; }
   color: var(--text);
 }
 .screen.active { display: flex; }
+/* Swiping between tabs (tab-swipe.js): the next page stands beside this one. Scrolling up and
+   down stays the phone's own; sideways is left to the swipe. Strips inside keep theirs. */
+.screen.tab-coming { display: flex; }
+.screen.tab-coming, .screen.tab-leaving { will-change: transform; }
+@media (max-width: 899px) {
+  .app-header, .bottom-nav, #discoveryScreen, #gistScreen > .gist, .inbox, .matches-workspace,
+  #profileScreen, #profileScreen > .acct { touch-action: pan-y pinch-zoom; }
+}
 
 .is-hidden { display: none !important; }
 
