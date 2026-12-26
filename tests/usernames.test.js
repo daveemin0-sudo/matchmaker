@@ -128,7 +128,7 @@ test('changing username frees the old one; deleted or merged accounts don\'t hol
 
 test('deleting an account frees its username', () => {
   const server = read('webhook-server/index.js');
-  const del = server.slice(server.indexOf("app.post('/account/delete'"), server.indexOf("app.post('/account/delete'") + 1500);
+  const del = server.slice(server.indexOf("app.post('/account/delete'"), server.indexOf("app.post('/account/delete'") + 3000);
   assert.match(del, /collection\('usernames'\)\.where\('uid', '==', uid\)/);
 });
 

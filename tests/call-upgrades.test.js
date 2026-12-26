@@ -66,7 +66,7 @@ test('speaker really switches in the Android app; earpiece for voice, speaker fo
 });
 
 test('faster connecting: microphone/camera start while the call is being set up', () => {
-  assert.match(app, /const mediaPromise = startCallMedia\(type\);\n    mediaPromise\.catch\(\(\) => \{\}\); \/\/ handled where it's awaited\n    await refreshTurnCredentials\(\);/);
+  assert.match(app, /    mediaPromise = startCallMedia\(type\);\n    mediaPromise\.catch\(\(\) => \{\}\); \/\/ handled where it's awaited\n    await refreshTurnCredentials\(\);/);
   assert.match(app, /await wireCallPeerConnection\(type, pc, callRef, mediaPromise\);/);
   assert.match(pick('openChat'), /prefetchTurnCredentials\(\)/);
   assert.match(pick('watchMicTrack'), /sender\.replaceTrack\(fresh\)/, 'a microphone that stops is restarted');

@@ -816,7 +816,7 @@ function listenToAuthChanges() {
 
         const currentHash = window.location.hash || '';
         const isChatHash = currentHash.startsWith('#chat/');
-        const chatPartnerId = isChatHash ? currentHash.replace('#chat/', '').trim() : (window.appState?.currentChatId || null);
+        const chatPartnerId = isChatHash ? currentHash.replace('#chat/', '').split('?')[0].trim() : (window.appState?.currentChatId || null);
 
         if (isChatHash && chatPartnerId && typeof openChat === 'function') {
           openChat(chatPartnerId);

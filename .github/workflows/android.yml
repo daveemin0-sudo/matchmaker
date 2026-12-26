@@ -150,7 +150,8 @@ jobs:
           disable-animations: true
           emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
           working-directory: android
-          script: ./gradlew :app:connectedDebugAndroidTest --no-daemon --stacktrace
+          # If the app itself crashed, print what crashed: the test report only says "Process crashed".
+          script: ./gradlew :app:connectedDebugAndroidTest --no-daemon --stacktrace || { adb logcat -b crash -d | tail -120; exit 1; }
 
       - name: Upload emulator test report
         if: always()

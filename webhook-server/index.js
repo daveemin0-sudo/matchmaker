@@ -229,6 +229,7 @@ const SECURITY_RULES = {
   origin_blocked:       { severity: 'low',      threshold: 50, windowMs: 10 * 60 * 1000, by: 'ip' },
   user_reported:        { severity: 'medium',   threshold: 3,  windowMs: 24 * 60 * 60 * 1000, by: 'target' },
   auto_hidden:          { severity: 'high',     threshold: 1,  windowMs: 60 * 60 * 1000, by: 'target' },
+  auto_suspended:       { severity: 'high',     threshold: 1,  windowMs: 60 * 60 * 1000, by: 'target' },
   suspended_access:     { severity: 'medium',   threshold: 5,  windowMs: 60 * 60 * 1000, by: 'uid' },
   account_deleted:      { severity: 'info',     threshold: 0,  windowMs: 60 * 60 * 1000, by: 'uid', audit: true },
   appeal_submitted:     { severity: 'info',     threshold: 0,  windowMs: 60 * 60 * 1000, by: 'uid', audit: true },
@@ -567,6 +568,9 @@ function saveMembership(tx, uid, cur, record, extra = {}, endedReason = 'expired
   if (cur.isVip === true && cur.vipLevel === 'platinum' && (!s || s.level !== 'platinum')) {
     patch.incognito = false;
     tx.set(db.collection('public_profiles').doc(uid), { incognitoUntil: 0 }, { merge: true });
+  } else if (s && s.level === 'platinum' && cur.incognito === true) {
+    // Platinum renewed or was extended while they're hidden: they stay hidden until the new date.
+    tx.set(db.collection('public_profiles').doc(uid), { incognitoUntil: s.endMs }, { merge: true });
   }
   tx.set(db.collection('users').doc(uid), { ...patch, ...extra }, { merge: true });
   tx.set(db.collection('memberships').doc(uid), {
@@ -1250,6 +1254,12 @@ app.post('/profiles/sync', requireAuth, async (req, res) => {
     const snap = await db.collection('users').doc(uid).get();
     let d = snap.exists ? (snap.data() || {}) : {};
     const body = (req.body && typeof req.body === 'object') ? req.body : {};
+    // A banned member who deleted the account and signs in again with the same email (Google makes
+    // a new account by itself): the ban an admin decided still applies. They can appeal it as usual.
+    if (d.role !== 'admin' && await isBannedIdentity('email', req.userRecord?.email)) {
+      await applyEnforcement(uid, { level: 'ban', rule: 'other', reason: 'An earlier account with this email address was permanently banned, and the ban still applies.' }, { by: 'auto', req });
+      return res.status(403).json({ success: false, error: 'This account is suspended. Open the app to see why and to appeal.', code: 'account_restricted' });
+    }
 
     // If user document is missing in Firestore, check if client supplied valid profile fields
     if (!snap.exists && (body.age === undefined || body.age === null)) {
@@ -1395,6 +1405,18 @@ async function deleteCloudinaryMediaOf(uid, extraUrls = []) {
     const qs = ids.map(id => 'public_ids[]=' + encodeURIComponent(id)).join('&');
     await fetch(`${base}/image/upload?${qs}`, { method: 'DELETE', headers: { Authorization: auth } }).catch(() => {});
   }
+}
+
+// Takes the owner's tag off one file, so deleting the account doesn't delete it with the rest.
+async function keepMediaAsEvidence(url) {
+  if (!CLOUDINARY) return;
+  const v = String(url || '');
+  const m = v.startsWith(`https://res.cloudinary.com/${CLOUDINARY.cloud}/`) && v.match(/\/(image|video)\/upload\/(?:[^/]+\/)*?v\d+\/(.+?)(\.[a-z0-9]+)?$/i);
+  if (!m) return;
+  const auth = 'Basic ' + Buffer.from(`${CLOUDINARY.key}:${CLOUDINARY.secret}`).toString('base64');
+  await fetch(`https://api.cloudinary.com/v1_1/${CLOUDINARY.cloud}/resources/${m[1]}/upload/${m[2]}`, {
+    method: 'POST', headers: { Authorization: auth, 'Content-Type': 'application/x-www-form-urlencoded' }, body: 'tags=evidence'
+  });
 }
 
 async function uploadToCloudinary(buffer, contentType, folder) {
@@ -2393,6 +2415,9 @@ async function liftEnforcement(uid, { status = 'lifted', note = '', notice = nul
   const now = Date.now();
   const inForce = (await memberActions(uid)).filter(a => a.status === 'active');
   await Promise.all(inForce.map(a => db.collection('enforcement_actions').doc(a.id).set({ status, endedAtMs: now, endNote: String(note || '').slice(0, 500), endedBy: byUid || 'auto' }, { merge: true })));
+  // Let back in by a person: the email remembered from a deleted, banned account is cleared too,
+  // or the ban would come straight back.
+  if (status !== 'ended') await forgetBannedIdentity(uid);
   await setRestrictedClaim(uid, false);
   const userRef = db.collection('users').doc(uid);
   const u = (await userRef.get()).data() || {};
@@ -2441,6 +2466,14 @@ async function unsuspendAccount(uid, { byUid = null } = {}) {
 }
 
 // Banned members who delete their account can't just sign up again with the same email.
+async function forgetBannedIdentity(uid) {
+  try {
+    const email = String((await admin.auth().getUser(uid).catch(() => null))?.email || '').toLowerCase();
+    if (email) await db.collection('banned_identities').doc(banIdentityKey('email', email)).delete().catch(() => {});
+    const saved = await db.collection('banned_identities').where('uid', '==', uid).limit(10).get();
+    await Promise.all(saved.docs.map(d => d.ref.delete()));
+  } catch (_) { /* nothing remembered */ }
+}
 function banIdentityKey(kind, value) {
   return kind + '_' + crypto.createHash('sha256').update('hmbs-ban|' + kind + '|' + String(value || '').trim().toLowerCase()).digest('hex').slice(0, 40);
 }
@@ -4842,6 +4875,16 @@ app.post('/push/reply', async (req, res) => {
   try {
     const matchSnap = await assertActiveMatchAccess(t.uid, t.partnerId, t.matchId);
     if (matchSnap.data()?.blocked === true) return res.status(403).json({ success: false, error: 'This chat is no longer available.' });
+    // The same limits as in the app: a suspended member can't write (a notification from before the
+    // suspension still has its Reply box), nor can one without a badge to someone who only takes
+    // messages from verified people.
+    const [me, them] = await Promise.all([db.collection('users').doc(t.uid).get(), db.collection('users').doc(t.partnerId).get()]);
+    if ((me.data() || {}).suspended === true && !(await endSuspensionIfOver(t.uid))) {
+      return res.status(403).json({ success: false, code: 'account_restricted', error: 'Your account is suspended. Open the app to see why.' });
+    }
+    if (((them.data() || {}).privacy || {}).onlyVerified === true && (me.data() || {}).isVerified !== true) {
+      return res.status(403).json({ success: false, error: 'They only get messages from verified people. Open the app to verify your photo.' });
+    }
     const ts = admin.firestore.FieldValue.serverTimestamp();
     // Same shape as a message sent in the app (firebase-config.js sendRealtimeMessage).
     await db.collection('matches').doc(t.matchId).collection('messages').add({
@@ -4851,7 +4894,6 @@ app.post('/push/reply', async (req, res) => {
     await db.collection('matches').doc(t.matchId).set({ lastMessage: text.slice(0, 200), lastSender: t.uid, lastUpdated: ts }, { merge: true });
     // Replying means you've seen theirs, like WhatsApp.
     await markMatchReadFor(t.uid, t.matchId).catch(() => {});
-    const me = await db.collection('users').doc(t.uid).get();
     const myName = memberName(me.data()?.displayName || me.data()?.name, 'Your match');
     await sendPushToUser(t.partnerId, {
       title: `💬 ${String(myName).slice(0, 80)}`,
@@ -5089,6 +5131,21 @@ async function endCallAsUnavailable(matchId, callId, callerId, calleeId) {
   }
 }
 
+// Records of finished calls (connection details only; the chat keeps its own line about each call).
+// They were never removed, and the app watches only the first few calls to a person: once those
+// were all old ones, a new call no longer rang in an open app or on the website.
+const OLD_CALL_MS = 24 * 3600 * 1000;
+async function deleteOldCalls(calleeId, currentCallId = '', now = Date.now()) {
+  const snap = await db.collectionGroup('calls').where('calleeId', '==', calleeId).limit(60).get();
+  const old = snap.docs.filter(d => {
+    const at = d.data()?.createdAt;
+    const ms = at && typeof at.toMillis === 'function' ? at.toMillis() : (Number(String(d.id).split('_').pop()) || 0);
+    return ms > 0 && now - ms > OLD_CALL_MS && d.id !== currentCallId;
+  });
+  for (const d of old) await deleteDocumentTree(d.ref);
+  return old.length;
+}
+
 app.post('/fcm/incoming-call', requireAuth, async (req, res) => {
   if (!(await persistentRateLimit('call-push:' + req.user.uid, 20, 10 * 60 * 1000))) return res.status(429).json({ success: false, error: 'Too many requests. Please try again later.' });
   const { toUserId, callType, callId, matchId } = req.body || {};
@@ -5127,7 +5184,9 @@ app.post('/fcm/incoming-call', requireAuth, async (req, res) => {
       await endCallAsUnavailable(String(matchId), String(callId || ''), req.user.uid, partnerId);
       console.log(`[call] ${req.user.uid} -> ${partnerId}: unavailable (no device, not signed in or app not open)`);
     }
-    return res.json({ success: true, devices, delivered, reachable });
+    res.json({ success: true, devices, delivered, reachable });
+    deleteOldCalls(partnerId, String(callId || '')).catch(err => console.warn('Old call cleanup failed:', err.message));
+    return;
   } catch (err) {
     console.error('Call push error:', err.message);
     return res.status(500).json({ error: 'Could not send call notification.' });
@@ -5366,13 +5425,24 @@ app.post('/account/delete', requireAuth, async (req, res) => {
   }
 
   try {
+    // Everyone in a block with them, either way: blocking removes the match but leaves the
+    // messages under it, so those chats are found here instead of among the matches below.
+    const blockedPairs = (await Promise.all([
+      db.collection('blocks').where('blockedBy', '==', uid).get(), db.collection('blocks').where('blockedUserId', '==', uid).get()
+    ])).flatMap(s => s.docs.map(d => d.data() || {})).map(b => (b.blockedBy === uid ? b.blockedUserId : b.blockedBy)).filter(Boolean);
+    for (const other of new Set(blockedPairs)) await deleteDocumentTree(db.collection('matches').doc([uid, other].sort().join('_')));
     // Remove user-owned collections and personal match trees.
     await deleteQueryDocs(db.collection('stories').where('ownerId', '==', uid));
     await deleteQueryDocs(db.collection('swipes').where('fromUserId', '==', uid));
     await deleteQueryDocs(db.collection('swipes').where('toUserId', '==', uid));
     await deleteQueryDocs(db.collection('blocks').where('blockedBy', '==', uid));
     await deleteQueryDocs(db.collection('blocks').where('blockedUserId', '==', uid));
-    await deleteQueryDocs(db.collection('reports').where('reportedBy', '==', uid));
+    // Reports they made about others stay, or someone could be reported, and the record of it
+    // lost, when the reporter leaves. Nothing in them says who made them any more.
+    const nobody = 'deleted_' + hashForLog(uid);
+    await Promise.all((await db.collection('reports').where('reportedBy', '==', uid).get()).docs
+      .map(d => d.ref.set({ reportedBy: nobody, reporterId: nobody, reporterDeleted: true }, { merge: true })));
+    for (const counter of ['swipe_daily', 'superlike_weekly', 'rewind_daily']) await deleteQueryDocs(db.collection(counter).where('uid', '==', uid));
     await deleteQueryDocs(db.collection('padi_notes').where('owner', '==', uid));
     await deleteQueryDocs(db.collection('padi_codes').where('uid', '==', uid));
     await deleteQueryDocs(db.collection('gist_answers').where('uid', '==', uid));
@@ -5395,7 +5465,18 @@ app.post('/account/delete', requireAuth, async (req, res) => {
     // View once media they sent or received (files go with their Cloudinary media; records too).
     for (const field of ['sender', 'recipient']) {
       const vo = await db.collection('view_once').where(field, '==', uid).limit(500).get().catch(() => ({ docs: [] }));
-      for (const d of vo.docs) { const v = d.data() || {}; if (!v.reportedAtMs || field === 'recipient') await deleteHostedMedia(v.url); await d.ref.delete().catch(() => {}); }
+      for (const d of vo.docs) {
+        const v = d.data() || {};
+        // Reported: the safety team still needs it. The record stays, so the usual
+        // cleanup removes both when the 30 days for evidence are over.
+        if (v.reportedAtMs) {
+          if (field === 'sender') await keepMediaAsEvidence(v.url).catch(() => {});
+          else await d.ref.set({ recipient: nobody }, { merge: true }).catch(() => {});
+          continue;
+        }
+        await deleteHostedMedia(v.url);
+        await d.ref.delete().catch(() => {});
+      }
     }
     // Reports other members made ABOUT this person are theirs, and are kept (Privacy Policy:
     // records of serious harm), so deleting an account can't erase evidence of abuse.
@@ -5429,6 +5510,7 @@ app.post('/account/delete', requireAuth, async (req, res) => {
       db.collection('public_profiles').doc(uid).delete().catch(err => { if (err.code !== 5) throw err; }),
       db.collection('memberships').doc(uid).delete().catch(err => { if (err.code !== 5) throw err; }),
       db.collection('user_geo').doc(uid).delete().catch(err => { if (err.code !== 5) throw err; }),
+      db.collection('presence').doc(uid).delete().catch(err => { if (err.code !== 5) throw err; }),
       db.collection('voice_intros').doc(uid).delete().catch(err => { if (err.code !== 5) throw err; }),
       deleteStoragePrefixes([`stories/${uid}/`, `voicenotes/${uid}/`, `voice_intros/${uid}/`, ...matchMediaPrefixes])
     ]);
@@ -5473,15 +5555,14 @@ app.post('/admin/migrate-public-profiles', requireAuth, requireAdmin, async (req
         id: doc.id,
         name: d.role === 'admin' ? (d.name || d.displayName) : memberName(d.name || d.displayName, 'User'),
         displayName: d.role === 'admin' ? (d.displayName || d.name) : memberName(d.displayName || d.name, 'User'),
-        searchKeys: profileSearchKeys(d.displayName || d.name),
+        searchKeys: profileSearchKeys(d.role === 'admin' ? (d.displayName || d.name) : memberName(d.displayName || d.name, 'User')),
         // Never invent an age: Discovery and search drop profiles without a real adult age.
         ...(Number.isFinite(Number(d.age)) && Number(d.age) >= 18 ? { age: Math.floor(Number(d.age)) } : {}),
         bio: String(d.bio || '').slice(0, 2000),
         gender: d.gender || '',
         interests: Array.isArray(d.interests) ? d.interests.slice(0, 30) : [],
         city: String(d.city || '').slice(0, 120),
-        image: d.image || d.avatar || '',
-        avatar: d.avatar || d.image || '',
+        // No photos here: a member's own app publishes them, once the nudity check has passed them.
         updatedAt: admin.firestore.FieldValue.serverTimestamp()
       }, { merge: true });
       writes++;
@@ -5853,8 +5934,7 @@ app.post('/admin/appeals/decide', requireAuth, requireAdmin, async (req, res) =>
         // The strike that stays is a warning, so it counts like one and isn't in force.
         await actionRef.set({ status: 'reduced', level: 'warning', originalLevel: action.level, days: null, endsAtMs: null }, { merge: true });
       }
-      await db.collection('banned_identities').where('uid', '==', uid).limit(10).get()
-        .then(s2 => Promise.all(s2.docs.map(d => d.ref.delete()))).catch(() => {});
+      await forgetBannedIdentity(uid);
       await ref.set({ status: decision === 'accept' ? 'accepted' : 'reduced', decision, note, decidedAtMs: now, decidedBy: req.user.uid }, { merge: true });
     }
     securityEvent('admin_action', { req, target: uid, detail: { action: 'appeal_' + decision, targetUid: uid } });

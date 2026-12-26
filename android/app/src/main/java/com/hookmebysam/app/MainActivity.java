@@ -212,6 +212,15 @@ public class MainActivity extends BridgeActivity {
         // Before super: the plugin hands the intent to the web app and then clears it.
         handleCallIntent(getIntent());
         super.onCreate(savedInstanceState);
+        // The page runs in a process of its own, which Android closes when the phone is short of memory
+        // (or it can crash). Unanswered, that closes the whole app: "Hook Me keeps stopping".
+        getBridge().addWebViewListener(new com.getcapacitor.WebViewListener() {
+            @Override
+            public boolean onRenderProcessGone(android.webkit.WebView view, android.webkit.RenderProcessGoneDetail detail) {
+                startAgain();
+                return true;
+            }
+        });
         // An app, not a web page: no pinch or double-tap zoom anywhere (photos zoom in their own viewers).
         try {
             android.webkit.WebSettings ws = getBridge().getWebView().getSettings();
@@ -248,6 +257,20 @@ public class MainActivity extends BridgeActivity {
             // Loading goes on behind the call screen, which comes back in front at once.
             if (!IncomingCallActivity.bringBackToFront(this)) moveTaskToBack(true);
             overridePendingTransition(0, 0);
+        }
+    }
+
+    /** The page is gone for good: open the app afresh if it is on screen, or on the next tap if not. */
+    private void startAgain() {
+        PushLog.add(this, "  the page was closed by Android: starting again");
+        boolean wasOnScreen = visible;
+        lastFrame = null;
+        if (callActive) callEnded(); // a call can't outlive its page
+        pipCall = false;
+        finish();
+        if (wasOnScreen) {
+            startActivity(new Intent(this, MainActivity.class)
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TASK));
         }
     }
 

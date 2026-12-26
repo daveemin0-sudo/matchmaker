@@ -69,11 +69,13 @@ function createHarness({ port, env = {} }) {
   }
 
   // opts: { ordered: sort by document id, after: id to start after, max: limit }
+  // opts.group: a collection group, i.e. every collection of that name, wherever it is.
   function query(col, filters, opts = {}) {
     const run = () => {
       let docs = [];
       for (const [key, data] of store) {
-        if (!key.startsWith(col + '/') || key.slice(col.length + 1).includes('/')) continue;
+        const parts = key.split('/');
+        if (opts.group ? (parts.length % 2 !== 0 || parts.at(-2) !== col) : (!key.startsWith(col + '/') || key.slice(col.length + 1).includes('/'))) continue;
         const ok = filters.every(([field, op, value]) => {
           if (op === '==') return data[field] === value;
           if (op === 'in') return value.includes(data[field]);
@@ -82,7 +84,7 @@ function createHarness({ port, env = {} }) {
           if (op === '>') { const m = (v) => (v && typeof v.toMillis === 'function' ? v.toMillis() : v); return data[field] != null && m(data[field]) > m(value); }
           return true;
         });
-        if (ok) { const id = key.slice(col.length + 1); docs.push({ id, data: () => data, ref: docRef(col, id) }); }
+        if (ok) { const id = parts.at(-1); docs.push({ id, data: () => data, ref: docRef(parts.slice(0, -1).join('/'), id) }); }
       }
       if (opts.ordered || opts.after !== undefined) docs.sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
       if (opts.after !== undefined) docs = docs.filter(d => d.id > opts.after);
@@ -102,6 +104,7 @@ function createHarness({ port, env = {} }) {
   }
 
   const db = {
+    collectionGroup: (name) => query(name, [], { group: true }),
     collection: (col) => ({
       doc: (id) => docRef(col, id === undefined ? 'auto_' + Math.random().toString(36).slice(2, 12) : id),
       where: (f, o, v) => query(col, [[f, o, v]]),

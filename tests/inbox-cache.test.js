@@ -20,6 +20,7 @@ function makeCtx(store = {}) {
 test('inbox falls back to the match summary when there is no local copy', () => {
   const ctx = makeCtx();
   vm.runInContext('var fbAuth = { currentUser: { uid: "me1" } };' +
+    between('function isOldCallRecord(', 'function safeMessageId(') +
     between('function matchLastMessagePreview(', 'window.matchLastMessagePreview'), ctx);
   const t = Date.now() - 3600e3;
   assert.deepEqual(

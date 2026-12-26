@@ -297,6 +297,24 @@ public class CallNotificationTest {
         assertTrue(!MainActivity.callActive);
     }
 
+    @Test
+    public void whenAndroidClosesThePageTheAppOpensAgainInsteadOfCrashing() {
+        try (ActivityScenario<MainActivity> s = ActivityScenario.launch(new Intent(ctx, MainActivity.class))) {
+            final MainActivity[] first = new MainActivity[1];
+            s.onActivity(a -> {
+                first[0] = a;
+                a.getBridge().getWebView().loadUrl("chrome://crash"); // ends only the page's process
+            });
+            // Unanswered, this ends the whole app, and this test with it.
+            long until = SystemClock.uptimeMillis() + 15_000;
+            while (!first[0].isFinishing() && SystemClock.uptimeMillis() < until) SystemClock.sleep(100);
+            assertTrue("the screen whose page is gone is closed", first[0].isFinishing());
+            until = SystemClock.uptimeMillis() + 15_000;
+            while (!(MainActivity.isRunning() && MainActivity.visible) && SystemClock.uptimeMillis() < until) SystemClock.sleep(100);
+            assertTrue("and the app is open again", MainActivity.isRunning() && MainActivity.visible);
+        }
+    }
+
     private void deliver_unchecked(Map<String, String> d) {
         try {
             deliver(d);

@@ -32,6 +32,7 @@
     footer { color: var(--faint); font-size: .85rem; text-align: center; padding: 0 16px 32px; }
   
     .box { background: var(--surface); border: 1px solid var(--border); border-radius: 18px; padding: 18px; margin: 18px 0; }
+    .box.warn { border-color: #d97706; }
     .box h2 { margin: 0 0 8px; font-size: 1.15rem; color: var(--text); }
     .stack { display: grid; gap: 10px; max-width: 420px; }
     input { width: 100%; padding: 12px 14px; border-radius: 12px; border: 1px solid var(--border); background: var(--bg); color: var(--text); font: inherit; }
@@ -54,6 +55,11 @@
     <div class="prose">
       <p>You can delete your Hook Me by Sam account at any time. Deleting is permanent and can’t be undone.</p>
 
+      <div class="box warn">
+        <h2>Paying through Google Play? Cancel the plan first</h2>
+        <p style="margin:0">Deleting your account doesn’t cancel a Plus, Gold or Platinum plan bought in the Android app: Google Play keeps charging you until you cancel it there. Open the Play Store → your picture → <strong>Payments and subscriptions</strong> → <strong>Subscriptions</strong> → Hook Me by Sam → <strong>Cancel subscription</strong>, or go straight to <a href="https://play.google.com/store/account/subscriptions" target="_blank" rel="noopener">your Google Play subscriptions</a>. Plans paid for on our website are one-time payments, so there is nothing to cancel.</p>
+      </div>
+
       <div class="box">
         <h2>In the app (quickest)</h2>
         <p style="margin:0">Open Hook Me by Sam → <strong>Profile</strong> → <strong>Settings</strong> → <strong>Delete account</strong>, then confirm.</p>
@@ -70,6 +76,7 @@
         </div>
         <div class="stack" id="confirmBox" hidden>
           <p style="margin:0">Signed in as <strong id="who"></strong>.</p>
+          <p class="note" style="margin:0"><strong>A Google Play plan keeps charging after this.</strong> <a href="https://play.google.com/store/account/subscriptions" target="_blank" rel="noopener">Cancel it in Google Play</a> first.</p>
           <label class="note" for="confirmText">Type <strong>DELETE</strong> to confirm:</label>
           <input id="confirmText" autocomplete="off" placeholder="DELETE">
           <button type="button" class="danger" id="deleteBtn" disabled>Delete my account permanently</button>
@@ -95,7 +102,8 @@
       <ul>
         <li><strong>Payment records</strong> (plan, amount, date, and the Paystack or Google Play reference) for as long as tax and accounting law requires, usually up to 6 years.</li>
         <li><strong>Security records</strong> (scrambled, not linked to your profile) for up to 30 days.</li>
-        <li>Records about serious harm reported to us, where the law requires it or to protect others.</li>
+        <li>Records about serious harm reported to us, where the law requires it or to protect others. Reports you made about other members stay too, without your name or account.</li>
+        <li><strong>If your account was banned</strong>, a scrambled copy of its email address and its phone number, so the ban can’t be undone by signing up again.</li>
       </ul>
       <p>Messages you already sent may still be visible to the person you sent them to if they saved them. Full details are in our <a href="/privacy">Privacy Policy</a>.</p>
 
