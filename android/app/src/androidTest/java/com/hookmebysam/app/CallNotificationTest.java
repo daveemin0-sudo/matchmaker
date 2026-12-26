@@ -154,7 +154,8 @@ public class CallNotificationTest {
     }
 
     private StatusBarNotification find(String tag) {
-        for (int i = 0; i < 20; i++) {
+        // Up to 10 seconds: CI's emulator is sometimes slow. It returns as soon as it is there.
+        for (int i = 0; i < 100; i++) {
             for (StatusBarNotification sbn : nm.getActiveNotifications()) {
                 if (tag.equals(sbn.getTag())) return sbn;
             }
