@@ -40,23 +40,24 @@
   <link rel="preconnect" href="https://www.gstatic.com" crossorigin>
   <link rel="preconnect" href="https://firestore.googleapis.com" crossorigin>
   <link rel="preconnect" href="https://matchmaker-ohio.onrender.com" crossorigin>
-  <link rel="stylesheet" href="style.css?v=194.0">
-  <link rel="stylesheet" href="premium.css?v=194.0">
+  <link rel="stylesheet" href="style.css?v=195.0">
+  <link rel="stylesheet" href="premium.css?v=195.0">
   <link rel="preload" href="fonts/plus-jakarta-sans-latin-wght-normal.woff2" as="font" type="font/woff2" crossorigin>
-  <link rel="stylesheet" href="css/tokens.css?v=194.0">
-  <link rel="stylesheet" href="css/base.css?v=194.0">
-  <link rel="stylesheet" href="css/components.css?v=194.0">
-  <link rel="stylesheet" href="css/shell.css?v=194.0">
-  <link rel="stylesheet" href="css/auth.css?v=194.0">
-  <link rel="stylesheet" href="css/discovery.css?v=194.0">
-  <link rel="stylesheet" href="css/matches.css?v=194.0">
-  <link rel="stylesheet" href="css/paywall.css?v=194.0">
-  <link rel="stylesheet" href="css/inbox.css?v=194.0">
-  <link rel="stylesheet" href="css/chat.css?v=194.0">
-  <link rel="stylesheet" href="css/call.css?v=194.0">
-  <link rel="stylesheet" href="css/account.css?v=194.0">
-  <link rel="stylesheet" href="css/social.css?v=194.0">
-  <link rel="stylesheet" href="css/theme-bold.css?v=194.0">
+  <link rel="stylesheet" href="css/tokens.css?v=195.0">
+  <link rel="stylesheet" href="css/base.css?v=195.0">
+  <link rel="stylesheet" href="css/components.css?v=195.0">
+  <link rel="stylesheet" href="css/shell.css?v=195.0">
+  <link rel="stylesheet" href="css/auth.css?v=195.0">
+  <link rel="stylesheet" href="css/discovery.css?v=195.0">
+  <link rel="stylesheet" href="css/matches.css?v=195.0">
+  <link rel="stylesheet" href="css/paywall.css?v=195.0">
+  <link rel="stylesheet" href="css/inbox.css?v=195.0">
+  <link rel="stylesheet" href="css/chat.css?v=195.0">
+  <link rel="stylesheet" href="css/call.css?v=195.0">
+  <link rel="stylesheet" href="css/account.css?v=195.0">
+  <link rel="stylesheet" href="css/social.css?v=195.0">
+  <link rel="stylesheet" href="css/theme-bold.css?v=195.0">
+  <link rel="stylesheet" href="css/cloth.css?v=195.0">
   <meta name="theme-color" content="#0A0710" id="metaThemeColor">
   <!-- No automatic reload when an app update arrives: the service worker fetches the page,
        scripts and styles from the network first, so the app already opened on the newest code.
@@ -733,12 +734,13 @@
             <button type="button" class="circ-btn btn-pass" onclick="pulseClick(this);triggerManualSwipe('left')" title="Pass" aria-label="Pass this profile">
               <svg class="i i-lg" aria-hidden="true"><use href="#i-x"/></svg>
             </button>
+            <button type="button" class="circ-btn btn-like" onclick="pulseClick(this);triggerManualSwipe('right')" title="Like" aria-label="Like this profile">
+              <svg class="i i-lg liquid-heart" viewBox="0 0 24 24" aria-hidden="true"><defs><clipPath id="lhClipDiscover"><path d="M2 9.5a5.5 5.5 0 0 1 9.591-3.676.56.56 0 0 0 .818 0A5.49 5.49 0 0 1 22 9.5c0 2.29-1.5 4-3 5.5l-5.492 5.313a2 2 0 0 1-3 .019L5 15c-1.5-1.5-3-3.2-3-5.5"/></clipPath></defs><g clip-path="url(#lhClipDiscover)"><path class="lh-liquid" d="M-24 1q3-2 6 0t6 0t6 0t6 0t6 0t6 0t6 0t6 0V30H-24Z"/></g><use href="#i-heart"/></svg>
+              <span>Like</span>
+            </button>
             <button type="button" class="circ-btn btn-super" id="superLikeBtn" onclick="pulseClick(this);superLikeTopCard()" title="Super Like" aria-label="Super Like this profile">
               <svg class="i" aria-hidden="true"><use href="#i-star"/></svg>
               <span class="limit-badge" id="superLikeBadge" hidden></span>
-            </button>
-            <button type="button" class="circ-btn btn-like" onclick="pulseClick(this);triggerManualSwipe('right')" title="Like" aria-label="Like this profile">
-              <svg class="i i-lg liquid-heart" viewBox="0 0 24 24" aria-hidden="true"><defs><clipPath id="lhClipDiscover"><path d="M2 9.5a5.5 5.5 0 0 1 9.591-3.676.56.56 0 0 0 .818 0A5.49 5.49 0 0 1 22 9.5c0 2.29-1.5 4-3 5.5l-5.492 5.313a2 2 0 0 1-3 .019L5 15c-1.5-1.5-3-3.2-3-5.5"/></clipPath></defs><g clip-path="url(#lhClipDiscover)"><path class="lh-liquid" d="M-24 1q3-2 6 0t6 0t6 0t6 0t6 0t6 0t6 0t6 0V30H-24Z"/></g><use href="#i-heart"/></svg>
             </button>
           </div>
         </div>
@@ -873,6 +875,7 @@
             <button type="button" class="header-btn" onclick="nextSearchMatch()" aria-label="Next match"><svg class="i" aria-hidden="true"><use href="#i-chevron-down"/></svg></button>
           </div>
         </header>
+        <div class="weave chat-weave" id="chatWeave" aria-hidden="true"></div>
 
         <!-- Messages -->
         <div class="chat-messages-area" id="chatMessages" role="log" aria-live="polite" aria-label="Messages"></div>
@@ -1176,6 +1179,7 @@
         <div class="acct" id="profileWorkspace">
 
           <section class="acct-hero" aria-label="Your profile">
+            <div class="acct-cloth" id="profileCloth" aria-hidden="true"></div>
             <div class="acct-avatar-wrap">
               <button type="button" class="avatar avatar-xl acct-avatar" id="profileAvatar" onclick="openEditProfileModal()" aria-label="Edit profile and photos">
                 <span class="acct-avatar-initial" id="profileAvatarInitial" aria-hidden="true"></span>
@@ -1197,6 +1201,11 @@
               <button type="button" class="btn btn-primary" onclick="openEditProfileModal()"><svg class="i" aria-hidden="true"><use href="#i-pencil"/></svg>Edit profile</button>
               <button type="button" class="btn btn-secondary" onclick="openProfileCardPreview()"><svg class="i" aria-hidden="true"><use href="#i-eye"/></svg>Preview</button>
             </div>
+            <button type="button" class="acct-cloth-row" onclick="openClothSheet()">
+              <span class="acct-cloth-chip" id="profileClothChip" aria-hidden="true"></span>
+              <span><b>Your cloth</b><small>Pick your colours and pattern</small></span>
+              <svg class="i" aria-hidden="true"><use href="#i-chevron-right"/></svg>
+            </button>
             <div class="acct-photos" id="profilePhotosStrip" style="display:none"></div>
           </section>
 
@@ -1937,6 +1946,7 @@
     <div class="sheet-overlay match-overlay" id="matchPopup" style="display:none;">
       <canvas id="matchConfettiCanvas" aria-hidden="true"></canvas>
       <div class="sheet match-sheet" role="dialog" aria-modal="true" aria-labelledby="matchPopupTitle" aria-describedby="matchPopupDesc">
+        <div class="weave match-weave" id="matchWeave" aria-hidden="true"></div>
         <div class="match-body">
           <div class="match-cards" aria-hidden="true">
             <span class="match-photo match-photo-me" id="matchMePhoto"></span>
@@ -2271,6 +2281,25 @@
   <!-- =====================================================
        WHATSAPP REACTION INFO BOTTOM SHEET (Screenshot 3)
        ===================================================== -->
+  <div class="sheet-overlay" id="clothSheet" style="display:none" onclick="if(event.target===this)closeClothSheet()">
+    <div class="sheet" role="dialog" aria-modal="true" aria-labelledby="clothSheetTitle">
+      <div class="sheet-grabber" aria-hidden="true"></div>
+      <div class="sheet-head">
+        <div class="sheet-head-text"><h2 class="sheet-title" id="clothSheetTitle">Your cloth</h2>
+          <p class="sheet-sub">When you match, it weaves with theirs.</p></div>
+        <button type="button" class="btn btn-icon btn-ghost" onclick="closeClothSheet()" aria-label="Close"><svg class="i" aria-hidden="true"><use href="#i-x"/></svg></button>
+      </div>
+      <div class="sheet-body">
+        <div class="cloth-preview" id="clothPreview" aria-hidden="true"></div>
+        <p class="field-label" id="clothColourLabel">Colour</p>
+        <div class="cloth-grid" id="clothColours" role="radiogroup" aria-labelledby="clothColourLabel"></div>
+        <p class="field-label" id="clothPatternLabel">Pattern</p>
+        <div class="cloth-grid is-patterns" id="clothPatterns" role="radiogroup" aria-labelledby="clothPatternLabel"></div>
+      </div>
+      <div class="sheet-foot"><button type="button" class="btn btn-primary btn-lg btn-block" onclick="saveCloth()">Wear this cloth</button></div>
+    </div>
+  </div>
+
   <div class="sheet-overlay" id="reactionInfoModal" style="display:none" onclick="if(event.target===this)closeReactionSheet()">
     <div class="sheet" role="dialog" aria-modal="true" aria-labelledby="reactionSheetCount">
       <div class="sheet-grabber" aria-hidden="true"></div>
@@ -2289,7 +2318,7 @@
   <!-- Paystack Inline Payment Gateway SDK -->
 
   <!-- Firebase v9 Compat SDKs (Auth, Firestore, Storage) -->
-  <script src="legal-content.js?v=194.0" defer></script>
+  <script src="legal-content.js?v=195.0" defer></script>
   <script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-app-compat.js"></script>
   <script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-auth-compat.js"></script>
   <script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-firestore-compat.js"></script>
@@ -2297,13 +2326,14 @@
   <script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-storage-compat.js"></script>
 
   <!-- Firebase & Paystack Adapter Module -->
-  <script src="firebase-config.js?v=194.0"></script>
+  <script src="firebase-config.js?v=195.0"></script>
 
   <!-- Main Application Logic -->
-  <script src="script.js?v=194.0"></script>
-  <script src="photo-editor.js?v=194.0"></script>
-  <script src="stickers.js?v=194.0"></script>
-  <script src="profile-view.js?v=194.0"></script>
+  <script src="cloth.js?v=195.0"></script>
+  <script src="script.js?v=195.0"></script>
+  <script src="photo-editor.js?v=195.0"></script>
+  <script src="stickers.js?v=195.0"></script>
+  <script src="profile-view.js?v=195.0"></script>
 
     <!-- =====================================================
          MODAL: PREVIEW AS MATCH (Interactive Discovery Card Preview)

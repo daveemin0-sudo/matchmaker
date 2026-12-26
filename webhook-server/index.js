@@ -1171,6 +1171,8 @@ function plainProfileText(value, max) {
   if (typeof value !== 'string') return '';
   return value.replace(/[\u0000-\u001f\u007f]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, max);
 }
+// Their cloth: a colour and a pattern from the app's own set (cloth.js), or nothing.
+const CLOTH_CODE = /^[0-7]-[0-5]$/;
 function publicProfileAnswers(d = {}) {
   const life = (d.lifestyle && typeof d.lifestyle === 'object') ? d.lifestyle : {};
   const out = {};
@@ -1180,6 +1182,7 @@ function publicProfileAnswers(d = {}) {
     .map(p => ({ question: plainProfileText(p.question, 80), answer: plainProfileText(p.answer, 200) }))
     .filter(p => p.question && p.answer)
     .slice(0, 3);
+  out.cloth = CLOTH_CODE.test(d.cloth || '') ? d.cloth : '';
   return out;
 }
 // The same answers as they go out in a list of profiles: only the ones that are filled in.

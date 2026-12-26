@@ -559,7 +559,7 @@ async function loadBlockedUsersFromFirestore() {
 // and a phone holding an out-of-date form could save them to the account as blank. When this
 // phone still has an answer the account record lacks, it is kept and sent to the account,
 // instead of being replaced by the blank and lost at the next sign-out.
-const PROFILE_ANSWER_KEYS = ['intent', 'occupation', 'education', 'workout', 'drinking', 'smoking'];
+const PROFILE_ANSWER_KEYS = ['intent', 'occupation', 'education', 'workout', 'drinking', 'smoking', 'cloth'];
 function phoneOnlyProfileAnswers(phone, account) {
   const keep = {};
   if (!phone || typeof phone !== 'object' || !account || typeof account !== 'object') return keep;
@@ -1094,7 +1094,7 @@ async function resolvePartnerProfile(partnerId) {
         image: data.image || data.avatar || noPhotoPlaceholder(),
         interests: data.interests || [],
         // Their own answers from Edit profile, published by the server (only what they filled in).
-        ...['intent', 'occupation', 'education', 'workout', 'drinking', 'smoking'].reduce((o, k) => {
+        ...['intent', 'occupation', 'education', 'workout', 'drinking', 'smoking', 'cloth'].reduce((o, k) => {
           if (typeof data[k] === 'string' && data[k]) o[k] = data[k];
           return o;
         }, {}),
