@@ -119,7 +119,7 @@ test('a report keeps what they said, and deleting an account removes everything 
   const ada = member('ada'), tunde = member('tunde', { gender: 'male' });
   await say(ada, 'Something rude.'); await like(tunde, 'ada'); await reply(tunde, 'ada', 'Not nice');
   await h.request('POST', '/reports', { reportedUserId: 'ada', reason: 'harassment' }, tunde);
-  assert.equal(find('reports/')[0][1].gistAnswer.text, 'Something rude.');
+  assert.equal(find('reports/')[0][1].gistAnswers[0].text, 'Something rude.');
   await h.request('POST', '/account/delete', {}, ada);
   assert.equal(find('gist_').length, 0);
 });
@@ -245,4 +245,35 @@ test('an answer sent just after 6 pm never replaces the new one on the card, and
     assert.equal(store.get('public_profiles/ada').gist.answer, 'the new one');
     await h.request('DELETE', '/gist/answer', undefined, ada); assert.equal(find('gist_answers/').length, 0);
   } finally { Date.now = real; }
+});
+
+test('a report made after 6 pm still keeps the answer that was on screen, or is on their Discover card', async () => {
+  const real = Date.now, turn = gist.endsAt(gist.dayOf(real())), old = gist.dayOf(real());
+  const ada = member('ada'), bola = member('bola'), tunde = member('tunde', { gender: 'male' });
+  const report = (id) => h.request('POST', '/reports', { reportedUserId: id, reason: 'harassment' }, tunde);
+  const about = (id) => find('reports/').map(([, r]) => r).find(r => r.reportedUserId === id).gistAnswers;
+  const voice = 'https://res.cloudinary.com/demo/video/upload/v1/hookme/voicenotes/bola/a.webm';
+  await say(ada, 'Something rude.'); await say(bola, '', { audioUrl: voice, seconds: 9 });
+  try {
+    Date.now = () => turn + 5 * 60000;
+    await report('bola');
+    assert.deepEqual(about('bola'), [{ question: gist.questionFor(old), audioUrl: voice, seconds: 9 }]);
+    assert.equal(store.get(`gist_answers/${old}_bola`).reported, true, 'the recording is kept');
+    Date.now = () => turn + 4 * 864e5; // days later it is still on her card
+    await report('ada');
+    assert.deepEqual(about('ada'), [{ question: gist.questionFor(old), text: 'Something rude.' }]);
+  } finally { Date.now = real; }
+});
+
+test('a report keeps each answer once: today’s first, then the last one', async () => {
+  const ada = member('ada'), tunde = member('tunde', { gender: 'male' });
+  store.set(`gist_answers/${day() - 1}_ada`, { day: day() - 1, uid: 'ada', text: 'Yesterday’s words', atMs: Date.now() - 864e5 });
+  await say(ada, 'Today’s words');
+  await h.request('POST', '/reports', { reportedUserId: 'ada', reason: 'harassment' }, tunde);
+  assert.deepEqual(find('reports/')[0][1].gistAnswers.map(a => a.text), ['Today’s words', 'Yesterday’s words']);
+});
+
+test('disguised numbers, addresses and usernames are refused', () => {
+  for (const bad of ['o8o31234567', 'O803 I23 4567', '٠٨٠٣١٢٣٤٥٦٧', '０８０３１２３４５６７', '0️⃣8️⃣0️⃣3️⃣1️⃣2️⃣3️⃣4️⃣5️⃣6️⃣7️⃣', '0803 one two three 4567', 'eight zero three 123 4567', 'zero 8 zero three double 1 234 567', '0803 abc 123 def 4567', '0803🙂123🙂4567', '+234 803 rice 123 beans 4567', 'ada at gmail dot com', 'ada (at) yahoo (dot) com', 'add me adalagos on snap', 'follow me ada.lagos on ig', 'I’m adalagos on instagram', 'adalagos99 on instagram', 'insta is ada.lagos']) assert.ok(gist.checkText(bad).error, bad);
+  for (const ok of ['Dancing on TikTok', 'Skits on TikTok', 'I’m always on Instagram', 'I’m not on TikTok', 'I waste money on TikTok', 'TikTok is gr8', 'Insta is no.1', 'I follow 200 people on Instagram', 'I work at Yahoo', 'The dot com bubble', 'Born in 1999, married in 2015, baby in 2020', 'My 080 line died in 2012, new one in 2015', 'Bus 14 to Oshodi, 25 minutes, 500 naira', 'I’m 25, 5 foot 10, size 44 shoes', 'One for the road, 2 for me, three for you', 'I ate 3, I drank 2, oh 1 more', 'From 07:30 to 11:45 every Sunday 2024']) assert.equal(gist.checkText(ok).error, undefined, ok);
 });

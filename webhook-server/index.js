@@ -5563,7 +5563,7 @@ app.get('/admin/report-cases', requireAuth, requireAdmin, async (req, res) => {
         .filter(r => (Number(r.createdAtMs) || Date.now()) > since)
         .sort((a, b) => (b.createdAtMs || 0) - (a.createdAtMs || 0)).slice(0, 8)
         .map(r => ({ id: r.id, reason: r.reason, details: r.details || '', reporterId: r.reporterId || r.reportedBy || '', trust: r.trust ?? null, createdAt: Number(r.createdAtMs) || null, status: r.status, evidence: Array.isArray(r.viewOnceEvidence) ? r.viewOnceEvidence : [],
-          gistAnswer: r.gistAnswer || null, gistReplies: Array.isArray(r.gistReplies) ? r.gistReplies : [], padiNotes: Array.isArray(r.padiNotes) ? r.padiNotes : [], likeComments: Array.isArray(r.likeComments) ? r.likeComments : [] }));
+          gistAnswers: Array.isArray(r.gistAnswers) ? r.gistAnswers : (r.gistAnswer ? [r.gistAnswer] : []), gistReplies: Array.isArray(r.gistReplies) ? r.gistReplies : [], padiNotes: Array.isArray(r.padiNotes) ? r.padiNotes : [], likeComments: Array.isArray(r.likeComments) ? r.likeComments : [] }));
       const p = pub.exists ? pub.data() : {};
       const strikes = countStrikes(await memberActions(c.uid));
       const suggestedRule = ruleFromReasons(c.reasons || {});
