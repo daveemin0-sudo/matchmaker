@@ -2718,6 +2718,7 @@ async function handleNativeNotificationAction(a) {
   // Answering: open the connection to the server while the app finishes starting.
   if (a.action === 'answer' && a.type === 'incoming_call') warmBackendConnection();
   if (!(await waitForSignedInApp())) return;
+  if (typeof openFromPush === 'function' && openFromPush(a.type)) return;
   // fromUserId (newer pushes) is the person; matchId is the chat ("uidA_uidB"), which openChat maps.
   const chatTarget = a.callerId || a.fromUserId || a.matchId;
   if (a.type === 'incoming_call' && a.callId && a.matchId) {

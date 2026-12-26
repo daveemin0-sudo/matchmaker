@@ -40,24 +40,24 @@
   <link rel="preconnect" href="https://www.gstatic.com" crossorigin>
   <link rel="preconnect" href="https://firestore.googleapis.com" crossorigin>
   <link rel="preconnect" href="https://matchmaker-ohio.onrender.com" crossorigin>
-  <link rel="stylesheet" href="style.css?v=197.0">
-  <link rel="stylesheet" href="premium.css?v=197.0">
+  <link rel="stylesheet" href="style.css?v=198.0">
+  <link rel="stylesheet" href="premium.css?v=198.0">
   <link rel="preload" href="fonts/plus-jakarta-sans-latin-wght-normal.woff2" as="font" type="font/woff2" crossorigin>
-  <link rel="stylesheet" href="css/tokens.css?v=197.0">
-  <link rel="stylesheet" href="css/base.css?v=197.0">
-  <link rel="stylesheet" href="css/components.css?v=197.0">
-  <link rel="stylesheet" href="css/shell.css?v=197.0">
-  <link rel="stylesheet" href="css/auth.css?v=197.0">
-  <link rel="stylesheet" href="css/discovery.css?v=197.0">
-  <link rel="stylesheet" href="css/matches.css?v=197.0">
-  <link rel="stylesheet" href="css/paywall.css?v=197.0">
-  <link rel="stylesheet" href="css/inbox.css?v=197.0">
-  <link rel="stylesheet" href="css/chat.css?v=197.0">
-  <link rel="stylesheet" href="css/call.css?v=197.0">
-  <link rel="stylesheet" href="css/account.css?v=197.0">
-  <link rel="stylesheet" href="css/social.css?v=197.0">
-  <link rel="stylesheet" href="css/theme-bold.css?v=197.0">
-  <link rel="stylesheet" href="css/cloth.css?v=197.0">
+  <link rel="stylesheet" href="css/tokens.css?v=198.0">
+  <link rel="stylesheet" href="css/base.css?v=198.0">
+  <link rel="stylesheet" href="css/components.css?v=198.0">
+  <link rel="stylesheet" href="css/shell.css?v=198.0">
+  <link rel="stylesheet" href="css/auth.css?v=198.0">
+  <link rel="stylesheet" href="css/discovery.css?v=198.0">
+  <link rel="stylesheet" href="css/matches.css?v=198.0">
+  <link rel="stylesheet" href="css/paywall.css?v=198.0">
+  <link rel="stylesheet" href="css/inbox.css?v=198.0">
+  <link rel="stylesheet" href="css/chat.css?v=198.0">
+  <link rel="stylesheet" href="css/call.css?v=198.0">
+  <link rel="stylesheet" href="css/account.css?v=198.0">
+  <link rel="stylesheet" href="css/social.css?v=198.0">
+  <link rel="stylesheet" href="css/theme-bold.css?v=198.0">
+  <link rel="stylesheet" href="css/cloth.css?v=198.0">
   <meta name="theme-color" content="#0A0710" id="metaThemeColor">
   <!-- No automatic reload when an app update arrives: the service worker fetches the page,
        scripts and styles from the network first, so the app already opened on the newest code.
@@ -1125,6 +1125,7 @@
           <button type="button" class="call-icon-btn" onclick="minimizeCall()" aria-label="Minimise call"><svg class="i" aria-hidden="true"><use href="#i-chevron-down"/></svg></button>
           <span class="call-type-label">Voice call</span>
         </div>
+        <div class="weave call-weave" id="callWeave" aria-hidden="true"></div>
         <div class="call-content">
           <span class="avatar call-avatar" id="callAvatarImg"><svg class="i" aria-hidden="true"><use href="#i-user"/></svg><img id="callAvatar" alt=""></span>
           <h2 class="call-name" id="callName"></h2>
@@ -1837,8 +1838,9 @@
             </button>
           </div>
 
+          <details class="compare-wrap"><summary>Compare all plans</summary>
           <table class="compare compare-levels">
-            <caption class="compare-caption">Compare</caption>
+            <caption class="sr-only">What each plan includes</caption>
             <thead>
               <tr><th scope="col">Feature</th><th scope="col">Free</th><th scope="col">Plus</th><th scope="col">Gold</th><th scope="col">Platinum</th></tr>
             </thead>
@@ -1854,6 +1856,7 @@
               <tr><th scope="row">Incognito</th><td>—</td><td>—</td><td>—</td><td>✓</td></tr>
             </tbody>
           </table>
+          </details>
 
           <p class="paywall-terms" id="tgRenewalNotice">
             <span id="paywallPayNote">One-time payment. It does not renew automatically. Paid securely with Paystack.</span>
@@ -2345,7 +2348,7 @@
   <!-- Paystack Inline Payment Gateway SDK -->
 
   <!-- Firebase v9 Compat SDKs (Auth, Firestore, Storage) -->
-  <script src="legal-content.js?v=197.0" defer></script>
+  <script src="legal-content.js?v=198.0" defer></script>
   <script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-app-compat.js"></script>
   <script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-auth-compat.js"></script>
   <script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-firestore-compat.js"></script>
@@ -2353,16 +2356,16 @@
   <script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-storage-compat.js"></script>
 
   <!-- Firebase & Paystack Adapter Module -->
-  <script src="firebase-config.js?v=197.0"></script>
+  <script src="firebase-config.js?v=198.0"></script>
 
   <!-- Main Application Logic -->
-  <script src="cloth.js?v=197.0"></script>
-  <script src="script.js?v=197.0"></script>
-  <script src="gist-view.js?v=197.0"></script>
-  <script src="padi-view.js?v=197.0"></script>
-  <script src="photo-editor.js?v=197.0"></script>
-  <script src="stickers.js?v=197.0"></script>
-  <script src="profile-view.js?v=197.0"></script>
+  <script src="cloth.js?v=198.0"></script>
+  <script src="script.js?v=198.0"></script>
+  <script src="gist-view.js?v=198.0"></script>
+  <script src="padi-view.js?v=198.0"></script>
+  <script src="photo-editor.js?v=198.0"></script>
+  <script src="stickers.js?v=198.0"></script>
+  <script src="profile-view.js?v=198.0"></script>
 
     <!-- =====================================================
          MODAL: PREVIEW AS MATCH (Interactive Discovery Card Preview)
@@ -2437,12 +2440,11 @@
   <div id="onboardingWizard" class="wiz" role="dialog" aria-modal="true" aria-labelledby="obTitle" style="display:none">
     <div class="wiz-bar">
       <button type="button" class="btn btn-icon btn-ghost" id="obBackBtn" onclick="obBackCurrent()" style="visibility:hidden" aria-label="Go back"><svg class="i" aria-hidden="true"><use href="#i-arrow-left"/></svg></button>
-      <div class="wiz-progress">
-        <span class="wiz-step-label" id="obStepLabel" aria-live="polite">Step 1 of 6</span>
-        <div class="meter" role="progressbar" aria-valuemin="1" aria-valuemax="6" aria-valuenow="1" id="obProgress"><div class="meter-fill" id="obProgressFill" style="width:16.6%"></div></div>
-      </div>
+      <div class="wiz-progress"><span class="wiz-step-label" id="obStepLabel" aria-live="polite">Step 1 of 6</span></div>
       <button type="button" class="btn btn-ghost btn-sm" onclick="skipOnboarding()" id="obSkipBtn">Skip</button>
     </div>
+
+    <div class="wiz-cloth" role="progressbar" aria-label="Profile progress" aria-valuemin="1" aria-valuemax="6" aria-valuenow="1" id="obProgress"><div class="wiz-cloth-fill" id="obProgressFill" style="width:16.6%"></div></div>
 
     <div class="wiz-scroll">
       <!-- Step 1: name and age -->
@@ -2458,7 +2460,7 @@
           <label class="field-label" for="obUsernameInput">Username</label>
           <div class="input-wrap">
             <span class="input-prefix" aria-hidden="true">@</span>
-            <input class="input has-prefix-sm" id="obUsernameInput" type="text" autocomplete="off" autocorrect="off" autocapitalize="none" spellcheck="false" maxlength="30" placeholder="e.g. alex_99" aria-describedby="obUsernameHelp">
+            <input class="input has-prefix-sm" id="obUsernameInput" type="text" autocomplete="off" autocorrect="off" autocapitalize="none" spellcheck="false" maxlength="30" placeholder="e.g. dami_lagos" aria-describedby="obUsernameHelp">
           </div>
           <p class="field-hint username-status" id="obUsernameHelp" aria-live="polite">3-30 letters, numbers, or underscores. This is your public handle.</p>
           <div class="username-suggestions" id="obUsernameSuggest" hidden></div>
@@ -2474,8 +2476,8 @@
 
       <!-- Step 2: gender and who you want to meet -->
       <section class="ob-step" id="obStep2" aria-labelledby="obTitle2">
-        <h1 class="wiz-title" id="obTitle2">About you</h1>
-        <p class="wiz-sub">This is used to show you relevant people. You can change it later.</p>
+        <h1 class="wiz-title" id="obTitle2">Who are you hoping to meet?</h1>
+        <p class="wiz-sub">You can change this later.</p>
         <div class="field" role="radiogroup" aria-labelledby="obGenderLabel">
           <span class="field-label" id="obGenderLabel">I am</span>
           <div class="choice-grid" id="obGenderGrid">
@@ -2497,8 +2499,8 @@
 
       <!-- Step 3: photos -->
       <section class="ob-step" id="obStep3" aria-labelledby="obTitle3">
-        <h1 class="wiz-title" id="obTitle3">Add your photos</h1>
-        <p class="wiz-sub">Start with a clear one of your face. Profiles with three photos give people more to talk about.</p>
+        <h1 class="wiz-title" id="obTitle3">Let them see your face</h1>
+        <p class="wiz-sub">Start with a clear one. Three photos give people more to talk about.</p>
         <div class="photo-grid ob-photo-grid" id="obPhotoGrid" role="group" aria-label="Photos"></div>
         <p class="field-error" id="obPhotoError" role="alert"></p>
         <input type="file" id="obPhotoFile" accept="image/*" style="display:none" onchange="handleObPhoto(event)">
@@ -2548,14 +2550,14 @@
 
       <!-- Step 6: bio -->
       <section class="ob-step" id="obStep6" aria-labelledby="obTitle6">
-        <h1 class="wiz-title" id="obTitle6">Write a short bio</h1>
-        <p class="wiz-sub">A sentence or two about you. It gives people something to reply to.</p>
+        <h1 class="wiz-title" id="obTitle6">Last thing: say something</h1>
+        <p class="wiz-sub">One line is enough. It goes straight onto your card.</p>
         <div class="field">
           <label class="field-label" for="obBioInput">Bio</label>
           <textarea class="textarea" id="obBioInput" rows="3" maxlength="200"></textarea>
           <p class="field-hint"><span id="obBioCount">0</span>/200</p>
         </div>
-        <p class="field-label">Your card</p>
+        <div class="ob-card-head"><p class="field-label">Your card</p><button type="button" class="btn btn-secondary btn-sm" onclick="obNextCloth()">Change my cloth</button></div>
         <div class="my-card my-card-sm" id="obCard"></div>
       </section>
     </div>

@@ -5,6 +5,8 @@ const GIST_MAX_SECONDS = 20;
 let _gist = null;          // what the server last said
 let _gistState = 'idle';   // loading | ready | offline | email
 let _gistAudio = null;     // the one voice answer playing
+let _gistAt = 0, _gistTurn = null;
+const _gistDrafts = new Map(); // words not sent yet, kept if a sheet closes
 
 // The same day count as the server: the question changes at 6 pm in Lagos (17:00 UTC).
 const gistDayNow = () => Math.floor((Date.now() - 17 * 3600000) / 86400000);
@@ -23,15 +25,22 @@ function sampleGist() {
     answers: PROFILES_DATA.slice(0, 3).map((p, i) => ({ id: p.id, name: p.name, age: p.age, image: p.image, cloth: p.cloth, text: lines[i] })) };
 }
 
-async function loadGist() {
+async function loadGist(force) {
   if (!(typeof fbAuth !== 'undefined' && fbAuth?.currentUser) && !isRealUserLoggedIn()) { _gist = sampleGist(); _gistState = 'ready'; renderGist(); return; }
   if (_gist && _gist.day !== gistDayNow()) _gist = null;
+  // Coming back within a minute shows what is already here.
+  if (!force && _gist && _gistState === 'ready' && Date.now() - _gistAt < 60000) { renderGist(); return; }
   _gistState = 'loading'; renderGist();
   try {
-    const r = await gistRequest('GET', '/gist');
+    const age = typeof settings === 'object' && settings ? `?minAge=${Number(settings.minAge) || 18}&maxAge=${Number(settings.maxAge) || 99}` : '';
+    const r = await gistRequest('GET', '/gist' + age);
     if (r.ok) {
       const known = _gist && _gist.day === r.day;
-      _gist = r; _gistState = 'ready';
+      _gist = r; _gistState = 'ready'; _gistAt = Date.now();
+      // At 6 pm the new question comes in by itself, unless something is being written.
+      clearTimeout(_gistTurn);
+      const turn = () => { if (document.getElementById('gistSheet')) { _gistTurn = setTimeout(turn, 20000); return; } if (appState.currentScreen === 'gist') loadGist(true); else updateGistBadge(); };
+      _gistTurn = setTimeout(turn, Math.min(2 ** 31 - 1, Math.max(1000, r.endsAt - Date.now() + 1500)));
       if (!known) try { localStorage.setItem('hmbs_gist_seen', String(r.day)); } catch (_) {}
     } else _gistState = r.code === 'email_unverified' ? 'email' : 'offline';
   } catch (_) { _gistState = 'offline'; }
@@ -52,7 +61,8 @@ function updateGistBadge() {
   badge.setAttribute('aria-label', waiting ? `${waiting} ${waiting === 1 ? 'reply' : 'replies'} to you` : 'New question');
 }
 
-const gistPerson = (id) => ((_gist && [..._gist.answers, ..._gist.replies].find(p => p.id === id)) || null);
+// Someone can be in both lists (they answered, and replied to me): use the one that was tapped.
+const gistPerson = (id, list) => ((_gist && _gist[list === 'replies' ? 'replies' : 'answers'].find(p => p.id === id)) || null);
 const gistMatched = (id) => matchedUsers.some(u => u && u.id === id);
 const gistIcon = (n) => `<svg class="i" aria-hidden="true"><use href="#i-${n}"/></svg>`;
 
@@ -85,9 +95,9 @@ function renderGist() {
     return;
   }
   const replies = g.replies.length ? `<h2 class="sec-title">Replies to you</h2>${g.replies.map(p => `
-    <article class="gist-item" data-id="${escHtml(p.id)}"><span class="gist-cloth" data-cloth="${Cloth.of(p)}" aria-hidden="true"></span><div class="gist-main">
+    <article class="gist-item" data-list="replies" data-id="${escHtml(p.id)}"><span class="gist-cloth" data-cloth="${Cloth.of(p)}" aria-hidden="true"></span><div class="gist-main">
       <p class="gist-about">${escHtml(p.question)}</p><p class="gist-text">${escHtml(p.reply)}</p>
-      <div class="gist-row">${gistNameHtml(p)}</div>
+      <div class="gist-row">${gistNameHtml(p)}<button type="button" class="btn btn-ghost btn-icon gist-flag" data-gist="report" aria-label="Report ${escHtml(p.name)}">${gistIcon('flag')}</button></div>
       <div class="gist-acts"><button type="button" class="btn btn-secondary" data-gist="pass">Not for me</button><button type="button" class="btn btn-primary" data-gist="likeback">Like back</button></div>
     </div></article>`).join('')}` : '';
   const list = g.answers.map(p => {
@@ -110,26 +120,25 @@ function gistSignedIn() {
 }
 // Anything the server refused, said once in its own words.
 function gistRefused(r, errorEl) {
-  if (r.code === 'new_question') { closeSheetDialog('gistSheet'); showToast('There’s a new question now.', 'info'); loadGist(); return; }
   const text = r.error || 'That didn’t go through. Check your internet and try again.';
   if (errorEl) errorEl.textContent = text; else showToast(text, 'error');
 }
 
-function gistTextSheet({ title, sub, quote, value = '', action, send }) {
+function gistTextSheet({ title, sub, quote, value = '', action, send, draft, onClose }) {
   const { close } = openSheetDialog({
-    id: 'gistSheet', title, sub, focus: '#gistInput',
-    body: `${quote ? `<p class="gist-quote">${escHtml(quote)}</p>` : ''}<textarea class="textarea" id="gistInput" rows="3" maxlength="${GIST_MAX_TEXT}" aria-label="${escHtml(title)}" aria-describedby="gistError"></textarea>
+    id: 'gistSheet', title, sub, focus: '#gistInput', onClose,
+    body: `${quote ? `<p class="gist-quote"><span>${escHtml(quote)}</span></p>` : ''}<textarea class="textarea" id="gistInput" rows="3" maxlength="${GIST_MAX_TEXT}" aria-label="${escHtml(title)}" aria-describedby="gistError"></textarea>
       <p class="field-hint"><span id="gistCount">0</span>/${GIST_MAX_TEXT}</p><p class="field-error" id="gistError" role="alert"></p>`,
     foot: `<button type="button" class="btn btn-primary btn-lg btn-block" id="gistSend">${escHtml(action)}</button>`
   });
   const input = document.getElementById('gistInput'), btn = document.getElementById('gistSend'), error = document.getElementById('gistError');
   const count = () => { document.getElementById('gistCount').textContent = input.value.length; btn.disabled = input.value.trim().length < 2; };
-  input.value = value; count();
-  input.addEventListener('input', () => { error.textContent = ''; count(); });
+  input.value = _gistDrafts.get(draft) || value; count();
+  input.addEventListener('input', () => { error.textContent = ''; _gistDrafts.set(draft, input.value); count(); });
   btn.addEventListener('click', async () => {
     btn.disabled = true; btn.textContent = 'Sending…';
     let r; try { r = await send(input.value.trim()); } catch (_) { r = {}; }
-    if (r.ok) { close(); return; }
+    if (r.ok) { _gistDrafts.delete(draft); close(); return; }
     btn.disabled = false; btn.textContent = action;
     if (!r.handled) gistRefused(r, error);
   });
@@ -137,11 +146,12 @@ function gistTextSheet({ title, sub, quote, value = '', action, send }) {
 
 function writeGist() {
   if (!gistSignedIn()) return;
+  const { day, question, hidden } = _gist;
   gistTextSheet({
-    title: _gist.question, sub: 'People see it here and on your Discover card.', value: (_gist.mine && _gist.mine.text) || '', action: 'Share my answer',
+    title: question, draft: 'answer' + day, sub: hidden ? 'Incognito is on, so only people you’ve liked will see it.' : 'People see it here and on your Discover card.', value: (_gist.mine && _gist.mine.text) || '', action: 'Share my answer',
     send: async (text) => {
-      const r = await gistRequest('POST', '/gist/answer', { day: _gist.day, text });
-      if (r.ok) { _gist.mine = r.mine; currentUser.gist = { question: _gist.question, answer: r.mine.text }; saveToStorage(); renderGist(); showToast('Your answer is up.', 'success'); }
+      const r = await gistRequest('POST', '/gist/answer', { day, text });
+      if (r.ok) { if (_gist && _gist.day === day) _gist.mine = r.mine; currentUser.gist = { question, answer: r.mine.text }; saveToStorage(); renderGist(); showToast('Your answer is up.', 'success'); }
       return r;
     }
   });
@@ -161,8 +171,9 @@ function recordGist() {
   if (!navigator.mediaDevices || typeof MediaRecorder === 'undefined') { showToast('This phone can’t record here. Write your answer instead.', 'info'); return; }
   let rec = null, stream = null, timer = null, blob = null, seconds = 0, gone = false, url = '';
   const letGo = () => { clearInterval(timer); if (stream) stream.getTracks().forEach(t => t.stop()); stream = null; };
+  const { day, question, hidden } = _gist;
   const { close } = openSheetDialog({
-    id: 'gistSheet', title: _gist.question, sub: `Say it in ${GIST_MAX_SECONDS} seconds or less.`,
+    id: 'gistSheet', title: question, sub: hidden ? 'Incognito is on, so only people you’ve liked will hear it.' : `Say it in ${GIST_MAX_SECONDS} seconds or less.`,
     body: `<div class="gist-rec"><button type="button" class="gist-rec-btn" id="gistRec" aria-label="Start recording">${gistIcon('mic')}</button><p id="gistRecTime" aria-live="off">0:00</p><audio id="gistRecAudio" controls hidden></audio></div><p class="field-error" id="gistError" role="alert"></p>`,
     foot: '<button type="button" class="btn btn-primary btn-lg btn-block" id="gistSend" disabled>Share my answer</button>',
     onClose: () => { gone = true; try { if (rec && rec.state !== 'inactive') rec.stop(); } catch (_) {} letGo(); if (url) URL.revokeObjectURL(url); }
@@ -204,9 +215,9 @@ function recordGist() {
       // Named plainly: the media host reads the kind of file from its name.
       const file = new File([blob], /mp4/.test(blob.type) ? 'gist.mp4' : 'gist.webm', { type: blob.type });
       const audioUrl = await uploadDirectToCloudinary(file, 'voicenotes', 'video');
-      r = await gistRequest('POST', '/gist/answer', { day: _gist.day, audioUrl, seconds });
+      r = await gistRequest('POST', '/gist/answer', { day, audioUrl, seconds });
     } catch (_) {}
-    if (r.ok) { _gist.mine = r.mine; delete currentUser.gist; saveToStorage(); close(); renderGist(); showToast('Your answer is up.', 'success'); return; }
+    if (r.ok) { if (_gist && _gist.day === day) _gist.mine = r.mine; delete currentUser.gist; saveToStorage(); close(); renderGist(); showToast('Your answer is up.', 'success'); return; }
     send.disabled = false; btn.disabled = false; send.textContent = 'Share my answer'; gistRefused(r, error);
   });
 }
@@ -238,6 +249,7 @@ async function gistLike(person) {
   if (r && r.limited) { closeSheetDialog('gistSheet'); setTimeout(() => openPaywall('swipe_limit'), 300); }
   return { handled: true, success: false };
 }
+const newGistId = () => [...crypto.getRandomValues(new Uint8Array(12))].map(b => b.toString(16).padStart(2, '0')).join('');
 function gistNewMatch(person) {
   triggerMatchPopup({ ...person, photos: [person.image].filter(Boolean) });
   getBackendAuthHeaders().then(headers => fetch(BACKEND_URL + '/fcm/new-match', { method: 'POST', headers, body: JSON.stringify({ matchedUserId: person.id }) })).catch(() => {});
@@ -247,19 +259,23 @@ function replyGist(person) {
   if (!gistSignedIn()) return;
   const matched = gistMatched(person.id), first = String(person.name).trim().split(/\s+/)[0];
   let isNew = false;
+  const day = _gist.day, rid = newGistId(); // one send, however many tries
   gistTextSheet({
+    draft: 'reply' + person.id,
+    // A match made here is celebrated even if the reply itself didn't get through.
+    onClose: () => { if (isNew) { isNew = false; gistNewMatch(person); } },
     title: `Reply to ${first}`, sub: matched ? 'It goes to your chat.' : person.liked ? `${first} sees it in Gist.` : `This also likes ${first}. If they like you back, you can chat.`,
     quote: person.text || 'Voice answer', action: matched || person.liked ? 'Send reply' : 'Like and send',
     send: async (text) => {
       if (!matched && !person.liked) {
         const l = await gistLike(person);
         if (!l.success) return l;
-        person.liked = true; isNew = l.matched;
+        person.liked = true; isNew = l.matched === true;
       }
-      const r = await gistRequest('POST', '/gist/reply', { day: _gist.day, to: person.id, text });
+      const r = await gistRequest('POST', '/gist/reply', { day, to: person.id, text, rid });
       if (r.ok) {
         person.replied = true; renderGist();
-        if (isNew) gistNewMatch(person); else showToast(r.matched ? 'Sent to your chat.' : `${first} will see your reply.`, 'success');
+        if (!isNew) showToast(r.matched ? 'Sent to your chat.' : `${first} will see your reply.`, 'success');
       }
       return r;
     }
@@ -267,7 +283,15 @@ function replyGist(person) {
 }
 
 async function answerGistReply(person, like) {
-  const drop = () => { _gist.replies = _gist.replies.filter(p => p !== person); renderGist(); updateGistBadge(); };
+  const drop = () => { _gist.replies = _gist.replies.filter(p => p.id !== person.id);
+    if (!like) _gist.answers = _gist.answers.filter(p => p.id !== person.id); else _gist.answers.forEach(p => { if (p.id === person.id) p.liked = true; });
+    renderGist(); updateGistBadge(); };
+  if (_gistDeciding.has(person.id)) return;
+  _gistDeciding.add(person.id);
+  try { await decideGistReply(person, like, drop); } finally { _gistDeciding.delete(person.id); }
+}
+const _gistDeciding = new Set(); // one answer per person: the first tap counts
+async function decideGistReply(person, like, drop) {
   if (!like) {
     const r = await recordSwipeInBackend(person.id, 'pass');
     if (r && r.success) { gistDecided(person.id); drop(); }
@@ -282,8 +306,8 @@ async function answerGistReply(person, like) {
 document.addEventListener('click', (e) => {
   const btn = e.target.closest && e.target.closest('#gistScreen [data-gist]');
   if (!btn || btn.disabled) return;
-  const act = btn.dataset.gist, person = gistPerson(btn.closest('.gist-item')?.dataset.id);
-  if (act === 'reload') return void loadGist();
+  const item = btn.closest('.gist-item'), act = btn.dataset.gist, person = item && gistPerson(item.dataset.id, item.dataset.list);
+  if (act === 'reload') return void loadGist(true);
   if (act === 'email') return void openEmailCodeModal();
   if (act === 'write') return void writeGist();
   if (act === 'record') return void recordGist();
@@ -303,4 +327,11 @@ async function openGistProfile(person) {
   openProfileDetailSheet(person.id, null, { profile: { ...person, ...(full || {}), id: person.id, photos: (full && full.photos) || [person.image].filter(Boolean) }, hideActions: true });
 }
 
+// A notification about Gist or a friend's note opens the right place.
+function openFromPush(type) {
+  if (type === 'gist_reply') { _gistAt = 0; switchTab('gist'); return true; }
+  if (type === 'padi_note') { switchTab('profile'); loadPadi(true); setTimeout(() => document.getElementById('padiTitle')?.scrollIntoView({ block: 'start' }), 400); return true; }
+  return false;
+}
+window.openFromPush = openFromPush;
 window.loadGist = loadGist; window.updateGistBadge = updateGistBadge; window.stopGistAudio = stopGistAudio;

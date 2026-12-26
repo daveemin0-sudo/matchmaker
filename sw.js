@@ -8,7 +8,7 @@
    - Images, fonts, icons: from the phone first, the network only when missing.
    - Everything else (Firebase, the backend, other sites): never touched here.
    ------------------------------------------------------------------ */
-const SW_VERSION = "v197.0";
+const SW_VERSION = "v198.0";
 const CACHE_NAME = `hmbs-${SW_VERSION}`;
 const V = SW_VERSION.slice(1);
 
@@ -147,6 +147,14 @@ self.addEventListener("notificationclick", (event) => {
   const notifData = event.notification.data || {};
   if (notifData.test === '1') {
     event.waitUntil(clients.openWindow ? clients.openWindow(self.location.origin + '/') : Promise.resolve());
+    return;
+  }
+  if (notifData.type === "gist_reply" || notifData.type === "padi_note") {
+    event.waitUntil(clients.matchAll({ type: "window", includeUncontrolled: true }).then((open) => {
+      const app = open.find(c => c.url.startsWith(self.location.origin) && "focus" in c);
+      if (app) { app.postMessage({ type: "OPEN_FROM_PUSH", open: notifData.type }); return app.focus(); }
+      return clients.openWindow ? clients.openWindow(self.location.origin + "/#open/" + notifData.type) : undefined;
+    }));
     return;
   }
   const partnerId = notifData.callerId || notifData.matchId;

@@ -23,7 +23,7 @@ const day = () => gist.dayOf(Date.now());
 const say = (who, text, extra = {}) => h.request('POST', '/gist/answer', { day: day(), text, ...extra }, who);
 const see = async (who) => (await h.request('GET', '/gist', undefined, who)).json;
 const like = (who, targetUserId, action = 'like') => h.request('POST', '/swipes/record', { targetUserId, action }, who);
-const reply = (who, to, text) => h.request('POST', '/gist/reply', { day: day(), to, text }, who);
+const reply = (who, to, text, rid) => h.request('POST', '/gist/reply', { day: day(), to, text, ...(rid ? { rid } : {}) }, who);
 const find = (prefix) => [...store.entries()].filter(([k]) => k.startsWith(prefix));
 
 test('the question changes at 6 pm in Lagos, the same for everyone, and none repeats within the list', () => {
@@ -95,8 +95,12 @@ test('a reply needs a like, waits for them, and becomes the first message when t
   assert.equal(find('gist_replies/').length, 0); assert.equal((await see(ada)).replies.length, 0);
   // Already matched: a reply goes straight to the chat, and a retry does not write it twice.
   assert.equal((await say(tunde, 'Mine, obviously.')).status, 200);
-  assert.equal((await reply(ada, 'tunde', 'Prove it.')).json.matched, true); await reply(ada, 'tunde', 'Prove it.');
+  const rid = 'a1b2c3d4e5f6a7b8';
+  assert.equal((await reply(ada, 'tunde', 'Prove it.', rid)).json.matched, true); await reply(ada, 'tunde', 'Prove it.', rid);
   assert.equal(find('matches/ada_tunde/messages/').length, 2);
+  await reply(ada, 'tunde', 'And bring some.');
+  const texts = find('matches/ada_tunde/messages/').map(([, m]) => m.text).join('|');
+  assert.match(texts, /Prove it\.[\s\S]*And bring some\./, 'a second reply never replaces the first');
 });
 
 test('passing on a reply removes it; blocking stops it; nobody replies to an answer that is gone', async () => {
@@ -134,4 +138,67 @@ test('a report is about the profile that was open, never the top card or the las
   require('node:vm').runInContext(fn('openReportFromDetailSheet') + ';openReportFromDetailSheet("ada")', ctx);
   assert.equal(about.id, 'ada'); assert.equal(about.name, 'Ada');
   assert.match(fn('reportUser'), /let partner = target && target\.id \? target : null;\n  if \(!partner && appState\.currentScreen === 'chat'/);
+});
+
+test('one waiting reply per person, with nothing personal in the notification; reports keep the words', async () => {
+  const ada = member('ada'), tunde = member('tunde', { gender: 'male' });
+  await say(ada, 'Party jollof.'); await like(tunde, 'ada');
+  const rid = 'ffffeeeeddddcccc';
+  assert.equal((await reply(tunde, 'ada', 'Whose party?', rid)).status, 200);
+  assert.equal((await reply(tunde, 'ada', 'Whose party?', rid)).status, 200, 'a retry of the same send');
+  assert.equal((await reply(tunde, 'ada', 'Answer me')).json.code, 'waiting');
+  assert.equal(find('gist_replies/').length, 1); assert.equal(find('gist_replies/')[0][1].text, 'Whose party?');
+  await h.request('POST', '/reports', { reportedUserId: 'tunde', reason: 'harassment' }, ada);
+  assert.equal(find('reports/')[0][1].gistReplies[0].text, 'Whose party?');
+  const src = require('node:fs').readFileSync(require('node:path').join(__dirname, '../webhook-server/gist.js'), 'utf8');
+  assert.match(src, /title: 'Someone replied to your gist'/);
+});
+
+test('an old pass wears off in Gist as it does in Discover', async () => {
+  const ada = member('ada'), tunde = member('tunde', { gender: 'male' });
+  await say(ada, 'Party jollof.'); await say(tunde, 'Mine.');
+  const ago = (days) => ({ toMillis: () => Date.now() - days * 864e5 });
+  store.set('swipes/p1', { fromUserId: 'ada', toUserId: 'tunde', action: 'pass', timestamp: ago(3) });
+  assert.equal((await see(ada)).answers.length, 0);
+  store.set('swipes/p1', { fromUserId: 'ada', toUserId: 'tunde', action: 'pass', timestamp: ago(30) });
+  assert.equal((await see(ada)).answers.length, 1);
+  await like(tunde, 'ada'); await reply(tunde, 'ada', 'Whose party?');
+  assert.equal((await see(ada)).replies.length, 1, 'his reply is not lost');
+  store.set('swipes/p1', { fromUserId: 'ada', toUserId: 'tunde', action: 'pass', unmatched: true, timestamp: ago(30) });
+  assert.equal((await see(ada)).replies.length, 0, 'unmatched stays away');
+});
+
+test('a like back at the same moment never strands the reply', async () => {
+  for (let i = 0; i < 20; i++) {
+    h.reset();
+    const ada = member('ada'), tunde = member('tunde', { gender: 'male' });
+    await say(ada, 'Party jollof.'); await like(tunde, 'ada');
+    await Promise.all([reply(tunde, 'ada', 'Whose party?'), new Promise(r => setTimeout(r, i % 7)).then(() => like(ada, 'tunde'))]);
+    await new Promise(r => setTimeout(r, 15));
+    assert.equal(find('matches/ada_tunde/messages/').length, 1, 'timing ' + i); assert.equal(find('gist_replies/').length, 0);
+  }
+});
+
+test('many answers from people who do not suit never hide the ones who do; age range counts', async () => {
+  const me = member('me', { gender: 'male' }, { interestedIn: 'women' });
+  await say(member('w1', { age: 24 }), 'hello one'); await say(member('w2', { age: 41 }), 'hello two');
+  for (let i = 0; i < 90; i++) store.set(`gist_answers/${day()}_m${i}`, { day: day(), uid: 'm' + i, text: 'hi', atMs: Date.now() + i, gender: 'male', age: 25, wants: 'women' });
+  assert.deepEqual((await see(me)).answers.map(a => a.id).sort(), ['w1', 'w2']);
+  assert.deepEqual((await h.request('GET', '/gist?minAge=18&maxAge=30', undefined, me)).json.answers.map(a => a.id), ['w1']);
+});
+
+test('insults and hidden contact details are refused; normal words are not', () => {
+  for (const bad of ['You are a stupid ashawo', 'my ig is ada_lagos', 'Add me on snap: adalagos', 'zero eight zero three one two three four', 'find ada.lagos_1', 'insta adalagos']) assert.ok(gist.checkText(bad).error, bad);
+  for (const ok of ['Oh snap, my mum cooks better', 'One plate, two meats, three friends', 'I dey for you', 'Big big jollof', 'We ate at five, then at seven', 'This is not a debate.']) assert.equal(gist.checkText(ok).error, undefined, ok);
+});
+
+test('sending just after 6 pm still works; much later it says so', async () => {
+  const real = Date.now, turn = gist.endsAt(gist.dayOf(real()));
+  const ada = member('ada'), old = gist.dayOf(real());
+  try {
+    Date.now = () => turn + 5 * 60000;
+    assert.equal((await h.request('POST', '/gist/answer', { day: old, text: 'typed at 5:59' }, ada)).status, 200);
+    Date.now = () => turn + 20 * 60000;
+    const late = await h.request('POST', '/gist/answer', { day: old, text: 'too late' }, ada); assert.equal(late.json.code, 'new_question', JSON.stringify(late.json));
+  } finally { Date.now = real; }
 });

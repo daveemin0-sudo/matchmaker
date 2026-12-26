@@ -2561,8 +2561,8 @@ app.post('/reports', requireAuth, async (req, res) => {
     // View once media this person sent the reporter is kept for the safety team, not deleted.
     const evidence = await keepViewOnceEvidence(reporterId, reportedUserId).catch(() => []);
     if (evidence.length) await reportRef.set({ viewOnceEvidence: evidence }, { merge: true }).catch(() => {});
-    const gistSaid = await gist.evidence(reportedUserId).catch(() => null);
-    if (gistSaid) await reportRef.set({ gistAnswer: gistSaid }, { merge: true }).catch(() => {});
+    const gistSaid = await gist.evidence(reportedUserId, reporterId).catch(() => null);
+    if (gistSaid) await reportRef.set(gistSaid, { merge: true }).catch(() => {});
     const padiSaid = await padi.evidence(reportedUserId).catch(() => []);
     if (padiSaid.length) await reportRef.set({ padiNotes: padiSaid }, { merge: true }).catch(() => {});
     await updateReportCase(reportedUserId, req).catch(err => console.error('report case update failed:', err.message));
@@ -5550,7 +5550,8 @@ app.get('/admin/report-cases', requireAuth, requireAdmin, async (req, res) => {
       const reports = rs.docs.map(d => ({ id: d.id, ...d.data() }))
         .filter(r => (Number(r.createdAtMs) || Date.now()) > since)
         .sort((a, b) => (b.createdAtMs || 0) - (a.createdAtMs || 0)).slice(0, 8)
-        .map(r => ({ id: r.id, reason: r.reason, details: r.details || '', reporterId: r.reporterId || r.reportedBy || '', trust: r.trust ?? null, createdAt: Number(r.createdAtMs) || null, status: r.status, evidence: Array.isArray(r.viewOnceEvidence) ? r.viewOnceEvidence : [] }));
+        .map(r => ({ id: r.id, reason: r.reason, details: r.details || '', reporterId: r.reporterId || r.reportedBy || '', trust: r.trust ?? null, createdAt: Number(r.createdAtMs) || null, status: r.status, evidence: Array.isArray(r.viewOnceEvidence) ? r.viewOnceEvidence : [],
+          gistAnswer: r.gistAnswer || null, gistReplies: Array.isArray(r.gistReplies) ? r.gistReplies : [], padiNotes: Array.isArray(r.padiNotes) ? r.padiNotes : [] }));
       const p = pub.exists ? pub.data() : {};
       const strikes = countStrikes(await memberActions(c.uid));
       const suggestedRule = ruleFromReasons(c.reasons || {});
@@ -5909,7 +5910,7 @@ app.post('/admin/security/alerts/ack', requireAuth, requireAdmin, async (req, re
 let _healthProbeAt = 0;
 const gist = gistFeature.install(app, {
   db, admin, requireAuth, rateLimit, limited: persistentRateLimit, needsEmailCode, emailUnverified, photoLink, serverOrigin,
-  clothOf: (d) => (CLOTH_CODE.test(d.cloth || '') ? d.cloth : ''), incognitoOn, wantsFor, gendersFor: GENDERS_FOR,
+  clothOf: (d) => (CLOTH_CODE.test(d.cloth || '') ? d.cloth : ''), incognitoOn, wantsFor, gendersFor: GENDERS_FOR, swipeMillis,
   cloudinaryCloud: CLOUDINARY ? CLOUDINARY.cloud : '', deleteHostedMedia, sendPushToUser, memberName
 });
 

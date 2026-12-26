@@ -130,6 +130,7 @@ function createHarness({ port, env = {} }) {
           const prev = opts && opts.merge ? (store.get(ref._key) || {}) : {};
           store.set(ref._key, { ...prev, ...data });
         },
+        delete: (ref) => { wrote = true; store.delete(ref._key); },
       }));
       txQueue = run.catch(() => {});
       return run;

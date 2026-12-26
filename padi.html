@@ -74,7 +74,7 @@
         fetch(API + '/padi/page/' + encodeURIComponent(code)).then(function (r) { return r.json().then(function (d) { return { status: r.status, d: d }; }); }).then(function (r) {
           if (!r.d.success) { stop(r.status === 404 ? 'This link has expired' : 'That didn’t load', r.d.error || 'Please try again.'); return; }
           friend = r.d.name;
-          Cloth.paint($('cloth'), Cloth.of({ id: r.d.id, cloth: r.d.cloth }), 58);
+          Cloth.paint($('cloth'), Cloth.of({ cloth: r.d.cloth }), 58);
           if (r.d.image) { $('face').src = r.d.image; $('face').hidden = false; $('face').onerror = function () { $('face').hidden = true; }; }
           $('title').textContent = 'Say something about ' + friend;
           $('lead').textContent = 'One line from you, for ' + friend + '’s dating profile. Be honest. Be funny. Be kind.';

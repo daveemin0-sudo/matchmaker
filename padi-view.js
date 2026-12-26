@@ -42,7 +42,7 @@ function renderPadi() {
         <div class="padi-acts"><span class="padi-state">${n.shown ? 'On your profile' : 'Only you can see this'}</span>
           <button type="button" class="btn btn-sm btn-ghost" data-padi="delete" aria-label="Delete ${escHtml(n.name)}’s note">Delete</button>
           <button type="button" class="btn btn-sm ${n.shown ? 'btn-secondary' : 'btn-primary'}" data-padi="${n.shown ? 'hide' : 'show'}">${n.shown ? 'Hide' : 'Show it'}</button></div></div>`).join('')
-    + `<button type="button" class="btn btn-primary btn-lg btn-block" data-padi="ask">${notes.length ? 'Ask another friend' : 'Ask a friend'}</button>`;
+    + `<button type="button" class="btn btn-secondary btn-lg btn-block" data-padi="ask">${notes.length ? 'Ask another friend' : 'Ask a friend'}</button>`;
 }
 
 async function askPadi(renew) {

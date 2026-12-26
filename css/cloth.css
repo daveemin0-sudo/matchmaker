@@ -44,6 +44,7 @@ html[data-theme="light"] .profile-card { border: 1px solid var(--border); }
 .profile-card .card-info {
   position: relative; flex: none; gap: 4px; padding: 12px 20px 88px; background: var(--surface); color: var(--text) !important;
 }
+.profile-card .card-info h2 { display: flex; min-width: 0; } .profile-card .card-info h2.is-long { font-size: 1.75rem !important; letter-spacing: -.04em; } .profile-card .card-info .mc-age { flex: none; }
 .profile-card .card-info h2 { font-size: 2.625rem; line-height: 1.1; letter-spacing: -.05em; color: var(--text) !important; text-shadow: none; }
 .profile-card .card-info .card-meta, .profile-card .card-bio { color: var(--text-2) !important; }
 .profile-card .card-info .card-meta { font-size: .9375rem; text-shadow: none; }
@@ -75,8 +76,17 @@ html[data-theme="light"] .profile-card { border: 1px solid var(--border); }
 .my-card-sm .card-info h2 { font-size: 1.6rem !important; } .my-card .card-bio { color: var(--text-2) !important; }
 .my-card .card-tags .chip { color: var(--text) !important; background: var(--surface-raised) !important; }
 
-@media (max-height: 700px) { .card-cloth { height: 24px; } .profile-card .card-info h2 { font-size: 2rem; } #discoveryScreen .card-says { display: none; } }
-@media (max-height: 620px) { #discoveryScreen .card-info { padding: 8px 18px 78px; } .action-row { margin-top: -72px; } .action-row .circ-btn { height: 52px; } }
+/* Short phones: the face first. One line of words (what they said, or else what they do), a
+   narrow cloth, and no "add photos" strip taking room from the photo. */
+@media (max-height: 700px) and (orientation: portrait) {
+  .card-cloth { height: 14px; } .profile-nudge { display: none; }
+  #discoveryScreen .card-info { padding: 6px 18px 70px; gap: 1px; }
+  .profile-card .card-info h2 { font-size: 1.75rem; }
+  #discoveryScreen .card-info:has(.card-says) .card-meta, #discoveryScreen .card-says small { display: none; }
+  #discoveryScreen .card-says { margin: 0; } .card-says q { -webkit-line-clamp: 1; font-size: 1rem; }
+  .action-row { margin-top: -66px; padding-bottom: 10px; } .action-row .circ-btn { height: 50px; }
+  .card-photo { object-position: 50% 24%; }
+}
 @media (max-width: 349px) { .action-row { padding-inline: 20px; } .action-row-inner { gap: 8px; } .action-row .btn-pass, .action-row .btn-super { width: 52px; } .bottom-nav .nav-tab .nav-label { font-size: .8125rem; } }
 /* A phone on its side: the photo on the left, the words and buttons on the right. */
 @media (orientation: landscape) and (max-height: 480px) {
@@ -172,7 +182,7 @@ body.keyboard-open .chat-weave, body.keyboard-visible .chat-weave { height: 8px;
 .gist-play { width: 48px; height: 48px; flex: none; border-radius: 50%; display: grid; place-items: center; background: #0B6B4A; color: #fff; } .gist-voice.is-on .gist-play { background: #D4134F; }
 .gist-wave { flex: 1; min-width: 0; height: 32px; display: flex; align-items: center; gap: 4px; overflow: hidden; } .gist-wave i { flex: none; width: 4px; border-radius: 2px; background: currentColor; opacity: .7; }
 .gist-sk { height: 104px; margin: 16px 20px 0; border-radius: 20px; }
-.gist-quote { margin: 0 0 12px; padding: 14px 16px; border-radius: 18px; background: #F6B21B; color: #000; font-family: var(--font-heading); font-weight: 700; font-size: 1.125rem; line-height: 1.3; overflow-wrap: anywhere; } .gist-quote.gist-quote { display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+.gist-quote { margin: 0 0 12px; padding: 14px 16px; border-radius: 18px; background: #F6B21B; color: #000; font-family: var(--font-heading); font-weight: 700; font-size: 1.125rem; line-height: 1.3; overflow-wrap: anywhere; } .gist-quote > span { display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
 .gist-rec { display: flex; flex-direction: column; align-items: center; gap: 12px; padding: 12px 0; font-weight: 600; } .gist-rec p { margin: 0; font-variant-numeric: tabular-nums; } .gist-rec audio { width: 100%; }
 .gist-rec-btn { width: 96px; height: 96px; border: 0; border-radius: 50%; background: #D4134F; color: #fff; display: grid; place-items: center; } .gist-rec-btn .i { width: 36px; height: 36px; } .gist-rec-btn.is-on { box-shadow: 0 0 0 10px rgba(212, 19, 79, .28); }
 .nav-count-badge.is-dot { min-width: 10px; width: 10px; height: 10px; padding: 0; }
@@ -189,3 +199,46 @@ body.keyboard-open .chat-weave, body.keyboard-visible .chat-weave { height: 8px;
 .padi-mine { margin-bottom: 16px; } .padi-mine .padi-note { margin: 0; }
 .padi-acts { display: flex; align-items: center; gap: 6px; padding: 8px 0 0; } .padi-acts .btn { min-height: 44px; } .padi-state { flex: 1; font-size: .875rem; color: var(--text-2); }
 .padi-empty { margin: 0 0 14px; color: var(--text-2); }
+
+/* ---------- One gold, the same as the Gist and Super Like ---------- */
+html[data-palette="midnight"]:not([data-scene]), html[data-palette="midnight"]:not([data-scene]) [data-theme="dark"] { --gold: #F6B21B; --gold-text: #F6B21B; --gold-soft: rgba(246, 178, 27, .16); }
+html[data-palette="midnight"][data-theme="light"]:not([data-scene]), html[data-palette="midnight"]:not([data-scene]) [data-theme="light"] { --gold: #F6B21B; --gold-text: #7A4E00; --gold-soft: rgba(246, 178, 27, .2); }
+
+/* ---------- Welcome: the cloth is woven across the top, step by step ---------- */
+.wiz-cloth { flex: none; height: 64px; background: var(--surface); overflow: hidden; }
+.wiz-cloth-fill { height: 100%; }
+.wiz-progress { text-align: center; } .wiz-step-label { font-size: .9375rem; color: var(--text-2); }
+.ob-step { padding-top: 28px; }
+.ob-step .wiz-title { font-size: clamp(2.125rem, 10.5vw, 3rem); line-height: 1; letter-spacing: -.05em; text-wrap: balance; overflow-wrap: anywhere; }
+.ob-step .wiz-sub { font-size: 1.0625rem; margin-top: -8px; }
+.ob-step .choice-grid .choice, .ob-step .choice-list .choice { min-height: 60px; border-width: 2px; border-radius: 20px; font-size: 1.0625rem; font-weight: 700; }
+.ob-step .choice[aria-checked="true"] { background: var(--text); color: var(--bg); border-color: var(--text); }
+.ob-step .choice[aria-checked="true"] .i { color: inherit; }
+.ob-step .chip-choice { min-height: 48px; padding: 0 18px; font-size: 1rem; font-weight: 700; } .ob-step .chip-choice[aria-pressed="true"] { background: #F6B21B; color: #000; border-color: #F6B21B; }
+.ob-step .input, .ob-step .textarea { min-height: 58px; border-radius: 18px; font-size: 1.125rem; }
+.ob-card-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; } .ob-card-head .field-label { margin: 0; } .ob-card-head .btn { min-height: 44px; }
+.my-card-sm { max-width: 270px; } .my-card-sm .card-cloth { height: 20px; } .my-card-sm .card-tags { display: none; }
+@media (prefers-reduced-motion: no-preference) { .wiz-cloth-fill { transition: width .5s cubic-bezier(.2, .8, .2, 1); } }
+@media (max-height: 620px) { .wiz-cloth { height: 40px; } .ob-step { padding-top: 18px; } }
+
+/* ---------- Voice call: the cloth you share, and their face ---------- */
+.call-weave { position: absolute; inset: 0 0 auto; height: 44%; }
+#voiceCallOverlay { background: #000; }
+#voiceCallOverlay .call-type-label { padding: 6px 12px; border-radius: 16px; background: #000; color: #fff; } #voiceCallOverlay .call-icon-btn { background: #000; }
+#voiceCallOverlay .call-content { position: relative; justify-content: flex-start; padding-top: calc(44vh - 172px); }
+#voiceCallOverlay .call-avatar { flex: none; width: 176px; height: 208px; border: 6px solid #000; border-radius: 40px; background: #6B1037; color: #fff; }
+#voiceCallOverlay .call-avatar img { object-position: 50% 20%; border-radius: 34px; }
+#voiceCallOverlay .call-name { font-size: clamp(2.5rem, 13vw, 3.75rem); line-height: 1; letter-spacing: -.055em; }
+@media (max-height: 620px) { #voiceCallOverlay .call-content { padding-top: calc(44vh - 150px); } #voiceCallOverlay .call-avatar { width: 128px; height: 150px; border-radius: 30px; } #voiceCallOverlay .call-avatar img { border-radius: 24px; } }
+
+/* ---------- Membership: why first, then the price ---------- */
+#paywallModal .paywall-reason { margin: 0 calc(-1 * var(--s-4)); padding: 20px var(--s-4) 22px; background: #F6B21B; color: #000 !important; font-family: var(--font-heading); font-weight: 800; font-size: 1.75rem; line-height: 1.08; letter-spacing: -.04em; text-wrap: balance; }
+#paywallModal .sheet-body { padding-top: 0; }
+#paywallModal .level-perks li { font-size: 1.0625rem; } #paywallModal .plan { border-width: 2px; border-radius: 20px; } #paywallModal .plan-price { letter-spacing: -.04em; }
+.compare-wrap > summary { min-height: 48px; display: flex; align-items: center; font-weight: 700; cursor: pointer; text-decoration: underline; text-underline-offset: 4px; list-style: none; } .compare-wrap > summary::-webkit-details-marker { display: none; }
+
+/* ---------- Chat list: faces the same shape as everywhere else ---------- */
+.convo-item .avatar, .convo-avatar { border-radius: 18px !important; } .convo-item .avatar img, .convo-avatar img { border-radius: inherit; object-position: 50% 20%; }
+.convo-swipe-wrapper .convo-avatar-wrap { width: 60px; height: 60px; padding: 5px; border-radius: 20px; } .convo-swipe-wrapper .convo-avatar { width: 50px; height: 50px; border-radius: 15px !important; box-shadow: 0 0 0 2px var(--bg); }
+.tile-avatar, .tile-avatar img { border-radius: 20px; } .tile-avatar.tile-avatar.is-cloth { border: 0 !important; padding: 5px !important; box-sizing: border-box; } .tile-avatar.is-cloth img { border-radius: 15px; box-shadow: 0 0 0 2px var(--bg); object-position: 50% 20%; }
+@media (max-width: 349px) { .profile-card .card-info h2.is-long { font-size: 1.375rem !important; } }
