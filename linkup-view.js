@@ -20,7 +20,7 @@ function linkupDay(ms) {
 }
 
 function linkupCardHtml(msg, msgId, partner, press) {
-  const p = msg.linkup, me = meForCloth(), her = escHtml(linkupFirst(partner && partner.name));
+  const p = msg.linkup, me = { id: myMemberId() }, her = escHtml(linkupFirst(partner && partner.name));
   const mine = p.in.includes(me.id), theirs = p.in.some(id => id !== me.id), both = mine && theirs;
   const past = p.atMs < Date.now(), live = p.state === 'open' && !past;
   const note = p.state === 'moved' ? 'Changed. The new plan is below.'
@@ -101,7 +101,7 @@ function openLinkup(from) {
 }
 
 async function answerLinkup(msg, act, card) {
-  const to = appState.currentChatId, partner = linkupPartner(to), her = linkupFirst(partner && partner.name), me = meForCloth().id;
+  const to = appState.currentChatId, partner = linkupPartner(to), her = linkupFirst(partner && partner.name), me = myMemberId();
   if (act === 'out' && msg.linkup.in.includes(me) && !(await confirmDialog({ title: 'Call it off?', message: `We’ll tell ${her} in the chat.`, confirmLabel: 'Call it off', cancelLabel: 'Keep it' }))) return;
   const buttons = card.querySelectorAll('button'); buttons.forEach(b => { b.disabled = true; });
   let r; try { r = await gistRequest('POST', '/linkup/answer', { to, id: msg.firestoreId || msg.id, answer: act }); } catch (_) { r = {}; }

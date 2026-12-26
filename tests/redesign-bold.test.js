@@ -9,7 +9,7 @@ const read = (f) => fs.readFileSync(path.join(__dirname, '..', f), 'utf8');
 test('the new look loads last and its font is self-hosted and cached offline', () => {
   const html = read('index.html');
   const links = [...html.matchAll(/<link rel="stylesheet" href="([^"?]+)/g)].map(m => m[1]);
-  assert.deepEqual(links.slice(-2), ['css/theme-bold.css', 'css/cloth.css']);
+  assert.deepEqual(links.slice(-2), ['css/theme-bold.css', 'css/look.css']);
   assert.match(read('css/tokens.css'), /font-family: "Bricolage Grotesque";\s*src: url\("\.\.\/fonts\/bricolage-grotesque-latin-wght-normal\.woff2"\)/);
   assert.ok(fs.existsSync(path.join(__dirname, '..', 'fonts', 'bricolage-grotesque-latin-wght-normal.woff2')));
   assert.ok(fs.existsSync(path.join(__dirname, '..', 'fonts', 'OFL-BricolageGrotesque.txt')), 'font licence shipped');

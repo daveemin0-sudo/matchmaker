@@ -15,12 +15,6 @@ const MAX_KEPT = 20;
 const CODE = /^[A-Za-z0-9]{12}$/;
 const LINK = 'https://hookmebysam.com/padi?c=';
 
-// The same sum as cloth.js, for someone who hasn't chosen a cloth.
-function clothFromId(id) {
-  let h = 2166136261;
-  for (const ch of String(id)) { h ^= ch.codePointAt(0); h = Math.imul(h, 16777619) >>> 0; }
-  return `${(h >>> 3) % 8}-${(h >>> 11) % 6}`;
-}
 const newCode = () => { let c = ''; while (c.length < 12) c += crypto.randomBytes(12).toString('base64').replace(/[^A-Za-z0-9]/g, ''); return c.slice(0, 12); };
 function friendName(value) {
   const name = String(typeof value === 'string' ? value : '').normalize('NFC').replace(/\s+/g, ' ').trim();
@@ -114,7 +108,7 @@ function install(app, d) {
       const o = await ownerOf(req.params.code);
       if (!o) return fail(res, 404, 'This link no longer works. Ask your friend for a new one.');
       res.set('Cache-Control', 'no-store');
-      return res.json({ success: true, name: o.first, image: photoLink(serverOrigin(req), o.uid, o.p.image || o.p.avatar || (Array.isArray(o.p.photos) && o.p.photos[0]) || ''), cloth: /^[0-7]-[0-5]$/.test(o.p.cloth || '') ? o.p.cloth : clothFromId(o.uid), known: KNOWN });
+      return res.json({ success: true, name: o.first, image: photoLink(serverOrigin(req), o.uid, o.p.image || o.p.avatar || (Array.isArray(o.p.photos) && o.p.photos[0]) || ''), known: KNOWN });
     } catch (err) {
       console.error('padi page error:', err.message);
       return fail(res, 500, 'Something went wrong. Please try again.');
@@ -154,4 +148,4 @@ function install(app, d) {
   };
 }
 
-module.exports = { install, clothFromId, onProfile, friendName, KNOWN, MAX_SHOWN };
+module.exports = { install, onProfile, friendName, KNOWN, MAX_SHOWN };

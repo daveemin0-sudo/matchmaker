@@ -32,7 +32,7 @@ async function gistRequest(method, path, body) {
 function sampleGist() {
   const lines = ['The one from a party I wasn’t invited to.', 'My mum’s. This is not a debate.', 'Any one with enough meat.'];
   return { day: gistDayNow(), question: 'Which jollof wins?', endsAt: (gistDayNow() + 1) * 86400000 + 17 * 3600000, mine: null, replies: [],
-    answers: PROFILES_DATA.slice(0, 3).map((p, i) => ({ id: p.id, name: p.name, age: p.age, image: p.image, cloth: p.cloth, text: lines[i] })) };
+    answers: PROFILES_DATA.slice(0, 3).map((p, i) => ({ id: p.id, name: p.name, age: p.age, image: p.image, text: lines[i] })) };
 }
 
 async function loadGist(force) {
@@ -111,14 +111,14 @@ function renderGist() {
     return;
   }
   const replies = g.replies.length ? `<h2 class="sec-title">Replies to you</h2>${g.replies.map(p => `
-    <article class="gist-item" data-list="replies" data-id="${escHtml(p.id)}"><span class="gist-cloth" data-cloth="${Cloth.of(p)}" aria-hidden="true"></span><div class="gist-main">
+    <article class="gist-item" data-list="replies" data-id="${escHtml(p.id)}"><div class="gist-main">
       <p class="gist-about">${escHtml(p.question)}</p><p class="gist-text">${escHtml(p.reply)}</p>
       <div class="gist-row">${gistNameHtml(p)}<button type="button" class="btn btn-ghost btn-icon gist-flag" data-gist="report" aria-label="Report ${escHtml(p.name)}">${gistIcon('flag')}</button></div>
       <div class="gist-acts"><button type="button" class="btn btn-secondary" data-gist="pass">Not for me</button><button type="button" class="btn btn-primary" data-gist="likeback">Like back</button></div>
     </div></article>`).join('')}` : '';
   const list = g.answers.map(p => {
     const matched = gistMatched(p.id);
-    return `<article class="gist-item" data-id="${escHtml(p.id)}"><span class="gist-cloth" data-cloth="${Cloth.of(p)}" aria-hidden="true"></span><div class="gist-main">
+    return `<article class="gist-item" data-id="${escHtml(p.id)}"><div class="gist-main">
       ${gistSaidHtml(p, `${p.name}’s`)}
       <div class="gist-row">${gistNameHtml(p)}<button type="button" class="btn btn-ghost btn-icon gist-flag" data-gist="report" aria-label="Report ${escHtml(p.name)}">${gistIcon('flag')}</button>
       ${p.replied && !matched ? '<span class="gist-sent">Reply sent</span>' : '<button type="button" class="btn btn-secondary gist-reply" data-gist="reply">Reply</button>'}</div>
@@ -126,7 +126,6 @@ function renderGist() {
   }).join('');
   box.innerHTML = replies + (list ? `<h2 class="sec-title">What people said</h2>${list}`
     : `<div class="empty"><h3 class="empty-title">${g.mine ? 'You’re the first to talk' : 'Nobody has answered yet'}</h3><p class="empty-text">${g.mine ? 'Other answers show here as they come in.' : 'Go first. Your answer also shows on your Discover card.'}</p></div>`);
-  box.querySelectorAll('.gist-cloth').forEach(el => Cloth.paint(el, el.dataset.cloth, 28));
 }
 
 function gistSignedIn() {

@@ -5392,7 +5392,6 @@ function buildProfileCard(p, idx) {
       <div class="stamp stamp-super" aria-hidden="true">SUPER</div>
       ${photos.length > 1 ? '<div class="card-photo-tap-prev"></div><div class="card-photo-tap-next"></div>' : ''}
     </div>
-    <div class="card-cloth" aria-hidden="true"></div>
     <div class="card-info">
       <div class="card-name-row">
         <h2${cardName(p.name).length > 11 ? ' class="is-long"' : ''}><span class="mc-name">${escHtml(cardName(p.name))}</span>${p.age ? `<span class="mc-age">${escHtml(p.age)}</span>` : ''}</h2>
@@ -5409,7 +5408,6 @@ function buildProfileCard(p, idx) {
     </div>
   `;
 
-  Cloth.paint(card.querySelector('.card-cloth'), Cloth.of(p));
   const photoArea = card.querySelector('.card-photo-area');
   const cardImg = photoArea && photoArea.querySelector('.card-photo');
   if (cardImg) showCardPhoto(cardImg, cardImg.dataset.src);
@@ -6438,10 +6436,9 @@ function triggerMatchPopup(profile) {
   fillPhoto(mePhoto, myImg, currentUser?.name);
   fillPhoto(themPhoto, themImg, profile.name);
 
-  Cloth.weave(document.getElementById('matchWeave'), meForCloth(), profile, 65);
   const pName = profile.name || 'your match';
   if (matchName) matchName.textContent = pName;
-  if (matchDesc) matchDesc.textContent = `You and ${pName} like each other. Your two cloths are now one.`;
+  if (matchDesc) matchDesc.textContent = `You and ${pName} like each other.`;
   if (chatBtn) chatBtn.textContent = 'Open chat';
   if (input) {
     input.value = '';
@@ -6482,6 +6479,14 @@ function triggerMatchPopup(profile) {
   updateMatchesNotificationBadge();
 }
 window.triggerMatchPopup = triggerMatchPopup;
+
+// Their photo, softly out of focus, behind a voice call. Without one the screen stays plain black.
+function showCallBackdrop(partner) {
+  const img = document.getElementById('callBackdropImg');
+  if (!img) return;
+  const photo = partner && (partner.image || partner.photos?.[0] || partner.avatar);
+  if (photo) img.src = mediaUrl(photo, 'thumb'); else img.removeAttribute('src');
+}
 
 function closeMatchPopup() {
   const popup = document.getElementById('matchPopup');
@@ -8764,7 +8769,6 @@ function openChat(profileId, { fromHistory = false } = {}) {
   const statusEl = document.getElementById('chatPartnerStatus');
   const photo = partner?.image || partner?.photoUrl || '';
 
-  showChatCloth(partner || { id: profileId });
   if (nameEl) nameEl.textContent = partner ? partner.name : 'Chat';
   if (avatarEl) {
     avatarEl.innerHTML = photo
@@ -13145,7 +13149,7 @@ async function startPeerCall(type) {
     const nameEl = document.getElementById(type === 'video' ? 'videoCallName' : 'callName');
     const avatarEl = document.getElementById(type === 'video' ? 'videoCallAvatar' : 'callAvatar');
     if (nameEl) nameEl.textContent = partner.name || 'Match';
-    if (type !== 'video') Cloth.weave(document.getElementById('callWeave'), meForCloth(), partner, 48);
+    if (type !== 'video') showCallBackdrop(partner);
     if (avatarEl && (partner.image || partner.photos?.[0] || partner.avatar)) {
       avatarEl.src = mediaUrl(partner.image || partner.photos?.[0] || partner.avatar, 'thumb');
     }
@@ -13891,7 +13895,7 @@ async function acceptIncomingCall(incomingOverride) {
     const nameEl = document.getElementById(type === 'video' ? 'videoCallName' : 'callName');
     const avatarEl = document.getElementById('callAvatar');
     if (nameEl) nameEl.textContent = partner.name || 'Match';
-    if (type !== 'video') Cloth.weave(document.getElementById('callWeave'), meForCloth(), partner, 48);
+    if (type !== 'video') showCallBackdrop(partner);
     if (avatarEl && type !== 'video') {
       const photo = partner.image || partner.photos?.[0] || partner.avatar || '';
       if (photo) avatarEl.src = mediaUrl(photo, 'thumb'); else avatarEl.removeAttribute('src');
@@ -16301,8 +16305,6 @@ window.addEventListener('pagehide', _cancelVoiceNoteOnHide);
 // ==========================================================
 
 function renderProfileScreen() {
-  Cloth.paint(document.getElementById('profileCloth'), Cloth.of(meForCloth()), 58);
-  Cloth.paint(document.getElementById('profileClothChip'), Cloth.of(meForCloth()), 52);
   try { renderVerificationStatus(); } catch (_) {}
   const avatar = document.getElementById('profileAvatar');
   const initialEl = document.getElementById('profileAvatarInitial');
@@ -22567,7 +22569,7 @@ function myCard(who) {
   const photos = (who.photos || []).filter(Boolean);
   const age = Number(who.age);
   const card = buildProfileCard({
-    id: 'mine', cloth: Cloth.of(meForCloth()), prompts: who.prompts, gist: who.gist, padi: who.padi, name: who.name || 'You', age: age >= 18 ? age : '', bio: String(who.bio || '').trim(),
+    id: 'mine', prompts: who.prompts, gist: who.gist, padi: who.padi, name: who.name || 'You', age: age >= 18 ? age : '', bio: String(who.bio || '').trim(),
     occupation: who.occupation || who.job || '', location: String(who.location || '').replace(/^[📍\s]+/, '').trim(),
     photos, tags: (who.interests || []).filter(t => typeof t === 'string' && t.trim()), verified: Boolean(who.isVerified || who.verified),
   }, 0);
@@ -22577,67 +22579,8 @@ function myCard(who) {
   return card;
 }
 
-// ── Cloth ── (drawn by cloth.js)
-function meForCloth() {
-  const uid = (typeof fbAuth !== 'undefined' && fbAuth?.currentUser?.uid) || currentUser.id;
-  return { id: uid, cloth: currentUser.cloth };
-}
-// The strip under the chat's name. Someone may have changed their cloth since we matched, so it
-// is looked up once each time the app is open.
-const _clothChecked = new Set();
-function showChatCloth(partner) {
-  const box = document.getElementById('chatWeave');
-  if (!box) return;
-  Cloth.weave(box, meForCloth(), partner, 24);
-  if (_clothChecked.has(partner.id) || typeof fbDb === 'undefined' || !fbDb || !fbAuth?.currentUser) return;
-  _clothChecked.add(partner.id);
-  fbDb.collection('public_profiles').doc(partner.id).get().then(doc => {
-    const cloth = doc.exists ? (doc.data() || {}).cloth : '';
-    if (!Cloth.valid(cloth) || cloth === partner.cloth) return;
-    partner.cloth = cloth;
-    saveToStorage();
-    if (appState.currentChatId === partner.id) Cloth.weave(box, meForCloth(), partner, 24);
-  }).catch(() => { _clothChecked.delete(partner.id); });
-}
-let _clothPick = '0-0';
-function openClothSheet() {
-  _clothPick = Cloth.of(meForCloth());
-  renderClothSheet();
-  document.getElementById('clothSheet').style.display = 'flex';
-}
-function closeClothSheet() { document.getElementById('clothSheet').style.display = 'none'; }
-function renderClothSheet() {
-  const [c, p] = _clothPick.split('-').map(Number);
-  Cloth.paint(document.getElementById('clothPreview'), _clothPick, 66);
-  const fill = (id, list, codeFor, on) => {
-    const box = document.getElementById(id);
-    if (!box.children.length) {
-      list.forEach(([name], i) => {
-        const b = document.createElement('button');
-        b.type = 'button'; b.className = 'cloth-opt'; b.setAttribute('role', 'radio'); b.setAttribute('aria-label', name);
-        b.onclick = () => { const now = _clothPick.split('-'); now[id === 'clothColours' ? 0 : 1] = i; _clothPick = now.join('-'); renderClothSheet(); if (typeof haptic === 'function') haptic('light'); };
-        box.appendChild(b);
-      });
-    }
-    [...box.children].forEach((b, i) => { b.setAttribute('aria-checked', i === on ? 'true' : 'false'); Cloth.paint(b, codeFor(i), 52); });
-  };
-  fill('clothColours', Cloth.COLOURS, i => `${i}-${p}`, c);
-  fill('clothPatterns', Cloth.PATTERNS, i => `${c}-${i}`, p);
-}
-async function saveCloth() {
-  currentUser.cloth = _clothPick;
-  saveToStorage();
-  renderProfileScreen();
-  closeClothSheet();
-  if (typeof fbDb === 'undefined' || !fbDb || !fbAuth?.currentUser) return;
-  try {
-    await fbDb.collection('users').doc(fbAuth.currentUser.uid).set({ cloth: _clothPick }, { merge: true });
-    await syncPublicProfileToFirestore();
-  } catch (err) {
-    console.warn('Could not save the cloth:', err && err.message);
-    showToast('Your cloth is saved on this phone. We couldn’t send it to your account, so try again later.', 'error');
-  }
-}
+// The id this phone is signed in with.
+const myMemberId = () => (typeof fbAuth !== 'undefined' && fbAuth?.currentUser?.uid) || currentUser.id;
 
 function openProfileCardPreview() {
   const modal = document.getElementById('profilePreviewModal');
@@ -23173,10 +23116,10 @@ function showOnboardingWizard(prefillName) {
   const obSub = document.querySelector('#obStep1 .wiz-sub');
   if (targetName && (!targetAge || !_obState.gender || !_obState.username)) {
     if (obTitle) obTitle.textContent = `Good to have you, ${String(targetName).trim().split(/\s+/)[0]}`;
-    if (obSub) obSub.textContent = 'Six quick steps. Your cloth fills in as you go.';
+    if (obSub) obSub.textContent = 'Six quick steps, about two minutes.';
   } else {
     if (obTitle) obTitle.textContent = 'What should we call you?';
-    if (obSub) obSub.textContent = 'Six quick steps. Your cloth fills in as you go.';
+    if (obSub) obSub.textContent = 'Six quick steps, about two minutes.';
   }
 
   _obState.currentStep = 1;
@@ -23199,15 +23142,6 @@ function showOnboardingWizard(prefillName) {
   }
 }
 // The last welcome step shows the finished card, and the bio lands on it as it is typed.
-// Another cloth, on the card and across the top at once. It is saved with the rest of the profile.
-function obNextCloth() {
-  const [c, p] = Cloth.of(meForCloth()).split('-').map(Number), n = Cloth.PATTERNS.length;
-  const next = (c * n + p + 7) % (n * Cloth.COLOURS.length); // both change, and every cloth comes round
-  currentUser.cloth = `${Math.floor(next / n)}-${next % n}`;
-  Cloth.paint(document.getElementById('obProgressFill'), currentUser.cloth, 64);
-  document.getElementById('obCard')?.replaceChildren();
-  renderObCard();
-}
 function renderObCard() {
   const box = document.getElementById('obCard');
   if (!box) return;
@@ -23235,7 +23169,7 @@ function _obShowStep(stepNum) {
   const label = document.getElementById('obStepLabel');
   if (label) label.textContent = `Step ${stepNum} of ${OB_STEPS}`;
   const fill = document.getElementById('obProgressFill');
-  if (fill) { fill.style.width = (stepNum / OB_STEPS * 100) + '%'; Cloth.paint(fill, Cloth.of(meForCloth()), 64); }
+  if (fill) fill.style.width = (stepNum / OB_STEPS * 100) + '%';
   document.getElementById('obProgress')?.setAttribute('aria-valuenow', String(stepNum));
 
   const skipBtn = document.getElementById('obSkipBtn');
@@ -23487,7 +23421,6 @@ async function saveUserProfileToFirestore(user) {
   if (meet) payload.interestedIn = meet;
   const goal = normalizeIntent(target.intent);
   if (goal) payload.intent = goal;
-  if (typeof Cloth !== 'undefined' && Cloth.valid(target.cloth)) payload.cloth = target.cloth;
 
   let saved = true;
   if (typeof fbDb !== 'undefined' && fbDb) {

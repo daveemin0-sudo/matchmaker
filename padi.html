@@ -14,9 +14,8 @@
     @font-face { font-family: "Bricolage Grotesque"; src: url("/fonts/bricolage-grotesque-latin-wght-normal.woff2") format("woff2"); font-weight: 200 800; font-display: swap; }
     * { box-sizing: border-box; }
     body { margin: 0; background: #FFD9E2; color: #000; font: 500 17px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
-    #cloth { height: 72px; padding-top: env(safe-area-inset-top); }
-    main { max-width: 520px; margin: 0 auto; padding: 0 20px calc(40px + env(safe-area-inset-bottom)); }
-    #face { display: block; width: 104px; height: 124px; margin-top: -40px; border: 5px solid #FFD9E2; border-radius: 26px; object-fit: cover; object-position: 50% 20%; background: #6B1037; }
+    main { max-width: 520px; margin: 0 auto; padding: calc(28px + env(safe-area-inset-top)) 20px calc(40px + env(safe-area-inset-bottom)); }
+    #face { display: block; width: 104px; height: 124px; border-radius: 26px; object-fit: cover; object-position: 50% 20%; background: #6B1037; }
     h1 { margin: 16px 0 6px; font: 800 clamp(2.4rem, 12vw, 3.4rem)/.98 "Bricolage Grotesque", sans-serif; letter-spacing: -.05em; overflow-wrap: anywhere; text-wrap: balance; }
     p { margin: 0 0 20px; }
     label, legend { display: block; margin: 0 0 6px; padding: 0; font-weight: 700; }
@@ -31,7 +30,7 @@
     .opts input { position: absolute; opacity: 0; }
     .opts span { display: flex; align-items: center; min-height: 46px; padding: 0 16px; border: 2px solid #000; border-radius: 23px; background: #fff; }
     .opts input:checked + span { background: #000; color: #fff; }
-    .opts input:focus-visible + span, input:focus-visible, textarea:focus-visible, button:focus-visible, a:focus-visible { outline: 3px solid #2B1FA0; outline-offset: 3px; }
+    .opts input:focus-visible + span, input:focus-visible, textarea:focus-visible, button:focus-visible, a:focus-visible { outline: 3px solid #000; outline-offset: 3px; }
     button, .go { display: grid; place-items: center; width: 100%; min-height: 58px; padding: 0 20px; border: 0; border-radius: 29px; background: #D4134F; color: #fff; font: 700 1.0625rem system-ui, sans-serif; text-decoration: none; cursor: pointer; }
     button:disabled { background: #8F6A75; cursor: default; }
     #error { margin: 0 0 12px; color: #9C0A35; font-weight: 700; } #error:empty { display: none; }
@@ -40,7 +39,6 @@
   </style>
 </head>
 <body>
-  <div id="cloth" aria-hidden="true"></div>
   <main>
     <img id="face" alt="" hidden>
     <h1 id="title" tabindex="-1">One moment…</h1>
@@ -59,7 +57,6 @@
     </form>
     <a class="go" id="join" href="/" hidden>Go to Hook Me</a>
   </main>
-  <script src="/cloth.js"></script>
   <script>
     (function () {
       var local = new URLSearchParams(location.search).get('localBackend') === '1' && /^(localhost|127\.0\.0\.1)$/.test(location.hostname);
@@ -67,14 +64,12 @@
       var code = new URLSearchParams(location.search).get('c') || '';
       var $ = function (id) { return document.getElementById(id); };
       var friend = 'your friend';
-      Cloth.paint($('cloth'), Cloth.of({ id: code }), 58);
 
       function stop(title, text) { $('title').textContent = title; $('lead').textContent = text; $('form').hidden = true; $('join').hidden = false; }
       function load() {
         fetch(API + '/padi/page/' + encodeURIComponent(code)).then(function (r) { return r.json().then(function (d) { return { status: r.status, d: d }; }); }).then(function (r) {
           if (!r.d.success) { stop(r.status === 404 ? 'This link has expired' : 'That didn’t load', r.d.error || 'Please try again.'); return; }
           friend = r.d.name;
-          Cloth.paint($('cloth'), Cloth.of({ cloth: r.d.cloth }), 58);
           if (r.d.image) { $('face').src = r.d.image; $('face').hidden = false; $('face').onerror = function () { $('face').hidden = true; }; }
           $('title').textContent = 'Say something about ' + friend;
           $('lead').textContent = 'One line from you, for ' + friend + '’s dating profile. Be honest. Be funny. Be kind.';

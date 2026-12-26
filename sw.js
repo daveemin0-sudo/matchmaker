@@ -8,7 +8,7 @@
    - Images, fonts, icons: from the phone first, the network only when missing.
    - Everything else (Firebase, the backend, other sites): never touched here.
    ------------------------------------------------------------------ */
-const SW_VERSION = "v199.0";
+const SW_VERSION = "v200.0";
 const CACHE_NAME = `hmbs-${SW_VERSION}`;
 const V = SW_VERSION.slice(1);
 
@@ -17,9 +17,9 @@ const APP_SHELL = [
   "/",
   "/css/tokens.css", "/css/base.css", "/css/components.css", "/css/shell.css", "/css/auth.css",
   "/css/discovery.css", "/css/matches.css", "/css/paywall.css", "/css/inbox.css", "/css/chat.css",
-  "/css/call.css", "/css/account.css", "/css/social.css", "/css/theme-bold.css", "/css/cloth.css",
+  "/css/call.css", "/css/account.css", "/css/social.css", "/css/theme-bold.css", "/css/look.css",
   "/style.css", "/premium.css",
-  "/firebase-config.js", "/cloth.js", "/script.js", "/gist-view.js", "/padi-view.js", "/linkup-view.js", "/photo-editor.js", "/stickers.js", "/profile-view.js",
+  "/firebase-config.js", "/script.js", "/gist-view.js", "/padi-view.js", "/linkup-view.js", "/photo-editor.js", "/stickers.js", "/profile-view.js",
 ].map(p => (p === "/" ? p : `${p}?v=${V}`)).concat([
   "/fonts/bricolage-grotesque-latin-wght-normal.woff2",
   "/fonts/plus-jakarta-sans-latin-wght-normal.woff2",
