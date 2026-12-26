@@ -112,8 +112,8 @@ test('Settings → Notifications opens the in-app page in the app, and the phone
   assert.match(row, /openNotificationSoundsSheet\(\)\.then\(\(opened\) => \{\s*if \(!opened && !openAppNotificationSettings\(\)\)/);
 });
 
-test('versions: website 205.0, Android 1.2.1 (20)', () => {
-  assert.match(read('sw.js'), /const SW_VERSION = "v205\.0";/);
+test('versions: website 206.0, Android 1.2.1 (20)', () => {
+  assert.match(read('sw.js'), /const SW_VERSION = "v206\.0";/);
   assert.doesNotMatch(read('index.html'), /\?v=193\.0/);
   const gradle = read('android/app/build.gradle');
   assert.match(gradle, /versionCode 20\b/);

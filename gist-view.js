@@ -140,12 +140,13 @@ function gistRefused(r, errorEl) {
 }
 
 function gistTextSheet({ title, sub, quote, value = '', action, send, draft, onClose }) {
-  const { close } = openSheetDialog({
+  const { overlay, close } = openSheetDialog({
     id: 'gistSheet', title, sub, focus: '#gistInput', onClose,
     body: `${quote ? `<p class="gist-quote"><span>${escHtml(quote)}</span></p>` : ''}<textarea class="textarea" id="gistInput" rows="3" maxlength="${GIST_MAX_TEXT}" aria-label="${escHtml(title)}" aria-describedby="gistError"></textarea>
       <p class="field-hint"><span id="gistCount">0</span>/${GIST_MAX_TEXT}</p><p class="field-error" id="gistError" role="alert"></p>`,
     foot: `<button type="button" class="btn btn-primary btn-lg btn-block" id="gistSend">${escHtml(action)}</button>`
   });
+  overlay.dataset.keepsDraft = '1'; // closing it loses nothing (swipe-close.js)
   const input = document.getElementById('gistInput'), btn = document.getElementById('gistSend'), error = document.getElementById('gistError');
   const count = () => { document.getElementById('gistCount').textContent = input.value.length; btn.disabled = input.value.trim().length < 2; };
   input.value = _gistDrafts.get(draft) || value; count();

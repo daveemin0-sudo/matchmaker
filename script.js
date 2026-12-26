@@ -862,6 +862,7 @@ function initPullToRefresh() {
   }
 
   document.addEventListener('touchstart', (e) => {
+    if (typeof swipeCloseAt === 'function' && swipeCloseAt(e.target)) { startY = 0; return; } // that closes the pop-up instead
     if (!isPtrAllowed() || isRefreshing || !e.touches || e.touches.length === 0) return;
     if (getScrollTop() <= 2) {
       startY = e.touches[0].clientY;
@@ -5671,6 +5672,7 @@ function dialogOpened(overlay, opts = {}) {
   _pruneDialogStack();
   if (_dialogStack.some(d => d.overlay === overlay)) return;
   _dialogStack.push({ overlay, opener: document.activeElement, close: opts.close });
+  if (typeof swipeCloseReady === 'function') swipeCloseReady(overlay); // a swipe down closes it too
   setTimeout(() => {
     const target = (opts.focus && overlay.querySelector(opts.focus)) || _visibleFocusables(overlay)[0];
     // A text box gets focus so you can type. Otherwise the dialog itself takes it: screen readers
@@ -19038,6 +19040,7 @@ function likeWithNote(profileId, about = null, opts = {}) {
   document.getElementById('likeNoteSheet')?.remove();
   const ov = document.createElement('div');
   ov.id = 'likeNoteSheet';
+  ov.dataset.keepsDraft = '1'; // closing it loses nothing (swipe-close.js)
   ov.className = 'sheet-overlay open';
   ov.style.display = 'flex';
   const what = !about ? '' : about.kind === 'photo'
