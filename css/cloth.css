@@ -180,3 +180,12 @@ body.keyboard-open .chat-weave, body.keyboard-visible .chat-weave { height: 8px;
 /* ---------- Chats: messages and matches side by side ---------- */
 .chats-seg { display: flex; margin: 12px 16px 4px; flex: none; } .chats-seg > button { flex: 1; min-height: 44px; display: inline-flex; align-items: center; justify-content: center; gap: 6px; }
 @media (max-width: 899px) { body:has(#matchesNavBadge:not([style*="none"])) .nav-tab[data-tab="chatsList"]::after { content: ""; position: absolute; top: 12px; left: calc(50% + 24px); width: 10px; height: 10px; border-radius: 50%; background: var(--primary); } body:has(#chatsNavBadge:not([style*="none"])) .nav-tab[data-tab="chatsList"]::after { display: none; } }
+
+/* ---------- My padi says ---------- */
+.padi-note { margin: 0 0 12px; padding: 18px 20px; border-radius: 24px; background: #FFD9E2; color: #000; }
+.padi-note blockquote { margin: 0 0 10px; font-family: var(--font-heading); font-weight: 700; font-size: 1.4375rem; line-height: 1.22; letter-spacing: -.025em; overflow-wrap: anywhere; quotes: "\201C" "\201D"; }
+.padi-note blockquote::before { content: open-quote; } .padi-note blockquote::after { content: close-quote; }
+.padi-note figcaption { font-weight: 700; font-size: .9375rem; } .padi-note figcaption span { display: block; font-weight: 500; font-size: .875rem; color: #3D2B31; }
+.padi-mine { margin-bottom: 16px; } .padi-mine .padi-note { margin: 0; }
+.padi-acts { display: flex; align-items: center; gap: 6px; padding: 8px 0 0; } .padi-acts .btn { min-height: 44px; } .padi-state { flex: 1; font-size: .875rem; color: var(--text-2); }
+.padi-empty { margin: 0 0 14px; color: var(--text-2); }

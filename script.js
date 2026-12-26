@@ -1581,6 +1581,7 @@ function showScreen(screenId, { fromHistory = false } = {}) {
     renderProfileNudge();
     setTimeout(maybeShowDiscoverCoach, 600);
   }
+  if (screenId === 'profile') loadPadi();
   if (screenId === 'gist') loadGist(); else if (typeof stopGistAudio === 'function') stopGistAudio();
   // Coming back to the inbox: refresh it so drafts and the latest messages show.
   if (screenId === 'chatsList' && appState.currentScreen !== 'chatsList' && typeof renderChatsInbox === 'function') {
@@ -5359,7 +5360,8 @@ function buildProfileCard(p, idx) {
   const compat = calculateCompatibility(currentUser, p);
   const commonLine = compat.reasons[0] || '';
   // Their own words first: a question they answered, or else their bio.
-  const says = (p.gist && p.gist.answer ? p.gist : null) || (Array.isArray(p.prompts) ? p.prompts : []).find(q => q && q.question && q.answer);
+  const padiSays = (Array.isArray(p.padi) ? p.padi : []).find(n => n && n.text && n.name);
+  const says = (p.gist && p.gist.answer ? p.gist : null) || (padiSays ? { question: `My padi ${padiSays.name} says`, answer: padiSays.text } : null) || (Array.isArray(p.prompts) ? p.prompts : []).find(q => q && q.question && q.answer);
 
   const voiceIntroBtnHtml = p.voiceIntro ? `
     <button type="button" class="card-voice-intro-btn" id="cardVoiceBtn_${p.id}" onclick="event.stopPropagation();playProfileVoiceIntro('${p.id}', event)" aria-label="Play voice introduction">
@@ -18062,6 +18064,7 @@ function openProfileDetailSheet(profileId, event, opts = {}) {
 
   // The person's own prompts, with further photos between them.
   const prompts = Array.isArray(profile.prompts) ? profile.prompts.filter(pr => pr && pr.answer) : [];
+  const padiHTML = typeof padiNotesHtml === 'function' ? padiNotesHtml(profile.padi) : '';
   let streamHTML = '';
   prompts.forEach((pr, pIdx) => {
     streamHTML += `
@@ -18113,6 +18116,7 @@ function openProfileDetailSheet(profileId, event, opts = {}) {
 
     ${section('About', profile.bio ? `<p class="detail-bio-text">${escHtml(profile.bio)}</p>` : '')}
     ${section('Details', detailsHTML ? `<div class="detail-facts">${detailsHTML}</div>` : '')}
+    ${section('My padi says', padiHTML)}
     ${section('Prompts and photos', streamHTML)}
     ${section('Interests', tagsHTML ? `<div class="detail-tags-cloud">${tagsHTML}</div>` : '')}
 
@@ -22549,7 +22553,7 @@ function myCard(who) {
   const photos = (who.photos || []).filter(Boolean);
   const age = Number(who.age);
   const card = buildProfileCard({
-    id: 'mine', cloth: Cloth.of(meForCloth()), prompts: who.prompts, gist: who.gist, name: who.name || 'You', age: age >= 18 ? age : '', bio: String(who.bio || '').trim(),
+    id: 'mine', cloth: Cloth.of(meForCloth()), prompts: who.prompts, gist: who.gist, padi: who.padi, name: who.name || 'You', age: age >= 18 ? age : '', bio: String(who.bio || '').trim(),
     occupation: who.occupation || who.job || '', location: String(who.location || '').replace(/^[📍\s]+/, '').trim(),
     photos, tags: (who.interests || []).filter(t => typeof t === 'string' && t.trim()), verified: Boolean(who.isVerified || who.verified),
   }, 0);

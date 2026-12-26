@@ -7,6 +7,7 @@ const fetch = require('node-fetch');
 const linkPreview = require('./link-preview');
 const membership = require('./membership');
 const gistFeature = require('./gist');
+const padiFeature = require('./padi');
 
 const app = express();
 const PORT = Number(process.env.PORT || 3001);
@@ -1193,6 +1194,8 @@ function profileAnswersForList(d = {}) {
   for (const [k, v] of Object.entries(a)) if (Array.isArray(v) ? v.length : v) out[k] = v;
   const gist = gistFeature.onCard(d);
   if (gist) out.gist = gist;
+  const padi = padiFeature.onProfile(d.padi);
+  if (padi.length) out.padi = padi;
   return out;
 }
 
@@ -2560,6 +2563,8 @@ app.post('/reports', requireAuth, async (req, res) => {
     if (evidence.length) await reportRef.set({ viewOnceEvidence: evidence }, { merge: true }).catch(() => {});
     const gistSaid = await gist.evidence(reportedUserId).catch(() => null);
     if (gistSaid) await reportRef.set({ gistAnswer: gistSaid }, { merge: true }).catch(() => {});
+    const padiSaid = await padi.evidence(reportedUserId).catch(() => []);
+    if (padiSaid.length) await reportRef.set({ padiNotes: padiSaid }, { merge: true }).catch(() => {});
     await updateReportCase(reportedUserId, req).catch(err => console.error('report case update failed:', err.message));
     res.json({success:true,reportId:reportRef.id,blocked:true});
   } catch(err) {
@@ -5356,6 +5361,8 @@ app.post('/account/delete', requireAuth, async (req, res) => {
     await deleteQueryDocs(db.collection('blocks').where('blockedBy', '==', uid));
     await deleteQueryDocs(db.collection('blocks').where('blockedUserId', '==', uid));
     await deleteQueryDocs(db.collection('reports').where('reportedBy', '==', uid));
+    await deleteQueryDocs(db.collection('padi_notes').where('owner', '==', uid));
+    await deleteQueryDocs(db.collection('padi_codes').where('uid', '==', uid));
     await deleteQueryDocs(db.collection('gist_answers').where('uid', '==', uid));
     await deleteQueryDocs(db.collection('gist_replies').where('from', '==', uid));
     await deleteQueryDocs(db.collection('gist_replies').where('to', '==', uid));
@@ -5905,6 +5912,8 @@ const gist = gistFeature.install(app, {
   clothOf: (d) => (CLOTH_CODE.test(d.cloth || '') ? d.cloth : ''), incognitoOn, wantsFor, gendersFor: GENDERS_FOR,
   cloudinaryCloud: CLOUDINARY ? CLOUDINARY.cloud : '', deleteHostedMedia, sendPushToUser, memberName
 });
+
+const padi = padiFeature.install(app, { db, requireAuth, rateLimit, limited: persistentRateLimit, photoLink, serverOrigin, sendPushToUser });
 
 app.get('/health', async (req, res) => {
   if (!rateLimit('health:' + req.ip, 30, 60 * 1000)) return res.status(429).json({ ok: false, error: 'Too many requests.' });

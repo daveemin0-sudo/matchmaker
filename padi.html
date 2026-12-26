@@ -1,0 +1,112 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Say something about your friend | Hook Me by Sam</title>
+  <meta name="robots" content="noindex">
+  <meta name="description" content="One line from you, on their dating profile.">
+  <meta property="og:title" content="Say something about me">
+  <meta property="og:description" content="One line from you, on my dating profile. It takes a minute.">
+  <meta property="og:image" content="https://hookmebysam.com/og-image.jpg">
+  <link rel="icon" href="/favicon.png">
+  <style>
+    @font-face { font-family: "Bricolage Grotesque"; src: url("/fonts/bricolage-grotesque-latin-wght-normal.woff2") format("woff2"); font-weight: 200 800; font-display: swap; }
+    * { box-sizing: border-box; }
+    body { margin: 0; background: #FFD9E2; color: #000; font: 500 17px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+    #cloth { height: 72px; padding-top: env(safe-area-inset-top); }
+    main { max-width: 520px; margin: 0 auto; padding: 0 20px calc(40px + env(safe-area-inset-bottom)); }
+    #face { display: block; width: 104px; height: 124px; margin-top: -40px; border: 5px solid #FFD9E2; border-radius: 26px; object-fit: cover; object-position: 50% 20%; background: #6B1037; }
+    h1 { margin: 16px 0 6px; font: 800 clamp(2.4rem, 12vw, 3.4rem)/.98 "Bricolage Grotesque", sans-serif; letter-spacing: -.05em; overflow-wrap: anywhere; text-wrap: balance; }
+    p { margin: 0 0 20px; }
+    label, legend { display: block; margin: 0 0 6px; padding: 0; font-weight: 700; }
+    fieldset { margin: 0 0 20px; padding: 0; border: 0; }
+    .field { margin-bottom: 20px; }
+    input[type="text"], textarea { width: 100%; padding: 14px 16px; border: 2px solid #000; border-radius: 18px; background: #fff; color: #000; font: inherit; }
+    textarea { min-height: 116px; resize: vertical; font: 700 1.25rem/1.3 "Bricolage Grotesque", sans-serif; }
+    ::placeholder { color: #66545A; opacity: 1; }
+    .count { text-align: right; font-size: .875rem; margin: 4px 0 0; }
+    .opts { display: flex; flex-wrap: wrap; gap: 8px; }
+    .opts label { margin: 0; font-weight: 600; }
+    .opts input { position: absolute; opacity: 0; }
+    .opts span { display: flex; align-items: center; min-height: 46px; padding: 0 16px; border: 2px solid #000; border-radius: 23px; background: #fff; }
+    .opts input:checked + span { background: #000; color: #fff; }
+    .opts input:focus-visible + span, input:focus-visible, textarea:focus-visible, button:focus-visible, a:focus-visible { outline: 3px solid #2B1FA0; outline-offset: 3px; }
+    button, .go { display: grid; place-items: center; width: 100%; min-height: 58px; padding: 0 20px; border: 0; border-radius: 29px; background: #D4134F; color: #fff; font: 700 1.0625rem system-ui, sans-serif; text-decoration: none; cursor: pointer; }
+    button:disabled { background: #8F6A75; cursor: default; }
+    #error { margin: 0 0 12px; color: #9C0A35; font-weight: 700; } #error:empty { display: none; }
+    .small { margin: 16px 0 0; font-size: .875rem; color: #3D2B31; } .small a { color: inherit; }
+    [hidden] { display: none !important; }
+  </style>
+</head>
+<body>
+  <div id="cloth" aria-hidden="true"></div>
+  <main>
+    <img id="face" alt="" hidden>
+    <h1 id="title" tabindex="-1">One moment…</h1>
+    <p id="lead" role="status"></p>
+    <form id="form" hidden novalidate>
+      <div class="field">
+        <label for="text" id="textLabel">What should people know?</label>
+        <textarea id="text" maxlength="140" placeholder="He will be late, but he will bring suya."></textarea>
+        <p class="count" aria-hidden="true"><span id="count">0</span>/140</p>
+      </div>
+      <fieldset><legend>How long have you known each other?</legend><div class="opts" id="known"></div></fieldset>
+      <div class="field"><label for="name">Your first name</label><input type="text" id="name" maxlength="24" autocomplete="given-name"></div>
+      <p id="error" role="alert"></p>
+      <button type="submit" id="send">Send it</button>
+      <p class="small" id="note"></p>
+    </form>
+    <a class="go" id="join" href="/" hidden>Go to Hook Me</a>
+  </main>
+  <script src="/cloth.js"></script>
+  <script>
+    (function () {
+      var local = new URLSearchParams(location.search).get('localBackend') === '1' && /^(localhost|127\.0\.0\.1)$/.test(location.hostname);
+      var API = local ? 'http://' + location.hostname + ':3001' : 'https://matchmaker-ohio.onrender.com';
+      var code = new URLSearchParams(location.search).get('c') || '';
+      var $ = function (id) { return document.getElementById(id); };
+      var friend = 'your friend';
+      Cloth.paint($('cloth'), Cloth.of({ id: code }), 58);
+
+      function stop(title, text) { $('title').textContent = title; $('lead').textContent = text; $('form').hidden = true; $('join').hidden = false; }
+      function load() {
+        fetch(API + '/padi/page/' + encodeURIComponent(code)).then(function (r) { return r.json().then(function (d) { return { status: r.status, d: d }; }); }).then(function (r) {
+          if (!r.d.success) { stop(r.status === 404 ? 'This link has expired' : 'That didn’t load', r.d.error || 'Please try again.'); return; }
+          friend = r.d.name;
+          Cloth.paint($('cloth'), Cloth.of({ id: r.d.id, cloth: r.d.cloth }), 58);
+          if (r.d.image) { $('face').src = r.d.image; $('face').hidden = false; $('face').onerror = function () { $('face').hidden = true; }; }
+          $('title').textContent = 'Say something about ' + friend;
+          $('lead').textContent = 'One line from you, for ' + friend + '’s dating profile. Be honest. Be funny. Be kind.';
+          $('note').textContent = friend + ' reads it first and decides if it shows, with your first name. We don’t keep any other details about you.';
+          r.d.known.forEach(function (k, i) {
+            var l = document.createElement('label'), b = document.createElement('input'), s = document.createElement('span');
+            b.type = 'radio'; b.name = 'known'; b.value = k; b.id = 'known' + i; s.textContent = k; l.append(b, s); $('known').append(l);
+          });
+          $('form').hidden = false;
+        }).catch(function () { stop('No connection', 'Check your internet, then open the link again.'); });
+      }
+      $('text').addEventListener('input', function () { $('count').textContent = this.value.length; $('error').textContent = ''; });
+      $('form').addEventListener('submit', function (e) {
+        e.preventDefault();
+        var known = document.querySelector('input[name="known"]:checked'), text = $('text').value.trim(), name = $('name').value.trim();
+        var wrong = text.length < 2 ? ['Write a line about ' + friend + ' first.', $('text')] : !known ? ['Choose how long you’ve known each other.', $('known0')] : !name ? ['Add your first name.', $('name')] : null;
+        if (wrong) { $('error').textContent = wrong[0]; wrong[1].focus(); return; }
+        $('send').disabled = true; $('send').textContent = 'Sending…'; $('error').textContent = '';
+        fetch(API + '/padi/page/' + encodeURIComponent(code), { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ text: text, name: name, known: known.value }) })
+          .then(function (r) { return r.json(); }).then(function (d) {
+            if (!d.success) throw d;
+            stop('You’re a real padi', friend + ' will read it now. Single too? Join and ask ' + friend + ' to return the favour.');
+            if (/^https:\/\/hookmebysam\.com\//.test(d.join || '')) $('join').href = d.join;
+            $('join').textContent = 'Join Hook Me';
+            $('title').focus(); scrollTo(0, 0);
+          }).catch(function (d) {
+            $('error').textContent = (d && d.error) || 'That didn’t send. Check your internet and try again.';
+            $('send').disabled = false; $('send').textContent = 'Send it';
+          });
+      });
+      load();
+    })();
+  </script>
+</body>
+</html>
