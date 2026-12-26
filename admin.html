@@ -710,9 +710,11 @@ function trustLabel(t) {
 // View once media a reporter received from this person, kept for review (photos open in the
 // in-page viewer, videos play inline).
 function saidHtml(r) {
-  const a = r.gistAnswer, lines = [];
-  if (a && a.text) lines.push(`Answered “${esc(a.question)}”: <b>${esc(a.text)}</b>`);
-  if (a && a.audioUrl && /^https:\/\/res\.cloudinary\.com\//.test(a.audioUrl)) lines.push(`Said, for “${esc(a.question)}”: <audio src="${esc(a.audioUrl)}" controls preload="none"></audio>`);
+  const lines = [];
+  (r.gistAnswers || (r.gistAnswer ? [r.gistAnswer] : [])).forEach(a => {
+    if (a.text) lines.push(`Answered “${esc(a.question)}”: <b>${esc(a.text)}</b>`);
+    if (a.audioUrl && /^https:\/\/res\.cloudinary\.com\//.test(a.audioUrl)) lines.push(`Said, for “${esc(a.question)}”: <audio src="${esc(a.audioUrl)}" controls preload="none"></audio>`);
+  });
   (r.gistReplies || []).forEach(x => lines.push(`Replied to the reporter’s gist: <b>${esc(x.text)}</b>`));
   (r.likeComments || []).forEach(x => lines.push(`Wrote to the reporter with a like: <b>${esc(x.text)}</b>`));
   (r.padiNotes || []).forEach(n => lines.push(`Friend’s note on their profile, by ${esc(n.name)}: <b>${esc(n.text)}</b>`));

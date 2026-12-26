@@ -89,6 +89,32 @@ const clean = (v) => (typeof v !== 'string' ? '' : v.replace(/[\u0000-\u001f\u00
 const APPS = 'whatsapp|telegram|snapchat|snap|instagram|insta|ig|tiktok|tik tok|tg|facebook|twitter';
 const ORDINARY = new Set('dead dry dusty boring empty private trash life love home everything nothing down banned finished full quiet better best sweet mine hers his theirs toxic noise'.split(' '));
 const NUMBER_WORD = { double: 2, triple: 3 };
+// The same words with their disguises off: emoji, full-width and Arabic digits become 0 to 9, and
+// an O, I or L standing in for a digit ("O8O3 I23") counts as one. Only used to check, never shown.
+function undisguise(text) {
+  const t = text.normalize('NFKC').replace(/[\u00ad\u2060\u20e3\ufe0e\ufe0f]/g, '').toLowerCase()
+    .replace(/[\u0660-\u0669\u06f0-\u06f9]/g, c => String(c.charCodeAt(0) & 15));
+  const digits = (s) => s.replace(/o/g, '0').replace(/[il|]/g, '1');
+  return t.replace(/(?<![a-z0-9])(?=[oil|]*\d)[\doil|]{2,}(?![a-z0-9])/g, digits)
+    .replace(/(?<=\d[\s().,/*-]{0,2})[oil|](?=[\s().,/*-]{0,2}\d)/g, digits);
+}
+const SPOKEN = { zero: '0', oh: '0', one: '1', two: '2', three: '3', four: '4', five: '5', six: '6', seven: '7', eight: '8', nine: '9' };
+// A number said partly in words ("0803 one two three 4567").
+function saidAndTyped(t) {
+  const word = Object.keys(SPOKEN).join('|');
+  const runs = t.match(new RegExp(`(?:(?:\\b(?:double|triple) )?(?:\\d|\\b(?:${word})\\b)[\\s().,/*+-]*){7,}`, 'g')) || [];
+  return runs.some(run => /\d/.test(run) && /[a-z]/.test(run)
+    && run.replace(new RegExp(`(?:(double|triple) )?(?:\\b(${word})\\b|(\\d))`, 'g'), (_, times, w, d) => (d || SPOKEN[w]).repeat(NUMBER_WORD[times] || 1)).replace(/\D/g, '').length >= 10);
+}
+// A Nigerian mobile number broken up with other words or emoji ("0803 suya 123 rice 4567").
+function brokenUp(t) {
+  const groups = (t.match(/\d+/g) || []).filter(g => !/^(?:19|20)\d\d$/.test(g));
+  return groups.some((g, i) => {
+    const rest = groups.slice(i).join('');
+    return groups.length > i + 1 && g.length >= 3 && ((/^0[789][01]/.test(rest) && rest.length >= 11) || (/^234[789][01]/.test(rest) && rest.length >= 13));
+  });
+}
+const ABOUT_ME = new Set('active always mostly never only rarely still hardly famous popular everywhere barely sometimes usually often funny also just quiet loud myself more less someone nobody better different'.split(' '));
 function isPhone(run) {
   const digits = run.replace(/\D/g, ''), parts = run.split(/\D+/).filter(Boolean);
   if (digits.length < 9) return false;
@@ -105,13 +131,20 @@ function saidAsNumber(text) {
   });
 }
 function hasContact(text) {
-  const t = text.toLowerCase();
-  if (saidAsNumber(t) || (t.match(/\+?\d(?:[\s().,/*-]*\d)+/g) || []).some(isPhone)) return true;
+  const t = undisguise(text);
+  if (saidAsNumber(t) || saidAndTyped(t) || brokenUp(t) || (t.match(/\+?\d(?:[\s().,/*-]*\d)+/g) || []).some(isPhone)) return true;
   // Links: a real address, not a full stop with no space after it.
   if (/https?:|www\.|\b[a-z0-9-]+\.(?:com|net|org)\b|\b[a-z0-9-]+\.(?:ng|me|co|io|ly)(?:\/|$)/.test(t)) return true;
+  // The same address spelled out: "ada at gmail dot com".
+  if (/(?:\bat|@|\(at\)|\[at\]) ?gmail\b/.test(t) || /\b(?!(?:the|a|an|of|this|that|every|my)\b)[a-z0-9-]{2,} ?(?:\(dot\)|\[dot\]|\bdot\b) ?(?:com|net|org)\b/.test(t)) return true;
   // Handles: @ada, ada_lagos, or an app or "my handle" followed by a name.
   if (/(?:^|\s)@(?!(?:home|work|school|church|night|least|all|the|my)\b)[a-z0-9_.]{3,}/.test(t) || /\b[a-z0-9]+(?:[_.][a-z0-9]+)*_[a-z0-9_.]*[a-z0-9]\b/.test(t)) return true;
   if (new RegExp(`\\b(?:find|add|text|message|dm|follow|reach|hit|call|chat|meet|check|write)\\b (?:me|us)(?: up)? (?:on|at|for|via)(?: my)? (?:${APPS})\\b`).test(t)) return true;
+  // "add me adalagos on snap", "I'm adalagos on instagram", "ada99 on ig", "insta is ada.lagos"
+  if (new RegExp(`\\b(?:add|find|follow|text|message|dm|search|reach|hit|check|chat|buzz) (?:me|us)(?: up)?(?: (?:as|with|by))? [a-z0-9.]{3,} (?:on|for|via)(?: my)? (?:${APPS})\\b`).test(t)) return true;
+  const called = t.match(new RegExp(`^(?:i['’]?m|i am|it['’]?s|na) ([a-z0-9.]{4,}) on (?:${APPS})[.!]?$`));
+  if (called && !ABOUT_ME.has(called[1]) && !/(?:ing|ly|ed)$/.test(called[1])) return true;
+  if (new RegExp(`\\b(?=[a-z.]*\\d)[a-z][a-z0-9.]{4,} on (?:${APPS})\\b|\\b(?:${APPS}) (?:is|na) (?=[a-z0-9.]{5,}(?:[!]|\\.)?(?:$| ))(?:[a-z]+[0-9]+[a-z0-9]*|[a-z0-9]{2,}\\.[a-z][a-z0-9]+)\\b`).test(t)) return true;
   const named = [
     ...t.matchAll(new RegExp(`(i )?\\b(?:${APPS}|handle|username|user name)\\b(?: (?:handle|name|username|id))? ?[:=-] ?([a-z0-9.]{3,})(?=[.!]?$| (?:add|follow|text|dm))`, 'g')),
     ...t.matchAll(new RegExp(`(?:my|the) (?:${APPS}|handle|username|user name)(?: (?:handle|name|username|id))?()? (?:is|na) ([a-z0-9.]{3,})(?=[.!]?$)`, 'g'))
@@ -381,12 +414,26 @@ function install(app, d) {
         });
       }
     },
-    // For a report: what they said today, and what they wrote to the person reporting. A reported
-    // recording is kept even if its owner takes the answer down.
+    // For a report: what they said, and what they wrote to the person reporting. That is today's
+    // answer, the last question's (it may have been on screen when the question changed at 6 pm),
+    // and the one on their Discover card, which stays there for a week. A reported recording is
+    // kept even if its owner takes the answer down.
     async evidence(uid, reporter) {
-      const day = dayOf(now()), out = {}, ref = answers().doc(`${day}_${uid}`);
-      const [snap, sent] = await Promise.all([ref.get(), replies().where('from', '==', uid).where('to', '==', reporter).get()]);
-      if (snap.exists) { out.gistAnswer = { question: questionFor(day), ...said(snap.data() || {}) }; await ref.set({ reported: true }, { merge: true }); }
+      const day = dayOf(now()), out = {}, refs = [day, day - 1].map(d => answers().doc(`${d}_${uid}`));
+      const [snaps, sent, pub] = await Promise.all([
+        Promise.all(refs.map(r => r.get())), replies().where('from', '==', uid).where('to', '==', reporter).get(),
+        db.collection('public_profiles').doc(uid).get()
+      ]);
+      const kept = [];
+      for (const s of snaps) {
+        if (!s.exists) continue;
+        const v = s.data() || {};
+        kept.push({ question: questionFor(v.day), ...said(v) });
+        await s.ref.set({ reported: true }, { merge: true });
+      }
+      const card = onCard((pub.exists && pub.data()) || {}, now());
+      if (card && !kept.some(k => k.question === card.question && k.text === card.answer)) kept.push({ question: card.question, text: card.answer });
+      if (kept.length) out.gistAnswers = kept;
       if (sent.docs.length) out.gistReplies = sent.docs.map(s => ({ question: questionFor((s.data() || {}).day), text: (s.data() || {}).text }));
       return Object.keys(out).length ? out : null;
     }

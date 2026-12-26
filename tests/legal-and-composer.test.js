@@ -74,6 +74,12 @@ test('unsent text stays with its chat and shows as "Draft:" in the inbox', () =>
   assert.match(app, /<b class="convo-draft">Draft:<\/b>/);
 });
 
+test('the legal pages no longer sell words sent with a like as a paid feature: they are free', () => {
+  const src = read('legal-content.js');
+  assert.doesNotMatch(src, /note \(Platinum\)|notes with likes/);
+  assert.match(src, /If you reply to someone’s photo or answer when you like them, they may see your words before you match/);
+});
+
 test('Google Play: a public page to delete an account without the app, linked from the legal pages', () => {
   const page = read('delete-account.html');
   assert.match(page, /<link rel="canonical" href="https:\/\/hookmebysam\.com\/delete-account">/);
