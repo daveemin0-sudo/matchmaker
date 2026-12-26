@@ -1567,6 +1567,7 @@ function saveToStorage() {
 // ==========================================================
 
 function showScreen(screenId, { fromHistory = false } = {}) {
+  if (typeof endTabSwipe === 'function') endTabSwipe(); // a tab half swiped in goes back first
   // A voice note in progress stays with its own chat: leaving that chat throws it away.
   try { cancelVoiceNoteIfLeftChat(screenId, appState.currentChatId); } catch (_) {}
   try { stopVoiceNotePlaybackIfLeftChat(screenId, appState.currentChatId); } catch (_) {}
