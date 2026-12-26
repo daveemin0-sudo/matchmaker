@@ -78,20 +78,6 @@
       if (now - lastTap < 300) img.classList.toggle('zoom');
       lastTap = now;
     });
-    // Swipe down to close, like the chat's media viewer.
-    var sy = 0, sx = 0, dy = 0, dragging = false;
-    track.addEventListener('touchstart', function (e) { if (e.touches.length !== 1) return; sy = e.touches[0].clientY; sx = e.touches[0].clientX; dy = 0; dragging = true; }, { passive: true });
-    track.addEventListener('touchmove', function (e) {
-      if (!dragging || e.touches.length !== 1) return;
-      dy = e.touches[0].clientY - sy;
-      if (Math.abs(e.touches[0].clientX - sx) > Math.abs(dy)) { dy = 0; return; }
-      if (dy > 0) { track.style.transform = 'translateY(' + dy + 'px)'; el.style.backgroundColor = 'rgba(0,0,0,' + Math.max(0.3, 1 - dy / 500) + ')'; }
-    }, { passive: true });
-    track.addEventListener('touchend', function () {
-      dragging = false;
-      if (dy > 110) { closePhotoViewer(); return; }
-      track.style.transform = ''; el.style.backgroundColor = '';
-    });
     el.addEventListener('keydown', function (e) {
       if (e.key === 'ArrowRight') track.scrollBy({ left: track.clientWidth, behavior: 'smooth' });
       if (e.key === 'ArrowLeft') track.scrollBy({ left: -track.clientWidth, behavior: 'smooth' });

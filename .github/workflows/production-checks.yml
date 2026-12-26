@@ -20,7 +20,7 @@ jobs:
         run: npm ci --ignore-scripts
       - run: npm test
 
-  # Swiping between the tabs with real touches, in the Chrome that GitHub's machines come with.
+  # Swiping between the tabs, and pop-ups swiped away, with real touches, in the Chrome that GitHub's machines come with.
   swipe-in-chrome:
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -30,6 +30,7 @@ jobs:
         with:
           node-version: 22
       - run: node tests/browser/tab-swipe.js
+      - run: node tests/browser/swipe-close.js
 
   # Firestore security rules against the real Firestore emulator (needs Java).
   firestore-rules:

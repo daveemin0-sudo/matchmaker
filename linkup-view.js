@@ -72,6 +72,7 @@ function openLinkup(from) {
       <p class="field-error" id="luError" role="alert"></p>`,
     foot: `<button type="button" class="btn btn-primary btn-lg btn-block" id="luSend">Ask ${escHtml(her)}</button>`
   });
+  if (!from) overlay.dataset.keepsDraft = '1'; // closing it loses nothing (swipe-close.js)
   const $ = (q) => overlay.querySelector(q), what = $('#luWhat'), place = $('#luPlace'), when = $('#luWhen'), error = $('#luError'), send = $('#luSend');
   const time = () => new Date(when.value).getTime();
   const keep = () => {

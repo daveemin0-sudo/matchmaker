@@ -161,4 +161,5 @@ async function main() {
   console.log(failed ? `${failed} failed` : 'all passed');
   process.exit(failed ? 1 : 0);
 }
-main().catch((e) => { console.log(`::error::${e.stack}`); process.exit(1); });
+module.exports = { site, PORT, sleep, openChrome, openApp, is, failures: () => failed };
+if (require.main === module) main().catch((e) => { console.log(`::error::${e.stack}`); process.exit(1); });
