@@ -13,7 +13,7 @@ const routes = {};
 const web = { get: (p, ...f) => { routes['GET ' + p] = f.at(-1); }, post: (p, ...f) => { routes['POST ' + p] = f.at(-1); }, delete: (p, ...f) => { routes['DELETE ' + p] = f.at(-1); } };
 const gist = gistFeature.install(web, {
   db, admin, requireAuth: null, rateLimit: () => true, limited: async () => true, needsEmailCode: async () => false, emailUnverified: () => {}, photoLink: () => '', serverOrigin: () => '',
-  clothOf: () => '', incognitoOn: () => false, wantsFor: async () => new Map(), gendersFor: {}, swipeMillis: (t) => (t && t.toMillis ? t.toMillis() : 0), cloudinaryCloud: '', deleteHostedMedia: async () => {}, sendPushToUser: async () => {}, memberName: (n) => n
+  incognitoOn: () => false, wantsFor: async () => new Map(), gendersFor: {}, swipeMillis: (t) => (t && t.toMillis ? t.toMillis() : 0), cloudinaryCloud: '', deleteHostedMedia: async () => {}, sendPushToUser: async () => {}, memberName: (n) => n
 });
 const post = (path, uid, body) => new Promise((resolve) => {
   const res = { code: 200, status(c) { this.code = c; return this; }, json(b) { resolve({ status: this.code, ...b }); } };

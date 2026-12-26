@@ -136,7 +136,7 @@ function checkText(value, toSomeone = false) {
 }
 
 function install(app, d) {
-  const { db, admin, requireAuth, rateLimit, limited, needsEmailCode, emailUnverified, photoLink, serverOrigin, clothOf, incognitoOn, wantsFor, gendersFor, swipeMillis, cloudinaryCloud, deleteHostedMedia, sendPushToUser, memberName, now = () => Date.now() } = d;
+  const { db, admin, requireAuth, rateLimit, limited, needsEmailCode, emailUnverified, photoLink, serverOrigin, incognitoOn, wantsFor, gendersFor, swipeMillis, cloudinaryCloud, deleteHostedMedia, sendPushToUser, memberName, now = () => Date.now() } = d;
   const answers = () => db.collection('gist_answers'), replies = () => db.collection('gist_replies');
   const fail = (res, status, error, code) => res.status(status).json({ success: false, error, ...(code ? { code } : {}) });
 
@@ -182,7 +182,7 @@ function install(app, d) {
   }
   const ageOk = (p) => Number(p.age) >= 18;
   const face = (p) => p.image || p.avatar || (Array.isArray(p.photos) && p.photos[0]) || '';
-  const person = (origin, id, p) => ({ id, name: p.displayName || 'User', age: Math.floor(Number(p.age)), image: photoLink(origin, id, face(p)), ...(clothOf(p) ? { cloth: clothOf(p) } : {}), ...(p.verified === true ? { isVerified: true } : {}) });
+  const person = (origin, id, p) => ({ id, name: p.displayName || 'User', age: Math.floor(Number(p.age)), image: photoLink(origin, id, face(p)), ...(p.verified === true ? { isVerified: true } : {}) });
   const said = (a) => (a.audioUrl ? { audioUrl: a.audioUrl, seconds: a.seconds } : { text: a.text });
 
   app.get('/gist', requireAuth, async (req, res) => {

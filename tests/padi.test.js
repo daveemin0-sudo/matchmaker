@@ -43,9 +43,7 @@ test('a friend writes with only the link; the member reads it first, and only th
   assert.equal((await mine(sam)).length, 0);
 });
 
-test('the friend page gives out a cloth, not an account id, and it is the same cloth as in the app', () => {
-  const window = {}; require('node:vm').runInNewContext(fs.readFileSync(path.join(__dirname, '../cloth.js'), 'utf8'), { window, encodeURIComponent, document: {} });
-  for (let i = 0; i < 200; i++) assert.equal(padi.clothFromId('user' + i), window.Cloth.fromId('user' + i));
+test('the friend page never gives out the account id on its own', () => {
   assert.doesNotMatch(fs.readFileSync(path.join(__dirname, '../webhook-server/padi.js'), 'utf8'), /id: o\.uid/);
 });
 

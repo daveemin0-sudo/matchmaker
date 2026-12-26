@@ -40,24 +40,24 @@
   <link rel="preconnect" href="https://www.gstatic.com" crossorigin>
   <link rel="preconnect" href="https://firestore.googleapis.com" crossorigin>
   <link rel="preconnect" href="https://matchmaker-ohio.onrender.com" crossorigin>
-  <link rel="stylesheet" href="style.css?v=199.0">
-  <link rel="stylesheet" href="premium.css?v=199.0">
+  <link rel="stylesheet" href="style.css?v=200.0">
+  <link rel="stylesheet" href="premium.css?v=200.0">
   <link rel="preload" href="fonts/plus-jakarta-sans-latin-wght-normal.woff2" as="font" type="font/woff2" crossorigin>
-  <link rel="stylesheet" href="css/tokens.css?v=199.0">
-  <link rel="stylesheet" href="css/base.css?v=199.0">
-  <link rel="stylesheet" href="css/components.css?v=199.0">
-  <link rel="stylesheet" href="css/shell.css?v=199.0">
-  <link rel="stylesheet" href="css/auth.css?v=199.0">
-  <link rel="stylesheet" href="css/discovery.css?v=199.0">
-  <link rel="stylesheet" href="css/matches.css?v=199.0">
-  <link rel="stylesheet" href="css/paywall.css?v=199.0">
-  <link rel="stylesheet" href="css/inbox.css?v=199.0">
-  <link rel="stylesheet" href="css/chat.css?v=199.0">
-  <link rel="stylesheet" href="css/call.css?v=199.0">
-  <link rel="stylesheet" href="css/account.css?v=199.0">
-  <link rel="stylesheet" href="css/social.css?v=199.0">
-  <link rel="stylesheet" href="css/theme-bold.css?v=199.0">
-  <link rel="stylesheet" href="css/cloth.css?v=199.0">
+  <link rel="stylesheet" href="css/tokens.css?v=200.0">
+  <link rel="stylesheet" href="css/base.css?v=200.0">
+  <link rel="stylesheet" href="css/components.css?v=200.0">
+  <link rel="stylesheet" href="css/shell.css?v=200.0">
+  <link rel="stylesheet" href="css/auth.css?v=200.0">
+  <link rel="stylesheet" href="css/discovery.css?v=200.0">
+  <link rel="stylesheet" href="css/matches.css?v=200.0">
+  <link rel="stylesheet" href="css/paywall.css?v=200.0">
+  <link rel="stylesheet" href="css/inbox.css?v=200.0">
+  <link rel="stylesheet" href="css/chat.css?v=200.0">
+  <link rel="stylesheet" href="css/call.css?v=200.0">
+  <link rel="stylesheet" href="css/account.css?v=200.0">
+  <link rel="stylesheet" href="css/social.css?v=200.0">
+  <link rel="stylesheet" href="css/theme-bold.css?v=200.0">
+  <link rel="stylesheet" href="css/look.css?v=200.0">
   <meta name="theme-color" content="#0A0710" id="metaThemeColor">
   <!-- No automatic reload when an app update arrives: the service worker fetches the page,
        scripts and styles from the network first, so the app already opened on the newest code.
@@ -1125,7 +1125,7 @@
           <button type="button" class="call-icon-btn" onclick="minimizeCall()" aria-label="Minimise call"><svg class="i" aria-hidden="true"><use href="#i-chevron-down"/></svg></button>
           <span class="call-type-label">Voice call</span>
         </div>
-        <div class="weave call-weave" id="callWeave" aria-hidden="true"></div>
+        <div class="call-backdrop" aria-hidden="true"><img id="callBackdropImg" alt=""></div>
         <div class="call-content">
           <span class="avatar call-avatar" id="callAvatarImg"><svg class="i" aria-hidden="true"><use href="#i-user"/></svg><img id="callAvatar" alt=""></span>
           <h2 class="call-name" id="callName"></h2>
@@ -1202,7 +1202,6 @@
         <div class="acct" id="profileWorkspace">
 
           <section class="acct-hero" aria-label="Your profile">
-            <div class="acct-cloth" id="profileCloth" aria-hidden="true"></div>
             <div class="acct-avatar-wrap">
               <button type="button" class="avatar avatar-xl acct-avatar" id="profileAvatar" onclick="openEditProfileModal()" aria-label="Edit profile and photos">
                 <span class="acct-avatar-initial" id="profileAvatarInitial" aria-hidden="true"></span>
@@ -1224,11 +1223,6 @@
               <button type="button" class="btn btn-primary" onclick="openEditProfileModal()"><svg class="i" aria-hidden="true"><use href="#i-pencil"/></svg>Edit profile</button>
               <button type="button" class="btn btn-secondary" onclick="openProfileCardPreview()"><svg class="i" aria-hidden="true"><use href="#i-eye"/></svg>Preview</button>
             </div>
-            <button type="button" class="acct-cloth-row" onclick="openClothSheet()">
-              <span class="acct-cloth-chip" id="profileClothChip" aria-hidden="true"></span>
-              <span><b>Your cloth</b><small>Pick your colours and pattern</small></span>
-              <svg class="i" aria-hidden="true"><use href="#i-chevron-right"/></svg>
-            </button>
             <div class="acct-photos" id="profilePhotosStrip" style="display:none"></div>
           </section>
 
@@ -1976,12 +1970,11 @@
     <div class="sheet-overlay match-overlay" id="matchPopup" style="display:none;">
       <canvas id="matchConfettiCanvas" aria-hidden="true"></canvas>
       <div class="sheet match-sheet" role="dialog" aria-modal="true" aria-labelledby="matchPopupTitle" aria-describedby="matchPopupDesc">
-        <div class="weave match-weave" id="matchWeave" aria-hidden="true"></div>
+        <div class="match-cards" aria-hidden="true">
+          <span class="match-photo match-photo-me" id="matchMePhoto"></span>
+          <span class="match-photo match-photo-them" id="matchThemPhoto"></span>
+        </div>
         <div class="match-body">
-          <div class="match-cards" aria-hidden="true">
-            <span class="match-photo match-photo-me" id="matchMePhoto"></span>
-            <span class="match-photo match-photo-them" id="matchThemPhoto"></span>
-          </div>
           <h2 class="match-title" id="matchPopupTitle">Hooked.</h2>
           <p class="match-sub" id="matchPopupDesc">You like each other</p>
           <p class="match-reason" id="matchCompatBadge" hidden></p>
@@ -2311,23 +2304,6 @@
   <!-- =====================================================
        WHATSAPP REACTION INFO BOTTOM SHEET (Screenshot 3)
        ===================================================== -->
-  <div class="sheet-overlay" id="clothSheet" style="display:none" onclick="if(event.target===this)closeClothSheet()">
-    <div class="sheet" role="dialog" aria-modal="true" aria-labelledby="clothSheetTitle">
-      <div class="sheet-grabber" aria-hidden="true"></div>
-      <div class="sheet-head">
-        <div class="sheet-head-text"><h2 class="sheet-title" id="clothSheetTitle">Your cloth</h2>
-          <p class="sheet-sub">When you match, it weaves with theirs.</p></div>
-        <button type="button" class="btn btn-icon btn-ghost" onclick="closeClothSheet()" aria-label="Close"><svg class="i" aria-hidden="true"><use href="#i-x"/></svg></button>
-      </div>
-      <div class="sheet-body">
-        <div class="cloth-preview" id="clothPreview" aria-hidden="true"></div>
-        <p class="field-label" id="clothColourLabel">Colour</p>
-        <div class="cloth-grid" id="clothColours" role="radiogroup" aria-labelledby="clothColourLabel"></div>
-        <p class="field-label" id="clothPatternLabel">Pattern</p>
-        <div class="cloth-grid is-patterns" id="clothPatterns" role="radiogroup" aria-labelledby="clothPatternLabel"></div>
-      </div>
-      <div class="sheet-foot"><button type="button" class="btn btn-primary btn-lg btn-block" onclick="saveCloth()">Wear this cloth</button></div>
-    </div>
   </div>
 
   <div class="sheet-overlay" id="reactionInfoModal" style="display:none" onclick="if(event.target===this)closeReactionSheet()">
@@ -2348,7 +2324,7 @@
   <!-- Paystack Inline Payment Gateway SDK -->
 
   <!-- Firebase v9 Compat SDKs (Auth, Firestore, Storage) -->
-  <script src="legal-content.js?v=199.0" defer></script>
+  <script src="legal-content.js?v=200.0" defer></script>
   <script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-app-compat.js"></script>
   <script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-auth-compat.js"></script>
   <script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-firestore-compat.js"></script>
@@ -2356,17 +2332,16 @@
   <script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-storage-compat.js"></script>
 
   <!-- Firebase & Paystack Adapter Module -->
-  <script src="firebase-config.js?v=199.0"></script>
+  <script src="firebase-config.js?v=200.0"></script>
 
   <!-- Main Application Logic -->
-  <script src="cloth.js?v=199.0"></script>
-  <script src="script.js?v=199.0"></script>
-  <script src="gist-view.js?v=199.0"></script>
-  <script src="padi-view.js?v=199.0"></script>
-  <script src="linkup-view.js?v=199.0"></script>
-  <script src="photo-editor.js?v=199.0"></script>
-  <script src="stickers.js?v=199.0"></script>
-  <script src="profile-view.js?v=199.0"></script>
+  <script src="script.js?v=200.0"></script>
+  <script src="gist-view.js?v=200.0"></script>
+  <script src="padi-view.js?v=200.0"></script>
+  <script src="linkup-view.js?v=200.0"></script>
+  <script src="photo-editor.js?v=200.0"></script>
+  <script src="stickers.js?v=200.0"></script>
+  <script src="profile-view.js?v=200.0"></script>
 
     <!-- =====================================================
          MODAL: PREVIEW AS MATCH (Interactive Discovery Card Preview)
@@ -2445,7 +2420,7 @@
       <button type="button" class="btn btn-ghost btn-sm" onclick="skipOnboarding()" id="obSkipBtn">Skip</button>
     </div>
 
-    <div class="wiz-cloth" role="progressbar" aria-label="Profile progress" aria-valuemin="1" aria-valuemax="6" aria-valuenow="1" id="obProgress"><div class="wiz-cloth-fill" id="obProgressFill" style="width:16.6%"></div></div>
+    <div class="wiz-line" role="progressbar" aria-label="Profile progress" aria-valuemin="1" aria-valuemax="6" aria-valuenow="1" id="obProgress"><div class="wiz-line-fill" id="obProgressFill" style="width:16.6%"></div></div>
 
     <div class="wiz-scroll">
       <!-- Step 1: name and age -->
@@ -2558,7 +2533,7 @@
           <textarea class="textarea" id="obBioInput" rows="3" maxlength="200"></textarea>
           <p class="field-hint"><span id="obBioCount">0</span>/200</p>
         </div>
-        <div class="ob-card-head"><p class="field-label">Your card</p><button type="button" class="btn btn-secondary btn-sm" onclick="obNextCloth()">Change my cloth</button></div>
+        <p class="field-label">Your card</p>
         <div class="my-card my-card-sm" id="obCard"></div>
       </section>
     </div>
