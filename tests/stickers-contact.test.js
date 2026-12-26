@@ -244,7 +244,7 @@ test('one navigation stack: every Back goes through navBack, screens return to w
   assert.match(src, /function handleBackBtn\(\) \{\n  navBack\(\);\n\}/, 'on-screen back arrow');
   assert.match(src, /let handled = false;\n    try \{ handled = navBack\(\); \}/, "browser's Back");
   assert.match(src, /if \(!fromHistory\) navRecord\(screenId, appState\.currentChatId\);/);
-  assert.match(src, /const NAV_TABS = \['discovery', 'matches', 'chatsList', 'profile'\];/);
+  assert.match(src, /const NAV_TABS = \['discovery', 'gist', 'matches', 'chatsList', 'profile'\];/);
   assert.doesNotMatch(src, /history\.pushState\(stateObj/, 'screens no longer pile up browser history');
   assert.doesNotMatch(src, /#official'/, 'the official chat has no history of its own');
   assert.match(read('css/theme-bold.css'), /@media \(prefers-reduced-motion: reduce\) \{ \.screen\.active\.nav-in-fwd/);

@@ -6,6 +6,7 @@ const admin = require('firebase-admin');
 const fetch = require('node-fetch');
 const linkPreview = require('./link-preview');
 const membership = require('./membership');
+const gistFeature = require('./gist');
 
 const app = express();
 const PORT = Number(process.env.PORT || 3001);
@@ -1190,6 +1191,8 @@ function profileAnswersForList(d = {}) {
   const a = publicProfileAnswers(d);
   const out = {};
   for (const [k, v] of Object.entries(a)) if (Array.isArray(v) ? v.length : v) out[k] = v;
+  const gist = gistFeature.onCard(d);
+  if (gist) out.gist = gist;
   return out;
 }
 
@@ -2555,6 +2558,8 @@ app.post('/reports', requireAuth, async (req, res) => {
     // View once media this person sent the reporter is kept for the safety team, not deleted.
     const evidence = await keepViewOnceEvidence(reporterId, reportedUserId).catch(() => []);
     if (evidence.length) await reportRef.set({ viewOnceEvidence: evidence }, { merge: true }).catch(() => {});
+    const gistSaid = await gist.evidence(reportedUserId).catch(() => null);
+    if (gistSaid) await reportRef.set({ gistAnswer: gistSaid }, { merge: true }).catch(() => {});
     await updateReportCase(reportedUserId, req).catch(err => console.error('report case update failed:', err.message));
     res.json({success:true,reportId:reportRef.id,blocked:true});
   } catch(err) {
@@ -3539,6 +3544,7 @@ app.post('/swipes/record', requireAuth, async (req, res) => {
             users: [req.user.uid, targetUserId],
             createdAt: admin.firestore.FieldValue.serverTimestamp()
           });
+          await gist.onMatch(req.user.uid, targetUserId).catch(err => console.warn('gist replies to chat failed:', err.message));
         } catch (err) {
           if (err.code !== 6) throw err;
         }
@@ -5350,6 +5356,9 @@ app.post('/account/delete', requireAuth, async (req, res) => {
     await deleteQueryDocs(db.collection('blocks').where('blockedBy', '==', uid));
     await deleteQueryDocs(db.collection('blocks').where('blockedUserId', '==', uid));
     await deleteQueryDocs(db.collection('reports').where('reportedBy', '==', uid));
+    await deleteQueryDocs(db.collection('gist_answers').where('uid', '==', uid));
+    await deleteQueryDocs(db.collection('gist_replies').where('from', '==', uid));
+    await deleteQueryDocs(db.collection('gist_replies').where('to', '==', uid));
     // Their username is free again.
     await deleteQueryDocs(db.collection('usernames').where('uid', '==', uid));
     // Their phone number is free again for a new account, unless the account is banned: then
@@ -5891,6 +5900,12 @@ app.post('/admin/security/alerts/ack', requireAuth, requireAdmin, async (req, re
 });
 
 let _healthProbeAt = 0;
+const gist = gistFeature.install(app, {
+  db, admin, requireAuth, rateLimit, limited: persistentRateLimit, needsEmailCode, emailUnverified, photoLink, serverOrigin,
+  clothOf: (d) => (CLOTH_CODE.test(d.cloth || '') ? d.cloth : ''), incognitoOn, wantsFor, gendersFor: GENDERS_FOR,
+  cloudinaryCloud: CLOUDINARY ? CLOUDINARY.cloud : '', deleteHostedMedia, sendPushToUser, memberName
+});
+
 app.get('/health', async (req, res) => {
   if (!rateLimit('health:' + req.ip, 30, 60 * 1000)) return res.status(429).json({ ok: false, error: 'Too many requests.' });
   try {

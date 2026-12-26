@@ -32,7 +32,7 @@ test('one app name everywhere people can see it', () => {
 test('four tabs: Settings opens from a gear on Profile and counts as the Profile tab', () => {
   const html = read('index.html');
   const nav = html.slice(html.indexOf('<nav class="bottom-nav"'), html.indexOf('</nav>', html.indexOf('<nav class="bottom-nav"')));
-  assert.deepEqual([...nav.matchAll(/data-tab="([a-zA-Z]+)"/g)].map(m => m[1]), ['discovery', 'matches', 'chatsList', 'profile']);
+  assert.deepEqual([...nav.matchAll(/data-tab="([a-zA-Z]+)"/g)].map(m => m[1]), ['discovery', 'gist', 'chatsList', 'profile']);
   assert.match(html, /id="headerSettingsBtn" onclick="switchTab\('settings'\)" aria-label="Settings"/);
   const app = read('script.js');
   assert.match(app, /setHeaderBtnVisible\(settingsBtn, screenId === 'profile'\)/);
