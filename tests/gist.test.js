@@ -1,0 +1,137 @@
+/* Today's gist: one question a day, answers, replies that become the first message. */
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const { createHarness } = require('./helpers/backend-harness');
+const gist = require('../webhook-server/gist');
+
+const h = createHarness({ port: 3311, env: { CLOUDINARY_URL: 'cloudinary://k:s@demo' } });
+const { store, state } = h;
+test.before(() => h.start());
+test.beforeEach(() => { h.reset(); });
+test.after(() => h.stop());
+
+const PHOTO = 'data:image/jpeg;base64,' + Buffer.from('a photo').toString('base64');
+let n = 0;
+function member(uid, pub = {}, priv = {}) {
+  store.set('users/' + uid, { displayName: uid, ...priv });
+  store.set('public_profiles/' + uid, { active: true, displayName: uid, age: 25, gender: 'female', image: PHOTO, photos: [PHOTO], ...pub });
+  state.idTokens['tok-' + uid] = { uid, email: uid + '@example.com', email_verified: true };
+  state.authUsers[uid] = { uid, email: uid + '@example.com', disabled: false, emailVerified: true };
+  return { Authorization: 'Bearer tok-' + uid };
+}
+const day = () => gist.dayOf(Date.now());
+const say = (who, text, extra = {}) => h.request('POST', '/gist/answer', { day: day(), text, ...extra }, who);
+const see = async (who) => (await h.request('GET', '/gist', undefined, who)).json;
+const like = (who, targetUserId, action = 'like') => h.request('POST', '/swipes/record', { targetUserId, action }, who);
+const reply = (who, to, text) => h.request('POST', '/gist/reply', { day: day(), to, text }, who);
+const find = (prefix) => [...store.entries()].filter(([k]) => k.startsWith(prefix));
+
+test('the question changes at 6 pm in Lagos, the same for everyone, and none repeats within the list', () => {
+  const at = (s) => gist.dayOf(Date.parse(s));
+  assert.equal(at('2026-12-26T18:00:00+01:00') - at('2026-12-26T17:59:59+01:00'), 1);
+  assert.equal(at('2026-12-27T17:59:59+01:00'), at('2026-12-26T18:00:00+01:00'));
+  assert.equal(gist.endsAt(at('2026-12-26T20:00:00+01:00')), Date.parse('2026-12-27T18:00:00+01:00'));
+  assert.equal(new Set(gist.QUESTIONS).size, gist.QUESTIONS.length);
+  assert.ok(gist.QUESTIONS.length >= 60); assert.ok(gist.QUESTIONS.every(q => q.length <= 80 && q.endsWith('?')));
+});
+
+test('an answer is seen by the people it suits, on Discover too, and can be changed or removed', async () => {
+  const ada = member('ada', {}, { interestedIn: 'men' }), tunde = member('tunde', { gender: 'male' }, { interestedIn: 'women' }), bola = member('bola', {}, { interestedIn: 'men' });
+  assert.equal((await say(ada, '  The one from a party   I wasn’t invited to. ')).status, 200);
+  let r = await see(tunde);
+  assert.equal(r.answers.length, 1); assert.equal(r.answers[0].text, 'The one from a party I wasn’t invited to.');
+  assert.match(r.answers[0].image, /\/profile-photo\/ada\//); assert.equal(r.mine, null);
+  assert.equal((await see(bola)).answers.length, 0, 'a woman who wants men is not shown a woman who wants men');
+  assert.equal((await see(ada)).mine.text, 'The one from a party I wasn’t invited to.');
+  const d = await h.request('GET', '/discovery', undefined, tunde);
+  assert.equal(d.json.users.find(u => u.id === 'ada').gist.answer, 'The one from a party I wasn’t invited to.');
+  await say(ada, 'My mum’s.');
+  assert.equal((await see(tunde)).answers[0].text, 'My mum’s.');
+  await h.request('DELETE', '/gist/answer', undefined, ada);
+  assert.equal((await see(tunde)).answers.length, 0);
+});
+
+test('numbers, links and handles stay out; ordinary numbers are fine; no profile or photo, no answer', async () => {
+  const ada = member('ada');
+  for (const bad of ['call 0803 123 4567', 'see www.me.example', 'add @ada_lagos', 'find me on WhatsApp', 'site.com/me', ' ', 'x'.repeat(141)]) assert.equal((await say(ada, bad)).status, 400, bad);
+  for (const ok of ['3 plates, 2 meats, 1 love', 'Born in 1999, still dancing']) assert.equal((await say(ada, ok)).status, 200, ok);
+  assert.equal((await say(member('new', { image: '', photos: [] }), 'hello there')).json.code, 'profile_needed');
+  assert.equal((await say(member('hidden', { active: false }), 'hello there')).json.code, 'profile_needed');
+  assert.equal((await h.request('POST', '/gist/answer', { day: day() - 1, text: 'late one' }, ada)).json.code, 'new_question');
+});
+
+test('voice answers: only the member’s own recording, 20 seconds at most', async () => {
+  const ada = member('ada');
+  const url = (uid, cloud = 'demo') => `https://res.cloudinary.com/${cloud}/video/upload/v1/hookme/voicenotes/${uid}/a.webm`;
+  assert.equal((await say(ada, '', { audioUrl: url('ada'), seconds: 9 })).status, 200);
+  assert.deepEqual((await see(ada)).mine, { audioUrl: url('ada'), seconds: 9 });
+  for (const [u, s] of [[url('bola'), 9], [url('ada', 'evil'), 9], ['https://evil.example/hookme/voicenotes/ada/a.webm', 9], [url('ada'), 21], [url('ada') + '"onload', 5]]) assert.equal((await say(ada, '', { audioUrl: u, seconds: s })).status, 400, u);
+});
+
+test('blocked, passed and hidden people are not shown', async () => {
+  const me = member('me', { gender: 'male' });
+  for (const u of ['blocker', 'blocked', 'passed', 'incog', 'gone', 'ok']) await say(member(u), 'hello from ' + u);
+  store.set('blocks/a', { blockedBy: 'blocker', blockedUserId: 'me' }); store.set('blocks/b', { blockedBy: 'me', blockedUserId: 'blocked' });
+  await like(me, 'passed', 'pass');
+  store.set('public_profiles/incog', { ...store.get('public_profiles/incog'), incognitoUntil: Date.now() + 1e7 });
+  store.set('public_profiles/gone', { ...store.get('public_profiles/gone'), active: false });
+  assert.deepEqual((await see(me)).answers.map(a => a.id), ['ok']);
+});
+
+test('a reply needs a like, waits for them, and becomes the first message when they like back', async () => {
+  const ada = member('ada'), tunde = member('tunde', { gender: 'male' });
+  await say(ada, 'Party jollof.');
+  assert.equal((await reply(tunde, 'ada', 'Whose party?')).json.code, 'like_first');
+  await like(tunde, 'ada');
+  assert.equal((await reply(tunde, 'ada', 'my number is 08031234567')).status, 400);
+  assert.deepEqual((await reply(tunde, 'ada', 'Whose party?')).json, { success: true, matched: false });
+  assert.equal((await see(tunde)).answers[0].replied, true);
+  const waiting = (await see(ada)).replies;
+  assert.equal(waiting.length, 1); assert.equal(waiting[0].id, 'tunde'); assert.equal(waiting[0].reply, 'Whose party?');
+  const back = await like(ada, 'tunde');
+  assert.equal(back.json.matched, true);
+  const msgs = find('matches/ada_tunde/messages/');
+  assert.equal(msgs.length, 1); assert.equal(msgs[0][1].sender, 'tunde'); assert.match(msgs[0][1].text, /Party jollof\.[\s\S]*Whose party\?/);
+  assert.equal(find('gist_replies/').length, 0); assert.equal((await see(ada)).replies.length, 0);
+  // Already matched: a reply goes straight to the chat, and a retry does not write it twice.
+  assert.equal((await say(tunde, 'Mine, obviously.')).status, 200);
+  assert.equal((await reply(ada, 'tunde', 'Prove it.')).json.matched, true); await reply(ada, 'tunde', 'Prove it.');
+  assert.equal(find('matches/ada_tunde/messages/').length, 2);
+});
+
+test('passing on a reply removes it; blocking stops it; nobody replies to an answer that is gone', async () => {
+  const ada = member('ada'), tunde = member('tunde', { gender: 'male' }), emeka = member('emeka', { gender: 'male' });
+  await say(ada, 'Party jollof.');
+  await like(tunde, 'ada'); await reply(tunde, 'ada', 'Whose party?');
+  await like(ada, 'tunde', 'pass');
+  assert.equal((await see(ada)).replies.length, 0);
+  await like(emeka, 'ada'); store.set('blocks/ada_emeka', { blockedBy: 'ada', blockedUserId: 'emeka' });
+  assert.equal((await reply(emeka, 'ada', 'hello there')).status, 404);
+  store.delete('blocks/ada_emeka'); await h.request('DELETE', '/gist/answer', undefined, ada);
+  assert.equal((await reply(emeka, 'ada', 'hello there')).status, 404);
+});
+
+test('a report keeps what they said, and deleting an account removes everything they said', async () => {
+  const ada = member('ada'), tunde = member('tunde', { gender: 'male' });
+  await say(ada, 'Something rude.'); await like(tunde, 'ada'); await reply(tunde, 'ada', 'Not nice');
+  await h.request('POST', '/reports', { reportedUserId: 'ada', reason: 'harassment' }, tunde);
+  assert.equal(find('reports/')[0][1].gistAnswer.text, 'Something rude.');
+  await h.request('POST', '/account/delete', {}, ada);
+  assert.equal(find('gist_').length, 0);
+});
+
+test('phones have no direct access to answers or replies', () => {
+  const rules = require('node:fs').readFileSync(require('node:path').join(__dirname, '../firestore.rules'), 'utf8');
+  assert.doesNotMatch(rules, /gist_/, 'no rule means no access');
+  assert.doesNotMatch(rules, /match \/\{document=\*\*\}[\s\S]{0,80}allow [a-z, ]+: if (?!false)/);
+});
+
+test('a report is about the profile that was open, never the top card or the last chat', () => {
+  const js = require('node:fs').readFileSync(require('node:path').join(__dirname, '../script.js'), 'utf8');
+  const fn = (name) => { const at = js.indexOf(`function ${name}(`); return js.slice(at, js.indexOf('\n}', at) + 2); };
+  let about = null;
+  const ctx = require('node:vm').createContext({ appState: { activeDetailProfile: { id: 'ada', name: 'Ada' }, currentScreen: 'discovery', currentChatId: 'bola' }, closeProfileDetailSheet() { ctx.appState.activeDetailProfile = null; }, setTimeout: (f) => f(), reportUser: (t) => { about = t; } });
+  require('node:vm').runInContext(fn('openReportFromDetailSheet') + ';openReportFromDetailSheet("ada")', ctx);
+  assert.equal(about.id, 'ada'); assert.equal(about.name, 'Ada');
+  assert.match(fn('reportUser'), /let partner = target && target\.id \? target : null;\n  if \(!partner && appState\.currentScreen === 'chat'/);
+});

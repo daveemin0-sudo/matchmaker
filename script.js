@@ -267,7 +267,7 @@ const PREMIUM_MATCHES = [
 // ==========================================================
 
 const AUTH_SCREENS = ['login', 'signup', 'signupSuccess'];
-const MAIN_SCREENS = ['discovery', 'matches', 'chatsList', 'chat', 'profile', 'settings'];
+const MAIN_SCREENS = ['discovery', 'gist', 'matches', 'chatsList', 'chat', 'profile', 'settings'];
 
 let appState = {
   isLoggedIn: false,
@@ -525,6 +525,7 @@ function initMainApp() {
   if (typeof initUserPresenceTracking === 'function') initUserPresenceTracking();
   const firstRun = !window.__mainAppStarted;
   window.__mainAppStarted = true;
+  updateGistBadge();
   if (firstRun) setTimeout(() => sendWhatWasLeft().catch(() => {}), 12000);
   if (isRealUserLoggedIn()) {
     // Purge any guest/demo dummy AI profiles so the logged-in user only interacts with 100% real users
@@ -1580,6 +1581,7 @@ function showScreen(screenId, { fromHistory = false } = {}) {
     renderProfileNudge();
     setTimeout(maybeShowDiscoverCoach, 600);
   }
+  if (screenId === 'gist') loadGist(); else if (typeof stopGistAudio === 'function') stopGistAudio();
   // Coming back to the inbox: refresh it so drafts and the latest messages show.
   if (screenId === 'chatsList' && appState.currentScreen !== 'chatsList' && typeof renderChatsInbox === 'function') {
     try { renderChatsInbox(); } catch (_) {}
@@ -1628,7 +1630,7 @@ function showScreen(screenId, { fromHistory = false } = {}) {
   }
 
   const fab = document.getElementById('globalFloatingSearchBtn');
-  if (fab) fab.style.display = (isAuth || screenId === 'chat' || screenId === 'chatsList') ? 'none' : 'flex';
+  if (fab) fab.style.display = (isAuth || screenId === 'chat' || screenId === 'chatsList' || screenId === 'gist') ? 'none' : 'flex';
 
   updateHeader(screenId);
   updateBottomNav(screenId);
@@ -1650,7 +1652,7 @@ function showScreen(screenId, { fromHistory = false } = {}) {
    Pages and sheets drawn over a screen are in _dialogStack.
    Every Back (Android button or swipe, the browser's Back, the arrow on screen) runs navBack():
    close what's on top, else go back one screen, else (on Discover) leave the app. */
-const NAV_TABS = ['discovery', 'matches', 'chatsList', 'profile'];
+const NAV_TABS = ['discovery', 'gist', 'matches', 'chatsList', 'profile'];
 let _navStack = [];
 let _navDir = '';
 function navRecord(screenId, chatId) {
@@ -1774,13 +1776,17 @@ function updateHeader(screenId) {
       headerTitle.style.webkitBackgroundClip = '';
       headerTitle.style.webkitTextFillColor = '';
       break;
+    case 'gist':
+      setHeaderBtnVisible(backBtn, false);
+      setHeaderTitle('Today’s gist');
+      break;
     case 'matches':
       setHeaderBtnVisible(backBtn, false);
-      setHeaderTitle('Matches');
+      setHeaderTitle('Chats');
       break;
     case 'chatsList':
       setHeaderBtnVisible(backBtn, false);
-      setHeaderTitle('Messages');
+      setHeaderTitle('Chats');
       break;
     case 'profile':
       setHeaderBtnVisible(backBtn, false);
@@ -2392,9 +2398,9 @@ function updateHeaderForAuth() {
 window.updateHeader = updateHeader;
 
 function updateBottomNav(screenId) {
-  // An open conversation belongs to the Messages tab.
+  // An open conversation, and Matches, belong to the Chats tab.
   // Settings belongs to the Profile tab.
-  const tabId = screenId === 'chat' ? 'chatsList' : (screenId === 'settings' ? 'profile' : screenId);
+  const tabId = (screenId === 'chat' || screenId === 'matches') ? 'chatsList' : (screenId === 'settings' ? 'profile' : screenId);
   document.querySelectorAll('.nav-tab').forEach(t => {
     t.classList.remove('active');
     t.removeAttribute('aria-current');
@@ -5353,7 +5359,7 @@ function buildProfileCard(p, idx) {
   const compat = calculateCompatibility(currentUser, p);
   const commonLine = compat.reasons[0] || '';
   // Their own words first: a question they answered, or else their bio.
-  const says = (Array.isArray(p.prompts) ? p.prompts : []).find(q => q && q.question && q.answer);
+  const says = (p.gist && p.gist.answer ? p.gist : null) || (Array.isArray(p.prompts) ? p.prompts : []).find(q => q && q.question && q.answer);
 
   const voiceIntroBtnHtml = p.voiceIntro ? `
     <button type="button" class="card-voice-intro-btn" id="cardVoiceBtn_${p.id}" onclick="event.stopPropagation();playProfileVoiceIntro('${p.id}', event)" aria-label="Play voice introduction">
@@ -18298,9 +18304,12 @@ async function likeOrPassDirectly(profile, likeOrAction, note = '') {
 window.likeOrPassDirectly = likeOrPassDirectly;
 
 function openReportFromDetailSheet(profileId) {
+  // Taken before the sheet closes: the report is about the profile that was open, nobody else.
+  const shown = appState.activeDetailProfile;
+  const target = shown && String(shown.id) === String(profileId) ? shown : { id: profileId };
   closeProfileDetailSheet();
   setTimeout(() => {
-    if (typeof reportUser === 'function') reportUser();
+    if (typeof reportUser === 'function') reportUser(target);
   }, 260);
 }
 window.openReportFromDetailSheet = openReportFromDetailSheet;
@@ -19971,9 +19980,10 @@ const REPORT_REASON_OPTIONS = [
   ['other', 'Something else']
 ];
 
-function reportUser() {
-  let partner = null;
-  if (appState.currentScreen === 'chat' && appState.currentChatId) {
+// Who the report is about: the person given, or else the chat that is open, or the top card.
+function reportUser(target) {
+  let partner = target && target.id ? target : null;
+  if (!partner && appState.currentScreen === 'chat' && appState.currentChatId) {
     partner = matchedUsers.find(u => u.id === appState.currentChatId) || PROFILES_DATA.find(u => u.id === appState.currentChatId);
   }
   if (!partner && appState.currentScreen === 'discovery') {
@@ -22539,7 +22549,7 @@ function myCard(who) {
   const photos = (who.photos || []).filter(Boolean);
   const age = Number(who.age);
   const card = buildProfileCard({
-    id: 'mine', cloth: Cloth.of(meForCloth()), prompts: who.prompts, name: who.name || 'You', age: age >= 18 ? age : '', bio: String(who.bio || '').trim(),
+    id: 'mine', cloth: Cloth.of(meForCloth()), prompts: who.prompts, gist: who.gist, name: who.name || 'You', age: age >= 18 ? age : '', bio: String(who.bio || '').trim(),
     occupation: who.occupation || who.job || '', location: String(who.location || '').replace(/^[📍\s]+/, '').trim(),
     photos, tags: (who.interests || []).filter(t => typeof t === 'string' && t.trim()), verified: Boolean(who.isVerified || who.verified),
   }, 0);
