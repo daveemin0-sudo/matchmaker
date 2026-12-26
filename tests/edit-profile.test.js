@@ -58,6 +58,7 @@ function makePage(user) {
     firebase: { firestore: { FieldValue: { serverTimestamp: () => 'SERVER_TIME' } } },
     _editProfilePhotos: ['https://example.com/a.jpg', 'https://example.com/b.jpg', 'https://example.com/c.jpg', null, null, null],
   };
+  ctx.Cloth = { of: () => '0-0', paint() {}, weave() {} }; ctx.meForCloth = () => ({});
   vm.createContext(ctx);
   vm.runInContext([
     "const DEFAULT_PROFILE_PROMPT = 'My ideal Sunday looks like...';",
@@ -254,6 +255,7 @@ function phoneOnly(phone, account) {
   const start = fcfg.indexOf('const PROFILE_ANSWER_KEYS');
   const end = fcfg.indexOf('window.phoneOnlyProfileAnswers');
   const ctx = {};
+  ctx.Cloth = { of: () => '0-0', paint() {}, weave() {} }; ctx.meForCloth = () => ({});
   vm.createContext(ctx);
   vm.runInContext(fcfg.slice(start, end) + '\nthis.f = phoneOnlyProfileAnswers;', ctx);
   return JSON.parse(JSON.stringify(ctx.f(phone, account)));

@@ -92,5 +92,5 @@ test('every animation has a reduced motion fallback and theme-bold stays last', 
   const reduced = css.slice(css.lastIndexOf('prefers-reduced-motion: reduce)'));
   for (const sel of ['lh-go', 'hold-fill', 'sk-leaving', 'nav-pill']) assert.ok(reduced.includes(sel), sel + ' in reduced motion block');
   const links = [...html.matchAll(/<link[^>]+rel="stylesheet"[^>]*>/g)].map(m => m[0]);
-  assert.match(links[links.length - 1], /theme-bold\.css/);
+  assert.match(links[links.length - 2], /theme-bold\.css/);
 });

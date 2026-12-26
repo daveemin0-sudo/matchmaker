@@ -1622,5 +1622,5 @@ html[data-scene] .stack-empty { background: color-mix(in srgb, var(--bg) 72%, tr
 /* Short phones: the face matters more than the small print, which is one tap away. */
 @media (max-height: 700px) { #discoveryScreen .card-bio { display: none; } }
 @media (max-height: 620px) { #discoveryScreen .card-tags { display: none; } #discoveryScreen .card-info { padding-top: 56px; } }
-.detail-photo-count-badge { background: rgba(10, 8, 14, .78) !important; color: #fff !important; }
+
 .match-card-photo { background: linear-gradient(155deg, #C21E50, #5B1648 62%, #2A0B2C); color: rgba(255,255,255,.6); }

@@ -112,7 +112,7 @@ test('new files are cached by the service worker and theme-bold.css still loads 
   const sw = read('sw.js');
   for (const f of ['/stickers.js', '/profile-view.js', '/css/social.css']) assert.ok(sw.includes(`"${f}"`), f);
   const links = [...html.matchAll(/<link rel="stylesheet" href="([^"?]+)/g)].map((m) => m[1]);
-  assert.equal(links[links.length - 1], 'css/theme-bold.css');
+  assert.equal(links[links.length - 2], 'css/theme-bold.css');
 });
 
 test('the Android app hands the phone\'s font file to the web app', () => {

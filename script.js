@@ -5352,6 +5352,8 @@ function buildProfileCard(p, idx) {
 
   const compat = calculateCompatibility(currentUser, p);
   const commonLine = compat.reasons[0] || '';
+  // Their own words first: a question they answered, or else their bio.
+  const says = (Array.isArray(p.prompts) ? p.prompts : []).find(q => q && q.question && q.answer);
 
   const voiceIntroBtnHtml = p.voiceIntro ? `
     <button type="button" class="card-voice-intro-btn" id="cardVoiceBtn_${p.id}" onclick="event.stopPropagation();playProfileVoiceIntro('${p.id}', event)" aria-label="Play voice introduction">
@@ -5376,6 +5378,7 @@ function buildProfileCard(p, idx) {
       <div class="stamp stamp-super" aria-hidden="true">SUPER</div>
       ${photos.length > 1 ? '<div class="card-photo-tap-prev"></div><div class="card-photo-tap-next"></div>' : ''}
     </div>
+    <div class="card-cloth" aria-hidden="true"></div>
     <div class="card-info">
       <div class="card-name-row">
         <h2>${escHtml(p.name || 'User')}${p.age ? `, ${escHtml(p.age)}` : ''}</h2>
@@ -5387,11 +5390,12 @@ function buildProfileCard(p, idx) {
       ${cardMetaLine(p)}
       ${p.priorityLike ? `<p class="card-priority-like${p.superLiked ? ' is-super' : ''}"><svg class="i i-sm" aria-hidden="true"><use href="#i-${p.superLiked ? 'star' : 'gem'}"/></svg><span>${p.likeNote ? `“${escHtml(p.likeNote)}”` : (p.superLiked ? 'Super liked you' : 'Liked you with Platinum')}</span></p>` : ''}
       ${commonLine ? `<p class="card-common"><svg class="i i-sm" aria-hidden="true"><use href="#i-sparkles"/></svg>${escHtml(commonLine)}</p>` : ''}
-      ${p.bio ? `<p class="card-bio">${escHtml(p.bio)}</p>` : ''}
+      ${says ? `<p class="card-says"><small>${escHtml(says.question)}</small><q>${escHtml(says.answer)}</q></p>` : (p.bio ? `<p class="card-bio">${escHtml(p.bio)}</p>` : '')}
       ${tagsHTML ? `<div class="card-tags">${tagsHTML}</div>` : ''}
     </div>
   `;
 
+  Cloth.paint(card.querySelector('.card-cloth'), Cloth.of(p));
   const photoArea = card.querySelector('.card-photo-area');
   const cardImg = photoArea && photoArea.querySelector('.card-photo');
   if (cardImg) showCardPhoto(cardImg, cardImg.dataset.src);
@@ -6420,9 +6424,10 @@ function triggerMatchPopup(profile) {
   fillPhoto(mePhoto, myImg, currentUser?.name);
   fillPhoto(themPhoto, themImg, profile.name);
 
+  Cloth.weave(document.getElementById('matchWeave'), meForCloth(), profile, 65);
   const pName = profile.name || 'your match';
   if (matchName) matchName.textContent = pName;
-  if (matchDesc) matchDesc.textContent = `You and ${pName} like each other`;
+  if (matchDesc) matchDesc.textContent = `You and ${pName} like each other. Your two cloths are now one.`;
   if (chatBtn) chatBtn.textContent = 'Open chat';
   if (input) {
     input.value = '';
@@ -6599,6 +6604,7 @@ function renderMatchesConnectionsGrid() {
             ${u.image ? `<img src="${escHtml(mediaUrl(u.image, 'thumb'))}" alt="" loading="lazy">` : '<svg class="i" aria-hidden="true"><use href="#i-user"/></svg>'}
             ${online ? '<span class="match-card-online"><span class="dot" aria-hidden="true"></span>Online</span>' : ''}
           </span>
+          <span class="match-cloth" data-cloth="${Cloth.of(u)}" aria-hidden="true"></span>
           <span class="match-card-body">
             <span class="match-card-name"><span class="mc-name">${escHtml(u.name)}</span>${u.age ? `<span class="mc-age">${escHtml(u.age)}</span>` : ''}${u.verified ? '<svg class="i verified-icon" role="img" aria-label="Verified"><use href="#i-badge-check"/></svg>' : ''}</span>
             ${subtitle ? `<span class="match-card-sub">${escHtml(subtitle)}</span>` : ''}
@@ -6607,6 +6613,7 @@ function renderMatchesConnectionsGrid() {
         </button>
       </article>`;
   }).join('');
+  grid.querySelectorAll('.match-cloth').forEach(el => Cloth.paint(el, el.dataset.cloth, 28));
 }
 
 // Matched, but nobody has written yet. They sit in the New matches row; once there is a message
@@ -8742,6 +8749,7 @@ function openChat(profileId, { fromHistory = false } = {}) {
   const statusEl = document.getElementById('chatPartnerStatus');
   const photo = partner?.image || partner?.photoUrl || '';
 
+  showChatCloth(partner || { id: profileId });
   if (nameEl) nameEl.textContent = partner ? partner.name : 'Chat';
   if (avatarEl) {
     avatarEl.innerHTML = photo
@@ -16273,6 +16281,8 @@ window.addEventListener('pagehide', _cancelVoiceNoteOnHide);
 // ==========================================================
 
 function renderProfileScreen() {
+  Cloth.paint(document.getElementById('profileCloth'), Cloth.of(meForCloth()), 58);
+  Cloth.paint(document.getElementById('profileClothChip'), Cloth.of(meForCloth()), 52);
   try { renderVerificationStatus(); } catch (_) {}
   const avatar = document.getElementById('profileAvatar');
   const initialEl = document.getElementById('profileAvatarInitial');
@@ -22529,7 +22539,7 @@ function myCard(who) {
   const photos = (who.photos || []).filter(Boolean);
   const age = Number(who.age);
   const card = buildProfileCard({
-    id: 'mine', name: who.name || 'You', age: age >= 18 ? age : '', bio: String(who.bio || '').trim(),
+    id: 'mine', cloth: Cloth.of(meForCloth()), prompts: who.prompts, name: who.name || 'You', age: age >= 18 ? age : '', bio: String(who.bio || '').trim(),
     occupation: who.occupation || who.job || '', location: String(who.location || '').replace(/^[📍\s]+/, '').trim(),
     photos, tags: (who.interests || []).filter(t => typeof t === 'string' && t.trim()), verified: Boolean(who.isVerified || who.verified),
   }, 0);
@@ -22537,6 +22547,68 @@ function myCard(who) {
   const info = card.querySelector('.card-info');
   if (info) info.replaceWith(info.cloneNode(true)); // a copy without the tap that opens a profile
   return card;
+}
+
+// ── Cloth ── (drawn by cloth.js)
+function meForCloth() {
+  const uid = (typeof fbAuth !== 'undefined' && fbAuth?.currentUser?.uid) || currentUser.id;
+  return { id: uid, cloth: currentUser.cloth };
+}
+// The strip under the chat's name. Someone may have changed their cloth since we matched, so it
+// is looked up once each time the app is open.
+const _clothChecked = new Set();
+function showChatCloth(partner) {
+  const box = document.getElementById('chatWeave');
+  if (!box) return;
+  Cloth.weave(box, meForCloth(), partner, 24);
+  if (_clothChecked.has(partner.id) || typeof fbDb === 'undefined' || !fbDb || !fbAuth?.currentUser) return;
+  _clothChecked.add(partner.id);
+  fbDb.collection('public_profiles').doc(partner.id).get().then(doc => {
+    const cloth = doc.exists ? (doc.data() || {}).cloth : '';
+    if (!Cloth.valid(cloth) || cloth === partner.cloth) return;
+    partner.cloth = cloth;
+    saveToStorage();
+    if (appState.currentChatId === partner.id) Cloth.weave(box, meForCloth(), partner, 24);
+  }).catch(() => { _clothChecked.delete(partner.id); });
+}
+let _clothPick = '0-0';
+function openClothSheet() {
+  _clothPick = Cloth.of(meForCloth());
+  renderClothSheet();
+  document.getElementById('clothSheet').style.display = 'flex';
+}
+function closeClothSheet() { document.getElementById('clothSheet').style.display = 'none'; }
+function renderClothSheet() {
+  const [c, p] = _clothPick.split('-').map(Number);
+  Cloth.paint(document.getElementById('clothPreview'), _clothPick, 66);
+  const fill = (id, list, codeFor, on) => {
+    const box = document.getElementById(id);
+    if (!box.children.length) {
+      list.forEach(([name], i) => {
+        const b = document.createElement('button');
+        b.type = 'button'; b.className = 'cloth-opt'; b.setAttribute('role', 'radio'); b.setAttribute('aria-label', name);
+        b.onclick = () => { const now = _clothPick.split('-'); now[id === 'clothColours' ? 0 : 1] = i; _clothPick = now.join('-'); renderClothSheet(); if (typeof haptic === 'function') haptic('light'); };
+        box.appendChild(b);
+      });
+    }
+    [...box.children].forEach((b, i) => { b.setAttribute('aria-checked', i === on ? 'true' : 'false'); Cloth.paint(b, codeFor(i), 52); });
+  };
+  fill('clothColours', Cloth.COLOURS, i => `${i}-${p}`, c);
+  fill('clothPatterns', Cloth.PATTERNS, i => `${c}-${i}`, p);
+}
+async function saveCloth() {
+  currentUser.cloth = _clothPick;
+  saveToStorage();
+  renderProfileScreen();
+  closeClothSheet();
+  if (typeof fbDb === 'undefined' || !fbDb || !fbAuth?.currentUser) return;
+  try {
+    await fbDb.collection('users').doc(fbAuth.currentUser.uid).set({ cloth: _clothPick }, { merge: true });
+    await syncPublicProfileToFirestore();
+  } catch (err) {
+    console.warn('Could not save the cloth:', err && err.message);
+    showToast('Your cloth is saved on this phone. We couldn’t send it to your account, so try again later.', 'error');
+  }
 }
 
 function openProfileCardPreview() {

@@ -9,7 +9,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
 
-const SCRIPTS = ['script.js', 'firebase-config.js', 'photo-editor.js', 'stickers.js', 'profile-view.js', 'legal-content.js'];
+const SCRIPTS = ['cloth.js', 'script.js', 'firebase-config.js', 'photo-editor.js', 'stickers.js', 'profile-view.js', 'legal-content.js'];
 
 // Buttons in index.html call these by name (onclick="openChat(...)"), so every one must survive.
 const globalNames = (code) => [...code.matchAll(/^(?:async )?function ([\w$]+)|^(?:const|let|var|class) ([\w$]+)/gm)].map((m) => m[1] || m[2]);

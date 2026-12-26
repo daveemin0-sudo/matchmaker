@@ -513,7 +513,7 @@
         wrap.setAttribute('role', 'dialog'); wrap.setAttribute('aria-modal', 'true'); wrap.setAttribute('aria-labelledby', 'pfTitle');
         wrap.innerHTML = `
           <div class="pf-head"><button type="button" class="pe-btn" data-act="cancel" aria-label="Cancel">${ico('i-x')}</button>
-            <div><h2 id="pfTitle">Line up your photo</h2><p>This is how people see you</p></div></div>
+            <div><h2 id="pfTitle">Line up your photo</h2><p>Keep your face in the top half</p></div></div>
           <div class="pf-stage"><div class="pf-frame"><img alt="" draggable="false"><div class="pf-name">${esc(who.name || 'You')}${who.age ? `, ${esc(who.age)}` : ''}</div></div></div>
           <div class="pf-foot"><label class="pf-zoom"><span>Zoom</span><input type="range" class="range" min="100" max="400" value="100" aria-label="Zoom"></label>
             <button type="button" class="btn btn-primary btn-lg btn-block" data-act="use">Use this photo</button></div>`;
