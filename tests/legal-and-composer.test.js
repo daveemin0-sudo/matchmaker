@@ -35,12 +35,15 @@ test('the legal documents are complete and say what the app really does', () => 
   assert.ok(text('privacy').split(/\s+/).length > 1000, 'full privacy policy');
   const t = text('terms'), p = text('privacy');
   assert.match(t, /at least 18 years old/);
-  assert.match(t, /do not renew automatically/);
+  assert.match(t, /Plans bought in the Android app renew automatically/);
+  assert.match(t, /Plans bought on our website are one-time payments and do not renew automatically/);
+  assert.match(t, /Cancel any time in Google Play, under Subscriptions/);
+  assert.doesNotMatch(t, /Plans are one-time payments/, 'Google Play plans renew, so this is not true of every plan');
   assert.match(t, /Paystack/);
   assert.match(t, /don’t record calls/);
   assert.match(t, /laws of the Federal Republic of Nigeria/);
   assert.match(p, /Nigeria Data Protection Act 2023/);
-  assert.match(p, /Your card details go to Paystack, never to us/);
+  assert.match(p, /Your card details go to Paystack or Google Play, never to us/);
   assert.match(p, /precise location stays on your phone/);
   assert.match(p, /Stories: 24 hours/);
   assert.match(p, /Security records: 30 days/);
