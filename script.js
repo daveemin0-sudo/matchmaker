@@ -741,14 +741,20 @@ function applyMatchesUpdate(realMatches) {
 }
 
 // Unified auto-refresh & pull-to-refresh runner (WhatsApp/Instagram-style in-place data sync)
-async function refreshAppData({ manual = false, background = false } = {}) {
+const MATCHES_RECHECK_MS = 2 * 60 * 1000;
+let _matchesPulledAt = 0;
+async function refreshAppData({ manual = false, background = false, resume = false } = {}) {
   try {
     if (!isRealUserLoggedIn()) {
       return;
     }
 
-    // 1. Direct one-shot pull of latest matches and messages
-    if (typeof fetchUserMatchesDirectly === 'function') {
+    // 1. Direct one-shot pull of latest matches and messages. New ones arrive by themselves on the
+    // live listener, so the background sync only double-checks every couple of minutes: asking
+    // for every match every 15 seconds used up the database's daily allowance for nothing.
+    const matchesDue = manual || resume || Date.now() - _matchesPulledAt >= MATCHES_RECHECK_MS;
+    if (matchesDue && typeof fetchUserMatchesDirectly === 'function') {
+      _matchesPulledAt = Date.now();
       const freshMatches = await fetchUserMatchesDirectly();
       if (freshMatches && freshMatches.length > 0) {
         applyMatchesUpdate(freshMatches);
@@ -803,7 +809,7 @@ function refreshAfterResume() {
   _resumeRefreshTimer = setTimeout(() => {
     if (document.visibilityState !== 'visible' || Date.now() - _resumeRefreshAt < 2000) return;
     _resumeRefreshAt = Date.now();
-    refreshAppData({ background: true });
+    refreshAppData({ background: true, resume: true });
   }, 600);
 }
 document.addEventListener('visibilitychange', () => {
@@ -1198,6 +1204,9 @@ async function purgeUserScopedData() {
       ['hmbs_' + oldUid + '_convos', 'hmbs_' + oldUid + '_matches', 'hmbs_' + oldUid + '_blocked', 'hmbs_' + oldUid + '_deleted_convos'].forEach(k => localStorage.removeItem(k));
     }
     Object.keys(localStorage).filter(k => k.startsWith('hmbs_cleared_') || k.startsWith('hmbs_guest_')).forEach(k => localStorage.removeItem(k));
+    // Someone else may sign in on this phone next: the friend you share dates with, unsent
+    // messages and your privacy choices (your account keeps its own copy of those) are yours.
+    ['hmbs_trusted_friend', 'hmbs_chat_drafts', 'hmbs_privacy'].forEach(k => localStorage.removeItem(k));
   } catch (_) {}
   await clearOfflineIdbUserData();
 
@@ -1336,7 +1345,7 @@ async function restoreOfflineDataFromIndexedDB() {
 
     let changed = false;
     if (cachedConvos && typeof cachedConvos === 'object') {
-      for (const [id, c] of Object.entries(cachedConvos)) {
+      for (const [id, c] of Object.entries(cleanStoredConversations(cachedConvos))) {
         if (!conversations[id] || !Array.isArray(conversations[id].messages) || conversations[id].messages.length < (c.messages?.length || 0)) {
           conversations[id] = c;
           changed = true;
@@ -1443,7 +1452,7 @@ function loadFromStorage(scopedUid) {
     const savedConvos = localStorage.getItem(convosKey);
     if (savedConvos) {
       try {
-        conversations = JSON.parse(savedConvos);
+        conversations = cleanStoredConversations(JSON.parse(savedConvos));
       } catch (_) { conversations = {}; }
     } else {
       conversations = {};
@@ -5267,7 +5276,8 @@ window.widenDiscoveryDistance = widenDiscoveryDistance;
 function profileNudge(u) {
   if (!u) return null;
   const photos = (Array.isArray(u.photos) ? u.photos.filter(Boolean).length : 0) || (u.image || u.avatar ? 1 : 0);
-  const tags = Array.isArray(u.tags) ? u.tags.length : 0;
+  // Your own profile keeps them as interests; a card from the server as tags.
+  const tags = Math.max(Array.isArray(u.interests) ? u.interests.length : 0, Array.isArray(u.tags) ? u.tags.length : 0);
   if (photos < 3) return { text: photos ? `Add ${3 - photos} more photo${3 - photos === 1 ? '' : 's'} to get noticed.` : 'Add a photo so people can see you.', cta: 'Add photos', act: () => openEditProfileModal() };
   if (!String(u.bio || '').trim()) return { text: 'A short bio gives people something to reply to.', cta: 'Write bio', act: () => openEditProfileModal() };
   if (tags < 3) return { text: 'Add a few interests to find people who like what you like.', cta: 'Add interests', act: () => openEditProfileModal() };
@@ -6814,12 +6824,15 @@ function getUserOnlineStatus(partnerOrId) {
   };
 }
 
+let _presenceSaved = { uid: '', online: null, at: 0 };
+const PRESENCE_REPEAT_MS = 40000; // "still here" is saved at most this often (the heartbeat is every 45 s)
 function updateUserPresence(isOnline) {
   if (typeof fbDb === 'undefined' || !fbDb || typeof fbAuth === 'undefined' || !fbAuth?.currentUser) return;
   const uid = fbAuth.currentUser.uid;
   const now = Date.now();
   if (lastSeenHidden()) {
     // Nothing about when you're around is shared: remove it, once (not every heartbeat).
+    _presenceSaved.at = 0;
     if (_presenceHiddenWritten) return;
     _presenceHiddenWritten = true;
     const del = firebase.firestore.FieldValue.delete();
@@ -6827,6 +6840,8 @@ function updateUserPresence(isOnline) {
     fbDb.collection('users').doc(uid).set({ isOnline: false, lastSeen: del }, { merge: true }).catch(() => {});
     return;
   }
+  if (_presenceSaved.uid === uid && _presenceSaved.online === Boolean(isOnline) && now - _presenceSaved.at < PRESENCE_REPEAT_MS) return;
+  _presenceSaved = { uid, online: Boolean(isOnline), at: now };
   const payload = {
     isOnline: Boolean(isOnline),
     hidden: false,
@@ -6837,13 +6852,6 @@ function updateUserPresence(isOnline) {
 
   // Write to public presence collection (allowed for all signed-in users to read)
   fbDb.collection('presence').doc(uid).set(payload, { merge: true }).catch(() => {});
-
-  // Mirror to user profile doc
-  fbDb.collection('users').doc(uid).set({
-    isOnline: Boolean(isOnline),
-    lastSeen: firebase.firestore.FieldValue.serverTimestamp(),
-    updatedAt: now
-  }, { merge: true }).catch(() => {});
 
   // Update in-memory presence cache for self
   _presenceCache[uid] = {
@@ -6960,8 +6968,15 @@ window.syncMatchesPresenceListeners = syncMatchesPresenceListeners;
 
 function initUserPresenceTracking() {
   if (typeof fbAuth === 'undefined' || !fbAuth) return;
+  // The app starts more than once (saved data first, then the sign-in): listen only once.
+  if (window.__presenceTracking) { syncMatchesPresenceListeners(); return; }
+  window.__presenceTracking = true;
   fbAuth.onAuthStateChanged(user => {
     if (user) {
+      // A phone that doesn't know this person's choice yet waits for it, so someone who hides
+      // when they're online is never shown for a moment after signing in.
+      let known = true;
+      try { known = Boolean(localStorage.getItem(PRIVACY_KEY)); } catch (_) {}
       // Privacy chosen on another phone wins over this phone's copy.
       if (typeof fbDb !== 'undefined' && fbDb) {
         fbDb.collection('users').doc(user.uid).get().then(d => {
@@ -6973,10 +6988,10 @@ function initUserPresenceTracking() {
             _presenceHiddenWritten = false;
             applyPrivacyUI();
             updateUserPresence(document.visibilityState === 'visible');
-          }
+          } else if (!known) updateUserPresence(document.visibilityState === 'visible');
         }).catch(() => {});
       }
-      updateUserPresence(true);
+      if (known) updateUserPresence(true);
       if (!window.__presenceHeartbeat) {
         // Fast 45s heartbeat to ensure real-time accuracy across devices
         window.__presenceHeartbeat = setInterval(() => {
@@ -7056,7 +7071,7 @@ function matchLastMessagePreview(u) {
   else if (/^(🎤\s*)?voice (note|message)$/.test(low)) icon = 'mic';
   else if (low === 'sticker') icon = 'sticker';
   else if (low.startsWith('link-up: ')) icon = 'calendar';
-  else if (/(voice|video) call/.test(low)) icon = /video/.test(low) ? 'video' : 'phone';
+  else if (isOldCallRecord(text)) icon = /video/.test(low) ? 'video' : 'phone';
   // The newest message was deleted for everyone: the sender reads "You deleted this message".
   if (low === 'this message was deleted') {
     return { text: mine ? 'You deleted this message' : 'This message was deleted', icon: 'ban', mine, at, deletedNote: true };
@@ -7515,7 +7530,7 @@ function openArchivedChatsModal() {
     </header>
     <div class="fullpage-body convo-list">
       ${archivedUsers.length === 0
-        ? '<div class="empty"><svg class="i" aria-hidden="true"><use href="#i-archive"/></svg><div class="empty-title">No archived chats</div><p class="empty-text">Press and hold a chat in Messages, then tap Archive chat. It moves here and stays quiet.</p></div>'
+        ? '<div class="empty"><svg class="i" aria-hidden="true"><use href="#i-archive"/></svg><div class="empty-title">No archived chats</div><p class="empty-text">Press and hold a chat in Messages, then tap Archive chat. It moves here, out of your list. New messages still notify you unless you mute the chat.</p></div>'
         : archivedUsers.map(u => _buildConvoItemHtml(u, '')).join('')}
     </div>`;
   document.body.appendChild(modal);
@@ -8637,6 +8652,61 @@ function isForOpenChat(data) {
 }
 window.isForOpenChat = isForOpenChat;
 
+// ---------- What the other person's phone sends is never trusted ----------
+// A message is written by the sender's phone, so any part of it could have been tampered with.
+// Its id, links and reactions go into the page, so only the shapes the app itself makes get
+// through: anything else is dropped here, before it is stored or drawn.
+const SAFE_MESSAGE_ID = /^[\w.:~-]{1,200}$/;
+// Calls saved by the first versions carried only this exact text, with no isCall mark. A message
+// that merely mentions a call ("Missed you!", "video call later?") is an ordinary message.
+function isOldCallRecord(text) {
+  return /^(?:📞\s*|📹\s*)?(?:(?:Voice|Video) call (?:\([^)]{1,20}\)|didn['’]t connect)|(?:Missed|Declined|Cancelled) (?:voice|video) call)$/u.test(String(text || '').trim());
+}
+function safeMessageId(id) { return id != null && SAFE_MESSAGE_ID.test(String(id)) ? String(id) : null; }
+function safeChatMediaUrl(url) {
+  const u = typeof url === 'string' ? url.trim() : '';
+  if (!/^(https:\/\/|blob:|data:(image|audio|video)\/|\/img\/stickers\/)/i.test(u)) return '';
+  return u.replace(/["'`<>\\\s]/g, c => '%' + c.charCodeAt(0).toString(16).toUpperCase().padStart(2, '0'));
+}
+function safeReactions(reactions) {
+  const out = {};
+  if (!reactions || typeof reactions !== 'object' || Array.isArray(reactions)) return out;
+  Object.keys(reactions).slice(0, 20).forEach(k => {
+    // An emoji: short, and no letters, quotes or symbols from the keyboard (keycaps use 0-9, # and *).
+    if (!k || k.length > 32 || !/[^\x00-\x7F]/.test(k) || /[\x00-\x22\x24-\x29\x2B-\x2F\x3A-\x7F]/.test(k)) return;
+    if (Array.isArray(reactions[k])) out[k] = reactions[k].filter(id => typeof id === 'string').slice(0, 10);
+  });
+  return out;
+}
+function cleanChatMessage(msg) {
+  if (!msg || typeof msg !== 'object') return msg;
+  ['id', 'firestoreId', 'localId'].forEach(k => { if (msg[k]) msg[k] = safeMessageId(msg[k]); });
+  ['imageUrl', 'videoUrl', 'audioUrl'].forEach(k => { if (msg[k]) msg[k] = safeChatMediaUrl(msg[k]); });
+  if (msg.text != null && typeof msg.text !== 'string') msg.text = '';
+  if (msg.viewOnceId && !/^[\w-]{1,200}$/.test(String(msg.viewOnceId))) msg.viewOnceId = '';
+  if (msg.reactions) msg.reactions = safeReactions(msg.reactions);
+  if (msg.replyTo) {
+    const r = msg.replyTo;
+    msg.replyTo = typeof r === 'object' ? {
+      ...r, id: safeMessageId(r.id) || '', text: typeof r.text === 'string' ? r.text : '',
+      senderName: typeof r.senderName === 'string' ? r.senderName : '', imageUrl: safeChatMediaUrl(r.imageUrl)
+    } : null;
+  }
+  return msg;
+}
+window.cleanChatMessage = cleanChatMessage;
+// Chats kept on this phone by an older version go through the same check when they are loaded.
+function cleanStoredConversations(all) {
+  if (!all || typeof all !== 'object') return {};
+  Object.values(all).forEach(c => {
+    if (!c || !Array.isArray(c.messages)) return;
+    c.messages = c.messages.filter(Boolean).map(cleanChatMessage);
+    // Still "sending" when the app was closed: that upload is gone, so say it wasn't sent.
+    c.messages.forEach(m => { if (m._uploading) { delete m._uploading; m._uploadFailed = true; } });
+  });
+  return all;
+}
+
 function mapRemoteChatMessage(m, uid, profileId) {
           const senderId = m.sender || m.senderId;
             let isMe = false;
@@ -8696,6 +8766,8 @@ function mapRemoteChatMessage(m, uid, profileId) {
               hiddenForMe: Array.isArray(m.hiddenFor) && m.hiddenFor.includes(uid),
               deleted: m.deleted === true
             };
+            cleanChatMessage(out);
+            if (m.id && !out.id) out.hiddenForMe = true; // not an id the app or our server ever makes
             // Deleted for everyone: show only the note, never what it said.
             return out.deleted && typeof markMessageDeleted === 'function' ? markMessageDeleted(out) : out;
 }
@@ -8727,6 +8799,10 @@ function clearChatNotifications(partnerId) {
 window.clearChatNotifications = clearChatNotifications;
 
 function openChat(profileId, { fromHistory = false } = {}) {
+  // The id can come from the page's address (a link or a notification): only a plain id opens a
+  // chat, and anything after "?" (an answered call's details) isn't part of it.
+  if (typeof profileId === 'string') profileId = profileId.split('?')[0];
+  if (!safeMessageId(profileId)) return;
   if (typeof _selectMode !== 'undefined' && _selectMode) exitSelectMode();
   if (typeof clearMarkedUnread === 'function') clearMarkedUnread(profileId);
   // Message notifications carry the chat's id ("uidA_uidB"); a chat is opened by the other person's id.
@@ -8901,7 +8977,9 @@ function openChat(profileId, { fromHistory = false } = {}) {
             if (!lm || !lm.id || !String(lm.id).startsWith('local_')) return;
             if (matchedLocalIds.has(lm.id)) return;
             if ((lm.timestamp || 0) <= clearedAt) return;
-            const isFresh = Boolean(lm._uploading) || (Date.now() - (lm.timestamp || 0) < 60 * 1000);
+            // One that didn't send stays, with "Tap to retry", instead of quietly disappearing.
+            const failedLately = Boolean(lm._uploadFailed || lm._failed) && Date.now() - (lm.timestamp || 0) < 7 * 24 * 60 * 60 * 1000;
+            const isFresh = Boolean(lm._uploading) || failedLately || (Date.now() - (lm.timestamp || 0) < 60 * 1000);
             if (isFresh) {
               msgMap.set(lm.id, lm);
             }
@@ -9622,14 +9700,16 @@ function openPhotoVerification() {
       return navigator.mediaDevices.getUserMedia({ video: { facingMode: 'user', width: { ideal: 720 }, height: { ideal: 960 } }, audio: false });
     })();
     cameraReady.catch(() => {});
+    // Not needed after all (already approved, still checking, or the server said no): switch it off.
+    const dropCamera = () => { cameraReady.then(s => { if (s !== stream) s.getTracks().forEach(t => t.stop()); }, () => {}); };
     const humanReady = _loadHumanLive().catch((e) => { console.warn('Live face guide unavailable:', e && e.message); return null; });
     try {
       const headers = await getBackendAuthHeaders();
       const res = await fetch(`${BACKEND_URL}/verification/start`, { method: 'POST', headers, body: '{}' });
       const data = await res.json().catch(() => ({}));
       if (!res.ok || !data.success) throw new Error(data.error || 'Couldn’t start. Check your connection and try again.');
-      if (data.status === 'approved') return finish({ status: 'approved' });
-      if (data.status === 'checking') { result('checking', 'Checking your photos…', 'Your last photos are still being checked.'); return poll(Date.now()); }
+      if (data.status === 'approved') { dropCamera(); return finish({ status: 'approved' }); }
+      if (data.status === 'checking') { dropCamera(); result('checking', 'Checking your photos…', 'Your last photos are still being checked.'); return poll(Date.now()); }
       challenge = data; steps = data.steps; frames = []; stepIndex = 0; okStreak = 0;
       stream = await cameraReady;
       if (closed) return stopCamera();
@@ -9645,6 +9725,7 @@ function openPhotoVerification() {
       if (human) loop(human); else timedSteps();
     } catch (ex) {
       stopCamera();
+      dropCamera();
       showStage('intro');
       startBtn.hidden = false; startBtn.disabled = false; startBtn.textContent = 'Try again';
       const denied = ex && (ex.name === 'NotAllowedError' || ex.name === 'SecurityError');
@@ -10116,7 +10197,7 @@ function renderChatThread() {
         isSent = (msg.callDirection === 'outgoing');
       }
     }
-    const msgId = msg.firestoreId || msg.id || `local_${idx}`;
+    const msgId = safeMessageId(msg.firestoreId || msg.id) || `local_${idx}`;
     if (!msg.firestoreId && !String(msgId).startsWith('local_')) msg.firestoreId = msgId;
     const timeStr = formatWhatsAppTime(msg.timestamp, msg.time);
 
@@ -10136,7 +10217,7 @@ function renderChatThread() {
     const iReacted = reactionKeys.some(k => reactions[k].includes(myReactId));
     // One pill tucked under the bubble, like WhatsApp: the emojis, then a count only when it's more than one.
     const reactionBar = reactionKeys.length > 0
-      ? `<div class="msg-reaction-bar"><button type="button" class="msg-reaction-pill ${iReacted ? 'is-mine' : ''}" aria-label="Reactions: ${escHtml(reactionKeys.join(' '))}. See who reacted" onclick="event.stopPropagation();openReactionSheet('${matchId}','${msgId}','${reactionKeys[0]}')"><span class="msg-reaction-emojis">${reactionKeys.slice(0, 3).join('')}</span>${reactionTotal > 1 ? `<span>${reactionTotal}</span>` : ''}</button></div>`
+      ? `<div class="msg-reaction-bar"><button type="button" class="msg-reaction-pill ${iReacted ? 'is-mine' : ''}" aria-label="Reactions: ${escHtml(reactionKeys.join(' '))}. See who reacted" onclick="event.stopPropagation();openReactionSheet('${matchId}','${msgId}')"><span class="msg-reaction-emojis">${escHtml(reactionKeys.slice(0, 3).join(''))}</span>${reactionTotal > 1 ? `<span>${reactionTotal}</span>` : ''}</button></div>`
       : '';
 
     const pressEvents = `onmousedown="startLongPress(event,'${matchId}','${msgId}')" onmouseup="cancelLongPress()" onmouseleave="cancelLongPress()" ontouchstart="startLongPress(event,'${matchId}','${msgId}')" ontouchmove="handleTouchMove(event)" ontouchend="cancelLongPress()" oncontextmenu="event.preventDefault();showReactionPicker(event,'${matchId}','${msgId}')"`;
@@ -10199,10 +10280,7 @@ function renderChatThread() {
     // Calls
     const rawText = typeof msg.text === 'string' ? msg.text : '';
     const lowerText = rawText.toLowerCase();
-    const isCallMsg = !msg.linkup && (msg.isCall ||
-      rawText.startsWith('Voice call') || rawText.startsWith('Video call') ||
-      rawText.startsWith('Missed') || rawText.startsWith('Declined') || rawText.startsWith('Cancelled') ||
-      lowerText.includes('voice call') || lowerText.includes('video call') || lowerText.includes('call ('));
+    const isCallMsg = !msg.linkup && (msg.isCall || isOldCallRecord(rawText));
 
     if (msg.linkup) {
       bubbleHtml = linkupCardHtml(msg, msgId, partner, pressEvents);
@@ -10444,6 +10522,17 @@ async function retryFailedMessage(partnerId, msgId) {
   const msg = conv.messages.find(m => m.id === msgId);
   if (!msg) return;
 
+  if (msg.viewOnce) {
+    // Its photo is kept only in memory, never on the phone: send it again if we still have it.
+    const item = _viewOnceRetry.get(msgId);
+    _viewOnceRetry.delete(msgId);
+    conv.messages = conv.messages.filter(m => m !== msg);
+    renderChatThread(); saveToStorage();
+    if (item) await sendViewOnceItems([item], partnerId);
+    else showToast(`Choose the ${msg.viewOnceKind === 'video' ? 'video' : 'photo'} again to send it.`, 'info', 5000);
+    return;
+  }
+
   delete msg._uploadFailed;
   delete msg._failed;
   msg._uploading = true;
@@ -10452,7 +10541,7 @@ async function retryFailedMessage(partnerId, msgId) {
   try {
     const isVoice = Boolean(msg.isVoice);
     const isVideo = Boolean(msg.videoUrl || msg.isVideo);
-    const isImage = Boolean(msg.imageUrl);
+    const isImage = Boolean(msg.imageUrl) || /^local_img_/.test(String(msg.id));
 
     if (isVoice) {
       let cloudUrl = msg.audioUrl;
@@ -10474,7 +10563,9 @@ async function retryFailedMessage(partnerId, msgId) {
 
       if (typeof sendRealtimeMessage === 'function' && typeof fbAuth !== 'undefined' && fbAuth?.currentUser) {
         const matchId = [fbAuth.currentUser.uid, partnerId].sort().join('_');
-        const delivered = await sendRealtimeMessage(matchId, '', true, cloudUrl, '', null, '', false, msgId, msg.duration || '0:05');
+        // A link that only works on this phone would reach them as a voice note that never plays.
+        const playable = /^(https:|data:)/.test(String(cloudUrl || ''));
+        const delivered = playable && await sendRealtimeMessage(matchId, '', true, cloudUrl, '', null, '', false, msgId, msg.duration || '0:05');
         if (!delivered) {
           msg._uploadFailed = true;
           delete msg._uploading;
@@ -10513,7 +10604,10 @@ async function retryFailedMessage(partnerId, msgId) {
         delete msg._uploading;
         renderChatThread();
         saveToStorage();
-        showToast('Media upload failed. Check connection & tap to retry.', 'error', 5000);
+        const word = isVideo ? 'video' : 'photo';
+        // A picked file is only readable until the app is closed.
+        const gone = !mediaUrl || (mediaUrl.startsWith('blob:') && !(await fetch(mediaUrl).then(r => r.ok, () => false)));
+        showToast(gone ? `Choose the ${word} again to send it.` : `Your ${word} didn’t send. Check your connection, then tap it to try again.`, 'error', 5000);
         return;
       }
 
@@ -10521,7 +10615,7 @@ async function retryFailedMessage(partnerId, msgId) {
         const matchId = [fbAuth.currentUser.uid, partnerId].sort().join('_');
         const delivered = await sendRealtimeMessage(
           matchId,
-          isVideo ? 'Video' : 'Photo',
+          msg.text || (isVideo ? 'Video' : 'Photo'), // its caption, if it had one
           false,
           '',
           isVideo ? '' : mediaUrl,
@@ -11507,15 +11601,35 @@ function initLightboxSwipeGestures() {
   });
 }
 
-function downloadLightboxImage() {
-  if (!_lightboxCurrentSrc) return;
-  const a = document.createElement('a');
-  a.href = _lightboxCurrentSrc;
-  a.download = `HookMe_photo_${Date.now()}.jpg`;
-  document.body.appendChild(a);
-  a.click();
-  a.remove();
-  showToast('Photo saved to gallery', 'gold');
+// Saves a photo or video as a file (a browser's own downloads). The picture is fetched first: a
+// link to another site with "download" on it only opens the picture. False when it couldn't.
+async function saveMediaAsFile(src, isVideo) {
+  try {
+    const res = await fetch(src);
+    if (!res.ok) return false;
+    const url = URL.createObjectURL(await res.blob());
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `HookMe_${isVideo ? 'video' : 'photo'}_${Date.now()}.${isVideo ? 'mp4' : 'jpg'}`;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 60000);
+    return true;
+  } catch (_) { return false; }
+}
+async function downloadLightboxImage() {
+  const src = _lightboxCurrentSrc, isVideo = _lightboxIsVideo;
+  if (!src) return;
+  if (typeof isNativeApp === 'function' && isNativeApp()) {
+    // The app has no downloads of its own: the phone's share sheet has "Save to Photos" or Files.
+    const plugin = typeof nativePushPlugin === 'function' ? nativePushPlugin() : null;
+    if (plugin && typeof plugin.share === 'function') await shareMediaOutside(src, { isVideo });
+    else showToast('Update Hook Me by Sam from the Play Store to save photos.', 'info', 5000);
+    return;
+  }
+  if (await saveMediaAsFile(src, isVideo)) showToast(`${isVideo ? 'Video' : 'Photo'} saved to your downloads`, 'success');
+  else showToast(`Couldn’t save the ${isVideo ? 'video' : 'photo'}. Check your connection and try again.`, 'error');
 }
 window.downloadLightboxImage = downloadLightboxImage;
 
@@ -11587,16 +11701,7 @@ function viewLightboxInChat() {
   const msgId = _lightboxCurrentMsgId;
   closeImageLightbox();
 
-  if (msgId) {
-    setTimeout(() => {
-      const msgCard = document.querySelector(`[data-msgid="${msgId}"]`);
-      if (msgCard) {
-        msgCard.scrollIntoView({ behavior: 'smooth', block: 'center' });
-        msgCard.style.outline = '2px solid var(--gold-1, #E3B34D)';
-        setTimeout(() => { msgCard.style.outline = 'none'; }, 1500);
-      }
-    }, 150);
-  }
+  if (msgId) setTimeout(() => scrollToQuotedMessage(msgId), 150);
 }
 window.viewLightboxInChat = viewLightboxInChat;
 
@@ -11721,9 +11826,8 @@ async function shareMediaOutside(src, { isVideo = false, text = '' } = {}) {
       return true;
     } catch (e) { if (e && e.name === 'AbortError') return true; }
   }
-  if (src) {
-    if (typeof downloadLightboxImage === 'function' && _lightboxCurrentSrc === src) downloadLightboxImage();
-    else { const a = document.createElement('a'); a.href = src; a.download = isVideo ? 'hookme.mp4' : 'hookme.jpg'; document.body.appendChild(a); a.click(); a.remove(); }
+  const native = typeof isNativeApp === 'function' && isNativeApp();
+  if (src && !native && await saveMediaAsFile(src, isVideo)) {
     showToast('Sharing isn’t available here, so the file was saved instead.', 'info');
     return false;
   }
@@ -11743,26 +11847,14 @@ window.shareLightboxImage = shareLightboxImage;
 async function deleteLightboxImage() {
   const menu = document.getElementById('lightboxDropdownMenu');
   if (menu) menu.style.display = 'none';
-  if (!_lightboxCurrentMsgId) {
-    closeImageLightbox();
-    return;
-  }
-
-  if (!(await confirmDialog({ title: 'Delete this media message?', message: 'It is removed from the conversation.', confirmLabel: 'Delete', danger: true }))) return;
-
-  const partnerId = appState.currentChatId;
-  if (partnerId && conversations[partnerId]) {
-    const idx = conversations[partnerId].messages.findIndex(m => m.id === _lightboxCurrentMsgId);
-    if (idx !== -1) {
-      conversations[partnerId].messages.splice(idx, 1);
-      renderChatThread();
-      renderConversationList();
-      renderChatsInbox();
-      saveToStorage();
-    }
-  }
-
+  // closeImageLightbox() clears the current id, so keep it first. Then the same choice as in the
+  // chat (for me, or for everyone): removing it only from this screen brought it straight back.
+  const msgId = _lightboxCurrentMsgId;
   closeImageLightbox();
+  const partnerId = appState.currentChatId;
+  if (!msgId || !partnerId) return;
+  const myUid = (typeof fbAuth !== 'undefined' && fbAuth?.currentUser?.uid) || '';
+  await deleteMessagePrompt(myUid ? [myUid, partnerId].sort().join('_') : null, msgId);
 }
 window.deleteLightboxImage = deleteLightboxImage;
 
@@ -12136,6 +12228,7 @@ function _rememberViewOnceOpened(id) {
   try { localStorage.setItem('hmbs_vo_opened', JSON.stringify([...set].slice(-300))); } catch (_) {}
 }
 
+const _viewOnceRetry = new Map(); // one that didn't send: its file, for "Tap to retry"
 // Upload like any photo or video, then hand the link to the server, which posts the message.
 // The link never goes into the chat itself.
 async function sendViewOnceItems(items, partnerId) {
@@ -12153,7 +12246,7 @@ async function sendViewOnceItems(items, partnerId) {
 
     const fail = (msg) => {
       const m = conversations[partnerId]?.messages?.find(x => x.id === localId);
-      if (m) { m._uploading = false; m._uploadFailed = true; renderChatThread(); saveToStorage(); }
+      if (m) { m._uploading = false; m._uploadFailed = true; _viewOnceRetry.set(localId, { file, isVideo }); renderChatThread(); saveToStorage(); }
       showToast(msg, 'error', 6000);
     };
     try {
@@ -12365,12 +12458,22 @@ async function confirmMediaSend() {
       }
 
       const partnerPayloadUrl = cloudUrl || (!isVideo2 && localDataUrl && localDataUrl.startsWith('data:') ? localDataUrl : '');
-      if (partnerPayloadUrl && typeof sendRealtimeMessage === 'function' && typeof fbAuth !== 'undefined' && fbAuth?.currentUser) {
+      const signedIn = typeof sendRealtimeMessage === 'function' && typeof fbAuth !== 'undefined' && fbAuth?.currentUser;
+      let sent = !signedIn; // a guest's sample chat has nothing to send
+      if (partnerPayloadUrl && signedIn) {
         const matchId = [fbAuth.currentUser.uid, partnerId].sort().join('_');
         const msgText = isVideo2 ? (captionForMsg || 'Video') : (captionForMsg || 'Photo');
-        await sendRealtimeMessage(matchId, msgText, false, '', isVideo2 ? '' : partnerPayloadUrl, null, isVideo2 ? partnerPayloadUrl : '', isVideo2, localMsgId2);
+        sent = await sendRealtimeMessage(matchId, msgText, false, '', isVideo2 ? '' : partnerPayloadUrl, null, isVideo2 ? partnerPayloadUrl : '', isVideo2, localMsgId2);
       }
-      URL.revokeObjectURL(localPreviewUrl2);
+      if (!sent) {
+        // It never left this phone: say so and keep the file, so "Tap to retry" can send it.
+        const m = conversations[partnerId]?.messages?.find(x => x.id === localMsgId2);
+        if (m) { m._uploadFailed = true; renderChatThread(); saveToStorage(); }
+        if (!isVideo2) showToast('Your photo didn’t send. Check your connection, then tap it to try again.', 'error', 5000);
+        return;
+      }
+      // Sent, but the chat may still be showing this phone's copy (no link came back).
+      if (finalUrl !== localPreviewUrl2) URL.revokeObjectURL(localPreviewUrl2);
     })(file, isVideo, localMsgId, localPreviewUrl, captionText);
   }
 
@@ -13107,8 +13210,21 @@ async function flushPendingRemoteCandidates(pc) {
 }
 
 let _isInitiatingCall = false;
+// Goes up each time a call is started or ended. A call still being set up compares it after every
+// wait, so hanging up early stops it there: it never rings them, and the microphone goes off.
+let _callAttempt = 0;
 
 async function startPeerCall(type) {
+  let attempt = 0;
+  let mediaPromise = null;
+  const hungUp = () => attempt !== _callAttempt;
+  const dropMedia = () => {
+    if (mediaPromise) mediaPromise.then(st => {
+      if (!st) return;
+      st.getTracks().forEach(t => { try { t.stop(); } catch (_) {} });
+      if (activeMediaStream === st) activeMediaStream = null;
+    }).catch(() => {});
+  };
   if (_isInitiatingCall) return;
   _isInitiatingCall = true;
   // Automatically unlock initiating guard after 1.5 seconds to guarantee click responsiveness
@@ -13137,6 +13253,7 @@ async function startPeerCall(type) {
     }
 
     if (activePeerConnection) endCall(false);
+    attempt = ++_callAttempt;
 
     const uid = fbAuth.currentUser.uid;
     const matchId = [uid, partner.id].sort().join('_');
@@ -13175,13 +13292,16 @@ async function startPeerCall(type) {
       return;
     }
 
-    const mediaPromise = startCallMedia(type);
+    mediaPromise = startCallMedia(type);
     mediaPromise.catch(() => {}); // handled where it's awaited
     await refreshTurnCredentials();
+    if (hungUp()) { dropMedia(); return; }
     const matchDoc = await fbDb.collection('matches').doc(matchId).get();
+    if (hungUp()) { dropMedia(); return; }
     if (!matchDoc.exists) {
       // Only a real match (made by the backend after two likes) can be called.
       endCall(false);
+      dropMedia();
       showToast('You can only call people you’ve matched with.', 'info');
       return;
     }
@@ -13209,11 +13329,13 @@ async function startPeerCall(type) {
     }, CALL_RING_TIMEOUT_MS);
 
     await wireCallPeerConnection(type, pc, callRef, mediaPromise);
+    if (hungUp()) { dropMedia(); if (!activeCallId) closeCallListeners(); return; }
     resetCallExtras(type);
 
     const offer = await pc.createOffer();
     offer.sdp = tuneCallSdp(offer.sdp);
     await pc.setLocalDescription(offer);
+    if (hungUp()) return;
     await callRef.set({
       users: [uid, partner.id].sort(),
       callerId: uid,
@@ -13223,6 +13345,12 @@ async function startPeerCall(type) {
       status: 'ringing',
       createdAt: firebase.firestore.FieldValue.serverTimestamp()
     });
+
+    if (hungUp()) {
+      // Hung up while it was being saved: close it, and never ring them.
+      callRef.update({ status: 'ended', endedAt: firebase.firestore.FieldValue.serverTimestamp() }).catch(() => {});
+      return;
+    }
 
     // Dispatch high-urgency FCM push notification to callee's device
     fbAuth.currentUser.getIdToken().then(token => {
@@ -13299,6 +13427,7 @@ async function startPeerCall(type) {
     }, err => console.warn('Call listener error:', err.message));
 
   } catch (err) {
+    if (attempt && hungUp()) { dropMedia(); return; } // they hung up first: nothing went wrong
     console.warn('Start call failed:', err);
     showToast('Could not start the call. Please try again.', 'error');
     endCall(false);
@@ -14158,6 +14287,7 @@ window.expandCall = expandCall;
 
 function endCall(showToastMessage = true, explicitStatus = null) {
   if (typeof nativeCallEnded === 'function') nativeCallEnded();
+  _callAttempt++; // a call still being set up stops there
   // Tell the other side first, before any local tidying up: over the direct line, and in the
   // call document (queued ahead of the call-log write below, so it isn't held up behind it).
   const byeSent = sendCallBye(activePeerConnection);
@@ -14179,7 +14309,8 @@ function endCall(showToastMessage = true, explicitStatus = null) {
   if (fcbEl) fcbEl.style.display = 'none';
   stopRingtone();
   const seconds = activeCallSeconds;
-  const partnerId = activeCallPartnerId || appState.currentChatId;
+  // Hung up before the call was placed: there was no call, so nothing goes in the chat.
+  const partnerId = activeCallPartnerId || (activeCallId ? appState.currentChatId : null);
   const callType = activeCallType || 'audio';
   const direction = activeCallDirection || 'outgoing';
   const wasRinging = activeCallIsRinging;
@@ -15467,7 +15598,17 @@ function parseVoiceDurationSec(durationStr) {
   return (!isNaN(num) && num > 0) ? Math.max(2, num) : 5;
 }
 
+// A real voice note that won't load or play: say so. (A sample chat's voice notes have no
+// recording at all, so only a guest looking around hears the made-up sound below.)
+function voiceNoteWontPlay(msgId) {
+  _currentVoiceAudio = null;
+  _currentPlayingVoiceMsgId = null;
+  resetVoiceNoteUi(msgId);
+  showToast('This voice note won’t play right now. Check your connection and try again.', 'error', 4500);
+}
+
 function playFallbackSynthesizedVoice(msgId, originalDuration) {
+  if (typeof isRealUserLoggedIn === 'function' && isRealUserLoggedIn()) { voiceNoteWontPlay(msgId); return; }
   const bubble = document.getElementById(`voiceBubble_${msgId}`);
   if (!bubble) return;
   const playBtn = bubble.querySelector('.vn-play-btn');
@@ -15684,7 +15825,8 @@ function toggleVoiceNotePlayback(msgId) {
         if (btn) btn.innerHTML = PAUSE_ICON_SVG;
         bubble.classList.add('playing');
       }).catch(err => {
-        console.warn('Audio resume failed, falling back to synth voice:', err);
+        if (err && err.name === 'AbortError') return; // paused again before it started
+        console.warn('Audio resume failed:', err);
         playFallbackSynthesizedVoice(msgId, originalDuration);
       });
     } else {
@@ -15741,14 +15883,16 @@ function toggleVoiceNotePlayback(msgId) {
   };
 
   audio.onerror = (e) => {
-    console.warn('Voice playback error, playing synthesized fallback:', e);
+    if (_currentVoiceAudio !== audio) return; // another one is playing by now
+    console.warn('Voice playback error:', e);
     bubble.classList.remove('playing');
     _currentVoiceAudio = null;
     playFallbackSynthesizedVoice(msgId, originalDuration);
   };
 
   audio.play().catch(err => {
-    console.warn('Audio play failed, playing synthesized fallback:', err);
+    if (_currentVoiceAudio !== audio || (err && err.name === 'AbortError')) return; // paused, or already said
+    console.warn('Audio play failed:', err);
     bubble.classList.remove('playing');
     _currentVoiceAudio = null;
     playFallbackSynthesizedVoice(msgId, originalDuration);
@@ -16177,6 +16321,7 @@ async function sendVoiceNote() {
               const delivered = await sendRealtimeMessage(matchId, '', true, finalRemoteUrl, '', null, '', false, msgId, durationStr);
               if (!delivered) {
                 newMsg._uploadFailed = true;
+                renderChatThread();
                 saveToStorage();
                 showToast('Voice note uploaded, but could not be delivered. Please try again.', 'error', 7000);
               } else {
@@ -16196,6 +16341,7 @@ async function sendVoiceNote() {
             } else {
               // Real partner but Cloud Storage failed: audio remains playable locally
               newMsg._uploadFailed = true;
+              renderChatThread();
               saveToStorage();
               showToast('Your voice note is saved on this phone but didn’t upload. Tap it to try again.', 'info', 5000);
             }
@@ -21543,10 +21689,10 @@ function copyMessageText(msgId) {
     navigator.clipboard.writeText(shareText).then(() => {
       showToast('Copied', 'success');
     }).catch(() => {
-      showToast('Copied', 'success');
+      showToast('Couldn’t copy that. Press and hold the text to copy it.', 'error');
     });
   } else {
-    showToast('Copied', 'success');
+    showToast('Copying isn’t available on this device.', 'info');
   }
 }
 

@@ -120,6 +120,15 @@ test('a Google Play plan bought over website days and then refunded gives them b
   assert.equal(has(), before);
 });
 
+test('incognito carries on when Platinum renews', async () => {
+  await play('pt', 'hookme_platinum', 7);
+  await h.request('POST', '/incognito', { on: true }, auth);
+  const before = store.get('public_profiles/ada').incognitoUntil;
+  await play('pt', 'hookme_platinum', 14);
+  assert.equal(ada().incognito, true);
+  assert.ok(store.get('public_profiles/ada').incognitoUntil > before + 6 * 86400000, 'hidden until the new date, not the old one');
+});
+
 test('incognito ends when Platinum does, though Gold carries on', async () => {
   await web(3); await play('pt', 'hookme_platinum', 7);
   await h.request('POST', '/incognito', { on: true }, auth);

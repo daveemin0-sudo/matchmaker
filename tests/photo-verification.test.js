@@ -182,5 +182,9 @@ test('deleting an account keeps the reports other members made about that person
   assert.equal(r.status, 200, r.body);
   assert.ok(store.has('reports/r1'), 'evidence about them is kept');
   assert.equal(store.get('reports/r1').reportedUserDeleted, true);
-  assert.ok(!store.has('reports/r2'), 'reports they filed are deleted with their account');
+  const theirs = store.get('reports/r2');
+  assert.equal(theirs.reportedUserId, 'victim', 'a report they made is not lost when they leave');
+  assert.match(theirs.reportedBy, /^deleted_/, 'but nothing in it says who made it');
+  assert.equal(theirs.reporterId, theirs.reportedBy);
+  assert.doesNotMatch(JSON.stringify(theirs), /baddie/);
 });

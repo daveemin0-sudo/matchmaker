@@ -62,7 +62,7 @@ test('the banner sits above the message, has Report and a hide button, and block
   assert.match(fn, /aria-label="Hide this tip"/);
   assert.match(fn, /dismissScamShield\('\$\{chat\}','\$\{side\}'\)/, 'hiding is per chat, not per message');
   assert.doesNotMatch(fn, /openModal|showModal|alert\(|confirm\(|overlay/i, 'no pop-up');
-  const render = app.slice(app.indexOf('const msgId = msg.firestoreId || msg.id'), app.indexOf('groupMessageRows(container);'));
+  const render = app.slice(app.indexOf('const msgId = safeMessageId(msg.firestoreId || msg.id)'), app.indexOf('groupMessageRows(container);'));
   const bannerAt = render.indexOf('scamShieldHtml(');
   const rowAt = render.indexOf('<div class="msg-row');
   assert.ok(bannerAt > 0 && rowAt > 0 && bannerAt < rowAt, 'banner is added before the message row');

@@ -148,9 +148,12 @@ test('the chat shows the note as a tappable line; long-press and reply lead to c
   assert.match(css, /\.msg-deleted \.msg-deleted-text \{[^}]*font-style: italic/);
 });
 
+// What every incoming message goes through before it is stored or drawn.
+const MSG_CHECKS = app.slice(app.indexOf('const SAFE_MESSAGE_ID ='), app.indexOf('window.cleanChatMessage ='));
+
 test('deleted messages from the server come in as notes (never with their old words)', () => {
   const fns = new Function('isChatOnScreen', 'conversations',
-    `${pick('markMessageDeleted')}\n${pick('mapRemoteChatMessage')}\nreturn mapRemoteChatMessage;`)(() => false, {});
+    `${MSG_CHECKS}\n${pick('markMessageDeleted')}\n${pick('mapRemoteChatMessage')}\nreturn mapRemoteChatMessage;`)(() => false, {});
   const theirs = fns({ id: 'x', sender: 'p1', text: 'old words', imageUrl: 'https://x/p.jpg', deleted: true, timestamp: 5 }, 'me1', 'p1');
   assert.equal(theirs.deleted, true);
   assert.equal(theirs.sender, 'them');
@@ -202,7 +205,7 @@ test('the chat list says "You deleted this message" / "This message was deleted"
   assert.match(build, /if \(last\.deleted\) \{\s*previewIcon = 'ban'; lastMsgRaw = deletedNoteText\(last\);/);
   assert.match(build, /!last\.isCall && !last\.deleted\)/, 'no "You:" in front of it');
   const prev = new Function('localStorage', 'fbAuth', 'window',
-    `${pick('matchLastMessagePreview')}\nreturn matchLastMessagePreview;`)({ getItem: () => null }, { currentUser: { uid: 'me1' } }, {});
+    `${pick('isOldCallRecord')}\n${pick('matchLastMessagePreview')}\nreturn matchLastMessagePreview;`)({ getItem: () => null }, { currentUser: { uid: 'me1' } }, {});
   assert.equal(prev({ id: 'p1', lastMessage: 'This message was deleted', lastSender: 'me1', lastUpdated: 5 }).text, 'You deleted this message');
   assert.equal(prev({ id: 'p1', lastMessage: 'This message was deleted', lastSender: 'p1', lastUpdated: 5 }).text, 'This message was deleted');
   assert.match(pickFrom(fb, 'refreshMatchPreview'), /const text = m\.deleted \? 'This message was deleted' : m\.text/);

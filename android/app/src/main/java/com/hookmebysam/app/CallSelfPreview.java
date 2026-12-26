@@ -51,6 +51,7 @@ final class CallSelfPreview implements TextureView.SurfaceTextureListener {
     private CameraCaptureSession session;
     private Surface surface;
     private volatile Runnable onClosed;
+    private volatile boolean released;
 
     CallSelfPreview(Context ctx, TextureView view, Listener listener) {
         this.ctx = ctx.getApplicationContext();
@@ -64,8 +65,17 @@ final class CallSelfPreview implements TextureView.SurfaceTextureListener {
 
     /** Ends the camera thread for good (the call screen is closing). */
     void release() {
+        released = true;
         stop(null);
-        bg.post(thread::quitSafely);
+        bg.post(this::quitIfDone);
+    }
+
+    /**
+     * The thread ends only once the camera has been let go. Ended while the camera was still
+     * opening or closing, Android's next camera message had nowhere to go and closed the app.
+     */
+    private void quitIfDone() {
+        if (released && device == null && !opening) bg.postDelayed(thread::quitSafely, 500);
     }
 
     /** True when the preview may start: camera allowed before, and the phone not in another call. */
@@ -148,6 +158,7 @@ final class CallSelfPreview implements TextureView.SurfaceTextureListener {
         Runnable r = onClosed;
         onClosed = null;
         if (r != null) r.run();
+        quitIfDone();
     }
 
     private final CameraManager.AvailabilityCallback availability = new CameraManager.AvailabilityCallback() {
@@ -164,6 +175,7 @@ final class CallSelfPreview implements TextureView.SurfaceTextureListener {
         } catch (SecurityException | CameraAccessException | IllegalArgumentException e) {
             opening = false;
             log("camera not opened: " + e.getClass().getSimpleName());
+            quitIfDone();
         }
     }
 
