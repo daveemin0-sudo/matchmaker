@@ -1098,7 +1098,8 @@ async function resolvePartnerProfile(partnerId) {
           if (typeof data[k] === 'string' && data[k]) o[k] = data[k];
           return o;
         }, {}),
-        ...(Array.isArray(data.prompts) && data.prompts.length ? { prompts: data.prompts } : {})
+        ...(Array.isArray(data.prompts) && data.prompts.length ? { prompts: data.prompts } : {}),
+        ...(Array.isArray(data.padi) && data.padi.length ? { padi: data.padi } : {})
       };
       _publicProfilesCache.set(partnerId, profile);
       return profile;

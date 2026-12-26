@@ -237,6 +237,7 @@ public class MainActivity extends BridgeActivity {
                 });
             }
         });
+        openPadiLink(getIntent());
         NotificationHelper.ensureChannels(this);
         if (pendingConnecting != null) {
             showConnecting(pendingConnecting);
@@ -254,6 +255,19 @@ public class MainActivity extends BridgeActivity {
     protected void onNewIntent(Intent intent) {
         handleCallIntent(intent);
         super.onNewIntent(intent);
+        openPadiLink(intent);
+    }
+
+    /** hookmebysam.com links open in the app. A friend's "My padi says" link has its own page. */
+    private void openPadiLink(Intent intent) {
+        android.net.Uri link = intent == null ? null : intent.getData();
+        if (link == null || !"https".equals(link.getScheme()) || !"/padi".equals(link.getPath())) return;
+        String host = link.getHost(), code = link.getQueryParameter("c");
+        if (!("hookmebysam.com".equals(host) || "www.hookmebysam.com".equals(host)) || code == null || !code.matches("[A-Za-z0-9]{12}")) return;
+        intent.setData(null); // once
+        if (callActive || getBridge() == null) return;
+        webReady = true; // this page never says it is ready, so don't hold the logo for it
+        getBridge().getWebView().loadUrl("https://hookmebysam.com/padi?c=" + code);
     }
 
     /** Answering from the lock screen: show the call over it and stop the ringing. */

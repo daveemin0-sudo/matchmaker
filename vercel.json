@@ -79,7 +79,7 @@
       ]
     },
     {
-      "source": "/(script|firebase-config|photo-editor|stickers|profile-view|legal-content)\\.js",
+      "source": "/(script|firebase-config|photo-editor|stickers|profile-view|legal-content|gist-view|padi-view)\\.js",
       "headers": [
         {
           "key": "Cache-Control",
