@@ -11,6 +11,9 @@ function padiNotesHtml(list) {
 }
 const padiKnown = (k) => k === 'We’re family' ? 'Family' : `Friends for ${k.charAt(0).toLowerCase()}${k.slice(1)}`;
 
+function resetPadi() { _padi = null; _padiState = 'idle'; _padiAt = 0; renderPadi(); }
+window.resetPadi = resetPadi;
+
 async function loadPadi(force) {
   const real = typeof fbAuth !== 'undefined' && fbAuth?.currentUser;
   if (!real) { _padi = { notes: [], maxShown: 3 }; _padiState = 'ready'; renderPadi(); return; }
@@ -18,6 +21,7 @@ async function loadPadi(force) {
   _padiState = 'loading'; renderPadi();
   try {
     const r = await gistRequest('GET', '/padi');
+    if (fbAuth.currentUser?.uid !== real.uid) return; // someone else signed in while it loaded
     if (r.ok) { _padi = r; _padiAt = Date.now(); _padiState = 'ready'; keepMyPadi(); } else _padiState = 'failed';
   } catch (_) { _padiState = 'failed'; }
   renderPadi();

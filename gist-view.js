@@ -7,9 +7,19 @@ let _gistState = 'idle';   // loading | ready | offline | email
 let _gistAudio = null;     // the one voice answer playing
 let _gistAt = 0, _gistTurn = null;
 const _gistDrafts = new Map(); // words not sent yet, kept if a sheet closes
+let _gistSkew = 0;             // how far this phone's clock is from the server's
+const gistNow = () => Date.now() + _gistSkew;
+const gistOwner = () => (typeof fbAuth !== 'undefined' && fbAuth?.currentUser ? fbAuth.currentUser.uid : '');
+
+// Another account on this phone starts with nothing from the last one.
+function resetGist() {
+  clearTimeout(_gistTurn); stopGistAudio(); closeSheetDialog('gistSheet');
+  _gist = null; _gistState = 'idle'; _gistAt = 0; _gistDrafts.clear();
+  renderGist(); updateGistBadge();
+}
 
 // The same day count as the server: the question changes at 6 pm in Lagos (17:00 UTC).
-const gistDayNow = () => Math.floor((Date.now() - 17 * 3600000) / 86400000);
+const gistDayNow = () => Math.floor((gistNow() - 17 * 3600000) / 86400000);
 
 async function gistRequest(method, path, body) {
   const headers = await getBackendAuthHeaders();
@@ -31,16 +41,19 @@ async function loadGist(force) {
   // Coming back within a minute shows what is already here.
   if (!force && _gist && _gistState === 'ready' && Date.now() - _gistAt < 60000) { renderGist(); return; }
   _gistState = 'loading'; renderGist();
+  const owner = gistOwner();
   try {
     const age = typeof settings === 'object' && settings ? `?minAge=${Number(settings.minAge) || 18}&maxAge=${Number(settings.maxAge) || 99}` : '';
     const r = await gistRequest('GET', '/gist' + age);
+    if (gistOwner() !== owner) return; // someone else signed in while it loaded
     if (r.ok) {
+      if (Number(r.now) > 0) _gistSkew = Number(r.now) - Date.now();
       const known = _gist && _gist.day === r.day;
       _gist = r; _gistState = 'ready'; _gistAt = Date.now();
       // At 6 pm the new question comes in by itself, unless something is being written.
       clearTimeout(_gistTurn);
       const turn = () => { if (document.getElementById('gistSheet')) { _gistTurn = setTimeout(turn, 20000); return; } if (appState.currentScreen === 'gist') loadGist(true); else updateGistBadge(); };
-      _gistTurn = setTimeout(turn, Math.min(2 ** 31 - 1, Math.max(1000, r.endsAt - Date.now() + 1500)));
+      _gistTurn = setTimeout(turn, Math.min(2 ** 31 - 1, r.endsAt > gistNow() ? r.endsAt - gistNow() + 1500 : 60000));
       if (!known) try { localStorage.setItem('hmbs_gist_seen', String(r.day)); } catch (_) {}
     } else _gistState = r.code === 'email_unverified' ? 'email' : 'offline';
   } catch (_) { _gistState = 'offline'; }
@@ -80,6 +93,9 @@ function gistNameHtml(p) {
 function renderGist() {
   const box = document.getElementById('gistBody');
   if (!box) return;
+  // Someone blocked a moment ago is gone at once.
+  const gone = window.__blockedUserIds;
+  if (_gist && gone && gone.size) for (const list of ['answers', 'replies']) _gist[list] = _gist[list].filter(p => !gone.has(p.id));
   const g = _gist;
   const q = document.getElementById('gistQuestion');
   q.textContent = g ? g.question : (_gistState === 'loading' ? 'One moment…' : 'What’s the gist?');
@@ -144,6 +160,8 @@ function gistTextSheet({ title, sub, quote, value = '', action, send, draft, onC
   });
 }
 
+const gistUp = (r, day) => (!r.late ? 'Your answer is up.' : r.mine.text ? 'Sent. It’s on your Discover card, and there’s a new question now.' : 'Sent, but there’s a new question now. Answer that one too.');
+
 function writeGist() {
   if (!gistSignedIn()) return;
   const { day, question, hidden } = _gist;
@@ -151,7 +169,7 @@ function writeGist() {
     title: question, draft: 'answer' + day, sub: hidden ? 'Incognito is on, so only people you’ve liked will see it.' : 'People see it here and on your Discover card.', value: (_gist.mine && _gist.mine.text) || '', action: 'Share my answer',
     send: async (text) => {
       const r = await gistRequest('POST', '/gist/answer', { day, text });
-      if (r.ok) { if (_gist && _gist.day === day) _gist.mine = r.mine; currentUser.gist = { question, answer: r.mine.text }; saveToStorage(); renderGist(); showToast('Your answer is up.', 'success'); }
+      if (r.ok) { if (_gist && _gist.day === day) _gist.mine = r.mine; currentUser.gist = { question, answer: r.mine.text }; saveToStorage(); renderGist(); showToast(gistUp(r, day), 'success'); }
       return r;
     }
   });
@@ -161,7 +179,7 @@ async function removeGist() {
   if (!(await confirmDialog({ title: 'Remove your answer?', message: 'It leaves Gist and your Discover card.', confirmLabel: 'Remove' }))) return;
   let r; try { r = await gistRequest('DELETE', '/gist/answer'); } catch (_) { r = {}; }
   if (!r.ok) { gistRefused(r); return; }
-  _gist.mine = null; delete currentUser.gist; saveToStorage(); renderGist();
+  if (_gist) _gist.mine = null; delete currentUser.gist; saveToStorage(); renderGist();
 }
 
 // Saying it: tap to start, tap to stop, listen, then share. The microphone is let go as soon as
@@ -217,7 +235,7 @@ function recordGist() {
       const audioUrl = await uploadDirectToCloudinary(file, 'voicenotes', 'video');
       r = await gistRequest('POST', '/gist/answer', { day, audioUrl, seconds });
     } catch (_) {}
-    if (r.ok) { if (_gist && _gist.day === day) _gist.mine = r.mine; delete currentUser.gist; saveToStorage(); close(); renderGist(); showToast('Your answer is up.', 'success'); return; }
+    if (r.ok) { if (_gist && _gist.day === day) _gist.mine = r.mine; delete currentUser.gist; saveToStorage(); close(); renderGist(); showToast(gistUp(r, day), 'success'); return; }
     send.disabled = false; btn.disabled = false; send.textContent = 'Share my answer'; gistRefused(r, error);
   });
 }
@@ -258,12 +276,14 @@ function gistNewMatch(person) {
 function replyGist(person) {
   if (!gistSignedIn()) return;
   const matched = gistMatched(person.id), first = String(person.name).trim().split(/\s+/)[0];
-  let isNew = false;
+  let isNew = false, closed = false;
+  const celebrate = () => { if (isNew) { isNew = false; gistNewMatch(person); } };
   const day = _gist.day, rid = newGistId(); // one send, however many tries
   gistTextSheet({
     draft: 'reply' + person.id,
     // A match made here is celebrated even if the reply itself didn't get through.
-    onClose: () => { if (isNew) { isNew = false; gistNewMatch(person); } },
+    // Closed while it was still sending: as soon as the answer comes.
+    onClose: () => { closed = true; celebrate(); },
     title: `Reply to ${first}`, sub: matched ? 'It goes to your chat.' : person.liked ? `${first} sees it in Gist.` : `This also likes ${first}. If they like you back, you can chat.`,
     quote: person.text || 'Voice answer', action: matched || person.liked ? 'Send reply' : 'Like and send',
     send: async (text) => {
@@ -271,6 +291,7 @@ function replyGist(person) {
         const l = await gistLike(person);
         if (!l.success) return l;
         person.liked = true; isNew = l.matched === true;
+        if (closed) celebrate();
       }
       const r = await gistRequest('POST', '/gist/reply', { day, to: person.id, text, rid });
       if (r.ok) {
@@ -283,7 +304,7 @@ function replyGist(person) {
 }
 
 async function answerGistReply(person, like) {
-  const drop = () => { _gist.replies = _gist.replies.filter(p => p.id !== person.id);
+  const drop = () => { if (!_gist) return; _gist.replies = _gist.replies.filter(p => p.id !== person.id);
     if (!like) _gist.answers = _gist.answers.filter(p => p.id !== person.id); else _gist.answers.forEach(p => { if (p.id === person.id) p.liked = true; });
     renderGist(); updateGistBadge(); };
   if (_gistDeciding.has(person.id)) return;
@@ -334,4 +355,4 @@ function openFromPush(type) {
   return false;
 }
 window.openFromPush = openFromPush;
-window.loadGist = loadGist; window.updateGistBadge = updateGistBadge; window.stopGistAudio = stopGistAudio;
+window.resetGist = resetGist; window.loadGist = loadGist; window.updateGistBadge = updateGistBadge; window.stopGistAudio = stopGistAudio;

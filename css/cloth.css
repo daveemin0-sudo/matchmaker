@@ -242,3 +242,18 @@ html[data-palette="midnight"][data-theme="light"]:not([data-scene]), html[data-p
 .convo-swipe-wrapper .convo-avatar-wrap { width: 60px; height: 60px; padding: 5px; border-radius: 20px; } .convo-swipe-wrapper .convo-avatar { width: 50px; height: 50px; border-radius: 15px !important; box-shadow: 0 0 0 2px var(--bg); }
 .tile-avatar, .tile-avatar img { border-radius: 20px; } .tile-avatar.tile-avatar.is-cloth { border: 0 !important; padding: 5px !important; box-sizing: border-box; } .tile-avatar.is-cloth img { border-radius: 15px; box-shadow: 0 0 0 2px var(--bg); object-position: 50% 20%; }
 @media (max-width: 349px) { .profile-card .card-info h2.is-long { font-size: 1.375rem !important; } }
+
+/* The narrowest phones: four call buttons and three plan columns fit with a margin. */
+@media (max-width: 350px) {
+  #voiceCallOverlay .call-controls-row { gap: 10px; }
+  .compare.compare-levels { table-layout: fixed; width: 100%; } .compare-levels th, .compare-levels td { padding-left: 1px; padding-right: 1px; font-size: 12px; } .compare-levels th:first-child { width: 28%; } .compare-levels thead th { font-size: 11px; letter-spacing: -.02em; }
+}
+/* A phone on its side: the photo on the left, the name and buttons beside it. */
+@media (max-height: 460px) and (orientation: landscape) {
+  #voiceCallOverlay .call-weave { width: 42%; height: 100%; }
+  #voiceCallOverlay .call-top-actions { position: absolute; } #voiceCallOverlay .call-content { flex: none; width: 100%; max-width: none; box-sizing: border-box; display: grid; grid-template-columns: 42% 1fr; justify-items: start; align-items: center; column-gap: 24px; row-gap: 6px; padding: 64px 24px 0 0; text-align: left; }
+  #voiceCallOverlay .call-avatar { grid-row: 1 / span 4; justify-self: center; width: 128px; height: 150px; border-radius: 30px; }
+  #voiceCallOverlay .call-name { align-self: end; font-size: 2.5rem; }
+  #voiceCallOverlay .call-controls-row { margin-left: 42%; justify-content: flex-start; padding: 0 24px 20px; }
+  .profile-card .card-info h2, .profile-card .card-info h2.is-long { font-size: 1.375rem !important; letter-spacing: -.02em; }
+}

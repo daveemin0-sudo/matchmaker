@@ -202,3 +202,47 @@ test('sending just after 6 pm still works; much later it says so', async () => {
     const late = await h.request('POST', '/gist/answer', { day: old, text: 'too late' }, ada); assert.equal(late.json.code, 'new_question', JSON.stringify(late.json));
   } finally { Date.now = real; }
 });
+
+test('ordinary answers about apps, years, prices and slang are accepted; ways to reach someone are not', () => {
+  for (const ok of ['WhatsApp voice notes, sorry', 'I met him on Snapchat, never again', 'TikTok dances, sadly', 'Ig is short for Ignatius', 'I snap: food, sky, my dog', 'NYSC 2015-2016, Sokoto', '2012 2013 2014 were my best years', 'About 1.500.000 naira', '100 200 300 plates sold', '25/12/2026 at the beach', 'Oh oh oh oh oh oh oh oh oh, that hook', 'I counted one two three four five six seven eight nine plates', 'Good food.co workers know', '@home with my mum', 'Fuck off, NEPA', 'You are the GOAT', 'If you be fool for love, join me', 'Facebook marketplace']) assert.equal(gist.checkText(ok).error, undefined, ok);
+  for (const bad of ['0803,123,4567', '+234 803 123 4567', 'zero eight zero three double one two three four five', 'wa.me/234', 'my ig is adalagos', 'snap adalagos', 'my handle na adalagos', 'dm me on ig', 'You goat, useless fool', 'slut like you', 'I will rape you']) assert.ok(gist.checkText(bad).error, bad);
+  assert.equal(gist.checkText('Life is a bitch but I dance').error, undefined); assert.ok(gist.checkText('Bitch please', true).error, 'a reply is said to someone');
+});
+
+test('a waiting reply stops blocking once they can no longer see it; a retry with new words keeps the new words', async () => {
+  const ada = member('ada'), tunde = member('tunde', { gender: 'male' });
+  await say(ada, 'Small chops'); await like(tunde, 'ada');
+  const rid = 'a'.repeat(24);
+  assert.equal((await reply(tunde, 'ada', 'First words', rid)).status, 200);
+  assert.equal((await reply(tunde, 'ada', 'Better words', rid)).status, 200);
+  assert.equal((await see(ada)).replies[0].reply, 'Better words');
+  assert.equal((await reply(tunde, 'ada', 'Another')).json.code, 'waiting');
+  store.set('gist_replies/tunde_ada', { ...store.get('gist_replies/tunde_ada'), day: day() - 3 });
+  assert.equal((await see(ada)).replies.length, 0);
+  assert.equal((await reply(tunde, 'ada', 'A new one')).status, 200);
+  assert.equal((await see(ada)).replies[0].reply, 'A new one');
+  // She passes: he is not told, and she is not notified again.
+  await like(ada, 'tunde', 'pass'); const pushes = state.pushes ? state.pushes.length : 0;
+  assert.equal((await reply(tunde, 'ada', 'Still here')).status, 200);
+  assert.equal((await see(ada)).replies.length, 0); if (state.pushes) assert.equal(state.pushes.length, pushes);
+});
+
+test('after a deleted chat a reply says so instead of vanishing', async () => {
+  const ada = member('ada'), tunde = member('tunde', { gender: 'male' });
+  await say(ada, 'Small chops');
+  const ago = new Date(Date.now() - 3600000);
+  store.set('swipes/ada_tunde', { fromUserId: 'ada', toUserId: 'tunde', action: 'like', createdAt: ago }); store.set('swipes/tunde_ada', { fromUserId: 'tunde', toUserId: 'ada', action: 'like', createdAt: ago });
+  assert.equal((await reply(tunde, 'ada', 'Hello again')).json.code, 'ended'); assert.equal(find('gist_replies/').length, 0);
+});
+
+test('an answer sent just after 6 pm never replaces the new one on the card, and Remove takes both', async () => {
+  const real = Date.now, turn = gist.endsAt(gist.dayOf(real())), ada = member('ada'), old = gist.dayOf(real());
+  try {
+    Date.now = () => turn + 60000;
+    const late = await h.request('POST', '/gist/answer', { day: old, text: 'typed at 5:59' }, ada);
+    assert.equal(late.json.late, true); assert.equal(store.get('public_profiles/ada').gist.answer, 'typed at 5:59');
+    await h.request('POST', '/gist/answer', { day: old + 1, text: 'the new one' }, ada); await h.request('POST', '/gist/answer', { day: old, text: 'late again' }, ada);
+    assert.equal(store.get('public_profiles/ada').gist.answer, 'the new one');
+    await h.request('DELETE', '/gist/answer', undefined, ada); assert.equal(find('gist_answers/').length, 0);
+  } finally { Date.now = real; }
+});

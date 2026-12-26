@@ -520,13 +520,14 @@ if (document.readyState === 'loading') {
 // Runs at start-up from saved data, and again once Firebase has restored the session.
 // The second run must not blank anything the first one already showed (that was the
 // "loads, goes blank, loads again" effect), and one-time setup only happens once.
+const OPEN_AT_START = location.hash.startsWith('#open/') ? location.hash.slice(6) : ''; // before the app writes its own address
 function initMainApp() {
   setTimeout(() => { try { checkNewLikes(); } catch (_) {} }, 4000); // after the first screen is up
   if (typeof initUserPresenceTracking === 'function') initUserPresenceTracking();
   const firstRun = !window.__mainAppStarted;
   window.__mainAppStarted = true;
   updateGistBadge();
-  if (firstRun && location.hash.startsWith('#open/')) { const open = location.hash.slice(6); history.replaceState(null, '', location.pathname + location.search); setTimeout(() => openFromPush(open), 600); }
+  if (firstRun && OPEN_AT_START) setTimeout(() => openFromPush(OPEN_AT_START), 600);
   if (firstRun) setTimeout(() => sendWhatWasLeft().catch(() => {}), 12000);
   if (isRealUserLoggedIn()) {
     // Purge any guest/demo dummy AI profiles so the logged-in user only interacts with 100% real users
@@ -1140,7 +1141,11 @@ function getScopedStorageKey(baseKey, uid) {
 }
 window.getScopedStorageKey = getScopedStorageKey;
 
+// A name too long for one line of a card is shown as the first name; the profile has all of it.
+const cardName = (name) => { const n = String(name || 'User').trim(); return n.length > 14 ? n.split(/\s+/)[0] : n; };
+
 async function purgeUserScopedData() {
+  try { resetGist(); resetPadi(); } catch (_) {}
   try {
     if (typeof window._activeMatchesListener === 'function') {
       window._activeMatchesListener();
@@ -5390,7 +5395,7 @@ function buildProfileCard(p, idx) {
     <div class="card-cloth" aria-hidden="true"></div>
     <div class="card-info">
       <div class="card-name-row">
-        <h2${String(p.name || '').length > 11 ? ' class="is-long"' : ''}><span class="mc-name">${escHtml(p.name || 'User')}</span>${p.age ? `<span class="mc-age">${escHtml(p.age)}</span>` : ''}</h2>
+        <h2${cardName(p.name).length > 11 ? ' class="is-long"' : ''}><span class="mc-name">${escHtml(cardName(p.name))}</span>${p.age ? `<span class="mc-age">${escHtml(p.age)}</span>` : ''}</h2>
         ${isVerified ? '<svg class="i verified-icon" role="img" aria-label="Photo verified"><use href="#i-badge-check"/></svg>' : ''}
         <button type="button" class="card-info-btn" aria-label="View ${escHtml(p.name || 'profile')}'s full profile" onclick="event.stopPropagation();openProfileDetailSheet('${p.id}', event)">
           <svg class="i" aria-hidden="true"><use href="#i-info"/></svg>
@@ -18554,7 +18559,7 @@ function openPaywall(context) {
     note: 'Say something before you match: add a note to your like.',
     priority: 'Platinum likes are shown first, with your note.',
     manage: 'Buy more time on your plan, or change level.',
-    default: 'Get more matches, faster.'
+    default: 'See who already likes you, and never run out of likes.'
   };
   if (reasonEl) reasonEl.textContent = reasons[context] || reasons.default;
 
