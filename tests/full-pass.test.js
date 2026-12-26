@@ -171,6 +171,14 @@ test('old call records are cleared, so a new call still rings in an app that is 
   assert.ok(left().some(k => store.get(k).status === 'ringing'), 'the call in progress is untouched');
 });
 
+test('the calls index is written the way Firebase accepts', () => {
+  // An index on one field is a field override; listed under "indexes" Firebase refuses it.
+  const { indexes, fieldOverrides } = JSON.parse(read('firebase.indexes.json'));
+  assert.ok(indexes.every(i => i.fields.length > 1));
+  const calls = fieldOverrides.find(f => f.collectionGroup === 'calls' && f.fieldPath === 'calleeId');
+  assert.ok(calls.indexes.some(i => i.queryScope === 'COLLECTION_GROUP' && i.order === 'ASCENDING'));
+});
+
 // ---------- Small things in the app ----------
 test('the profile tip looks at your own interests, and Verify is offered when they are filled in', () => {
   const nudge = new Function('openEditProfileModal', 'openPhotoVerification', `${pick('profileNudge')}\nreturn profileNudge;`)(() => {}, () => {});
