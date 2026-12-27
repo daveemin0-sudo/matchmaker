@@ -564,7 +564,7 @@ h1, h2, h3,
 .verify-dots { list-style: none; display: flex; gap: var(--s-4); margin: var(--s-2) 0 0; padding: 0; }
 .verify-dots li { display: flex; flex-direction: column; align-items: center; gap: 4px; font-size: var(--fs-sm); color: var(--text-2); font-weight: 600; }
 .verify-dots li span { width: 30px; height: 30px; border-radius: 50%; display: grid; place-items: center; border: 2px solid var(--border); font-weight: 800; }
-.verify-dots li.now span { border-color: var(--primary); color: var(--primary); }
+.verify-dots li.now span { border-color: var(--primary); color: var(--primary-text); }
 .verify-dots li.done span { background: #22c55e; border-color: #22c55e; color: #fff; }
 
 .verify-result-icon { width: 104px; height: 104px; border-radius: 50%; display: grid; place-items: center; margin-top: 10dvh; background: var(--surface-raised); }
@@ -924,7 +924,7 @@ html[data-palette="onyx"][data-theme="light"], html[data-palette="onyx"] [data-t
   --primary: #B07A16; --primary-text: #8A5E0E; --primary-soft: rgba(176,122,22,.12); --on-primary: #1A1300;
 }
 html[data-palette="onyx"] :is(.msg-bubble.sent, .msg-bubble.sent .msg-text, .msg-bubble.sent .msg-link, .btn-primary, .nav-tab.active .nav-icon-wrap, .chat-mic-btn, .chat-send-btn, .circ-btn.btn-like, .count-badge, .pe-save, .detail-message-btn) { color: #1A1300 !important; }
-html[data-palette="onyx"] .msg-bubble.sent .msg-time-badge, html[data-palette="onyx"] .msg-bubble.sent .msg-time-badge * { color: rgba(26,19,0,.72) !important; }
+html[data-palette="onyx"] .msg-bubble.sent .msg-time-badge, html[data-palette="onyx"] .msg-bubble.sent .msg-time-badge * { color: rgba(26,19,0,.82) !important; }
 html[data-palette="onyx"] .msg-bubble.sent .vn-play-btn { color: #1A1300; }
 
 /* 3 · Graphite: soft charcoal / soft grey, one flat crimson */
@@ -937,7 +937,7 @@ html[data-palette="graphite"], html[data-palette="graphite"] [data-theme="dark"]
 html[data-palette="graphite"][data-theme="light"], html[data-palette="graphite"] [data-theme="light"] {
   --bg: #F2F2F3; --surface: #FFFFFF; --surface-raised: #FFFFFF; --surface-sunken: #E8E8EA;
   --border: rgba(0,0,0,.08); --border-strong: rgba(0,0,0,.16);
-  --text: #111214; --text-2: #45464B; --text-3: #6F7076; --glow: #C4254E;
+  --text: #111214; --text-2: #45464B; --text-3: #67686E; --glow: #C4254E;
 }
 
 /* 4 · Ink Blue: deep night blue, pink-to-violet glow */
@@ -950,18 +950,16 @@ html[data-palette="ink"], html[data-palette="ink"] [data-theme="dark"] {
 html[data-palette="ink"][data-theme="light"], html[data-palette="ink"] [data-theme="light"] {
   --bg: #EEF2FA; --surface: #FFFFFF; --surface-raised: #FFFFFF; --surface-sunken: #E3E9F5;
   --border: rgba(20,40,80,.09); --border-strong: rgba(20,40,80,.18);
-  --text: #0B1220; --text-2: #3B4658; --text-3: #667085;
+  --text: #0B1220; --text-2: #3B4658; --text-3: #5D677C;
 }
 
 /* ==========================================================================
-   Gold themes (Gold and Platinum): a hand-drawn scene behind the app and the
-   chats, with colours taken from it. <html data-scene="…">; works over either
-   light or dark. Scenes live in img/scenes/*.svg.
+   Picture themes (four free, the rest Gold and Platinum). <html data-scene="...">, with the
+   colours, pictures and bubbles written by themeCss() in script.js.
+   Two pictures each, in img/looks/: --scene-img behind a chat, --scene-page behind every other
+   page. The page one is already shaded so that names and messages read easily on it, so nothing
+   has to be laid over it here. No blur anywhere: it is what makes a theme stutter on small phones.
    ========================================================================== */
-/* Main screens get the scene's colours and a soft glow of its accent at the top (no picture
-   behind lists, which breaks into strips); the full picture is the chat background. */
-/* The art fills the whole app (like Snapchat themes), under a wash of the theme's own
-   background colour so names and messages stay readable; rows and cards become see-through. */
 /* The picture sits on its own layer, as tall as the screen with the keyboard closed
    (--stable-h, set in script.js). The page itself gets shorter when the keyboard opens, so a
    picture sized to the page slid up and back down; this layer keeps its size and stays put. */
@@ -974,73 +972,147 @@ html[data-scene] .app-shell::before,
 html[data-scene] #chatScreen::before {
   content: ""; position: absolute; top: 0; left: 0; right: 0; z-index: -1;
   height: var(--stable-h, 100lvh); pointer-events: none;
-  background-image: linear-gradient(var(--scene-dim), var(--scene-dim)), var(--scene-img);
-  background-size: cover; background-position: center; background-repeat: no-repeat;
+  background-image: var(--scene-page, var(--scene-img));
+  background-size: cover; background-position: center top; background-repeat: no-repeat;
 }
 html[data-scene] :is(.screen, .app-header, .screen-header, .inbox-search, .inbox-new, .convo-swipe-wrapper, .convo-item, .matches-grid, .settings-body) { background-color: transparent !important; }
+html[data-scene] :is(.screen, .settings-body) { --text-3: var(--text-2); } /* the quietest grey is for plain backgrounds */
 html[data-scene] .convo-item.convo-official { background-color: color-mix(in srgb, var(--primary) 10%, transparent) !important; }
 html[data-scene] .convo-swipe-wrapper:not(:has(.convo-item[style*="translateX(-"])) .convo-swipe-actions { visibility: hidden; }
-html[data-scene] :is(.acct-card, .acct-me, .match-card) {
-  background-color: color-mix(in srgb, var(--surface) 70%, transparent) !important;
-  -webkit-backdrop-filter: blur(14px) saturate(1.2); backdrop-filter: blur(14px) saturate(1.2);
-}
-html[data-scene] .convo-name, html[data-scene] .screen-header-title, html[data-scene] .sec-title, html[data-scene] .app-header .main-header-logo { text-shadow: 0 1px 8px var(--scene-dim); }
+html[data-scene] :is(.acct-card, .acct-me, .match-card, .pf-words) { background-color: var(--scene-card) !important; -webkit-backdrop-filter: none; backdrop-filter: none; }
+html[data-scene] .convo-name, html[data-scene] .screen-header-title, html[data-scene] .sec-title { text-shadow: 0 1px 8px var(--scene-dim); }
+html[data-scene] .app-header .main-header-logo { text-shadow: 0 1px 8px var(--scene-dim); }
+html[data-scene] .header-btn { background: var(--scene-card); }
+@media (max-width: 899px) { html[data-scene] .bottom-nav { background: var(--scene-bar) !important; } html[data-scene] .bottom-nav .nav-pill, html[data-scene] .bottom-nav:not(.has-pill) .nav-tab.active .nav-icon-wrap { background: var(--primary-text) !important; } }
+html[data-scene]:not([data-theme="light"]) .badge-vip { background: color-mix(in srgb, #F6B21B 18%, var(--bg)); color: #FFD27A; }
+
+/* The chat: the full picture, bars you can see through, and the theme's own bubbles. */
 html[data-scene] #chatScreen { background-image: none !important; isolation: isolate; }
 html[data-scene] #chatScreen::before {
   background-image: linear-gradient(var(--scene-chat-dim), var(--scene-chat-dim)), var(--scene-img);
   background-position: center bottom;
 }
-html[data-scene] .chat-date-separator > span, html[data-scene] .msg-call-card { -webkit-backdrop-filter: blur(10px); backdrop-filter: blur(10px); }
+html[data-scene] .chat-partner-bar { background: var(--scene-bar); -webkit-backdrop-filter: none; backdrop-filter: none; }
+html[data-scene] .chat-date-separator > span, html[data-scene] .msg-call-card { background: color-mix(in srgb, var(--surface-raised) 92%, transparent) !important; -webkit-backdrop-filter: none; backdrop-filter: none; }
+html[data-scene] .msg-bubble:is(.sent, .received):not(.msg-jumbo) { border-radius: var(--bub-r); outline-offset: -4px; }
+html[data-scene] .msg-bubble.sent:not(.msg-jumbo) { background: var(--bub-out) !important; box-shadow: var(--bub-out-shadow); border-bottom-right-radius: var(--bub-r2); }
+html[data-scene] .msg-bubble.received:not(.msg-jumbo) { background: var(--bub-in) !important; box-shadow: var(--bub-in-shadow); border-bottom-left-radius: var(--bub-r2); }
+html[data-scene] .msg-bubble.sent:not(.msg-jumbo, .msg-image-bubble):not(:focus-visible) { outline: var(--bub-out-stitch); }
+html[data-scene] .msg-bubble.received:not(.msg-jumbo, .msg-image-bubble):not(:focus-visible) { outline: var(--bub-in-stitch); }
+html[data-scene] .msg-row.sent.grp-cont .msg-bubble:not(.msg-jumbo) { border-top-right-radius: var(--bub-r2); }
+html[data-scene] .msg-row.received.grp-cont .msg-bubble:not(.msg-jumbo) { border-top-left-radius: var(--bub-r2); }
+html[data-scene] :is(.msg-bubble.msg-image-bubble):not(:has(.msg-caption-wrap)):not(:has(.msg-quote-preview)) { background: transparent !important; box-shadow: none !important; }
+html[data-scene] :is(.btn-primary, .chat-send-btn, .chat-mic-btn) { background: var(--bub-out) !important; box-shadow: inset 0 1px 0 rgba(255,255,255,.22); }
+
+/* A little life when a chat opens (bubbles, snow, petals…). Only a layer that slides, so it costs
+   the phone almost nothing; it stops by itself, and never moves where motion is turned down. */
+html[data-scene] #chatScreen::after {
+  position: absolute; top: -720px; left: 0; right: 0; z-index: -1; height: calc(100% + 720px); pointer-events: none;
+  background-size: 360px 720px; background-repeat: repeat; animation-timing-function: linear;
+}
+@keyframes fxFall { to { transform: translateY(720px); } }
+@keyframes fxRise { from { transform: translateY(720px); } }
+@keyframes fxTwinkle { 50% { opacity: .35; } }
+@media (prefers-reduced-motion: reduce) { html[data-scene] #chatScreen::after { animation: none !important; } }
+
+/* Full pages that open over the app. */
+html[data-scene] :is(.ci-page, .official-screen, .fullpage) { background: var(--scene-page) center top / cover no-repeat, var(--bg); --text-3: var(--text-2); }
+
+/* Pop-ups wear the top of the picture behind their title. */
+html[data-scene] .sheet:not(.confirm-sheet) {
+  background: linear-gradient(color-mix(in srgb, var(--surface) 46%, transparent), var(--surface) 150px), var(--scene-page) center top / 100% auto no-repeat, var(--surface);
+}
+html[data-scene] .sheet-head { background: transparent; }
+html[data-scene] .match-overlay { background: linear-gradient(rgba(0,0,0,.6), rgba(0,0,0,.84)), var(--scene-img) center / cover no-repeat, #000 !important; }
+html[data-scene] .match-overlay .match-compose .btn { background: var(--glow); color: var(--on-primary); }
+
+/* Blocks that were always one red now take the colour you picked (free colours too). */
+.gist-top, .gist-rec-btn, .gist-voice.is-on .gist-play, .pf-theirs { background: var(--glow); color: var(--on-primary); }
+.gist-top :is(.gist-when, .gist-question), .pf-theirs :is(p, blockquote) { color: var(--on-primary); }
+html:is([data-scene], [data-palette="onyx"], [data-palette="ink"]) .pf-reply { background: var(--glow); color: var(--on-primary); }
+html[data-scene] .padi-note { background: color-mix(in srgb, var(--primary) 20%, #fff); }
 
 /* The typing field takes the colour of its rounded box (no white rectangle inside it). */
 .chat-input-pill :is(input, textarea) { background: transparent !important; }
 
-/* ---------- App themes page (Settings → App theme) ---------- */
+/* ---------- Themes page (Settings → App theme) ---------- */
 .themes-page {
   position: fixed; inset: 0; z-index: calc(var(--z-modal) + 5); display: flex; flex-direction: column;
   background: var(--bg); color: var(--text); animation: tpIn 200ms var(--ease-out) both;
+  --ring: var(--text); --ring-gap: var(--bg); /* a tile has the theme's own --bg, so keep the page's here */
 }
 @keyframes tpIn { from { transform: translateY(16px); opacity: 0; } to { transform: none; opacity: 1; } }
 .themes-head { display: flex; align-items: center; gap: var(--s-2); padding: calc(var(--s-2) + var(--safe-top)) var(--s-3) var(--s-2); border-bottom: 1px solid var(--border); }
 .themes-head h2 { flex: 1; margin: 0; text-align: left; font-family: var(--font-heading); font-size: var(--fs-2xl); font-weight: 800; letter-spacing: -0.035em; }
-.themes-head-gap { display: none; }
-.themes-body { flex: 1; overflow-y: auto; padding: var(--s-2) var(--s-4) calc(var(--s-8) + var(--safe-bottom)); max-width: 720px; width: 100%; margin: 0 auto; }
-.themes-sec { display: flex; align-items: center; gap: 8px; margin: var(--s-6) 0 4px; font-family: var(--font-heading); font-size: var(--fs-lg); font-weight: 800; letter-spacing: -0.02em; }
-.themes-sec .i { width: 20px; height: 20px; color: var(--gold, #FFD27A); }
-.themes-sub { margin: var(--s-4) 0 var(--s-2); font-size: var(--fs-sm); font-weight: 800; color: var(--text-2); }
-.themes-note { margin: 0 0 var(--s-3); font-size: var(--fs-sm); color: var(--text-3); }
-.themes-unlock { display: flex; align-items: center; justify-content: space-between; gap: var(--s-3); margin: var(--s-2) 0; padding: var(--s-3) var(--s-4); border-radius: 18px; background: var(--surface); border: 1px solid var(--border); font-size: var(--fs-sm); font-weight: 700; }
-.themes-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: var(--s-3) var(--s-3); }
-@media (min-width: 560px) { .themes-grid { grid-template-columns: repeat(4, 1fr); } }
-.theme-opt { position: relative; display: flex; flex-direction: column; align-items: center; gap: 8px; padding: 0; border: 0; background: none; color: var(--text-2); font: inherit; font-size: var(--fs-sm); font-weight: 700; cursor: pointer; }
-.theme-opt[aria-checked="true"] { color: var(--text); }
-.theme-opt[aria-checked="true"] .tp-card, .theme-opt[aria-checked="true"] .tp-split { box-shadow: 0 0 0 3px var(--bg), 0 0 0 5px var(--text); }
-.theme-opt:active .tp-card { transform: scale(.96); }
-.theme-opt:focus-visible { outline: none; }
-.theme-opt:focus-visible .tp-card { box-shadow: 0 0 0 3px var(--bg), 0 0 0 5px var(--primary); }
-.theme-name { text-align: center; line-height: 1.2; }
-.theme-lock { position: absolute; top: 8px; right: 8px; width: 26px; height: 26px; display: grid; place-items: center; border-radius: 50%; background: rgba(0,0,0,.55); color: #FFD27A; }
-.theme-lock .i { width: 14px; height: 14px; }
-
-/* The little preview: a chat with two bubbles each way, over the theme's background */
-.tp-card {
-  position: relative; display: flex; flex-direction: column; gap: 7%; width: 100%; aspect-ratio: 9 / 13; padding: 9% 9% 0; overflow: hidden;
-  border-radius: 20px; background-color: var(--p-bg); background-image: var(--p-img); background-size: cover; background-position: center;
-  box-shadow: 0 6px 16px rgba(0,0,0,.25); transition: transform 140ms, box-shadow 140ms;
+.themes-body { flex: 1; overflow-y: auto; overflow-x: hidden; padding: 0 var(--s-4) calc(var(--s-8) + var(--safe-bottom)); max-width: 960px; width: 100%; margin: 0 auto; }
+.themes-sec { display: flex; align-items: center; gap: 8px; margin: 28px 0 4px; font-family: var(--font-heading); font-size: var(--fs-xl); font-weight: 800; letter-spacing: -0.03em; }
+.themes-sec .i { width: 22px; height: 22px; color: var(--gold, #FFD27A); }
+.themes-sub { margin: 20px 0 10px; font-size: var(--fs-base); font-weight: 700; color: var(--text-2); }
+.themes-note { margin: 0 0 var(--s-3); font-size: var(--fs-base); color: var(--text-2); }
+.themes-unlock { display: flex; align-items: center; justify-content: space-between; gap: var(--s-3); margin: var(--s-2) 0; padding: var(--s-3) var(--s-4); border-radius: 18px; background: var(--surface); border: 1px solid var(--border); font-size: var(--fs-base); font-weight: 600; }
+.themes-unlock .btn { flex: none; }
+/* One row per kind, sideways, with the edge of the next tile showing. */
+.themes-strip {
+  display: grid; grid-auto-flow: column; grid-auto-columns: min(36vw, 148px); gap: 12px; position: relative;
+  margin: 0 calc(-1 * var(--s-4)); padding: 6px var(--s-4) 8px; overflow-x: auto; overscroll-behavior-x: contain;
+  scroll-snap-type: x proximity; scroll-padding: 0 var(--s-4); scrollbar-width: none;
 }
-.tp-top { display: flex; align-items: center; gap: 8%; margin-bottom: 4%; }
-.tp-av { width: 18%; aspect-ratio: 1; border-radius: 50%; background: var(--p-line); }
-.tp-name { flex: 1; height: 7px; border-radius: 4px; background: var(--p-line); max-width: 55%; }
-.tp-bub { display: block; height: 11%; border-radius: 10px; }
-.tp-in { width: 66%; background: var(--p-in); border-bottom-left-radius: 3px; }
-.tp-out { width: 58%; align-self: flex-end; background: var(--p-acc); border-bottom-right-radius: 3px; }
-.tp-short { width: 40%; }
-.tp-bar { margin-top: auto; display: flex; align-items: center; gap: 6%; padding: 8% 0; }
-.tp-pill { flex: 1; height: 16px; border-radius: 8px; background: var(--p-in); }
-.tp-mic { width: 20px; height: 20px; border-radius: 50%; background: var(--p-acc); flex: none; }
-.tp-split { position: relative; display: block; width: 100%; aspect-ratio: 9 / 13; border-radius: 20px; overflow: hidden; box-shadow: 0 6px 16px rgba(0,0,0,.25); }
-.tp-split .tp-card { position: absolute; inset: 0; border-radius: 0; box-shadow: none; }
+.themes-strip::-webkit-scrollbar { display: none; }
+.themes-strip .theme-opt { scroll-snap-align: start; }
+.themes-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: var(--s-3); max-width: 480px; }
+.theme-opt { position: relative; display: flex; flex-direction: column; align-items: stretch; gap: 8px; padding: 0; border: 0; background: none; color: var(--text-2); font: inherit; font-size: var(--fs-base); font-weight: 600; cursor: pointer; }
+.theme-opt[aria-checked="true"] { color: var(--text); font-weight: 800; }
+.theme-opt[aria-checked="true"] > :is(.tp-card, .tp-split) { box-shadow: 0 0 0 3px var(--ring-gap), 0 0 0 5.5px var(--ring); }
+.theme-opt:active > :is(.tp-card, .tp-split) { transform: scale(.97); }
+.theme-opt:focus-visible { outline: none; }
+.theme-opt:focus-visible > :is(.tp-card, .tp-split) { box-shadow: 0 0 0 3px var(--ring-gap), 0 0 0 5.5px var(--primary-text); }
+.theme-name { text-align: center; line-height: 1.25; }
+.theme-lock, .theme-tick { position: absolute; top: 8px; right: 8px; z-index: 1; width: 26px; height: 26px; display: grid; place-items: center; border-radius: 50%; }
+.theme-lock { background: rgba(12,8,14,.72); color: #FFD27A; }
+.theme-tick { display: none; background: var(--ring); color: var(--ring-gap); }
+.theme-opt[aria-checked="true"] .theme-tick { display: grid; }
+.theme-opt[aria-checked="true"] .theme-lock { display: none; }
+.theme-lock .i, .theme-tick .i { width: 15px; height: 15px; } .theme-tick .i { stroke-width: 3; }
+
+/* A tile is a small chat in the theme's own picture, colours and bubbles. */
+.tp-card {
+  position: relative; display: flex; flex-direction: column; gap: 6px; width: 100%; aspect-ratio: 9 / 15; padding: 0 9% 0; overflow: hidden;
+  border-radius: 20px; background: var(--bg); box-shadow: 0 0 0 1px rgba(128,128,128,.22); transition: transform 140ms, box-shadow 140ms;
+}
+.tp-pic { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; object-position: 50% 100%; }
+.tp-card > span { position: relative; }
+.tp-top { display: flex; align-items: center; gap: 6px; margin: 0 -11% 6px; padding: 9px 12% 7px; background: var(--scene-bar); }
+.tp-av { width: 18px; height: 18px; flex: none; border-radius: 50%; background: var(--glow); }
+.tp-name { width: 42%; height: 6px; border-radius: 3px; background: var(--text); opacity: .75; }
+.tp-bub { display: flex; flex-direction: column; justify-content: center; gap: 4px; padding: 8px 10px; border-radius: calc(var(--bub-r) * .55); outline-offset: -2px; }
+.tp-bub i { display: block; height: 4px; border-radius: 2px; background: currentColor; opacity: .72; } .tp-bub i:nth-child(2) { width: 62%; }
+.tp-in { width: 68%; align-self: flex-start; background: var(--bub-in); box-shadow: var(--bub-in-shadow); outline: var(--bub-in-stitch); outline-width: 1px; color: var(--text); border-bottom-left-radius: calc(var(--bub-r2) * .55); }
+.tp-out { width: 62%; align-self: flex-end; background: var(--bub-out); outline: var(--bub-out-stitch); outline-width: 1px; color: var(--on-primary); border-bottom-right-radius: calc(var(--bub-r2) * .55); }
+.tp-short { width: 44%; }
+.tp-bar { margin: auto 0 9px; display: flex; align-items: center; gap: 6px; }
+.tp-pill { flex: 1; height: 18px; border-radius: 9px; background: var(--bub-in); }
+.tp-mic { width: 18px; height: 18px; border-radius: 50%; background: var(--bub-out); flex: none; }
+.tp-split { position: relative; display: block; width: 100%; aspect-ratio: 9 / 15; border-radius: 20px; overflow: hidden; }
+.tp-split .tp-card { position: absolute; inset: 0; height: 100%; border-radius: 0; box-shadow: none; }
 .tp-split .tp-card + .tp-card { clip-path: inset(0 0 0 50%); }
+
+/* A Gold theme at full size, before you have Gold. */
+.theme-look {
+  position: fixed; inset: 0; z-index: calc(var(--z-modal) + 6); display: flex; flex-direction: column; color: var(--text);
+  background: linear-gradient(var(--scene-chat-dim), var(--scene-chat-dim)), var(--scene-img) center bottom / cover no-repeat, var(--bg);
+}
+@media (min-width: 700px) { .theme-look { left: calc(50% - 220px); right: auto; width: 440px; box-shadow: 0 0 0 100vmax rgba(0,0,0,.62); } }
+.tl-head { display: flex; align-items: center; gap: 6px; padding: calc(8px + var(--safe-top)) 12px 8px; background: var(--scene-bar); }
+.theme-look .tl-btn { width: 44px; height: 44px; flex: none; display: grid; place-items: center; padding: 0; border: 0; border-radius: 50%; background: var(--scene-card); color: var(--text); cursor: pointer; }
+.tl-title { flex: 1; min-width: 0; display: flex; flex-direction: column; line-height: 1.2; padding-left: 4px; }
+.tl-title b { font-family: var(--font-heading); font-size: var(--fs-lg); font-weight: 800; letter-spacing: -.02em; } .tl-title small { font-size: var(--fs-sm); color: var(--text-2); }
+.tl-chat { flex: 1; min-height: 0; overflow: hidden; display: flex; flex-direction: column; justify-content: flex-end; gap: 10px; padding: 16px; }
+.tl-chat p { max-width: 78%; margin: 0; padding: 10px 15px; border-radius: var(--bub-r); font-size: var(--fs-md); line-height: 1.4; outline-offset: -4px; }
+.tl-in { align-self: flex-start; background: var(--bub-in); color: var(--text); box-shadow: var(--bub-in-shadow); outline: var(--bub-in-stitch); border-bottom-left-radius: var(--bub-r2) !important; }
+.tl-out { align-self: flex-end; background: var(--bub-out); color: var(--on-primary); box-shadow: var(--bub-out-shadow); outline: var(--bub-out-stitch); border-bottom-right-radius: var(--bub-r2) !important; }
+.tl-foot { padding: 8px 16px calc(16px + var(--safe-bottom)); }
+.tl-get { width: 100%; min-height: 56px; border: 0; border-radius: 28px; background: var(--bub-out); color: var(--on-primary); font: 700 var(--fs-md) var(--font-ui); box-shadow: inset 0 1px 0 rgba(255,255,255,.22), 0 6px 18px rgba(0,0,0,.25); cursor: pointer; }
+.theme-look :focus-visible { outline: 3px solid var(--text); outline-offset: 2px; }
 .row-chev { width: 18px; height: 18px; color: var(--text-3); flex: none; }
 @media (prefers-reduced-motion: reduce) { .themes-page { animation: none; } }
 
@@ -1050,11 +1122,6 @@ html[data-scene] .inbox-search .input { background-color: color-mix(in srgb, var
 html[data-scene] .acct-gold { background-color: color-mix(in srgb, #FFD27A 16%, color-mix(in srgb, var(--surface) 80%, transparent)) !important; border-color: rgba(255,210,122,.6) !important; }
 html[data-scene] .acct-gold :is(.acct-gold-title, .row-title, strong, b, span) { color: var(--text) !important; }
 html[data-scene] .acct-gold > .i:first-child { color: #FFD27A !important; }
-
-/* Themes page: text font previews */
-.tp-font { display: flex !important; flex-direction: column; align-items: center; justify-content: center; gap: 6px; background: var(--surface) !important; color: var(--text); }
-.tp-font b { font-size: var(--fs-2xl); font-weight: 700; line-height: 1; }
-.tp-font small { font-size: var(--fs-xs); color: var(--text-2); }
 
 /* ==========================================================================
    Photos without rings or frames (just the picture, like WhatsApp).

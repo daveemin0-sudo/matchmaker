@@ -1976,11 +1976,18 @@ function setPalette(p) {
 }
 window.setPalette = setPalette;
 
-// ---------- App themes (Settings → App theme), like Snapchat's ----------
-// Free: the four app colours (each follows light/dark). Gold and Platinum: 24 themes, each
-// with its own colours and light-or-dark look: scenes, patterns (Adire, Ankara…) and colours.
+// ---------- App themes (Settings → Colour theme) ----------
+// Free: the four app colours (each follows light/dark) and the themes marked "free". The rest come
+// with Gold and Platinum. Each has its own picture, colours, light-or-dark look and chat bubbles.
+// Pictures, in img/looks/ (who made them: img/looks/CREDITS.md):
+//   <id>.webp        behind a chat
+//   <id>-page.webp   behind every other page: sharp at the top, soft and shaded below, made so that
+//                    words on it are always easy to read
+//   <id>-thumb.webp  on the themes page
+// "ink" is for words and icons in light themes whose bubbles are bright (yellow words on white can't be read).
+// "skin" is the finish of the bubbles; "fx" is a small movement that plays when a chat opens.
 // A theme's colours are written into one <style> (and saved, so the next launch starts in it).
-const APP_THEMES = [{"id":"lagos","name":"Lagos","group":"scene","mode":"dark","bg":"#070A1E","surface":"#10153A","raised":"#19204F","text":"#FFFFFF","text2":"#D2D6E0","text3":"#A3A9B8","a":"#B8461F","b":"#6B3FD1","on":"#FFFFFF","img":"scenes/lagos.svg"},{"id":"lights","name":"City lights","group":"scene","mode":"dark","bg":"#0A0716","surface":"#160F28","raised":"#22183C","text":"#FFFFFF","text2":"#D2D6E0","text3":"#A3A9B8","a":"#C83F60","b":"#8E3F8C","on":"#FFFFFF","img":"scenes/lights.svg"},{"id":"ocean","name":"Ocean","group":"scene","mode":"dark","bg":"#071330","surface":"#0D1E3D","raised":"#142A50","text":"#FFFFFF","text2":"#D2D6E0","text3":"#A3A9B8","a":"#0B6FB5","b":"#0A6E8A","on":"#FFFFFF","img":"scenes/ocean.svg"},{"id":"savanna","name":"Savanna","group":"scene","mode":"dark","bg":"#1A0816","surface":"#2A0F24","raised":"#3A1632","text":"#FFFFFF","text2":"#D2D6E0","text3":"#A3A9B8","a":"#C8402F","b":"#B2307A","on":"#FFFFFF","img":"scenes/savanna.svg"},{"id":"aurora","name":"Aurora","group":"scene","mode":"dark","bg":"#030712","surface":"#0C1626","raised":"#152238","text":"#FFFFFF","text2":"#D2D6E0","text3":"#A3A9B8","a":"#187A5C","b":"#6B3FD1","on":"#FFFFFF","img":"scenes/aurora.svg"},{"id":"forest","name":"Forest","group":"scene","mode":"dark","bg":"#0B1F1A","surface":"#132C25","raised":"#1C3A31","text":"#FFFFFF","text2":"#D2D6E0","text3":"#A3A9B8","a":"#2E7556","b":"#1F6B4C","on":"#FFFFFF","img":"scenes/forest.svg"},{"id":"reef","name":"Coral reef","group":"scene","mode":"dark","bg":"#04263A","surface":"#0A3550","raised":"#104566","text":"#FFFFFF","text2":"#D2D6E0","text3":"#A9B4C4","a":"#C83F60","b":"#B8461F","on":"#FFFFFF","img":"scenes/reef.svg"},{"id":"desert","name":"Desert","group":"scene","mode":"dark","bg":"#150E30","surface":"#201744","raised":"#2B2058","text":"#FFFFFF","text2":"#D2D6E0","text3":"#A9AEC2","a":"#B04A27","b":"#8E3F8C","on":"#FFFFFF","img":"scenes/desert.svg"},{"id":"shattered","name":"Shattered","group":"art","mode":"dark","bg":"#0A0A0C","surface":"#161618","raised":"#222226","text":"#FFFFFF","text2":"#CFCFD4","text3":"#9A9AA2","a":"#F2F2F4","b":"#C9C9D1","on":"#111111","img":"themes/shattered.webp"},{"id":"pool","name":"Night swim","group":"art","mode":"dark","bg":"#03222B","surface":"#06303B","raised":"#0A3E4B","text":"#FFFFFF","text2":"#C8ECF2","text3":"#9CC9D2","a":"#7FE3F0","b":"#4CCBDD","on":"#02222A","img":"themes/pool.webp"},{"id":"holo","name":"Kintsugi","group":"art","mode":"dark","bg":"#0B0A09","surface":"#171513","raised":"#23201C","text":"#FFFFFF","text2":"#E6DCC8","text3":"#B3A890","a":"#F0CF85","b":"#D4A64A","on":"#1A1206","img":"themes/holo.webp"},{"id":"serpent","name":"Serpent","group":"art","mode":"dark","bg":"#3A0710","surface":"#4E0A16","raised":"#620E1D","text":"#FFFFFF","text2":"#F2CCD3","text3":"#E3B5BF","a":"#D61F3C","b":"#A8122B","on":"#FFFFFF","img":"themes/serpent.webp"},{"id":"web","name":"Spider web","group":"art","mode":"dark","bg":"#120C08","surface":"#1E1610","raised":"#2A2018","text":"#FFFFFF","text2":"#E3D3C2","text3":"#B5A08C","a":"#F08A2E","b":"#D06E14","on":"#1A0E02","img":"themes/web.webp"},{"id":"damask","name":"Silk","group":"art","mode":"dark","bg":"#16060E","surface":"#230B17","raised":"#311221","text":"#FFFFFF","text2":"#EBD0D8","text3":"#C4A3AE","a":"#EBC3B5","b":"#D3A090","on":"#2A0A16","img":"themes/damask.webp"},{"id":"tartan","name":"Rain","group":"art","mode":"dark","bg":"#070B16","surface":"#0F1524","raised":"#172033","text":"#FFFFFF","text2":"#D3DAE8","text3":"#A3ADC2","a":"#F4BE7A","b":"#E59A55","on":"#1A0E02","img":"themes/tartan.webp"},{"id":"galaxy","name":"Eclipse","group":"art","mode":"dark","bg":"#030305","surface":"#111014","raised":"#1C1A20","text":"#FFFFFF","text2":"#E3DED3","text3":"#ABA597","a":"#F6EBD2","b":"#DCC495","on":"#141008","img":"themes/galaxy.webp"},{"id":"palm","name":"Palm","group":"art","mode":"dark","bg":"#08200F","surface":"#0F2E18","raised":"#173D22","text":"#FFFFFF","text2":"#CDE8D3","text3":"#A3C6AB","a":"#13804A","b":"#0F6E3B","on":"#FFFFFF","img":"themes/palm.webp"},{"id":"gingham","name":"Marble","group":"art","mode":"light","bg":"#F4F2EE","surface":"#FFFFFF","raised":"#E9E5DE","text":"#1C1B19","text2":"#4A4740","text3":"#5E5A51","a":"#2A2926","b":"#16150F","on":"#F6E7C1","img":"themes/gingham.webp"},{"id":"adire","name":"Adire","group":"art","mode":"dark","bg":"#07122E","surface":"#0E1C40","raised":"#152654","text":"#FFFFFF","text2":"#CFD9F2","text3":"#A4B2D6","a":"#C9D8FF","b":"#9DB5F0","on":"#0B1A3E","img":"themes/adire.webp"},{"id":"ankara","name":"Embers","group":"art","mode":"dark","bg":"#0A0504","surface":"#170B07","raised":"#24120B","text":"#FFFFFF","text2":"#EBD5C8","text3":"#BFA190","a":"#FF9F45","b":"#F27E25","on":"#1A0A02","img":"themes/ankara.webp"},{"id":"detty","name":"Detty December","group":"pattern","mode":"dark","bg":"#06261A","surface":"#0C3524","raised":"#134631","text":"#FFFFFF","text2":"#CFE6D9","text3":"#A3C2B1","a":"#C8102E","b":"#A50E28","on":"#FFFFFF","img":"scenes/detty.svg"},{"id":"loveletter","name":"Love letter","group":"pattern","mode":"light","bg":"#FFF1F5","surface":"#FFFFFF","raised":"#FFE3EC","text":"#2A0E18","text2":"#6B3A4C","text3":"#835363","a":"#C92D64","b":"#A3285A","on":"#FFFFFF","img":"scenes/loveletter.svg"},{"id":"snow","name":"Snowfall","group":"pattern","mode":"light","bg":"#EAF4FF","surface":"#FFFFFF","raised":"#DDEBFA","text":"#0B1A2E","text2":"#3A4A60","text3":"#53647B","a":"#1E6FD9","b":"#1559B3","on":"#FFFFFF","img":"scenes/snow.svg"},{"id":"morning","name":"Morning dew","group":"colour","mode":"light","bg":"#E8FBF4","surface":"#FFFFFF","raised":"#D6F5EA","text":"#0B2A22","text2":"#2F5A4E","text3":"#466A60","a":"#0F7A66","b":"#0B6B8A","on":"#FFFFFF","img":"grad:#C9F7E6,#D8F0FF"},{"id":"candy","name":"Cotton candy","group":"colour","mode":"light","bg":"#FFEFF7","surface":"#FFFFFF","raised":"#FFDDEE","text":"#2E0E1E","text2":"#6B3552","text3":"#7F4A64","a":"#D61F7A","b":"#A0249C","on":"#FFFFFF","img":"grad:#FFD6EB,#E9D8FF"},{"id":"lemonade","name":"Lemonade","group":"colour","mode":"light","bg":"#FFF8DC","surface":"#FFFFFF","raised":"#FFEFB0","text":"#2B2200","text2":"#5C4D10","text3":"#665615","a":"#F2C230","b":"#E8A317","on":"#2B2200","img":"grad:#FFF1A8,#FFE0B0"},{"id":"lavender","name":"Lavender field","group":"colour","mode":"light","bg":"#F6EEFF","surface":"#FFFFFF","raised":"#EADCFF","text":"#1E0E33","text2":"#4E3A6B","text3":"#5F4C7C","a":"#8A3FD1","b":"#6B2FB8","on":"#FFFFFF","img":"grad:#EBDDFF,#FFE0F3"},{"id":"arctic","name":"Arctic sky","group":"colour","mode":"light","bg":"#EAF6FF","surface":"#FFFFFF","raised":"#D7EDFF","text":"#0A1E33","text2":"#34506E","text3":"#45607D","a":"#1A72C0","b":"#1A63B0","on":"#FFFFFF","img":"grad:#D6EEFF,#E7F7FF"},{"id":"peach","name":"Peach","group":"colour","mode":"light","bg":"#FFF1EA","surface":"#FFFFFF","raised":"#FFDFD0","text":"#2E140A","text2":"#6B4030","text3":"#7A4C3C","a":"#C44A24","b":"#A93C1C","on":"#FFFFFF","img":"grad:#FFE0CF,#FFD3E0"},{"id":"cherry","name":"Black cherry","group":"colour","mode":"dark","bg":"#1A0612","surface":"#2A0B1D","raised":"#3B1029","text":"#FFFFFF","text2":"#EBC9DA","text3":"#BF96AB","a":"#C81D62","b":"#A3124F","on":"#FFFFFF","img":"grad:#2A0B1D,#4A1030"},{"id":"deepsea","name":"Deep sea","group":"colour","mode":"dark","bg":"#04211E","surface":"#0A302B","raised":"#11403A","text":"#FFFFFF","text2":"#C8E6E0","text3":"#98BDB6","a":"#0B7A6A","b":"#0B6E7A","on":"#FFFFFF","img":"grad:#0A302B,#0B4A55"},{"id":"moonlit","name":"Moonlit","group":"colour","mode":"dark","bg":"#071A2E","surface":"#0E2640","raised":"#163454","text":"#FFFFFF","text2":"#C9D8EA","text3":"#9BB0C8","a":"#2277D1","b":"#1A5FAE","on":"#FFFFFF","img":"grad:#0E2640,#1A3A66"},{"id":"electric","name":"Electric violet","group":"colour","mode":"dark","bg":"#170A2E","surface":"#231343","raised":"#2F1B58","text":"#FFFFFF","text2":"#DACCF2","text3":"#AE9DCC","a":"#8A3FD1","b":"#7A2FC2","on":"#FFFFFF","img":"grad:#231343,#3E1C70"},{"id":"zanzibar","name":"Zanzibar","group":"scene","mode":"light","bg":"#E6F6F7","surface":"#FFFFFF","raised":"#D3EEF0","text":"#06323C","text2":"#1F5561","text3":"#2C5E69","a":"#0B7FA3","b":"#086A8A","on":"#FFFFFF","img":"themes/zanzibar.webp"},{"id":"serengeti","name":"Serengeti","group":"scene","mode":"dark","bg":"#160805","surface":"#24100A","raised":"#33170E","text":"#FFFFFF","text2":"#EED8C8","text3":"#C2A08C","a":"#FFB347","b":"#F08A2E","on":"#1A0A02","img":"themes/serengeti.webp"},{"id":"hills","name":"Green hills","group":"scene","mode":"light","bg":"#EAF3FB","surface":"#FFFFFF","raised":"#DCEAF6","text":"#0C1E33","text2":"#34506E","text3":"#45607D","a":"#2E7D32","b":"#256B29","on":"#FFFFFF","img":"themes/hills.webp","free":true},{"id":"lagooncity","name":"Lagoon lights","group":"scene","mode":"dark","bg":"#050818","surface":"#0E1430","raised":"#161E44","text":"#FFFFFF","text2":"#CFD8F0","text3":"#A4B2D6","a":"#FFC870","b":"#F2A93B","on":"#1A0E02","img":"themes/lagooncity.webp"},{"id":"flamingo","name":"Flamingos","group":"scene","mode":"dark","bg":"#2A1736","surface":"#38204A","raised":"#462A5C","text":"#FFFFFF","text2":"#F0D6E6","text3":"#E0C2D6","a":"#FF8FB3","b":"#F46A96","on":"#2A0A16","img":"themes/flamingo.webp"},{"id":"dunes","name":"Desert night","group":"scene","mode":"dark","bg":"#07060D","surface":"#121022","raised":"#1C1932","text":"#FFFFFF","text2":"#D8D4EC","text3":"#A9A4C6","a":"#C9B8FF","b":"#A894F0","on":"#130B2E","img":"themes/dunes.webp"},{"id":"bougainvillea","name":"Bougainvillea","group":"scene","mode":"light","bg":"#F6EBDD","surface":"#FFFFFF","raised":"#EEDFCB","text":"#2A0E18","text2":"#5E3346","text3":"#6E4253","a":"#C2185B","b":"#A3144C","on":"#FFFFFF","img":"themes/bougainvillea.webp"},{"id":"zebra","name":"Zebra","group":"art","mode":"dark","bg":"#0A0A0A","surface":"#171717","raised":"#232323","text":"#FFFFFF","text2":"#D6D6D6","text3":"#A3A3A3","a":"#F2F2F2","b":"#CFCFCF","on":"#111111","img":"themes/zebra.webp"},{"id":"deco","name":"Art deco","group":"art","mode":"dark","bg":"#0A0908","surface":"#171512","raised":"#221F1A","text":"#FFFFFF","text2":"#E6DCC8","text3":"#B3A890","a":"#F3D58C","b":"#C9A04A","on":"#1A1206","img":"themes/deco.webp"},{"id":"mango","name":"Mango","group":"colour","mode":"light","bg":"#FFE6CC","surface":"#FFFFFF","raised":"#FFD9B5","text":"#2E1305","text2":"#5C3018","text3":"#6B3A1F","a":"#B4235A","b":"#9C1C4D","on":"#FFFFFF","img":"themes/mango.webp","free":true},{"id":"bluelagoon","name":"Blue lagoon","group":"colour","mode":"dark","bg":"#0A2A5E","surface":"#0F3570","raised":"#154282","text":"#FFFFFF","text2":"#DCE8F9","text3":"#BCD0EE","a":"#7FE3F0","b":"#5CCFE3","on":"#04203A","img":"themes/bluelagoon.webp","free":true},{"id":"rosegold","name":"Rose gold","group":"colour","mode":"light","bg":"#F7E1DC","surface":"#FFFFFF","raised":"#F0D2CB","text":"#2E1410","text2":"#5E3A33","text3":"#6E463E","a":"#8E4A52","b":"#7A3B44","on":"#FFFFFF","img":"themes/rosegold.webp","free":true}];
+const APP_THEMES = [{"id":"savanna","name":"Lion","group":"wild","mode":"dark","bg":"#120B07","surface":"#231B15","raised":"#332A23","text":"#FFFFFF","text2":"#E1DEDB","text3":"#B9B6B3","a":"#EDBE80","b":"#C88A48","on":"#1C0F04","img":"looks/savanna.webp","skin":"glass"},{"id":"flamingo","name":"Flamingo","group":"wild","mode":"dark","bg":"#1A1220","surface":"#2B202C","raised":"#3B2E39","text":"#FFFFFF","text2":"#E2DDDC","text3":"#BAB4B3","a":"#FFA08C","b":"#F27C96","on":"#2A0A12","img":"looks/flamingo.webp","skin":"glass"},{"id":"kingfisher","name":"Kingfisher","group":"wild","mode":"dark","bg":"#04090D","surface":"#111A1E","raised":"#1D292F","text":"#FFFFFF","text2":"#D9DFE1","text3":"#B0B7B9","a":"#58CDE8","b":"#2FA3D8","on":"#03141C","img":"looks/kingfisher.webp","skin":"glass"},{"id":"zebra","name":"Zebra","group":"wild","mode":"dark","bg":"#070707","surface":"#191919","raised":"#2A2A2A","text":"#FFFFFF","text2":"#E1E1E1","text3":"#BABABA","a":"#F5F5F5","b":"#C6C6CB","on":"#111111","img":"looks/zebra.webp","skin":"metal"},{"id":"ocean","name":"Sea turtle","group":"wild","mode":"dark","bg":"#03151F","surface":"#10252F","raised":"#1E353D","text":"#FFFFFF","text2":"#DAE0E0","text3":"#B1B8B8","a":"#66E2DE","b":"#33B3CC","on":"#02181E","img":"looks/ocean.webp","skin":"glass","fx":"bubbles"},{"id":"peacock","name":"Peacock","group":"wild","mode":"dark","bg":"#0A0509","surface":"#151717","raised":"#212726","text":"#FFFFFF","text2":"#D8E0DC","text3":"#AEB9B4","a":"#3BE495","b":"#1BB6A6","on":"#02180F","img":"looks/peacock.webp","skin":"neon"},{"id":"serpent","name":"Serpent","group":"wild","mode":"dark","bg":"#050C08","surface":"#141D14","raised":"#232D20","text":"#FFFFFF","text2":"#DDE0D9","text3":"#B5B8AF","a":"#A6DC4A","b":"#66B332","on":"#0A1602","img":"looks/serpent.webp","skin":"glass"},{"id":"deepsea","name":"Jellyfish","group":"wild","mode":"dark","bg":"#01090C","surface":"#141718","raised":"#262624","text":"#FFFFFF","text2":"#E2DCD9","text3":"#BAB4B0","a":"#FF9358","b":"#F46C3A","on":"#1F0802","img":"looks/deepsea.webp","skin":"neon","fx":"bubbles"},{"id":"peach","name":"Golden jellyfish","group":"wild","mode":"light","bg":"#FFF3E4","surface":"#FFFFFF","raised":"#F9E6D4","text":"#1C0B01","text2":"#5C331D","text3":"#74472F","a":"#FFA552","b":"#F98A38","on":"#2A1000","img":"looks/peach.webp","skin":"bloom","ink":"#8E3305"},{"id":"reef","name":"Coral reef","group":"wild","mode":"dark","bg":"#04182A","surface":"#172537","raised":"#283244","text":"#FFFFFF","text2":"#E2DCDE","text3":"#BAB3B5","a":"#FF86AE","b":"#F45C95","on":"#2A0414","img":"looks/reef.webp","skin":"glass","fx":"bubbles"},{"id":"web","name":"Spider web","group":"wild","mode":"dark","bg":"#090C0D","surface":"#1A1D1E","raised":"#2B2E2F","text":"#FFFFFF","text2":"#E0E1E1","text3":"#B8B9B9","a":"#E2EAEC","b":"#AEBCC0","on":"#0C1214","img":"looks/web.webp","skin":"metal"},{"id":"zanzibar","name":"Zanzibar","group":"nature","mode":"light","bg":"#EAF5FB","surface":"#FFFFFF","raised":"#D9EBF3","text":"#021118","text2":"#1E4351","text3":"#305969","a":"#0B6C93","b":"#075678","on":"#FFFFFF","img":"looks/zanzibar.webp","skin":"bloom"},{"id":"serengeti","name":"Serengeti","group":"nature","mode":"dark","bg":"#170703","surface":"#28170F","raised":"#39261C","text":"#FFFFFF","text2":"#E2DED9","text3":"#BAB5AF","a":"#FFB04A","b":"#F2812C","on":"#1A0A02","img":"looks/serengeti.webp","skin":"glass"},{"id":"desert","name":"Desert caravan","group":"nature","mode":"dark","bg":"#14100F","surface":"#26201B","raised":"#362F28","text":"#FFFFFF","text2":"#E2DFDA","text3":"#BAB7B1","a":"#FFC46B","b":"#EC9A45","on":"#1C0F02","img":"looks/desert.webp","skin":"glass"},{"id":"dunes","name":"Desert night","group":"nature","mode":"dark","bg":"#080814","surface":"#181826","raised":"#282736","text":"#FFFFFF","text2":"#DFDEE2","text3":"#B6B6BA","a":"#C2B6FF","b":"#9C8DF2","on":"#130B2E","img":"looks/dunes.webp","skin":"glass","fx":"stars"},{"id":"aurora","name":"Aurora","group":"nature","mode":"dark","bg":"#0A0620","surface":"#16182E","raised":"#23283B","text":"#FFFFFF","text2":"#DAE0DE","text3":"#B0B9B6","a":"#5CE6B4","b":"#36BFA6","on":"#02180F","img":"looks/aurora.webp","skin":"neon","fx":"stars"},{"id":"moonlit","name":"Moonlit clouds","group":"nature","mode":"dark","bg":"#04191F","surface":"#17272D","raised":"#28343A","text":"#FFFFFF","text2":"#E2DDDE","text3":"#BAB4B5","a":"#FF9DB0","b":"#F27490","on":"#2A0A14","img":"looks/moonlit.webp","skin":"glass","fx":"stars"},{"id":"electric","name":"Violet storm","group":"nature","mode":"dark","bg":"#12072A","surface":"#22163A","raised":"#312549","text":"#FFFFFF","text2":"#DFDDE2","text3":"#B7B5BA","a":"#C9A6FF","b":"#A27BF5","on":"#16063A","img":"looks/electric.webp","skin":"neon"},{"id":"forest","name":"Misty forest","group":"nature","mode":"dark","bg":"#080F0C","surface":"#171F1B","raised":"#252F2A","text":"#FFFFFF","text2":"#DDDFDD","text3":"#B4B7B5","a":"#9CCFA8","b":"#6FB184","on":"#06140C","img":"looks/forest.webp","skin":"glass"},{"id":"palm","name":"Palm","group":"nature","mode":"dark","bg":"#040C08","surface":"#111D17","raised":"#1F2C25","text":"#FFFFFF","text2":"#DADFDD","text3":"#B2B8B4","a":"#6FD39A","b":"#41B073","on":"#03140A","img":"looks/palm.webp","skin":"glass"},{"id":"hills","name":"Green hills","group":"nature","mode":"light","bg":"#EFF6FC","surface":"#FFFFFF","raised":"#E0ECEC","text":"#061307","text2":"#274629","text3":"#3A5C3D","a":"#23742A","b":"#1B5E22","on":"#FFFFFF","img":"looks/hills.webp","skin":"bloom","free":true},{"id":"morning","name":"Morning dew","group":"nature","mode":"light","bg":"#EEF9E6","surface":"#FFFFFF","raised":"#E0EFD6","text":"#071203","text2":"#2B4520","text3":"#3E5B33","a":"#2D7212","b":"#235C0C","on":"#FFFFFF","img":"looks/morning.webp","skin":"bloom"},{"id":"arctic","name":"Iceberg","group":"nature","mode":"light","bg":"#EDF6FA","surface":"#FFFFFF","raised":"#DCECF2","text":"#021116","text2":"#1F424F","text3":"#315866","a":"#0E6B8C","b":"#0A5672","on":"#FFFFFF","img":"looks/arctic.webp","skin":"bloom"},{"id":"snow","name":"Snowfall","group":"nature","mode":"light","bg":"#F0F5FA","surface":"#FFFFFF","raised":"#E1EAF2","text":"#070F16","text2":"#2A3C4E","text3":"#3D5265","a":"#2B5C8A","b":"#1E4870","on":"#FFFFFF","img":"looks/snow.webp","skin":"bloom","fx":"snow"},{"id":"lagos","name":"Lagos bridge","group":"city","mode":"dark","bg":"#130A26","surface":"#251931","raised":"#35283D","text":"#FFFFFF","text2":"#E2DEDB","text3":"#BAB5B2","a":"#FFAE7A","b":"#F5805E","on":"#240A06","img":"looks/lagos.webp","skin":"glass"},{"id":"lagooncity","name":"Lagoon sunset","group":"city","mode":"dark","bg":"#0E0903","surface":"#201910","raised":"#31291E","text":"#FFFFFF","text2":"#E2DFDA","text3":"#BAB7B1","a":"#FFCB6B","b":"#EFA23A","on":"#1A0E02","img":"looks/lagooncity.webp","skin":"glass"},{"id":"lights","name":"City lights","group":"city","mode":"dark","bg":"#060818","surface":"#191623","raised":"#2A252F","text":"#FFFFFF","text2":"#E2DCDA","text3":"#BAB3B0","a":"#FF8F5E","b":"#F2664A","on":"#200803","img":"looks/lights.webp","skin":"neon"},{"id":"tartan","name":"Rainy night","group":"city","mode":"dark","bg":"#050A16","surface":"#131B26","raised":"#212C35","text":"#FFFFFF","text2":"#DBE0E0","text3":"#B2B8B8","a":"#7FE0D6","b":"#4DBCC2","on":"#03181A","img":"looks/tartan.webp","skin":"glass","fx":"rain"},{"id":"detty","name":"Detty December","group":"city","mode":"dark","bg":"#04110F","surface":"#17211C","raised":"#283129","text":"#FFFFFF","text2":"#E2E0DB","text3":"#BAB8B2","a":"#FFD479","b":"#EFA94A","on":"#1C0F02","img":"looks/detty.webp","skin":"neon","fx":"sparks"},{"id":"ankara","name":"Embers","group":"city","mode":"dark","bg":"#0B0509","surface":"#1D1415","raised":"#2E2321","text":"#FFFFFF","text2":"#E2DDD9","text3":"#BAB5B0","a":"#FFA552","b":"#F27A2A","on":"#1A0A02","img":"looks/ankara.webp","skin":"neon","fx":"embers"},{"id":"cherry","name":"Midnight bloom","group":"bloom","mode":"dark","bg":"#090408","surface":"#1B1218","raised":"#2C2127","text":"#FFFFFF","text2":"#E1DCDE","text3":"#B9B3B6","a":"#F08AB4","b":"#D9628F","on":"#26040F","img":"looks/cherry.webp","skin":"glass","fx":"petals"},{"id":"peony","name":"Peony","group":"bloom","mode":"dark","bg":"#0E0C0B","surface":"#201C1A","raised":"#312B29","text":"#FFFFFF","text2":"#E2DFDE","text3":"#BAB6B6","a":"#FFC2B4","b":"#F297A0","on":"#2A0A12","img":"looks/peony.webp","skin":"glass","fx":"petals"},{"id":"bougainvillea","name":"Bougainvillea","group":"bloom","mode":"light","bg":"#F8F0E4","surface":"#FFFFFF","raised":"#F2E0D9","text":"#1B040C","text2":"#592237","text3":"#72354C","a":"#A8174E","b":"#861040","on":"#FFFFFF","img":"looks/bougainvillea.webp","skin":"bloom"},{"id":"lavender","name":"Lavender field","group":"bloom","mode":"light","bg":"#F5F2FB","surface":"#FFFFFF","raised":"#EBE5F6","text":"#110A1D","text2":"#42315E","text3":"#584677","a":"#6A3FB5","b":"#54309A","on":"#FFFFFF","img":"looks/lavender.webp","skin":"bloom"},{"id":"loveletter","name":"Love letter","group":"bloom","mode":"light","bg":"#FBF1F1","surface":"#FFFFFF","raised":"#F5E3E6","text":"#1B0810","text2":"#592D40","text3":"#724155","a":"#A83464","b":"#87284F","on":"#FFFFFF","img":"looks/loveletter.webp","skin":"bloom"},{"id":"candy","name":"Cotton candy","group":"bloom","mode":"light","bg":"#FFF1F5","surface":"#FFFFFF","raised":"#FAE2EA","text":"#1D0710","text2":"#5F2A40","text3":"#793E56","a":"#FFA3C6","b":"#FA82B0","on":"#3A0518","img":"looks/candy.webp","skin":"bloom","ink":"#972055"},{"id":"lemonade","name":"Lemonade","group":"bloom","mode":"light","bg":"#FFFAE0","surface":"#FFFFFF","raised":"#F5EECF","text":"#140F00","text2":"#493C1A","text3":"#60522B","a":"#FFE05A","b":"#FAC72E","on":"#2B1F00","img":"looks/lemonade.webp","skin":"bloom","ink":"#644800"},{"id":"shattered","name":"Shattered","group":"art","mode":"dark","bg":"#0A0A0C","surface":"#1C1C1E","raised":"#2D2D2F","text":"#FFFFFF","text2":"#E1E1E1","text3":"#B9B9BA","a":"#F4F4F6","b":"#C4C4CC","on":"#111111","img":"looks/shattered.webp","skin":"metal"},{"id":"gingham","name":"Marble","group":"art","mode":"light","bg":"#F4F2EE","surface":"#FFFFFF","raised":"#E5E3DF","text":"#070706","text2":"#2B2A29","text3":"#3F3E3C","a":"#2E2C28","b":"#16150F","on":"#F6E7C1","img":"looks/gingham.webp","skin":"metal"},{"id":"damask","name":"Silk","group":"art","mode":"dark","bg":"#14040A","surface":"#25141A","raised":"#352429","text":"#FFFFFF","text2":"#E1DEDE","text3":"#B9B6B6","a":"#F4B9BE","b":"#DB8C98","on":"#2A0610","img":"looks/damask.webp","skin":"silk"},{"id":"adire","name":"Adire","group":"art","mode":"dark","bg":"#050F2C","surface":"#16203C","raised":"#26304B","text":"#FFFFFF","text2":"#DFE0E2","text3":"#B7B8BA","a":"#CFDCFF","b":"#A2B8F2","on":"#0B1A3E","img":"looks/adire.webp","skin":"stitch"},{"id":"pool","name":"Night swim","group":"art","mode":"dark","bg":"#03202A","surface":"#113039","raised":"#203F48","text":"#FFFFFF","text2":"#DCE0E1","text3":"#B3B9B9","a":"#85E5F1","b":"#4FCBDD","on":"#02222A","img":"looks/pool.webp","skin":"glass"},{"id":"holo","name":"Kintsugi","group":"art","mode":"dark","bg":"#0C0B0A","surface":"#1E1C18","raised":"#2F2C26","text":"#FFFFFF","text2":"#E1E0DC","text3":"#B9B8B4","a":"#F4D891","b":"#CFA04A","on":"#1A1206","img":"looks/holo.webp","skin":"metal"},{"id":"galaxy","name":"Eclipse","group":"art","mode":"dark","bg":"#040305","surface":"#171516","raised":"#282627","text":"#FFFFFF","text2":"#E1E1E0","text3":"#BAB9B8","a":"#F8EED8","b":"#DAC293","on":"#141008","img":"looks/galaxy.webp","skin":"metal","fx":"stars"},{"id":"deco","name":"Art deco","group":"art","mode":"dark","bg":"#0D0B0A","surface":"#1F1C19","raised":"#302C27","text":"#FFFFFF","text2":"#E1E0DD","text3":"#BAB8B4","a":"#F6DA98","b":"#C89B4B","on":"#1A1206","img":"looks/deco.webp","skin":"deco"},{"id":"mango","name":"Mango","group":"art","mode":"light","bg":"#FFF0E0","surface":"#FFFFFF","raised":"#F9E1D2","text":"#1C0607","text2":"#5C282A","text3":"#753B3D","a":"#B0262B","b":"#8F1A2C","on":"#FFFFFF","img":"looks/mango.webp","skin":"silk","free":true},{"id":"bluelagoon","name":"Blue lagoon","group":"art","mode":"dark","bg":"#041B4A","surface":"#122B57","raised":"#213B63","text":"#FFFFFF","text2":"#DCE1E1","text3":"#B3B9B9","a":"#8BE9F2","b":"#55CBE6","on":"#04203A","img":"looks/bluelagoon.webp","skin":"silk","free":true},{"id":"rosegold","name":"Rose gold","group":"art","mode":"light","bg":"#FBEDE9","surface":"#FFFFFF","raised":"#F3E0DD","text":"#160A0B","text2":"#4E3134","text3":"#654649","a":"#8A3F46","b":"#6F2F38","on":"#FFFFFF","img":"looks/rosegold.webp","skin":"silk","free":true}];
 const SCENES = Object.fromEntries(APP_THEMES.map(t => [t.id, t.name]));
 function themeById(id) { return APP_THEMES.find(t => t.id === id) || null; }
 // Light text means a dark bubble (light read ticks); dark text means a light bubble (dark blue ticks).
@@ -1994,25 +2001,43 @@ function getScene() {
   return themeById(v) ? v : '';
 }
 function _hexA(hex, a) { const n = parseInt(hex.slice(1), 16); return `rgba(${n >> 16},${(n >> 8) & 255},${n & 255},${a})`; }
-function themeCss(t) {
-  const light = t.mode === 'light';
-  const img = t.img.startsWith('grad:') ? `linear-gradient(160deg, ${t.img.slice(5)})` : `url("/img/${t.img}")`;
-  const vars = {
+function _hexMix(x, y, k) { // k of y in x
+  const p = (h, i) => parseInt(h.slice(i, i + 2), 16);
+  return '#' + [1, 3, 5].map(i => Math.round(p(x, i) * (1 - k) + p(y, i) * k).toString(16).padStart(2, '0')).join('');
+}
+// The finish of the bubbles: what you send (out), what they send (in), their edges and corners.
+const THEME_SKINS = {
+  glass: (t, on) => ({ out: `linear-gradient(175deg, ${_hexMix(t.a, on, .16)}, ${t.a} 34%, ${t.b})`, outShadow: `inset 0 1px 0 rgba(255,255,255,.38), 0 4px 14px ${_hexA(t.b, .28)}`, r: '21px', r2: '7px', inn: _hexA(t.raised, .84), inShadow: 'inset 0 0 0 1px rgba(255,255,255,.13)' }),
+  neon: (t) => ({ out: `linear-gradient(135deg, ${t.a}, ${t.b})`, outShadow: `0 0 0 1px ${_hexA(t.a, .55)}, 0 0 20px ${_hexA(t.a, .38)}`, r: '18px', r2: '4px', inn: _hexA(t.surface, .86), inShadow: `inset 0 0 0 1.25px ${_hexA(t.a, .5)}` }),
+  metal: (t, on) => ({ out: `linear-gradient(112deg, ${t.b}, ${t.a} 26%, ${_hexMix(t.a, on, .45)} 45%, ${t.a} 62%, ${t.b})`, outShadow: `inset 0 1px 0 ${_hexA(on, .5)}, inset 0 -1px 0 rgba(0,0,0,.18), 0 4px 12px rgba(0,0,0,.3)`, r: '13px', r2: '3px', inn: _hexA(t.raised, .9), inShadow: `inset 0 0 0 1px ${_hexA(t.a, .3)}` }),
+  silk: (t, on) => ({ out: `linear-gradient(128deg, ${t.a}, ${t.b} 46%, ${_hexMix(t.a, on, .14)} 74%, ${t.b})`, outShadow: `inset 0 1px 0 ${_hexA(on, .32)}, 0 5px 16px ${_hexA(t.b, .3)}`, r: '23px', r2: '9px', inn: _hexA(t.mode === 'light' ? '#FFFFFF' : t.raised, .88), inShadow: `inset 0 0 0 1px ${t.mode === 'light' ? 'rgba(255,255,255,.9)' : _hexA(t.a, .2)}` }),
+  bloom: (t) => ({ out: `linear-gradient(165deg, ${t.a}, ${t.b})`, outShadow: `0 4px 14px ${_hexA(t.a, .3)}`, r: '23px', r2: '8px', inn: 'rgba(255,255,255,.93)', inShadow: `inset 0 0 0 1px rgba(255,255,255,.95), 0 3px 12px ${_hexA(t.b, .14)}` }),
+  stitch: (t) => ({ out: `linear-gradient(160deg, ${t.a}, ${t.b})`, outShadow: '0 4px 12px rgba(0,0,0,.34)', outStitch: `1.5px dashed ${_hexA(t.on, .42)}`, r: '15px', r2: '5px', inn: _hexA(t.raised, .94), inShadow: '0 3px 10px rgba(0,0,0,.28)', inStitch: `1.5px dashed ${_hexA(t.a, .42)}` }),
+  deco: (t, on) => ({ out: `linear-gradient(112deg, ${t.b}, ${t.a} 30%, ${_hexMix(t.a, on, .4)} 48%, ${t.a} 66%, ${t.b})`, outShadow: '0 4px 12px rgba(0,0,0,.34)', outStitch: `1px solid ${_hexA(t.on, .5)}`, r: '7px', r2: '0px', inn: _hexA(t.raised, .95), inShadow: `inset 0 0 0 1px ${_hexA(t.a, .5)}`, inStitch: `1px solid ${_hexA(t.a, .26)}` }),
+};
+function themeVars(t) {
+  const light = t.mode === 'light', ink = t.ink || (light ? t.b : t.a), on = hexLight(t.on) ? '#000000' : '#FFFFFF'; // the sheen never fights the words on it
+  const k = (THEME_SKINS[t.skin] || THEME_SKINS.glass)(t, on);
+  return {
     '--bg': t.bg, '--surface': t.surface, '--surface-raised': t.raised, '--surface-sunken': light ? t.raised : t.bg,
-    '--border': light ? 'rgba(0,0,0,.09)' : 'rgba(255,255,255,.10)', '--border-strong': light ? 'rgba(0,0,0,.18)' : 'rgba(255,255,255,.18)',
+    '--border': light ? _hexA(t.text, .1) : 'rgba(255,255,255,.11)', '--border-strong': light ? _hexA(t.text, .2) : 'rgba(255,255,255,.2)',
     '--text': t.text, '--text-2': t.text2, '--text-3': t.text3,
-    '--primary': t.a, '--primary-text': light ? t.b : t.text, '--primary-soft': _hexA(t.a, light ? .12 : .18), '--on-primary': t.on,
-    '--glow': `linear-gradient(135deg, ${t.a}, ${t.b})`, '--glow-shadow': `0 8px 22px ${_hexA(t.a, .35)}`,
-    '--scene-img': img, '--scene-tint': _hexA(t.a, light ? .16 : .26),
+    '--primary': t.a, '--primary-hover': t.b, '--primary-pressed': t.b, '--primary-text': ink, '--primary-soft': _hexA(t.a, light ? .12 : .18), '--on-primary': t.on,
+    '--glow': `linear-gradient(135deg, ${t.a}, ${t.b})`, '--glow-shadow': `0 6px 18px ${_hexA(t.b, .3)}`, '--focus': ink,
+    '--scene-img': `url("/img/${t.img}")`, '--scene-page': `url("/img/${t.img.replace('.webp', '-page.webp')}")`,
+    '--scene-chat-dim': _hexA(t.bg, light ? .04 : .1), '--scene-dim': _hexA(t.bg, .62),
+    '--scene-card': light ? 'rgba(255,255,255,.78)' : _hexA(t.surface, .74), '--scene-bar': _hexA(t.bg, light ? .82 : .7),
+    '--bub-out': k.out, '--bub-out-shadow': k.outShadow, '--bub-out-stitch': k.outStitch || '0 solid transparent', '--bub-r': k.r, '--bub-r2': k.r2,
+    '--bub-in': k.inn, '--bub-in-shadow': k.inShadow, '--bub-in-stitch': k.inStitch || '0 solid transparent',
     // Blue "read" ticks that show on this theme's sent bubbles (dark blue on light bubbles).
     '--read-tick': hexLight(t.on) ? '#A8E6FF' : '#062A5E',
-    // Busy art is dimmed more behind chats and lists so messages and names stay easy to read.
-    '--scene-chat-dim': (t.group === 'pattern' || t.group === 'art') ? (light ? 'rgba(255,255,255,.42)' : 'rgba(0,0,0,.42)') : (light ? 'rgba(255,255,255,.2)' : 'rgba(0,0,0,.22)'),
-    '--scene-dim': _hexA(t.bg, t.group === 'colour' ? (light ? .5 : .3) : ((t.group === 'pattern' || t.group === 'art') ? .62 : (light ? .66 : .66)))
   };
-  const body = Object.entries(vars).map(([k, v]) => `${k}:${v} !important`).join(';');
+}
+function themeCss(t) {
+  const body = Object.entries(themeVars(t)).map(([k, v]) => `${k}:${v} !important`).join(';');
   let css = `html[data-scene],html[data-scene] body,html[data-scene] .app-shell,html[data-scene] [data-theme]{${body}}`;
-  if (t.on !== '#FFFFFF') css += `html[data-scene] :is(.msg-bubble.sent,.msg-bubble.sent .msg-text,.msg-bubble.sent .msg-link,.btn-primary,.nav-tab.active .nav-icon-wrap,.chat-mic-btn,.chat-send-btn,.circ-btn.btn-like,.count-badge:not(.count-badge-quiet),.pe-save,.detail-message-btn){color:${t.on} !important}html[data-scene] .msg-bubble.sent .msg-time-badge,html[data-scene] .msg-bubble.sent .msg-time-badge *{color:${_hexA(t.on, .92)} !important}`;
+  if (t.on !== '#FFFFFF') css += `html[data-scene] :is(.msg-bubble.sent,.msg-bubble.sent .msg-text,.msg-bubble.sent .msg-link,.btn-primary,.nav-tab.active .nav-icon-wrap,.chat-mic-btn,.chat-send-btn,.circ-btn.btn-like,.count-badge:not(.count-badge-quiet),.nav-count-badge,.pe-save,.detail-message-btn){color:${t.on} !important}html[data-scene] .msg-bubble.sent .msg-time-badge,html[data-scene] .msg-bubble.sent .msg-time-badge *{color:${_hexA(t.on, .92)} !important}`;
+  if (t.fx) css += `html[data-scene] #chatScreen::after{content:"";background-image:url("/img/looks/fx-${t.fx}.webp");animation-name:${{ stars: 'fxTwinkle', rain: 'fxFall', snow: 'fxFall', petals: 'fxFall', sparks: 'fxFall' }[t.fx] || 'fxRise'};animation-duration:${{ rain: 3, stars: 4, sparks: 14, snow: 20, petals: 24 }[t.fx] || 18}s;animation-iteration-count:${{ rain: 8, stars: 6 }[t.fx] || 2}}`;
   return css;
 }
 function applyScene() {
@@ -2055,41 +2080,43 @@ window.setScene = setScene;
 window.applyScene = applyScene;
 
 // ---------- The App themes page ----------
-function _themePreviewHtml(v) {
-  return `<span class="tp-card" style="--p-bg:${v.bg};--p-img:${v.img};--p-in:${v.raised};--p-acc:${v.acc};--p-line:${v.line}">
+// A small, true picture of the theme: its own wallpaper, colours and bubbles.
+function _themeLook(vars, thumb) {
+  const style = escHtml(Object.entries(vars).map(([k, v]) => `${k}:${v}`).join(';'));
+  return `<span class="tp-card" style="${style}">${thumb ? `<img class="tp-pic" src="/img/${thumb}" alt="" loading="lazy" decoding="async" width="270" height="480">` : ''}
     <span class="tp-top"><span class="tp-av"></span><span class="tp-name"></span></span>
-    <span class="tp-bub tp-in"></span><span class="tp-bub tp-out"></span><span class="tp-bub tp-in tp-short"></span><span class="tp-bub tp-out tp-short"></span>
+    <span class="tp-bub tp-in"><i></i><i></i></span><span class="tp-bub tp-out"><i></i></span><span class="tp-bub tp-in tp-short"><i></i></span><span class="tp-bub tp-out"><i></i><i></i></span>
     <span class="tp-bar"><span class="tp-pill"></span><span class="tp-mic"></span></span></span>`;
 }
+const PREVIEW_VARS = ['--bg', '--text', '--on-primary', '--glow', '--scene-bar', '--bub-out', '--bub-out-shadow', '--bub-out-stitch', '--bub-r', '--bub-r2', '--bub-in', '--bub-in-shadow', '--bub-in-stitch'];
 function _goldPreview(t) {
-  const light = t.mode === 'light';
-  const thumb = t.img.endsWith('.webp') ? t.img.replace('.webp', '-thumb.webp') : t.img;
-  const img = t.img.startsWith('grad:') ? `linear-gradient(160deg, ${t.img.slice(5)})` : `url('/img/${thumb}')`;
-  return _themePreviewHtml({ bg: t.bg, img, raised: t.raised, acc: `linear-gradient(135deg, ${t.a}, ${t.b})`, line: light ? 'rgba(0,0,0,.12)' : 'rgba(255,255,255,.16)' });
+  const all = themeVars(t);
+  return _themeLook(Object.fromEntries(PREVIEW_VARS.map(k => [k, all[k]])), t.img.replace('.webp', '-thumb.webp'));
 }
 const FREE_PREVIEWS = {
-  midnight: { dark: ['#000000', '#1C1C1F'], light: ['#FFFFFF', '#F2F2F7'], acc: 'linear-gradient(135deg,#D6305A,#B8287A)' },
-  onyx: { dark: ['#080808', '#1F1F1F'], light: ['#FFFFFF', '#F4F4F4'], acc: 'linear-gradient(135deg,#F6D27A,#C98F2E)' },
+  midnight: { dark: ['#000000', '#1C1C1F'], light: ['#FFFFFF', '#F2F2F7'], acc: '#D4134F' },
+  onyx: { dark: ['#080808', '#1F1F1F'], light: ['#FFFFFF', '#F4F4F4'], acc: 'linear-gradient(135deg,#F6D27A,#C98F2E)', on: '#1A1300' },
   graphite: { dark: ['#1B1B1F', '#303036'], light: ['#F2F2F3', '#FFFFFF'], acc: '#D12A55' },
   ink: { dark: ['#0B1222', '#1C2742'], light: ['#EEF2FA', '#FFFFFF'], acc: 'linear-gradient(135deg,#D62F63,#6E3FD6)' },
 };
 function _freePreview(id, mode) {
-  const f = FREE_PREVIEWS[id], [bg, raised] = f[mode];
-  return _themePreviewHtml({ bg, img: 'none', raised, acc: f.acc, line: mode === 'light' ? 'rgba(0,0,0,.12)' : 'rgba(255,255,255,.16)' });
+  const f = FREE_PREVIEWS[id], [bg, raised] = f[mode], light = mode === 'light';
+  return _themeLook({ '--bg': bg, '--text': light ? '#111111' : '#FFFFFF', '--on-primary': f.on || '#FFFFFF', '--glow': f.acc, '--scene-bar': raised, '--bub-out': f.acc, '--bub-out-shadow': 'none', '--bub-out-stitch': '0 solid transparent', '--bub-r': '20px', '--bub-r2': '6px', '--bub-in': raised, '--bub-in-shadow': light ? 'inset 0 0 0 1px rgba(0,0,0,.05)' : 'none', '--bub-in-stitch': '0 solid transparent' });
 }
 function _themeOpt(attrs, previewHtml, name, locked) {
-  return `<button type="button" role="radio" class="theme-opt" ${attrs} aria-checked="false">${previewHtml}${locked ? '<span class="theme-lock" aria-hidden="true"><svg class="i"><use href="#i-lock"/></svg></span>' : ''}<span class="theme-name">${escHtml(name)}</span></button>`;
+  return `<button type="button" role="radio" class="theme-opt" ${attrs} aria-checked="false"${locked ? ` aria-label="${escHtml(name)} (Gold), see it"` : ''}>${previewHtml}<span class="theme-tick" aria-hidden="true"><svg class="i"><use href="#i-check"/></svg></span>${locked ? '<span class="theme-lock" aria-hidden="true"><svg class="i"><use href="#i-crown"/></svg></span>' : ''}<span class="theme-name">${escHtml(name)}</span></button>`;
 }
+const THEME_GROUPS = [['wild', 'Animals'], ['nature', 'Land and sky'], ['city', 'City and nights'], ['bloom', 'Flowers and sweet things'], ['art', 'Art and fabric']];
 function openThemesPage() {
   document.getElementById('themesPage')?.remove();
   const unlocked = canUseScenes();
-  const mode = resolveTheme();
-  const groups = [['art', 'Art and textures'], ['scene', 'Scenes'], ['pattern', 'Patterns'], ['colour', 'Colours']];
-  const goldHtml = groups.map(([g, title]) => `
+  const mode = getScene() ? resolveTheme(getThemePreference()) : resolveTheme();
+  const strip = (title, list) => `
       <h3 class="themes-sub">${title}</h3>
-      <div class="themes-grid" role="radiogroup" aria-label="Gold ${title.toLowerCase()}">
-        ${APP_THEMES.filter(t => t.group === g && !t.free).map(t => _themeOpt(`data-gold-theme="${t.id}"`, _goldPreview(t), t.name, !unlocked)).join('')}
-      </div>`).join('');
+      <div class="themes-strip" role="radiogroup" aria-label="${title}">
+        ${list.map(t => _themeOpt(`data-gold-theme="${t.id}"`, _goldPreview(t), t.name, !canUseTheme(t))).join('')}
+      </div>`;
+  const gold = APP_THEMES.filter(t => !t.free);
   const page = document.createElement('div');
   page.id = 'themesPage';
   page.className = 'themes-page';
@@ -2097,28 +2124,26 @@ function openThemesPage() {
   page.innerHTML = `
     <header class="themes-head">
       <button type="button" class="header-btn" data-act="close" aria-label="Back"><svg class="i" aria-hidden="true"><use href="#i-arrow-left"/></svg></button>
-      <h2 id="themesTitle">App themes</h2><span class="themes-head-gap"></span>
+      <h2 id="themesTitle">Themes</h2>
     </header>
     <div class="themes-body">
       <section>
-        <h2 class="themes-sec">Free</h2>
-        <p class="themes-note">Follow your phone's light or dark setting.</p>
-        <div class="themes-grid" role="radiogroup" aria-label="Free app colours">
+        <h2 class="themes-sec">Free for everyone</h2>
+        ${strip('With a picture', APP_THEMES.filter(t => t.free))}
+        <h3 class="themes-sub">Plain colours</h3>
+        <div class="themes-strip" role="radiogroup" aria-label="Plain colours">
           ${Object.keys(FREE_PREVIEWS).map(id => _themeOpt(`data-free-theme="${id}"`, _freePreview(id, mode), PALETTES[id], false)).join('')}
-        </div>
-        <h3 class="themes-sub">Free backgrounds</h3>
-        <div class="themes-grid" role="radiogroup" aria-label="Free backgrounds">
-          ${APP_THEMES.filter(t => t.free).map(t => _themeOpt(`data-gold-theme="${t.id}"`, _goldPreview(t), t.name, false)).join('')}
         </div>
       </section>
       <section>
         <h2 class="themes-sec"><svg class="i" aria-hidden="true"><use href="#i-crown"/></svg>Gold themes</h2>
-        ${unlocked ? '<p class="themes-note">Each brings its own colours and chat background.</p>'
-          : `<div class="themes-unlock"><span>${APP_THEMES.filter(t => !t.free).length} themes, with Gold and Platinum.</span><button type="button" class="btn btn-primary btn-sm" data-act="upgrade">Get Gold</button></div>`}
-        ${goldHtml}
+        ${unlocked ? `<p class="themes-note">All ${gold.length} are yours. Tap one to wear it.</p>`
+          : `<div class="themes-unlock"><span>${gold.length} themes come with Gold and Platinum. Tap any one to see it full size.</span><button type="button" class="btn btn-primary btn-sm" data-act="upgrade">Get Gold</button></div>`}
+        ${THEME_GROUPS.map(([g, title]) => strip(title, gold.filter(t => t.group === g))).join('')}
       </section>
       <section>
         <h2 class="themes-sec">Light or dark</h2>
+        <p class="themes-note">For the plain colours. Picture themes bring their own.</p>
         <div class="themes-grid" role="radiogroup" aria-label="Light or dark">
           ${_themeOpt('data-mode-opt="system"', `<span class="tp-split">${_freePreview(getPalette(), 'light')}${_freePreview(getPalette(), 'dark')}</span>`, 'Match phone', false)}
           ${_themeOpt('data-mode-opt="light"', _freePreview(getPalette(), 'light'), 'Light', false)}
@@ -2134,14 +2159,53 @@ function openThemesPage() {
     const free = e.target.closest('[data-free-theme]');
     if (free) { clearScene(); setPalette(free.dataset.freeTheme); return; }
     const gold = e.target.closest('[data-gold-theme]');
-    if (gold) { setScene(gold.dataset.goldTheme); return; }
+    if (gold) { const t = themeById(gold.dataset.goldTheme); if (canUseTheme(t)) setScene(t.id); else openThemeLook(t.id, close); return; }
     const m = e.target.closest('[data-mode-opt]');
     if (m) { clearScene(); setThemePreference(m.dataset.modeOpt); }
   });
   document.body.appendChild(page);
   if (typeof dialogOpened === 'function') dialogOpened(page, { close });
   syncThemesPage();
-  page.querySelector('[aria-checked="true"]')?.scrollIntoView({ block: 'center' });
+  const on = page.querySelector('[data-gold-theme][aria-checked="true"], [data-free-theme][aria-checked="true"]');
+  if (on) {
+    on.parentElement.scrollLeft = on.offsetLeft - (on.parentElement.clientWidth - on.offsetWidth) / 2;
+    on.closest('section').previousElementSibling && on.scrollIntoView({ block: 'center', inline: 'nearest' });
+  }
+}
+/* A Gold theme at full size, for someone who doesn't have Gold yet: a chat dressed in it, with the
+   next and previous ones an arrow away. Nothing is changed in the app. */
+function openThemeLook(id, closePage) {
+  document.getElementById('themeLook')?.remove();
+  const list = APP_THEMES.filter(t => !t.free);
+  let at = Math.max(0, list.findIndex(t => t.id === id));
+  const el = document.createElement('div');
+  el.id = 'themeLook'; el.className = 'theme-look';
+  el.setAttribute('role', 'dialog'); el.setAttribute('aria-modal', 'true');
+  const close = () => { if (typeof dialogClosed === 'function') dialogClosed(el); el.remove(); };
+  const draw = () => {
+    const t = list[at];
+    el.setAttribute('aria-label', `${t.name} theme`);
+    el.style.cssText = Object.entries(themeVars(t)).map(([k, v]) => `${k}:${v}`).join(';');
+    el.innerHTML = `
+      <header class="tl-head"><button type="button" class="tl-btn" data-act="close" aria-label="Back to themes"><svg class="i" aria-hidden="true"><use href="#i-arrow-left"/></svg></button>
+        <span class="tl-title"><b>${escHtml(t.name)}</b><small>${at + 1} of ${list.length}</small></span>
+        <button type="button" class="tl-btn" data-act="prev" aria-label="Previous theme"><svg class="i" aria-hidden="true"><use href="#i-chevron-left"/></svg></button>
+        <button type="button" class="tl-btn" data-act="next" aria-label="Next theme"><svg class="i" aria-hidden="true"><use href="#i-chevron-right"/></svg></button></header>
+      <div class="tl-chat" aria-hidden="true">
+        <p class="tl-in">See this fine background o</p><p class="tl-out">I dressed up for you</p>
+        <p class="tl-in">Suya on Friday?</p><p class="tl-out">Only if you are buying</p>
+      </div>
+      <div class="tl-foot"><button type="button" class="tl-get" data-act="get">Get Gold to wear it</button></div>`;
+  };
+  el.addEventListener('click', e => {
+    const act = e.target.closest('[data-act]')?.dataset.act;
+    if (act === 'close') return close();
+    if (act === 'get') { close(); if (closePage) closePage(); if (typeof openPaywall === 'function') openPaywall(); return; }
+    if (act === 'prev' || act === 'next') { at = (at + (act === 'next' ? 1 : list.length - 1)) % list.length; draw(); el.querySelector(`[data-act="${act}"]`).focus({ preventScroll: true }); }
+  });
+  draw();
+  document.body.appendChild(el);
+  if (typeof dialogOpened === 'function') dialogOpened(el, { close });
 }
 function syncThemesPage() {
   const page = document.getElementById('themesPage');
@@ -2492,7 +2556,7 @@ function closeAnyOpenModal() {
     return true;
   }
   if (document.getElementById('emojiPickerPanel')?.style.display === 'flex') { closeEmojiPicker(); return true; }
-  const _tp = document.getElementById('themesPage'); if (_tp) { _tp.querySelector('[data-act="close"]')?.click(); return true; }
+  const _tp = document.getElementById('themeLook') || document.getElementById('themesPage'); if (_tp) { _tp.querySelector('[data-act="close"]')?.click(); return true; }
   // Sign-in form: back to the start page.
   const loginEl = document.getElementById('loginScreen');
   if (loginEl?.classList.contains('active') && loginEl.dataset.view === 'signin' && !knownOnThisPhone()) { setLoginView('start'); return true; }
@@ -18580,7 +18644,7 @@ const VIP_LEVEL_RANK = { plus: 1, gold: 2, platinum: 3 };
 const VIP_LEVEL_TITLE = { plus: 'Hook Me Plus', gold: 'Hook Me Gold', platinum: 'Hook Me Platinum' };
 const VIP_LEVEL_PERKS = {
   plus: ['Unlimited likes', 'Unlimited rewinds', '3 Super Likes a week'],
-  gold: ['Unlimited likes and rewinds', '5 Super Likes a week', 'See who liked you', '1 free Boost every week: 30 minutes at the front of Discover', '30+ Gold themes: Shattered, Eclipse, Kintsugi, Adire and more'],
+  gold: ['Unlimited likes and rewinds', '5 Super Likes a week', 'See who liked you', '1 free Boost every week: 30 minutes at the front of Discover', '44 Gold themes: Lion, Lagos bridge, Adire, Shattered and more'],
   platinum: ['Everything in Gold', '10 Super Likes a week', 'Your likes and comments are shown first in their Discover', 'Incognito: only people you like can see you']
 };
 // "Active until 17 Jan 2027" for members, so they know when their plan ends (or renews on Play).

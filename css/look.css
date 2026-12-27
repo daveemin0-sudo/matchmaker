@@ -121,9 +121,9 @@ html[data-palette="midnight"][data-theme="light"]:not([data-scene]), html[data-p
 
 /* ---------- Today's gist ---------- */
 #gistScreen > .gist { flex: 1; align-self: stretch; width: 100%; min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
-.gist-top { background: #D4134F; color: #fff; padding: 20px 20px 24px; }
-.gist-when { margin: 0; font-size: var(--fs-base); font-weight: 700; color: #fff; }
-.gist-question { margin: 12px 0 18px; font-size: clamp(2.25rem, 13.5vw, 3.5rem); line-height: .98; font-weight: 800; letter-spacing: -.05em; color: #fff; overflow-wrap: anywhere; text-wrap: balance; }
+.gist-top { padding: 20px 20px 24px; }
+.gist-when { margin: 0; font-size: var(--fs-base); font-weight: 700; }
+.gist-question { margin: 12px 0 18px; font-size: clamp(2.25rem, 13.5vw, 3.5rem); line-height: .98; font-weight: 800; letter-spacing: -.05em; overflow-wrap: anywhere; text-wrap: balance; }
 .gist-question.is-long { font-size: clamp(1.75rem, 9vw, 2.5rem); line-height: 1.04; }
 .gist-ask { display: flex; gap: 10px; }
 .gist-ask .btn { min-height: 56px; border: 0; box-shadow: none; } .gist-write { flex: 1; background: #fff; color: #000; font-size: var(--fs-md); }
@@ -142,12 +142,12 @@ html[data-palette="midnight"][data-theme="light"]:not([data-scene]), html[data-p
 .gist-flag { width: 44px; color: var(--text-2); } .gist-flag .i { width: 18px; height: 18px; } .gist-reply { min-height: 44px; } .gist-sent { font-size: var(--fs-base); font-weight: 600; color: var(--text-2); }
 .gist-acts { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin: 8px 0 4px; }
 .gist-voice { display: flex; align-items: center; gap: 12px; width: 100%; min-height: 52px; padding: 0; border: 0; background: none; color: inherit; font: 600 .875rem var(--font-ui); }
-.gist-play { width: 48px; height: 48px; flex: none; border-radius: 50%; display: grid; place-items: center; background: var(--surface-raised); color: var(--text); } .gist-voice.is-on .gist-play { background: #D4134F; color: #fff; }
+.gist-play { width: 48px; height: 48px; flex: none; border-radius: 50%; display: grid; place-items: center; background: var(--surface-raised); color: var(--text); } 
 .gist-wave { flex: 1; min-width: 0; height: 32px; display: flex; align-items: center; gap: 4px; overflow: hidden; } .gist-wave i { flex: none; width: 4px; border-radius: 2px; background: currentColor; opacity: .7; }
 .gist-sk { height: 104px; margin: 16px 20px 0; border-radius: 20px; }
 .gist-quote { margin: 0 0 12px; padding: 14px 16px; border-radius: 18px; background: var(--surface-raised); color: var(--text); font-family: var(--font-heading); font-weight: 700; font-size: var(--fs-md); line-height: 1.3; overflow-wrap: anywhere; } .gist-quote > span { display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
 .gist-rec { display: flex; flex-direction: column; align-items: center; gap: 12px; padding: 12px 0; font-weight: 600; } .gist-rec p { margin: 0; font-variant-numeric: tabular-nums; } .gist-rec audio { width: 100%; }
-.gist-rec-btn { width: 96px; height: 96px; border: 0; border-radius: 50%; background: #D4134F; color: #fff; display: grid; place-items: center; } .gist-rec-btn .i { width: 36px; height: 36px; } .gist-rec-btn.is-on { box-shadow: 0 0 0 10px rgba(212, 19, 79, .28); }
+.gist-rec-btn { width: 96px; height: 96px; border: 0; border-radius: 50%; display: grid; place-items: center; } .gist-rec-btn .i { width: 36px; height: 36px; } .gist-rec-btn.is-on { box-shadow: 0 0 0 10px rgba(212, 19, 79, .28); }
 .nav-count-badge.is-dot { min-width: 10px; width: 10px; height: 10px; padding: 0; }
 
 /* ---------- Chats: messages and matches side by side ---------- */
@@ -249,7 +249,7 @@ html[data-palette="midnight"][data-theme="light"]:not([data-scene]), html[data-p
 .pf-words blockquote { margin: 8px 0 0; font-family: var(--font-heading); font-weight: 800; font-size: var(--fs-xl); line-height: 1.18; letter-spacing: -.03em; color: var(--text); overflow-wrap: anywhere; text-wrap: pretty; }
 .pf-reply { position: absolute; right: 16px; bottom: 16px; width: 52px; height: 52px; padding: 0; border: 0; border-radius: 50%; display: grid; place-items: center; background: #fff; color: #D4134F; box-shadow: 0 0 0 1px rgba(0,0,0,.12); }
 .pf-reply .i { width: 26px; height: 26px; } .pf-reply:active { transform: scale(.94); } .pf-reply:focus-visible { outline: 3px solid var(--primary-text); outline-offset: 3px; }
-.pf-theirs { margin: 4px 16px 8px; padding: 16px 18px; border-radius: 24px; background: #D4134F; color: #fff; } .pf-theirs p { margin: 0; font-size: var(--fs-base); font-weight: 600; } .pf-theirs blockquote { margin: 6px 0 0; font-family: var(--font-heading); font-weight: 800; font-size: var(--fs-lg); line-height: 1.25; overflow-wrap: anywhere; }
+.pf-theirs { margin: 4px 16px 8px; padding: 16px 18px; border-radius: 24px; } .pf-theirs p { margin: 0; font-size: var(--fs-base); font-weight: 600; } .pf-theirs blockquote { margin: 6px 0 0; font-family: var(--font-heading); font-weight: 800; font-size: var(--fs-lg); line-height: 1.25; overflow-wrap: anywhere; }
 .pf-small { margin: 0; padding: 14px 20px; font-size: var(--fs-sm); color: var(--text-3); }
 .cm-photo { display: block; width: 112px; height: 140px; border-radius: 20px; object-fit: cover; object-position: 50% 20%; margin-bottom: 14px; }
 .cm-words { margin-bottom: 14px; padding: 14px 16px; border-radius: 20px; background: var(--surface-raised); } .cm-words small { font-size: var(--fs-sm); font-weight: 600; color: var(--text-2); } .cm-words p { margin: 4px 0 0; font-family: var(--font-heading); font-weight: 700; font-size: var(--fs-md); line-height: 1.3; overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 4; -webkit-box-orient: vertical; overflow: hidden; }

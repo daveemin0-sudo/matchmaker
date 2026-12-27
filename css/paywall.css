@@ -25,7 +25,7 @@
 }
 .plan-name { font-size: var(--fs-sm); font-weight: 600; color: var(--text-2); }
 .plan-price { font-size: var(--fs-lg); font-weight: 800; letter-spacing: -0.02em; line-height: 1.2; }
-.plan-note { margin-top: auto; font-size: var(--fs-xs); color: var(--text-3); }
+.plan-note { margin-top: auto; font-size: var(--fs-xs); color: var(--text-2); }
 
 .compare { width: 100%; border-collapse: collapse; font-size: var(--fs-base); }
 .compare-caption { text-align: left; font-size: var(--fs-sm); font-weight: 700; color: var(--text-2); padding-bottom: var(--s-2); }
