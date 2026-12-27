@@ -113,7 +113,7 @@ test('WhatsApp basics: pin chats, mark unread, ↓ to latest, zoom photos', () =
   assert.equal(ctx.x, -150);
 });
 
-test('App themes: free colours, 24 readable Gold themes, Gold-only, saved for next launch', () => {
+test('App themes: free colours, readable picture themes, Gold-only, saved for next launch', () => {
   const bold = fs.readFileSync(path.join(__dirname, '..', 'css', 'theme-bold.css'), 'utf8');
   const html = fs.readFileSync(path.join(__dirname, '..', 'index.html'), 'utf8');
   const lum = h => { const c = [1, 3, 5].map(i => parseInt(h.slice(i, i + 2), 16) / 255).map(x => x <= 0.03928 ? x / 12.92 : ((x + 0.055) / 1.055) ** 2.4); return 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2]; };
@@ -127,14 +127,14 @@ test('App themes: free colours, 24 readable Gold themes, Gold-only, saved for ne
   // Every Gold theme: secondary and tertiary text readable on its background and raised surface,
   // and the text on its accent readable on both ends of the accent gradient.
   const themes = JSON.parse(src.match(/const APP_THEMES = (\[.*?\]);/)[1]);
-  assert.ok(themes.length >= 30, 'at least 30 Gold themes');
+  assert.ok(themes.length >= 30, 'at least 30 themes');
   for (const t of themes) {
     for (const k of ['text2', 'text3']) assert.ok(ratio(t[k], t.bg) >= 4.5 && ratio(t[k], t.raised) >= 4.5, `${t.id} ${k}`);
     assert.ok(ratio(t.on, t.a) >= 4.5 && ratio(t.on, t.b) >= 4.5, `${t.id} accent text`);
     assert.ok(['light', 'dark'].includes(t.mode), t.id);
-    if (!t.img.startsWith('grad:')) assert.ok(fs.existsSync(path.join(__dirname, '..', 'img', t.img)), t.img);
+    assert.ok(fs.existsSync(path.join(__dirname, '..', 'img', t.img)), t.img);
   }
-  assert.deepEqual([...new Set(themes.map(t => t.group))].sort(), ['art', 'colour', 'pattern', 'scene']);
+  assert.deepEqual([...new Set(themes.map(t => t.group))].sort(), ['art', 'bloom', 'city', 'nature', 'wild']);
   for (const t of themes.filter(t => t.img.endsWith('.webp'))) assert.ok(fs.existsSync(path.join(__dirname, '..', 'img', t.img.replace('.webp', '-thumb.webp'))), t.id + ' thumbnail');
   assert.match(html, /document\.documentElement\.setAttribute\('data-palette', \/\^\(midnight\|onyx\|graphite\|ink\)\$\/\.test\(pal \|\| ''\) \? pal : 'midnight'\);/, 'Midnight Rose is the default');
   assert.match(src, /function canUseScenes\(\) \{ return typeof hasVipLevel === 'function' && hasVipLevel\('gold'\); \}/);

@@ -16,10 +16,10 @@ const site = http.createServer((req, res) => {
 });
 
 // Chrome's own remote control, over the WebSocket that Node has built in.
-async function openChrome() {
+async function openChrome(allow = '') {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'swipe-'));
   const proc = spawn(process.env.CHROME || 'google-chrome', ['--headless=new', '--no-sandbox', '--disable-gpu', '--remote-debugging-port=0', `--user-data-dir=${dir}`,
-    '--host-resolver-rules=MAP * ~NOTFOUND , EXCLUDE localhost', 'about:blank'], { stdio: 'ignore' });
+    `--host-resolver-rules=MAP * ~NOTFOUND , EXCLUDE localhost${allow}`, 'about:blank'], { stdio: 'ignore' });
   const portFile = path.join(dir, 'DevToolsActivePort');
   for (let i = 0; i < 150 && !(fs.existsSync(portFile) && fs.readFileSync(portFile, 'utf8').includes('\n')); i++) await sleep(100);
   const port = fs.readFileSync(portFile, 'utf8').split('\n')[0];
@@ -61,6 +61,7 @@ async function openApp(chrome, { width = 360, height = 800, reduced = false } = 
     },
     // The open screen, the lit tab, and whether anything was left out of place.
     where: () => run(() => [appState.currentScreen, document.querySelector('.nav-tab.active').dataset.tab, document.querySelectorAll('.tab-coming, .tab-leaving, .screen[inert], .screen[style*="translate"]').length]),
+    png: async () => (await send('Page.captureScreenshot', { format: 'png' })).data,
     async shot(name) { if (shots) fs.writeFileSync(path.join(shots, name + '.jpg'), Buffer.from((await send('Page.captureScreenshot', { format: 'jpeg', quality: 45 })).data, 'base64')); },
   };
   return app;
