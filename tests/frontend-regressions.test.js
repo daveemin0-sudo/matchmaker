@@ -36,9 +36,9 @@ test('sign-up: terms/privacy are real buttons that open the legal modals, and th
   const html = read('index.html');
   assert.match(html, /<button[^>]*onclick="openTermsModal\(\)"[^>]*>Terms of Service<\/button>/);
   assert.match(html, /<button[^>]*onclick="openPrivacyModal\(\)"[^>]*>Privacy Policy<\/button>/);
-  // With email codes on, step 4 sends the code and step 5 creates the account; with them off, step 4 does.
-  assert.match(read('script.js'), /signupStep === 4 \? \(codesOn \? 'Send code' : 'Create account'\) : 'Continue'/);
-  assert.match(read('script.js'), /signupStep === 5 \? 'Confirm and create account'/);
+  // With email codes on, the login step sends the code and the code step creates the account; with them off, the login step does.
+  assert.match(read('script.js'), /step === SIGNUP_LOGIN \? \(codesOn \? 'Send code' : 'Create account'\) : 'Continue'/);
+  assert.match(read('script.js'), /step === SIGNUP_CODE \? 'Confirm and create account'/);
 });
 
 test('welcome screen carries no invented statistics', () => {

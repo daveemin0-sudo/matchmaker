@@ -3817,6 +3817,11 @@ function knownOnThisPhone() {
 window.setLoginView = setLoginView;
 document.addEventListener('DOMContentLoaded', () => { if (knownOnThisPhone()) setLoginView('signin'); });
 
+// Email sign-up has the same steps as the welcome steps after a Google sign-in (name, who, photos,
+// goal, interests, bio), then the login, then the emailed code when codes are on.
+const SIGNUP_LOGIN = 7;
+const SIGNUP_CODE = 8; // belongs to the login step, so it adds no number of its own
+
 function goToSignup() {
   appState.signupStep = 1;
   showScreen('signup');
@@ -3828,7 +3833,15 @@ function goToLogin(view) {
   setLoginView(view || (knownOnThisPhone() ? 'signin' : 'start'));
 }
 
+// A choice made: the "please choose" under it has done its job.
+function clearSignupError() {
+  const err = document.getElementById('signupError' + appState.signupStep);
+  if (err) err.textContent = '';
+  _formErrorHome(err);
+}
+
 function selectGender(gender, el) {
+  clearSignupError();
   appState.signupGender = gender;
   document.querySelectorAll('.gender-option').forEach(o => { o.classList.remove('selected'); o.setAttribute('aria-checked', 'false'); });
   el.classList.add('selected');
@@ -3838,6 +3851,7 @@ function selectGender(gender, el) {
 
 window.normalizeInterestedIn = normalizeInterestedIn;
 function selectSignupInterestedIn(value, el) {
+  clearSignupError();
   appState.signupInterestedIn = normalizeInterestedIn(value);
   document.querySelectorAll('.meet-option').forEach(o => { o.classList.remove('selected'); o.setAttribute('aria-checked', 'false'); });
   el.classList.add('selected');
@@ -3894,35 +3908,49 @@ function renderEditInterestChips() {
 window.renderEditInterestChips = renderEditInterestChips;
 
 function renderSignupStep() {
-  const steps = document.querySelectorAll('.signup-step');
-  steps.forEach((s, i) => {
-    s.classList.toggle('active', i + 1 === appState.signupStep);
-  });
+  const step = appState.signupStep;
+  document.querySelectorAll('.signup-step').forEach((s, i) => s.classList.toggle('active', i + 1 === step));
 
-  const dots = document.querySelectorAll('.progress-dot');
-  dots.forEach((d, i) => {
-    d.classList.remove('active', 'done');
-    if (i + 1 === appState.signupStep) d.classList.add('active');
-    if (i + 1 < appState.signupStep) d.classList.add('done');
-  });
-
+  const shown = Math.min(step, SIGNUP_LOGIN);
+  const fill = document.getElementById('signupProgressFill');
+  if (fill) fill.style.width = (shown / SIGNUP_LOGIN * 100) + '%';
+  document.getElementById('signupProgress')?.setAttribute('aria-valuenow', String(shown));
   const count = document.getElementById('signupStepCount');
-  // Step 5 is the email code: it belongs to step 4 ("Create your login"), so it adds no dot.
-  if (count) count.textContent = appState.signupStep === 5 ? 'Confirm email' : `Step ${appState.signupStep} of 4`;
+  if (count) count.textContent = step === SIGNUP_CODE ? 'Confirm email' : `Step ${step} of ${SIGNUP_LOGIN}`;
   // The last step creates the account, so the button must say so.
   const codesOn = emailCodesOn();
   const nextBtn = document.getElementById('signupCompleteBtn');
   if (nextBtn && !nextBtn.disabled) {
-    nextBtn.textContent = appState.signupStep === 5 ? 'Confirm and create account'
-      : appState.signupStep === 4 ? (codesOn ? 'Send code' : 'Create account') : 'Continue';
+    nextBtn.textContent = step === SIGNUP_CODE ? 'Confirm and create account'
+      : step === SIGNUP_LOGIN ? (codesOn ? 'Send code' : 'Create account') : 'Continue';
   }
-  const sub4 = document.getElementById('signupStep4Sub');
-  if (sub4) sub4.textContent = codesOn
+  const loginSub = document.getElementById('signupLoginSub');
+  if (loginSub) loginSub.textContent = codesOn
     ? 'Use an email you can open. We send a 6-digit code to it to confirm it’s yours.'
     : 'Use an email you can open. We send you a link to confirm it.';
   const screen = document.getElementById('signupScreen');
   if (screen) screen.scrollTop = 0;
-  if (appState.signupStep === 1) wireSignupUsername();
+  if (step === 1) wireSignupUsername();
+  if (step === 6) renderSignupCard();
+  // Screen readers hear a new step. Only when it changed: the same step drawn again (codes switched
+  // on, a wrong code) never takes the cursor out of the box someone is typing in.
+  if (step > 1 && renderSignupStep.shown !== step) document.getElementById('signupTitle' + step)?.focus({ preventScroll: true });
+  renderSignupStep.shown = step;
+}
+
+// The bio step shows the finished card, and the words land on it as they are typed.
+function renderSignupCard() {
+  const box = document.getElementById('signupCard');
+  if (!box) return;
+  const val = (id) => (document.getElementById(id)?.value || '').trim();
+  if (!box._wired) {
+    box._wired = true;
+    ['signupBio', 'signupLocation'].forEach(id => document.getElementById(id)?.addEventListener('input', renderSignupCard));
+  }
+  fillCardPreview(box, {
+    name: currentUser.name, age: currentUser.age, bio: val('signupBio'), location: val('signupLocation'),
+    intent: appState.signupIntent, photos: (window._signupPhotos || []).filter(Boolean), interests: appState.signupInterests,
+  });
 }
 
 // Step 1's username box: checked as they type, with free usernames made from their first name.
@@ -3983,7 +4011,7 @@ function nextSignupStep() {
   if (errorEl) errorEl.textContent = '';
   _formErrorHome(errorEl);
 
-  if (appState.signupStep === 5) {
+  if (appState.signupStep === SIGNUP_CODE) {
     submitSignupCode().catch(err => console.warn('Sign-up code failed:', err));
     return;
   }
@@ -4001,14 +4029,6 @@ function nextSignupStep() {
     }
     if (isNaN(age) || age < 18 || age > 99) {
       _formFieldError(errorEl, 'Enter an age from 18 to 99.', 'signupAge');
-      return;
-    }
-    if (!appState.signupGender) {
-      _formFieldError(errorEl, 'Please choose how you identify.', document.getElementById('genderLabel'));
-      return;
-    }
-    if (!appState.signupInterestedIn) {
-      _formFieldError(errorEl, 'Choose who you want to meet.', document.getElementById('signupMeetLabel'));
       return;
     }
     // The username: picked here, checked live, saved by the server once the account exists.
@@ -4036,41 +4056,56 @@ function nextSignupStep() {
       return;
     }
     appState.signupUsername = uname;
-    currentUser.interestedIn = appState.signupInterestedIn;
     currentUser.name = name;
     currentUser.age = age;
-    currentUser.gender = appState.signupGender;
   }
 
   if (appState.signupStep === 2) {
+    if (!appState.signupGender) {
+      _formFieldError(errorEl, 'Please choose how you identify.', document.getElementById('genderLabel'));
+      return;
+    }
+    if (!appState.signupInterestedIn) {
+      _formFieldError(errorEl, 'Choose who you want to meet.', document.getElementById('signupMeetLabel'));
+      return;
+    }
+    currentUser.interestedIn = appState.signupInterestedIn;
+    currentUser.gender = appState.signupGender;
+  }
+
+  if (appState.signupStep === 3 && !currentUser.image && !currentUser.avatar) {
+    _formFieldError(errorEl, 'Add your main photo to continue. Every profile needs a real photo.', 'signupPhotoGrid');
+    return;
+  }
+
+  if (appState.signupStep === 4) {
+    if (!appState.signupIntent) {
+      _formFieldError(errorEl, 'Choose what you’re looking for.', 'signupIntentGrid');
+      return;
+    }
+    currentUser.intent = appState.signupIntent;
+  }
+
+  if (appState.signupStep === 5) {
     currentUser.interests = [...appState.signupInterests];
   }
 
-  if (appState.signupStep === 3) {
+  if (appState.signupStep === 6) {
     const bio = document.getElementById('signupBio').value.trim();
     const location = document.getElementById('signupLocation').value.trim();
     if (!bio || bio.length < 10) {
       _formFieldError(errorEl, 'Write a short bio of at least 10 characters.', 'signupBio');
       return;
     }
-    if (!currentUser.image && !currentUser.avatar) {
-      _formFieldError(errorEl, 'Add a photo of yourself to continue. Every profile needs a real photo.', 'signupPhotoGrid');
-      return;
-    }
-    if (!appState.signupIntent) {
-      _formFieldError(errorEl, 'Choose what you’re looking for.', 'signupIntentGrid');
-      return;
-    }
     currentUser.bio = bio;
     // Location is optional: a blank answer stays blank rather than becoming Lagos.
     currentUser.location = location;
-    currentUser.intent = appState.signupIntent;
     if (typeof calculateProfileCompleteness === 'function') {
       calculateProfileCompleteness();
     }
   }
 
-  if (appState.signupStep < 4) {
+  if (appState.signupStep < SIGNUP_LOGIN) {
     appState.signupStep++;
     renderSignupStep();
   } else {
@@ -4079,7 +4114,7 @@ function nextSignupStep() {
 }
 
 function prevSignupStep() {
-  if (appState.signupStep === 5) { changeSignupEmail(); return; }
+  if (appState.signupStep === SIGNUP_CODE) { changeSignupEmail(); return; }
   if (appState.signupStep > 1) {
     appState.signupStep--;
     renderSignupStep();
@@ -4260,7 +4295,7 @@ let _emailCodesOn = null;
 function _setEmailCodesOn(on) {
   _emailCodesOn = Boolean(on);
   try { localStorage.setItem(EMAIL_CODES_KEY, _emailCodesOn ? '1' : '0'); } catch (_) {}
-  if (typeof appState !== 'undefined' && appState.signupStep === 4 && document.getElementById('signupScreen')?.classList.contains('active')) renderSignupStep();
+  if (typeof appState !== 'undefined' && appState.signupStep === SIGNUP_LOGIN && document.getElementById('signupScreen')?.classList.contains('active')) renderSignupStep();
 }
 function emailCodesOn() {
   if (_emailCodesOn === null) {
@@ -4318,10 +4353,10 @@ async function pasteEmailCode(inputId, submit) {
 }
 window.pasteEmailCode = pasteEmailCode;
 
-// Sign-up: send the code and show step 5. Answers true, false (error shown) or 'off'
+// Sign-up: send the code and show the code step. Answers true, false (error shown) or 'off'
 // (the server has codes switched off: sign-up carries on the old way).
 async function startSignupEmailCode(email, { resend = false } = {}) {
-  const errorEl = document.getElementById(resend ? 'signupError5' : 'signupError4');
+  const errorEl = document.getElementById('signupError' + (resend ? SIGNUP_CODE : SIGNUP_LOGIN));
   if (errorEl) errorEl.textContent = '';
   const res = await requestEmailCode({ email });
   if (!res.ok && res.code === 'email_codes_off') { _setEmailCodesOn(false); return 'off'; }
@@ -4338,7 +4373,7 @@ async function startSignupEmailCode(email, { resend = false } = {}) {
   if (to) to.textContent = email;
   const input = document.getElementById('signupCodeInput');
   if (input && !resend) input.value = '';
-  if (appState.signupStep !== 5) { appState.signupStep = 5; renderSignupStep(); }
+  if (appState.signupStep !== SIGNUP_CODE) { appState.signupStep = SIGNUP_CODE; renderSignupStep(); }
   _resendCountdown(document.getElementById('signupCodeResendBtn'), recent ? res.retryAfter : (res.resendAfter || 60));
   if (resend) showToast(`New code sent to ${email}.`, 'info');
   if (input) setTimeout(() => { try { input.focus({ preventScroll: true }); } catch (_) { input.focus(); } }, 150);
@@ -4354,7 +4389,7 @@ async function resendSignupCode() {
 window.resendSignupCode = resendSignupCode;
 
 function changeSignupEmail() {
-  appState.signupStep = 4;
+  appState.signupStep = SIGNUP_LOGIN;
   appState.signupEmailProof = null;
   renderSignupStep();
   const input = document.getElementById('signupEmail');
@@ -4362,10 +4397,10 @@ function changeSignupEmail() {
 }
 window.changeSignupEmail = changeSignupEmail;
 
-// Step 5's button: check the code, then make the account.
+// The code step's button: check the code, then make the account.
 async function submitSignupCode() {
   const input = document.getElementById('signupCodeInput');
-  const errorEl = document.getElementById('signupError5');
+  const errorEl = document.getElementById('signupError' + SIGNUP_CODE);
   const btn = document.getElementById('signupCompleteBtn');
   const code = String(input?.value || '').replace(/\D/g, '');
   if (errorEl) errorEl.textContent = '';
@@ -4537,7 +4572,7 @@ async function completeSignup() {
   let phone = (document.getElementById('signupPhone')?.value || '').replace(/\D/g, '');
   if (phone.startsWith('0')) phone = phone.slice(1);
   const password = document.getElementById('signupPassword')?.value || '';
-  const errorEl = document.getElementById('signupError4');
+  const errorEl = document.getElementById('signupError' + SIGNUP_LOGIN);
   const signupAge = Number(currentUser?.age);
   if (!Number.isFinite(signupAge) || signupAge < 18 || signupAge > 100) {
     if (errorEl) errorEl.textContent = 'You must be 18 or older to join.';
@@ -4652,7 +4687,7 @@ async function completeSignup() {
         'auth/network-request-failed': 'Connection problem. Check your internet and try again.'
       };
       // From the code step, go back to the login form, where the message makes sense.
-      if (appState.signupStep === 5) { appState.signupStep = 4; renderSignupStep(); }
+      if (appState.signupStep === SIGNUP_CODE) { appState.signupStep = SIGNUP_LOGIN; renderSignupStep(); }
       if (errorEl) errorEl.textContent = msgs[err.code] || 'Signup failed. Please try again.';
       if (btn) { btn.disabled = false; btn.textContent = 'Create account'; }
       return;
@@ -4761,8 +4796,8 @@ async function completeSignup() {
     appState.signupUsername = '';
     if (btn) { btn.disabled = false; btn.textContent = 'Create account'; }
     if (errorEl) errorEl.textContent = '';
-    const err5 = document.getElementById('signupError5');
-    if (err5) err5.textContent = '';
+    const codeError = document.getElementById('signupError' + SIGNUP_CODE);
+    if (codeError) codeError.textContent = '';
     showScreen('signupSuccess');
     hostProfilePhotos();
     initMainApp();
@@ -5243,7 +5278,7 @@ function cardSignature(p) {
   const dist = typeof getDynamicProfileDistance === 'function' ? getDynamicProfileDistance(p) : (p.distance || '');
   return JSON.stringify([
     p.name, p.age, photos.length ? photos : [p.image || p.avatar || ''], dist, p.bio, p.tags,
-    Boolean(p.isVerified || p.verified), p.occupation || p.job, p.location, Boolean(p.voiceIntro),
+    Boolean(p.isVerified || p.verified), p.intent, p.location, Boolean(p.voiceIntro),
     p.priorityLike, p.superLiked, p.likeNote
   ]);
 }
@@ -5283,12 +5318,37 @@ function handOffSkeletons(stack, skeletons) {
   setTimeout(() => skeletons.forEach(sk => sk.remove()), 380);
 }
 
-// "Product Designer @ Paystack · Lekki Phase 1": what they do and where, one short line.
+// "Lekki Phase 1 · Serious relationship": where they are and what they want, one short line. Their
+// job is on the full profile: a job title seldom fits here and was cut off in the middle.
+const CARD_INTENTS = {
+  'relationship': 'Serious relationship', 'long-term dating': 'Long-term', 'casual dating': 'Casual dating',
+  'friendship': 'New friends', 'figuring it out': 'Still figuring it out', 'marriage': 'Marriage'
+};
 function cardMetaLine(p) {
-  const work = String(p.occupation || p.job || '').trim();
   const area = String(p.location || '').split(',')[0].trim();
-  const parts = [work, area].filter(Boolean);
-  return parts.length ? `<p class="card-meta">${parts.map(escHtml).join(' · ')}</p>` : '';
+  const wants = CARD_INTENTS[normalizeIntent(p.intent)] || '';
+  if (!area && !wants) return '';
+  return `<p class="card-meta">${area ? `<span class="card-area">${escHtml(area)}</span>` : ''}${wants ? `<span class="card-wants">${area ? ' · ' : ''}${wants}</span>` : ''}</p>`;
+}
+
+// The one thing they said that goes on the card: today's gist, then a friend's words, then the first
+// of their answers that fits in two lines. Null when they have said nothing (the bio shows instead).
+const CARD_SAYS_FITS = 66;
+// Too long for two lines: it stops at the end of a phrase, not in the middle of one.
+function cardQuote(text) {
+  const t = String(text || '').trim();
+  if (t.length <= CARD_SAYS_FITS) return t;
+  const start = t.slice(0, CARD_SAYS_FITS + 1);
+  const phrase = Math.max(...[...start.matchAll(/[,.;:!?](?=\s)/g)].map(m => m.index), -1);
+  const cut = phrase >= 24 ? phrase : start.lastIndexOf(' ') > 24 ? start.lastIndexOf(' ') : CARD_SAYS_FITS;
+  return t.slice(0, cut).replace(/[\s,.;:!?]+$/, '') + '…';
+}
+function cardSays(p) {
+  if (p.gist && p.gist.answer) return p.gist;
+  const padi = (Array.isArray(p.padi) ? p.padi : []).find(n => n && n.text && n.name);
+  if (padi) return { question: `My padi ${padi.name} says`, answer: padi.text };
+  const answers = (Array.isArray(p.prompts) ? p.prompts : []).filter(q => q && q.question && q.answer);
+  return answers.find(q => String(q.answer).trim().length <= CARD_SAYS_FITS) || answers[0] || null;
 }
 
 // When there's no one left: the next useful things to do, not just "come back later".
@@ -5300,20 +5360,22 @@ function renderDiscoverEmptyNext() {
   const main = document.getElementById('emptyMainBtn'), other = document.getElementById('emptyOtherBtn');
   const needsCode = failed && (window._discoveryWhy || {}).failed === 'email';
   if (needsCode && main && other) {
+    if (typeof renderEmptyGist === 'function') renderEmptyGist(false);
     main.textContent = 'Enter code'; main.onclick = () => openEmailCodeModal();
     other.hidden = false; other.textContent = 'Try again';
     box.innerHTML = ''; return;
   }
   if (main) { main.textContent = failed ? 'Try again' : 'Adjust filters'; main.onclick = failed ? () => refreshStack() : () => openDiscoveryFilterModal(); }
   if (other) { other.hidden = failed; other.textContent = 'Refresh'; }
+  if (typeof renderEmptyGist === 'function') renderEmptyGist(!failed);
   if (failed) { box.innerHTML = ''; return; }
   const rows = [];
   if (settings.verifiedOnly) rows.push(['badge-check', 'Showing verified people only', 'Show everyone', 'showEveryoneInDiscover()']);
   const liked = (typeof _likesYou !== 'undefined' && _likesYou.count) || 0;
   if (liked > 0) rows.push(['heart', `${liked} ${liked === 1 ? 'person likes' : 'people like'} you`, 'See who', "switchTab('matches')"]);
   const dist = parseInt(settings.maxDistance || DISCOVERY_DEFAULTS.maxDistance, 10);
-  if (dist < 200) rows.push(['map-pin', `Look further than ${dist} km`, `Up to ${Math.min(dist + 50, 200)} km`, 'widenDiscoveryDistance()']);
-  rows.push(['user-plus', 'Bring your friends to Hook Me', 'Invite', 'openInviteSheet()']);
+  if (dist < 200) rows.push(['map-pin', `Look past ${dist} km`, `${Math.min(dist + 50, 200)} km`, 'widenDiscoveryDistance()']);
+  rows.push(['user-plus', 'Bring your friends', 'Invite', 'openInviteSheet()']);
   box.innerHTML = rows.map(([icon, text, cta, act]) => `<button type="button" class="empty-next-row" onclick="${act}">
       <span class="empty-next-icon" aria-hidden="true"><svg class="i"><use href="#i-${icon}"/></svg></span>
       <span class="empty-next-text">${escHtml(text)}</span><span class="empty-next-cta">${escHtml(cta)}</span></button>`).join('');
@@ -5442,8 +5504,7 @@ function buildProfileCard(p, idx) {
   const compat = calculateCompatibility(currentUser, p);
   const commonLine = compat.reasons[0] || '';
   // Their own words first: a question they answered, or else their bio.
-  const padiSays = (Array.isArray(p.padi) ? p.padi : []).find(n => n && n.text && n.name);
-  const says = (p.gist && p.gist.answer ? p.gist : null) || (padiSays ? { question: `My padi ${padiSays.name} says`, answer: padiSays.text } : null) || (Array.isArray(p.prompts) ? p.prompts : []).find(q => q && q.question && q.answer);
+  const says = cardSays(p);
 
   const voiceIntroBtnHtml = p.voiceIntro ? `
     <button type="button" class="card-voice-intro-btn" id="cardVoiceBtn_${p.id}" onclick="event.stopPropagation();playProfileVoiceIntro('${p.id}', event)" aria-label="Play voice introduction">
@@ -5479,7 +5540,7 @@ function buildProfileCard(p, idx) {
       ${cardMetaLine(p)}
       ${p.priorityLike ? `<p class="card-priority-like${p.superLiked ? ' is-super' : ''}"><svg class="i i-sm" aria-hidden="true"><use href="#i-${p.superLiked ? 'star' : 'gem'}"/></svg><span>${p.likeNote ? `“${escHtml(p.likeNote)}”` : (p.superLiked ? 'Super liked you' : 'Liked you with Platinum')}</span></p>` : ''}
       ${commonLine ? `<p class="card-common"><svg class="i i-sm" aria-hidden="true"><use href="#i-sparkles"/></svg>${escHtml(commonLine)}</p>` : ''}
-      ${says ? `<p class="card-says"><small>${escHtml(says.question)}</small><q>${escHtml(says.answer)}</q></p>` : (p.bio ? `<p class="card-bio">${escHtml(p.bio)}</p>` : '')}
+      ${says ? `<p class="card-says"><small>${escHtml(says.question)}</small><q>${escHtml(cardQuote(says.answer))}</q></p>` : (p.bio ? `<p class="card-bio">${escHtml(p.bio)}</p>` : '')}
       ${tagsHTML ? `<div class="card-tags">${tagsHTML}</div>` : ''}
     </div>
   `;
@@ -18081,17 +18142,18 @@ function resetDiscoveryFilters() {
 }
 window.resetDiscoveryFilters = resetDiscoveryFilters;
 
+// True when the member has narrowed who they see. The settings everyone starts with don't count.
+function hasNarrowFilters() {
+  const d = DISCOVERY_DEFAULTS;
+  return Boolean((settings.maxDistance && settings.maxDistance < d.maxDistance) ||
+    (settings.minAge && settings.minAge > d.minAge) ||
+    (settings.maxAge && settings.maxAge < d.maxAge) ||
+    (settings.intent && settings.intent !== 'all'));
+}
 function updateFilterActiveDot() {
   const dot = document.getElementById('filterActiveDot');
   if (!dot) return;
-  const isCustom = (
-    (settings.maxDistance && settings.maxDistance < 80) ||
-    (settings.minAge && settings.minAge > 18) ||
-    (settings.maxAge && settings.maxAge < 50) ||
-    (settings.intent && settings.intent !== 'all') ||
-    settings.verifiedOnly
-  );
-  dot.style.display = isCustom ? 'block' : 'none';
+  dot.style.display = hasNarrowFilters() || settings.verifiedOnly ? 'block' : 'none';
 }
 
 /* The plain reason Discover is empty for a signed-in member, from what the server left out
@@ -18122,12 +18184,7 @@ function updateEmptyStateFeedback() {
   const subEl = document.getElementById('emptySub') || emptyEl?.querySelector('p');
   if (!emptyEl) return;
 
-  const isCustom = (
-    (settings.maxDistance && settings.maxDistance < 80) ||
-    (settings.minAge && settings.minAge > 18) ||
-    (settings.maxAge && settings.maxAge < 50) ||
-    (settings.intent && settings.intent !== 'all')
-  );
+  const isCustom = hasNarrowFilters();
 
   const reason = discoveryEmptyReason();
   if (reason) {
@@ -22775,7 +22832,7 @@ function myCard(who) {
   const photos = (who.photos || []).filter(Boolean);
   const age = Number(who.age);
   const card = buildProfileCard({
-    id: 'mine', prompts: who.prompts, gist: who.gist, padi: who.padi, name: who.name || 'You', age: age >= 18 ? age : '', bio: String(who.bio || '').trim(),
+    id: 'mine', intent: who.intent, prompts: who.prompts, gist: who.gist, padi: who.padi, name: who.name || 'You', age: age >= 18 ? age : '', bio: String(who.bio || '').trim(),
     occupation: who.occupation || who.job || '', location: String(who.location || '').replace(/^[📍\s]+/, '').trim(),
     photos, tags: (who.interests || []).filter(t => typeof t === 'string' && t.trim()), verified: Boolean(who.isVerified || who.verified),
   }, 0);
@@ -23141,24 +23198,24 @@ function showSkeletonCards() {
       <div class="sk-photo sk-shimmer"></div>
       <div class="sk-info">
         <div class="sk-line wide sk-shimmer"></div>
+        <div class="sk-line short sk-shimmer"></div>
         <div class="sk-tags">
           <div class="sk-tag sk-shimmer"></div>
           <div class="sk-tag sk-shimmer"></div>
           <div class="sk-tag sk-shimmer"></div>
         </div>
-        <div class="sk-line short sk-shimmer"></div>
       </div>
     </div>
     <div class="skeleton-card sk-front">
       <div class="sk-photo sk-shimmer"></div>
       <div class="sk-info">
         <div class="sk-line wide sk-shimmer"></div>
+        <div class="sk-line short sk-shimmer"></div>
         <div class="sk-tags">
           <div class="sk-tag sk-shimmer"></div>
           <div class="sk-tag sk-shimmer"></div>
           <div class="sk-tag sk-shimmer"></div>
         </div>
-        <div class="sk-line short sk-shimmer"></div>
       </div>
     </div>
   `;
@@ -23347,18 +23404,26 @@ function showOnboardingWizard(prefillName) {
     });
   }
 }
+// Puts a person's card in a box. While only the bio changes, the words are changed in place, so
+// the photo never blinks as they type.
+function fillCardPreview(box, who) {
+  const { bio, ...rest } = who;
+  const shows = JSON.stringify(rest);
+  const line = box.querySelector('.card-bio');
+  if (line && bio && box._shows === shows) { line.textContent = bio; return; }
+  box._shows = shows;
+  box.replaceChildren(myCard(who));
+}
+
 // The last welcome step shows the finished card, and the bio lands on it as it is typed.
 function renderObCard() {
   const box = document.getElementById('obCard');
   if (!box) return;
   const val = (id) => (document.getElementById(id)?.value || '').trim();
-  const bio = val('obBioInput');
-  const line = box.querySelector('.card-bio');
-  if (line && bio) { line.textContent = bio; return; } // no redraw, so the photo never blinks
-  box.replaceChildren(myCard({
-    name: val('obNameInput') || _obState.name, age: val('obAgeInput') || _obState.age, bio,
-    location: currentUser.location, photos: _obState.photos, interests: _obState.interests,
-  }));
+  fillCardPreview(box, {
+    name: val('obNameInput') || _obState.name, age: val('obAgeInput') || _obState.age, bio: val('obBioInput'),
+    location: currentUser.location, intent: _obState.intent, photos: _obState.photos, interests: _obState.interests,
+  });
 }
 window.showOnboardingWizard = showOnboardingWizard;
 
@@ -23416,6 +23481,7 @@ function selectObIntent(el) { _obPickOne(el, 'intent', el.dataset.intent); }
 window.selectObIntent = selectObIntent;
 
 function selectSignupIntent(intent, el) {
+  clearSignupError();
   document.querySelectorAll('#signupIntentGrid .signup-intent-pill').forEach(p => { p.classList.remove('selected'); p.setAttribute('aria-checked', 'false'); });
   if (el) { el.classList.add('selected'); el.setAttribute('aria-checked', 'true'); }
   appState.signupIntent = intent;
