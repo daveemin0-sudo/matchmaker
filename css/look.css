@@ -44,14 +44,15 @@ html[data-palette="midnight"][data-theme="light"]:not([data-scene]), html[data-p
 .profile-card .card-info h2 { display: flex; min-width: 0; font-size: var(--fs-3xl); line-height: 1.1; letter-spacing: -.05em; color: #fff !important; text-shadow: none; }
 .profile-card .card-info h2.is-long { font-size: var(--fs-xl) !important; letter-spacing: -.04em; } .profile-card .card-info .mc-age { flex: none; }
 .profile-card .card-info :is(.card-meta, .card-bio) { color: #F1EAEE !important; text-shadow: none; }
-.profile-card .card-info .card-meta { font-size: var(--fs-base); }
-.profile-card .card-info :is(.card-common, .card-priority-like) { color: #fff !important; text-shadow: none; } .profile-card .card-info .card-common .i, .profile-card .card-name-row .verified-icon { color: #fff !important; }
+.profile-card .card-info .card-meta { display: flex; min-width: 0; font-size: var(--fs-base); }
+.card-area { min-width: 0; overflow: hidden; text-overflow: ellipsis; } .card-wants { flex: none; white-space: pre; }
+.profile-card .card-info :is(.card-common, .card-priority-like) { color: #fff !important; text-shadow: none; } .profile-card .card-info .card-common .i { color: #fff !important; }
 .profile-card .card-info:has(.card-says) .card-common { display: none; }
 .card-photo { object-position: 50% 14%; }
 .profile-card .card-info-btn { color: #fff !important; } .profile-card .card-info-btn:hover { background: rgba(255,255,255,.14); }
 .card-says { margin: 4px 0 0; }
 .card-says small { display: block; font-size: var(--fs-sm); font-weight: 600; color: #F1EAEE; }
-.card-says q { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; font-family: var(--font-heading); font-weight: 700; font-size: var(--fs-lg); line-height: 1.28; letter-spacing: -.02em; color: #fff; quotes: "\201C" "\201D"; }
+.card-says q { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; font-family: var(--font-heading); font-weight: 700; font-size: var(--fs-md); line-height: 1.3; letter-spacing: -.02em; color: #fff; quotes: "\201C" "\201D"; }
 #discoveryScreen .card-tags { display: none; }
 
 .action-row { margin-top: -80px; padding: 0 28px 16px; }
@@ -167,20 +168,47 @@ html[data-palette="midnight"][data-theme="light"]:not([data-scene]), html[data-p
 html[data-palette="midnight"]:not([data-scene]), html[data-palette="midnight"]:not([data-scene]) [data-theme="dark"] { --gold: #F6B21B; --gold-text: #F6B21B; --gold-soft: rgba(246, 178, 27, .16); }
 html[data-palette="midnight"][data-theme="light"]:not([data-scene]), html[data-palette="midnight"]:not([data-scene]) [data-theme="light"] { --gold: #F6B21B; --gold-text: #7A4E00; --gold-soft: rgba(246, 178, 27, .2); }
 
+/* ---------- Discover with nobody left: today's question fills the page ---------- */
+.empty-gist { width: 100%; max-width: 340px; padding: 20px; border-radius: 28px; background: var(--glow); color: var(--on-primary); text-align: left; }
+.empty-gist .gist-when { color: inherit; }
+.empty-gist-q { margin: 8px 0 14px; font-family: var(--font-heading); font-weight: 800; font-size: clamp(1.75rem, 9.5vw, 2.5rem); line-height: 1; letter-spacing: -.045em; overflow-wrap: anywhere; text-wrap: balance; }
+.empty-gist-who { display: flex; align-items: center; gap: 10px; margin: 0 0 14px; font-size: var(--fs-base); font-weight: 600; }
+.empty-gist-faces { display: flex; flex: none; } .empty-gist-faces img { width: 34px; height: 34px; border-radius: 12px; object-fit: cover; object-position: 50% 20%; border: 2px solid var(--primary); } .empty-gist-faces img + img { margin-left: -10px; }
+.empty-gist .btn { width: 100%; min-height: 52px; border: 0; box-shadow: none; }
+.stack-empty.has-gist { gap: 12px; padding-top: 12px; padding-bottom: 12px; } .stack-empty.has-gist > .i { display: none; }
+.has-gist .empty-title { text-wrap: balance; } .has-gist .empty-text { font-size: var(--fs-sm); } .has-gist .empty-next { margin: 0; } .has-gist .empty-next-row { padding: 9px 14px; } .has-gist .empty-actions { margin-top: 0; }
+.has-gist .empty-actions .btn { min-height: 44px; }
+
+/* ---------- Loading: light enough to see, and no buttons over it ---------- */
+.skeleton-card { --sk: color-mix(in srgb, var(--text) 13%, var(--bg)); --sk-hi: color-mix(in srgb, var(--text) 22%, var(--bg)); background: color-mix(in srgb, var(--text) 7%, var(--bg)); }
+.skeleton-card .sk-photo { --sk: color-mix(in srgb, var(--text) 8%, var(--bg)); --sk-hi: color-mix(in srgb, var(--text) 13%, var(--bg)); }
+.skeleton-card .sk-shimmer { background-image: linear-gradient(90deg, var(--sk) 25%, var(--sk-hi) 50%, var(--sk) 75%); }
+.skeleton-card .sk-tags { margin-top: 6px; justify-content: center; } .skeleton-card .sk-tag { width: 60px; height: 56px; border-radius: 28px; } .skeleton-card .sk-tag:nth-child(2) { flex: 1; max-width: 200px; }
+#discoveryScreen:has(.sk-front:not(.sk-leaving)) .action-row { visibility: hidden; }
+
+/* ---------- Photo verified: one solid blue badge everywhere ---------- */
+.verified-icon, .profile-card .card-name-row .verified-icon, .match-card-name .verified-icon, .gist-who .verified-icon, .top-pick-verified { color: #fff !important; fill: #1D9BF0; stroke: #fff; filter: none; }
+.profile-card .card-name-row .verified-icon { width: 26px; height: 26px; }
+
 /* ---------- Welcome ---------- */
 .wiz-line { flex: none; height: 6px; margin: 0 20px; border-radius: 3px; background: var(--surface-raised); overflow: hidden; }
 .wiz-line-fill { height: 100%; border-radius: 3px; background: var(--primary); } @media (prefers-reduced-motion: no-preference) { .wiz-line-fill { transition: width .32s ease-out; } }
 .wiz-progress { text-align: center; } .wiz-step-label { font-size: var(--fs-base); color: var(--text-2); }
 .ob-step { padding-top: 28px; }
-.ob-step .wiz-title { font-size: clamp(2.125rem, 10.5vw, 3rem); line-height: 1; letter-spacing: -.05em; text-wrap: balance; overflow-wrap: anywhere; }
-.ob-step .wiz-sub { font-size: var(--fs-md); margin-top: -8px; }
-.ob-step .choice-grid .choice, .ob-step .choice-list .choice { min-height: 60px; border-width: 2px; border-radius: 20px; font-size: var(--fs-md); font-weight: 700; }
-.ob-step .choice[aria-checked="true"] { background: var(--text); color: var(--bg); border-color: var(--text); }
-.ob-step .choice[aria-checked="true"] .i { color: inherit; }
-.ob-step .chip-choice { min-height: 48px; padding: 0 18px; font-size: var(--fs-md); font-weight: 700; } .ob-step .chip-choice[aria-pressed="true"] { background: #F6B21B; color: #000; border-color: #F6B21B; }
-.ob-step .input, .ob-step .textarea { min-height: 58px; border-radius: 18px; font-size: var(--fs-md); }
+:is(.ob-step, .signup-step) .wiz-title { font-size: clamp(2.125rem, 10.5vw, 3rem); line-height: 1; letter-spacing: -.05em; text-wrap: balance; overflow-wrap: anywhere; }
+:is(.ob-step, .signup-step) .wiz-sub { font-size: var(--fs-md); margin-top: -8px; }
+:is(.ob-step, .signup-step) .choice-grid .choice, :is(.ob-step, .signup-step) .choice-list .choice { min-height: 60px; border-width: 2px; border-radius: 20px; font-size: var(--fs-md); font-weight: 700; }
+:is(.ob-step, .signup-step) .choice[aria-checked="true"] { background: var(--text); color: var(--bg); border-color: var(--text); }
+:is(.ob-step, .signup-step) .choice[aria-checked="true"] .i { color: inherit; }
+:is(.ob-step, .signup-step) .chip-choice { min-height: 48px; padding: 0 18px; font-size: var(--fs-md); font-weight: 700; } :is(.ob-step, .signup-step) .chip-choice[aria-pressed="true"] { background: #F6B21B; color: #000; border-color: #F6B21B; }
+:is(.ob-step, .signup-step) .input, :is(.ob-step, .signup-step) .textarea { min-height: 58px; border-radius: 18px; font-size: var(--fs-md); }
 .my-card-sm { max-width: 270px; } .my-card-sm .card-tags { display: none; }
 @media (max-height: 620px) { .ob-step { padding-top: 18px; } }
+/* Email sign-up: the same bar as the welcome steps, and it stays in view. */
+#signupScreen .auth-wrap-form { padding-top: 0; gap: 28px; }
+#signupScreen .signup-head { position: sticky; top: 0; z-index: 2; margin: 0; padding: calc(var(--s-2) + var(--safe-top, 0px)) 0 10px; background: var(--bg); }
+.signup-bar { display: grid; grid-template-columns: 48px 1fr 48px; align-items: center; padding: 0 var(--s-3) var(--s-2); } .signup-count { text-align: center; }
+.signup-card-label { margin: 0 0 -8px; }
 
 /* ---------- Voice call: their face, and the same photo softly behind ---------- */
 .call-backdrop { position: absolute; inset: 0; overflow: hidden; background: #000; }
@@ -197,7 +225,7 @@ html[data-palette="midnight"][data-theme="light"]:not([data-scene]), html[data-p
 /* ---------- Membership: why first, then the price ---------- */
 #paywallModal .paywall-reason { margin: 0 calc(-1 * var(--s-4)); padding: 20px var(--s-4) 22px; background: #F6B21B; color: #000 !important; font-family: var(--font-heading); font-weight: 800; font-size: var(--fs-xl); line-height: 1.08; letter-spacing: -.04em; text-wrap: balance; }
 #paywallModal .sheet-body { padding-top: 0; }
-#paywallModal .level-perks li { font-size: var(--fs-md); } #paywallModal .plan { border-width: 2px; border-radius: 20px; } #paywallModal .plan-price { letter-spacing: -.04em; }
+#paywallModal .level-perks li { font-size: var(--fs-md); } #paywallModal .plan { border-width: 2px; border-radius: 20px; } /* The heading font has no naira sign: a borrowed one ran into the digits. */ .plan-price, #paywallModal .plan-price { font-family: var(--font-ui); letter-spacing: 0; }
 .compare-wrap > summary { min-height: 48px; display: flex; align-items: center; font-weight: 700; cursor: pointer; text-decoration: underline; text-underline-offset: 4px; list-style: none; } .compare-wrap > summary::-webkit-details-marker { display: none; }
 
 /* ---------- Chat list: faces the same shape as everywhere else ---------- */

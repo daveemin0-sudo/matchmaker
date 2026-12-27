@@ -179,7 +179,7 @@ test('after the code, the phone number is not checked a second time, and the but
 test('once the account exists, a later step failing never sends the person back to the form', () => {
   const cs = pick(js, 'completeSignup');
   const after = cs.slice(cs.indexOf('From here the account exists'));
-  assert.doesNotMatch(after, /signupStep = 4/);
+  assert.doesNotMatch(after, /signupStep = /);
   assert.doesNotMatch(after, /err\.message/);
 });
 

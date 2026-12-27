@@ -14,7 +14,7 @@ const gistOwner = () => (typeof fbAuth !== 'undefined' && fbAuth?.currentUser ? 
 // Another account on this phone starts with nothing from the last one.
 function resetGist() {
   clearTimeout(_gistTurn); stopGistAudio(); closeSheetDialog('gistSheet');
-  _gist = null; _gistState = 'idle'; _gistAt = 0; _gistDrafts.clear();
+  _gist = null; _gistState = 'idle'; _gistAt = 0; _emptyGistAsked = 0; _gistDrafts.clear();
   renderGist(); updateGistBadge();
 }
 
@@ -35,11 +35,12 @@ function sampleGist() {
     answers: PROFILES_DATA.slice(0, 3).map((p, i) => ({ id: p.id, name: p.name, age: p.age, image: p.image, text: lines[i] })) };
 }
 
-async function loadGist(force) {
+// peek: only for showing the question on Discover, so it doesn’t count as opening Gist.
+async function loadGist(force, peek) {
   if (!(typeof fbAuth !== 'undefined' && fbAuth?.currentUser) && !isRealUserLoggedIn()) { _gist = sampleGist(); _gistState = 'ready'; renderGist(); return; }
   if (_gist && _gist.day !== gistDayNow()) _gist = null;
   // Coming back within a minute shows what is already here.
-  if (!force && _gist && _gistState === 'ready' && Date.now() - _gistAt < 60000) { renderGist(); return; }
+  if (!force && _gist && _gistState === 'ready' && Date.now() - _gistAt < 60000) { if (!peek) markGistSeen(); renderGist(); updateGistBadge(); return; }
   _gistState = 'loading'; renderGist();
   const owner = gistOwner();
   try {
@@ -48,16 +49,19 @@ async function loadGist(force) {
     if (gistOwner() !== owner) return; // someone else signed in while it loaded
     if (r.ok) {
       if (Number(r.now) > 0) _gistSkew = Number(r.now) - Date.now();
-      const known = _gist && _gist.day === r.day;
       _gist = r; _gistState = 'ready'; _gistAt = Date.now();
       // At 6 pm the new question comes in by itself, unless something is being written.
       clearTimeout(_gistTurn);
       const turn = () => { if (document.getElementById('gistSheet')) { _gistTurn = setTimeout(turn, 20000); return; } if (appState.currentScreen === 'gist') loadGist(true); else updateGistBadge(); };
       _gistTurn = setTimeout(turn, Math.min(2 ** 31 - 1, r.endsAt > gistNow() ? r.endsAt - gistNow() + 1500 : 60000));
-      if (!known) try { localStorage.setItem('hmbs_gist_seen', String(r.day)); } catch (_) {}
+      if (!peek) markGistSeen();
     } else _gistState = r.code === 'email_unverified' ? 'email' : 'offline';
   } catch (_) { _gistState = 'offline'; }
   renderGist(); updateGistBadge();
+}
+
+function markGistSeen() {
+  try { localStorage.setItem('hmbs_gist_seen', String(_gist.day)); } catch (_) {}
 }
 
 // A dot while today's question hasn't been opened; the number of people waiting for an answer.
@@ -90,12 +94,43 @@ function gistNameHtml(p) {
     <span>${escHtml(p.name)}, ${escHtml(p.age)}</span>${p.isVerified ? '<svg class="i verified-icon" role="img" aria-label="Photo verified"><use href="#i-badge-check"/></svg>' : ''}</button>`;
 }
 
+/* Discover with nobody left: today's question, who has answered, and one tap to join in. Asks the
+   server at most once a minute (loadGist), and shows nothing until there is a question. */
+let _emptyGistOn = false, _emptyGistAsked = 0;
+function renderEmptyGist(on) {
+  if (on !== undefined) {
+    _emptyGistOn = Boolean(on);
+    if (_emptyGistOn && appState.currentScreen === 'discovery' && _gistState !== 'loading' && Date.now() - _emptyGistAsked > 60000) { _emptyGistAsked = Date.now(); loadGist(false, true); return; }
+  }
+  const box = document.getElementById('emptyGist');
+  if (!box) return;
+  const g = _emptyGistOn ? _gist : null;
+  box.hidden = !g;
+  box.closest('.stack-empty')?.classList.toggle('has-gist', Boolean(g));
+  // One big button on the page: answering. Filters steps back while the question is there.
+  const filters = document.getElementById('emptyMainBtn')?.classList;
+  filters?.toggle('btn-primary', !g); filters?.toggle('btn-secondary', Boolean(g));
+  if (!g) { box.innerHTML = ''; return; }
+  const faces = g.answers.filter(p => p.image).slice(0, 3), n = g.answers.length;
+  const who = n ? `${n} ${n === 1 ? 'person' : 'people'} answered` : g.mine ? 'You went first' : 'Be the first to answer';
+  box.innerHTML = `<p class="gist-when">Today’s gist</p><h4 class="empty-gist-q">${escHtml(g.question)}</h4>
+    <p class="empty-gist-who">${faces.length ? `<span class="empty-gist-faces" aria-hidden="true">${faces.map(p => `<img src="${escHtml(mediaUrl(p.image, 'thumb'))}" alt="">`).join('')}</span>` : ''}<span>${escHtml(who)}</span></p>
+    <button type="button" class="btn gist-write" data-empty-gist="${g.mine ? 'see' : 'answer'}">${g.mine ? 'See what people said' : 'Answer it'}</button>`;
+}
+document.addEventListener('click', (e) => {
+  const act = e.target.closest?.('[data-empty-gist]')?.dataset.emptyGist;
+  if (!act) return;
+  switchTab('gist');
+  if (act === 'answer' && _gist && !_gist.mine) writeGist();
+});
+
 function renderGist() {
   const box = document.getElementById('gistBody');
   if (!box) return;
   // Someone blocked a moment ago is gone at once.
   const gone = window.__blockedUserIds;
   if (_gist && gone && gone.size) for (const list of ['answers', 'replies']) _gist[list] = _gist[list].filter(p => !gone.has(p.id));
+  renderEmptyGist();
   const g = _gist;
   const q = document.getElementById('gistQuestion');
   q.textContent = g ? g.question : (_gistState === 'loading' ? 'One moment…' : 'What’s the gist?');

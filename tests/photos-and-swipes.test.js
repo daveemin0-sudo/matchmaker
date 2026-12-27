@@ -109,7 +109,8 @@ test('your own preview is drawn by the same code as everyone else in Discover', 
   const js = require('node:fs').readFileSync(require('node:path').join(__dirname, '../script.js'), 'utf8');
   const body = js.slice(js.indexOf('function myCard('), js.indexOf('function closeProfileCardPreview'));
   assert.match(body, /buildProfileCard\(/);
-  assert.match(js.slice(js.indexOf('function renderObCard')), /myCard\(/);
+  assert.match(js.slice(js.indexOf('function fillCardPreview'), js.indexOf('function renderObCard')), /myCard\(/);
+  assert.match(js.slice(js.indexOf('function renderObCard')), /fillCardPreview\(/);
 });
 
 test('welcome: a save that never answers holds nobody, and is sent again later', async () => {
