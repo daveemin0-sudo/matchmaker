@@ -126,6 +126,7 @@ async function main() {
     }
 
     // "typing…" on the chat list: one line changes, and nothing moves
+    await p.run(() => { const u = PROFILES_DATA[0]; matchedUsers = [{ ...u }, { ...PROFILES_DATA[1] }]; matchedUsers.forEach((m) => { conversations[m.id] = { messages: [{ id: 'm1', sender: 'them', text: 'Good evening', timestamp: Date.now() - 60000 }] }; }); });
     await p.tab('chatsList');
     is('someone typing shows in their row, and the row keeps its size and place', await p.run(() => {
       const row = document.querySelector('.convo-swipe-wrapper'), id = row.dataset.partnerId, line = () => row.querySelector('.convo-preview').textContent.trim(), size = () => JSON.stringify(row.getBoundingClientRect()), was = line(), at = size();
