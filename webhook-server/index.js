@@ -15,6 +15,7 @@ const commentsFeature = require('./comments');
 const badgeFeature = require('./badge');
 const chatEvidenceFeature = require('./chat-evidence');
 const carriedStandingFeature = require('./carried-standing');
+const birthdayFeature = require('./birthday');
 
 const app = express();
 const PORT = Number(process.env.PORT || 3001);
@@ -1286,12 +1287,18 @@ app.post('/profiles/sync', requireAuth, async (req, res) => {
 
     const docAge = (d.age !== undefined && d.age !== null) ? Number(d.age) : NaN;
     const bodyAge = (body.age !== undefined && body.age !== null) ? Number(body.age) : NaN;
-    const age = (Number.isFinite(docAge) && docAge >= 18 && docAge <= 100) ? docAge : bodyAge;
+    // With a birthday the age is worked out from it. Members who only ever gave an age keep that.
+    const born = await birthdays.settle(uid, d.birthDate || body.birthDate);
+    if (born.tooYoung && !born.birthDate) return res.status(400).json({ success: false, error: 'Hook Me by Sam is only for people aged 18 and over.', code: 'too_young' });
+    const age = born.birthDate ? Math.min(birthdayFeature.ageOn(born.birthDate), 100)
+      : (Number.isFinite(docAge) && docAge >= 18 && docAge <= 100) ? docAge : bodyAge;
     if (!Number.isFinite(age) || age < 18 || age > 100) return res.status(400).json({ success:false, error:'An adult profile age (18+) is required.' });
 
     // Synchronize client-supplied fields if document was missing or lacked age/photo/name
     const updates = {};
     if (!snap.exists || d.age !== Math.floor(age)) updates.age = Math.floor(age);
+    if (born.birthDate && d.birthDate !== born.birthDate) updates.birthDate = born.birthDate;
+    if (born.fixed && d.birthdayFixed !== true) updates.birthdayFixed = true;
     if (!d.id) updates.id = uid;
     if (body.displayName && !d.displayName && !d.name) updates.displayName = String(body.displayName).slice(0, 80);
     if (body.name && !d.name) updates.name = String(body.name).slice(0, 80);
@@ -5713,6 +5720,7 @@ app.post('/account/delete', requireAuth, async (req, res) => {
       db.collection('public_profiles').doc(uid).delete().catch(err => { if (err.code !== 5) throw err; }),
       db.collection('memberships').doc(uid).delete().catch(err => { if (err.code !== 5) throw err; }),
       db.collection('nudges').doc(uid).delete().catch(err => { if (err.code !== 5) throw err; }),
+      birthdays.forget(uid).catch(err => { if (err.code !== 5) throw err; }),
       db.collection('user_geo').doc(uid).delete().catch(err => { if (err.code !== 5) throw err; }),
       db.collection('presence').doc(uid).delete().catch(err => { if (err.code !== 5) throw err; }),
       db.collection('voice_intros').doc(uid).delete().catch(err => { if (err.code !== 5) throw err; }),
@@ -6253,6 +6261,7 @@ async function commentAbout(req, uid, about) {
   const snap = await db.collection('public_profiles').doc(uid).get(), d = snap.exists ? snap.data() || {} : {};
   return commentsFeature.pickAbout(about, { bio: d.bio, ...profileAnswersForList(d) }, photoLinks(serverOrigin(req), uid, d));
 }
+const birthdays = birthdayFeature.install({ db });
 const badge = badgeFeature.install({
   db, photoKey: photoCheckId, runFaceCheck, cloud: CLOUDINARY ? CLOUDINARY.cloud : '', logAutoAction, sendPushToUser,
   // Every photo on the profile except ones held back for nudity (the same ones sync publishes).

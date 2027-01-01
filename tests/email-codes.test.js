@@ -165,7 +165,7 @@ test('codes switch on only with both Termii settings; voice has a place to go la
 test('sign-up asks for the code before the account is made, and hands back the proof after', () => {
   const js = read('script.js');
   const html = read('index.html');
-  assert.match(html, /id="signupStep8"[\s\S]*id="signupCodeInput"[\s\S]*id="signupCodeResendBtn"/);
+  assert.match(html, /id="signupStep6"[\s\S]*id="signupCodeInput"[\s\S]*id="signupCodeResendBtn"/);
   assert.match(html, /id="emailCodeModal"/);
   const cs = js.slice(js.indexOf('async function completeSignup()'));
   assert.ok(cs.indexOf('startSignupEmailCode(emailLower)') > 0);

@@ -1213,7 +1213,10 @@ async function purgeUserScopedData() {
     const preservedSignup = isSigningUp ? {
       name: currentUser.name,
       age: currentUser.age,
+      birthDate: currentUser.birthDate,
       gender: currentUser.gender,
+      interestedIn: currentUser.interestedIn,
+      intent: currentUser.intent,
       interests: currentUser.interests,
       bio: currentUser.bio,
       location: currentUser.location,
@@ -1257,6 +1260,7 @@ async function ensureCacheOwner(uid) {
   }
   try { localStorage.setItem('hmbs_cache_owner', uid); } catch (_) {}
   window.__currentAuthUid = uid;
+  if (typeof dropDraft === 'function') dropDraft(SIGNUP_DRAFT); // signed in: an unfinished sign-up here is over
   loadFromStorage(uid);
 }
 window.ensureCacheOwner = ensureCacheOwner;
@@ -3025,56 +3029,39 @@ function switchForgotMethod(method) {
 }
 
 // Real-time password strength validation rules
+// Why a new password won't do, or ''. Long enough, mixed, and not one of the first anyone would try.
+const EASY_PASSWORDS = /^(?:pass(?:word|w0rd)|p@ssw(?:o|0)rd|qwerty|iloveyou|welcome|nigeria|lagos|admin|letmein|hookme|abc|god ?is ?good|jesus|blessing)[\d!@#.?*_-]*$/i;
+function passwordProblem(password, theirs = []) {
+  const p = String(password || '');
+  if (p.length < 8) return 'Use 8 or more characters.';
+  if (!/\p{L}/u.test(p) || !/[^\p{L}\s]/u.test(p)) return 'Use letters and at least one number or symbol.';
+  const bare = p.toLowerCase().replace(/[^\p{L}]/gu, '');
+  if (EASY_PASSWORDS.test(p) || /^(.)\1*$/.test(bare) && bare.length > 2) return 'That password is easy to guess. Try another.';
+  if (theirs.some(t => String(t || '').length > 2 && p.toLowerCase().replace(/[\d\W_]+$/, '') === String(t).toLowerCase().replace(/[\d\W_]+$/, ''))) return 'Don’t use your name or email as your password.';
+  return '';
+}
 function evaluatePasswordStrength(password) {
   const pwd = password || '';
   const hasLength = pwd.length >= 8;
-  const hasUpper = /[A-Z]/.test(pwd);
-  const hasNumber = /[0-9]/.test(pwd);
-  const hasSymbol = /[!@#$%^&*()_+\-=\[\]{};':"\\|,.<>\/?~`]/.test(pwd);
-
-  const reqLength = document.getElementById('reqLength');
-  const reqUpper = document.getElementById('reqUpper');
-  const reqNumber = document.getElementById('reqNumber');
-  const reqSymbol = document.getElementById('reqSymbol');
-
-  const updateReq = (el, met, text) => {
+  const hasMix = /\p{L}/u.test(pwd) && /[^\p{L}\s]/u.test(pwd);
+  const updateReq = (id, met, text) => {
+    const el = document.getElementById(id);
     if (!el) return;
     el.classList.toggle('met', met);
     el.innerHTML = `<svg class="i i-sm" aria-hidden="true"><use href="#i-${met ? 'check' : 'circle'}"/></svg><span>${text}</span><span class="sr-only">${met ? ' (met)' : ' (not met yet)'}</span>`;
   };
+  updateReq('reqLength', hasLength, '8 or more characters');
+  updateReq('reqMix', hasMix, 'Letters and a number or symbol');
 
-  updateReq(reqLength, hasLength, '8 or more characters');
-  updateReq(reqUpper, hasUpper, 'An uppercase letter (A-Z)');
-  updateReq(reqNumber, hasNumber, 'A number (0-9)');
-  updateReq(reqSymbol, hasSymbol, 'A symbol (! @ # $ ...)');
-
-  const score = [hasLength, hasUpper, hasNumber, hasSymbol].filter(Boolean).length;
+  const ok = !passwordProblem(pwd);
+  const score = !pwd ? 0 : !ok ? (hasLength || hasMix ? 2 : 1) : pwd.length >= 12 ? 4 : 3;
   const label = document.getElementById('pwStrengthLabel');
   const container = document.getElementById('pwStrengthContainer');
-  const labels = ['Too weak', 'Weak', 'Fair', 'Good', 'Strong'];
-
   // Bars and colours come from CSS via data-score (see css/auth.css).
   if (container) container.dataset.score = String(score);
-  if (label) label.textContent = password ? `Strength: ${labels[score]}` : 'Use 8 or more, with a capital letter, a number and a symbol';
-
-  return score === 4;
+  if (label) label.textContent = pwd ? `Strength: ${['', 'Weak', 'Almost', 'Good', 'Strong'][score]}` : '8 or more characters, with letters and a number or symbol';
+  return ok;
 }
-
-function checkPasswordMatch() {
-  const pwd = document.getElementById('signupPassword')?.value || '';
-  const confirmPwd = document.getElementById('signupConfirmPassword')?.value || '';
-  const feedback = document.getElementById('pwMatchFeedback');
-  if (!feedback) return;
-  if (!confirmPwd) {
-    feedback.style.display = 'none';
-    return;
-  }
-  const ok = pwd === confirmPwd;
-  feedback.style.display = 'flex';
-  feedback.className = ok ? 'field-hint is-ok' : 'field-error';
-  feedback.innerHTML = `<svg class="i i-sm" aria-hidden="true"><use href="#i-${ok ? 'check' : 'x'}"/></svg>${ok ? 'Passwords match' : 'Passwords do not match'}`;
-}
-window.checkPasswordMatch = checkPasswordMatch;
 
 const OFFLINE_SIGN_IN_MESSAGE = 'We can’t connect right now. Check your internet and try again.';
 const WRONG_SIGN_IN_CODES = ['auth/wrong-password', 'auth/user-not-found', 'auth/invalid-credential', 'auth/invalid-login-credentials', 'auth/invalid-email'];
@@ -3153,6 +3140,7 @@ async function handleLogin() {
             const uData = userDoc.data();
             if (uData.name || uData.displayName) currentUser.name = uData.displayName || uData.name;
             if (uData.age) currentUser.age = uData.age;
+            takeBirthday(currentUser, uData);
             if (uData.bio) currentUser.bio = uData.bio;
             if (uData.gender) currentUser.gender = uData.gender;
             if (uData.interests) currentUser.interests = uData.interests;
@@ -3488,6 +3476,7 @@ async function handleGoogleLoginSuccess(user, credential) {
     currentUser.displayName = currentUser.name;
     currentUser.username = docData.username;
     currentUser.age = Math.floor(rawAge);
+    takeBirthday(currentUser, docData);
     currentUser.gender = docData.gender;
     currentUser.bio = docData.bio || '';
     currentUser.interests = Array.isArray(docData.interests) ? docData.interests : [];
@@ -3532,6 +3521,7 @@ async function handleGoogleLoginSuccess(user, credential) {
   currentUser.displayName = safeName;
   currentUser.username = (docData?.username && !docData.username.includes('@')) ? docData.username : '';
   currentUser.age = hasAdultAge ? Math.floor(rawAge) : null;
+  takeBirthday(currentUser, docData);
   currentUser.gender = docData?.gender || '';
   currentUser.bio = docData?.bio || '';
   currentUser.interests = Array.isArray(docData?.interests) ? docData.interests : [];
@@ -3836,6 +3826,94 @@ function togglePasswordVisibility(inputId, btnEl) {
 }
 
 // ==========================================================
+// BIRTHDAYS: typed once as day/month/year. Only the age is ever shown to other people; the server
+// keeps the birthday (webhook-server/birthday.js) and works the age out from it from then on.
+// ==========================================================
+const lagosToday = () => new Date(Date.now() + 60 * 60 * 1000).toISOString().slice(0, 10);
+function ageOn(iso, today = lagosToday()) {
+  const [y, m, d] = String(iso).split('-').map(Number), [Y, M, D] = today.split('-').map(Number);
+  return Y - y - (M < m || (M === m && D < d) ? 1 : 0);
+}
+// "24/8/2001" (or what a phone fills in, "2001-08-24") as 2001-08-24; '' when it isn't a real day.
+function readBirthday(text) {
+  const t = String(text || '').trim();
+  let [, y, m, d] = t.match(/^(\d{4})-(\d{1,2})-(\d{1,2})$/) || [];
+  if (!y) [, d, m, y] = t.match(/^(\d{1,2})[/. -](\d{1,2})[/. -](\d{4})$/) || [];
+  const day = new Date(Date.UTC(+y, m - 1, +d));
+  if (!y || +y < 1900 || day.getUTCMonth() !== m - 1 || day.getUTCDate() !== +d) return '';
+  const iso = day.toISOString().slice(0, 10);
+  return iso <= lagosToday() ? iso : '';
+}
+const birthdayText = (iso) => (iso ? String(iso).split('-').reverse().join('/') : '');
+const birthdayWords = (iso) => new Date(iso + 'T12:00:00Z').toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC' });
+// Puts the slashes in as they type, and says the day back in words so a slip is seen.
+function typeBirthday(input) {
+  const filled = /^\d{4}-\d{2}-\d{2}$/.test(input.value) ? birthdayText(readBirthday(input.value)) : '';
+  if (filled) input.value = filled;
+  else if (input.selectionStart === null || input.selectionStart === input.value.length) {
+    const typed = input.value.replace(/[. -]/g, '/').replace(/^(\d)\//, '0$1/').replace(/^(\d\d\/)(\d)\//, '$10$2/').replace(/\D/g, '').slice(0, 8);
+    input.value = [typed.slice(0, 2), typed.slice(2, 4), typed.slice(4)].filter(Boolean).join('/');
+  }
+  const hint = document.getElementById(input.id + 'Hint'), iso = readBirthday(input.value);
+  if (!hint) return;
+  if (hint._usual === undefined) hint._usual = hint.textContent;
+  const age = iso ? ageOn(iso) : 0;
+  hint.textContent = !iso ? hint._usual : age >= 18 && age <= 100 ? `${birthdayWords(iso)}. Your profile shows ${age}, never your birthday.` : `${birthdayWords(iso)}.`;
+}
+window.typeBirthday = typeBirthday;
+// Someone who said they are under 18 isn't asked again on this phone until they are.
+const TOO_YOUNG = 'Hook Me by Sam is only for people aged 18 and over, so you can’t join yet.';
+let _adultOn = '';
+function tooYoungHere() {
+  try { _adultOn = localStorage.getItem('hmbs_adult_on') || _adultOn; } catch (_) {}
+  return _adultOn > lagosToday();
+}
+// True when this birthday can't be used: `say` gets the reason. Under 18, they are asked once if the
+// date is right (a mistyped year happens), and a yes is remembered.
+function birthdayTurnedAway(iso, say) {
+  if (tooYoungHere()) { say(TOO_YOUNG); return true; }
+  if (!iso) { say('Enter your birthday as day, month and year, like 24/08/2001.'); return true; }
+  const age = ageOn(iso);
+  if (age > 100 || age < 5) { say('Check the year of your birthday.'); return true; }
+  if (age >= 18) return false;
+  confirmDialog({ title: `Is ${birthdayWords(iso)} your birthday?`, confirmLabel: 'Yes, it is', cancelLabel: 'Change it' }).then(yes => {
+    if (!yes) { say('Change your birthday, then carry on.'); return; }
+    _adultOn = `${Number(iso.slice(0, 4)) + 18}${iso.slice(4)}`;
+    try { localStorage.setItem('hmbs_adult_on', _adultOn); } catch (_) {}
+    say(TOO_YOUNG);
+  });
+  return true;
+}
+// Their account's birthday and age. An account from before birthdays were asked for has only an age,
+// and keeps it.
+function takeBirthday(target, data) {
+  target.birthDate = readBirthday(data?.birthDate);
+  target.birthdayFixed = data?.birthdayFixed === true;
+  const age = target.birthDate ? ageOn(target.birthDate) : 0;
+  if (age >= 18) target.age = age;
+}
+window.takeBirthday = takeBirthday;
+
+// What was typed in an unfinished sign-up, kept on this phone for a week. Never the password.
+// Photos are kept apart: a full phone may have no room for them, and the words still stay.
+const DRAFT_DAYS = 7;
+function saveDraft(key, data, photos) {
+  try { localStorage.setItem(key, JSON.stringify({ ...data, at: Date.now() })); } catch (_) {}
+  if (!photos) return;
+  try { localStorage.setItem(key + '_photos', JSON.stringify(photos)); } catch (_) { try { localStorage.removeItem(key + '_photos'); } catch (e) {} }
+}
+function readDraft(key) {
+  try {
+    const d = JSON.parse(localStorage.getItem(key) || 'null');
+    if (!d || !(Date.now() - d.at < DRAFT_DAYS * 24 * 60 * 60 * 1000)) { dropDraft(key); return null; }
+    let photos = [];
+    try { photos = JSON.parse(localStorage.getItem(key + '_photos') || '[]'); } catch (_) {}
+    return { ...d, photos: Array.isArray(photos) ? photos : [] };
+  } catch (_) { return null; }
+}
+function dropDraft(key) { try { localStorage.removeItem(key); localStorage.removeItem(key + '_photos'); } catch (_) {} }
+
+// ==========================================================
 // AUTH — SIGN UP
 // ==========================================================
 
@@ -3845,24 +3923,84 @@ function setLoginView(view) {
   const el = document.getElementById('loginScreen');
   if (!el) return;
   el.dataset.view = view === 'signin' ? 'signin' : 'start';
+  const start = document.getElementById('startSignupBtn');
+  if (start) start.textContent = readDraft(SIGNUP_DRAFT) ? 'Carry on signing up' : 'Create an account';
   el.scrollTop = 0;
 }
 function knownOnThisPhone() {
   try { return Boolean(localStorage.getItem('hmbs_remember_email')) || getRegisteredUsers().length > 0; } catch (_) { return false; }
 }
 window.setLoginView = setLoginView;
-document.addEventListener('DOMContentLoaded', () => { if (knownOnThisPhone()) setLoginView('signin'); });
+document.addEventListener('DOMContentLoaded', () => { setLoginView(knownOnThisPhone() && !readDraft(SIGNUP_DRAFT) ? 'signin' : 'start'); });
 
-// Email sign-up has the same steps as the welcome steps after a Google sign-in (name, who, photos,
-// goal, interests, bio), then the login, then the emailed code when codes are on.
-const SIGNUP_LOGIN = 7;
-const SIGNUP_CODE = 8; // belongs to the login step, so it adds no number of its own
+// Email sign-up has the same steps as the welcome steps after a Google sign-in (name, who and why,
+// photos, interests and bio), then the login, then the emailed code when codes are on.
+const SIGNUP_LOGIN = 5;
+const SIGNUP_CODE = 6; // belongs to the login step, so it adds no number of its own
+const SIGNUP_DRAFT = 'hmbs_signup_draft';
+const SIGNUP_TYPED = ['signupName', 'signupUsername', 'signupBirthday', 'signupBio', 'signupLocation', 'signupEmail'];
 
 function goToSignup() {
   appState.signupStep = 1;
   showScreen('signup');
+  restoreSignup();
   renderSignupStep();
 }
+
+function keepSignup(withPhotos = false) {
+  if (!(appState.signupStep > 0) || !document.getElementById('signupScreen')?.classList.contains('active')) return;
+  const typed = Object.fromEntries(SIGNUP_TYPED.map(id => [id, (document.getElementById(id)?.value || '').trim()]));
+  if (!typed.signupName && !appState.signupGender) return; // nothing worth keeping yet
+  saveDraft(SIGNUP_DRAFT, { typed, step: Math.min(appState.signupStep, SIGNUP_LOGIN), username: appState.signupUsername || '',
+    gender: appState.signupGender || '', meet: appState.signupInterestedIn || '', intent: appState.signupIntent || '', interests: appState.signupInterests || [] },
+    withPhotos ? window._signupPhotos : null);
+}
+window.addEventListener('pagehide', () => keepSignup());
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') keepSignup(); });
+
+// The app was closed half-way: the answers come back, and they carry on at the same step.
+function restoreSignup() {
+  const again = document.getElementById('signupRestart');
+  const name = document.getElementById('signupName');
+  const d = name && !name.value ? readDraft(SIGNUP_DRAFT) : null; // answers still on the page are newer
+  if (again) again.hidden = !d;
+  if (!d || !d.typed) return;
+  for (const id of SIGNUP_TYPED) { const el = document.getElementById(id); if (el && typeof d.typed[id] === 'string') el.value = d.typed[id]; }
+  const birthday = document.getElementById('signupBirthday');
+  if (birthday && birthday.value) typeBirthday(birthday);
+  const press = (sel, test) => [...document.querySelectorAll('#signupScreen ' + sel)].find(test)?.click();
+  if (d.gender) press('.gender-option', b => b.getAttribute('onclick').includes(`'${d.gender}'`));
+  if (d.meet) press('.meet-option', b => b.dataset.val === d.meet);
+  if (d.intent) press('.signup-intent-pill', b => b.dataset.intent === d.intent);
+  for (const tag of (Array.isArray(d.interests) ? d.interests : [])) if (!appState.signupInterests.includes(tag)) press('.interest-tags-grid button', b => b.getAttribute('onclick').includes(`'${tag}'`));
+  window._signupPhotos = [0, 1, 2, 3, 4, 5].map(i => (/^data:image\//.test(d.photos[i] || '') ? d.photos[i] : null));
+  window._signupPhotos.forEach((src, i) => { if (src) _renderSignupPhotoSlot(i, src); });
+  const born = readBirthday(d.typed.signupBirthday);
+  Object.assign(currentUser, { name: d.typed.signupName, birthDate: born, age: born ? ageOn(born) : null, gender: d.gender, interestedIn: d.meet, intent: d.intent,
+    interests: [...appState.signupInterests], bio: d.typed.signupBio, location: d.typed.signupLocation, image: window._signupPhotos[0], avatar: window._signupPhotos[0] });
+  appState.signupUsername = cleanUsernameTyping(d.username);
+  // Back to the first step that still needs something.
+  const need = !(currentUser.age >= 18) || tooYoungHere() || !currentUser.name || !appState.signupUsername ? 1
+    : !(d.gender && d.meet && d.intent) ? 2 : !currentUser.image ? 3 : SIGNUP_LOGIN;
+  appState.signupStep = Math.max(1, Math.min(Number(d.step) || 1, need));
+}
+function restartSignup() {
+  dropDraft(SIGNUP_DRAFT);
+  for (const id of SIGNUP_TYPED) { const el = document.getElementById(id); if (el) el.value = ''; }
+  document.querySelectorAll('#signupScreen .photo-slot-remove').forEach(b => b.click());
+  document.querySelectorAll('#signupScreen .interest-tags-grid .selected').forEach(b => b.click());
+  document.querySelectorAll('#signupScreen [role="radio"]').forEach(b => { b.classList.remove('selected'); b.setAttribute('aria-checked', 'false'); });
+  const birthday = document.getElementById('signupBirthday');
+  if (birthday) typeBirthday(birthday);
+  Object.assign(appState, { signupStep: 1, signupGender: '', signupInterestedIn: '', signupIntent: '', signupUsername: '' });
+  Object.assign(currentUser, { name: '', birthDate: '', age: null, gender: '', interestedIn: '', intent: '', bio: '', location: '' });
+  const again = document.getElementById('signupRestart');
+  if (again) again.hidden = true;
+  dropDraft(SIGNUP_DRAFT);
+  renderSignupStep();
+  document.getElementById('signupName')?.focus();
+}
+window.restartSignup = restartSignup;
 
 function goToLogin(view) {
   showScreen('login');
@@ -3967,14 +4105,15 @@ function renderSignupStep() {
   const screen = document.getElementById('signupScreen');
   if (screen) screen.scrollTop = 0;
   if (step === 1) wireSignupUsername();
-  if (step === 6) renderSignupCard();
+  if (step === 4) renderSignupCard();
+  keepSignup();
   // Screen readers hear a new step. Only when it changed: the same step drawn again (codes switched
   // on, a wrong code) never takes the cursor out of the box someone is typing in.
   if (step > 1 && renderSignupStep.shown !== step) document.getElementById('signupTitle' + step)?.focus({ preventScroll: true });
   renderSignupStep.shown = step;
 }
 
-// The bio step shows the finished card, and the words land on it as they are typed.
+// The last profile step shows the finished card, and the words land on it as they are typed.
 function renderSignupCard() {
   const box = document.getElementById('signupCard');
   if (!box) return;
@@ -3982,6 +4121,7 @@ function renderSignupCard() {
   if (!box._wired) {
     box._wired = true;
     ['signupBio', 'signupLocation'].forEach(id => document.getElementById(id)?.addEventListener('input', renderSignupCard));
+    document.querySelector('#signupScreen .interest-tags-grid')?.addEventListener('click', renderSignupCard);
   }
   fillCardPreview(box, {
     name: currentUser.name, age: currentUser.age, bio: val('signupBio'), location: val('signupLocation'),
@@ -4004,8 +4144,8 @@ function wireSignupUsername() {
   const nameInput = document.getElementById('signupName');
   if (nameInput && !nameInput._usernameHook) {
     nameInput._usernameHook = true;
-    // Fresh suggestions when they finish typing their name (only while no username is typed).
-    nameInput.addEventListener('change', () => window._signupUsernameCtl?.refreshSuggestions());
+    // A free username is picked for them when they finish typing their name (unless they typed one).
+    nameInput.addEventListener('change', () => window._signupUsernameCtl?.nameChanged());
   }
 }
 window.wireSignupUsername = wireSignupUsername;
@@ -4054,7 +4194,7 @@ function nextSignupStep() {
 
   if (appState.signupStep === 1) {
     const name = document.getElementById('signupName').value.trim();
-    const age = parseInt(document.getElementById('signupAge').value);
+    const born = readBirthday(document.getElementById('signupBirthday').value);
     if (!name || name.length < 2) {
       _formFieldError(errorEl, 'Enter your first name (at least 2 letters).', 'signupName');
       return;
@@ -4063,17 +4203,12 @@ function nextSignupStep() {
       _formFieldError(errorEl, 'Use your own name. Names like ours are kept for the app.', 'signupName');
       return;
     }
-    if (isNaN(age) || age < 18 || age > 99) {
-      _formFieldError(errorEl, 'Enter an age from 18 to 99.', 'signupAge');
-      return;
-    }
-    // The username: picked here, checked live, saved by the server once the account exists.
+    if (birthdayTurnedAway(born, why => _formFieldError(errorEl, why, 'signupBirthday'))) return;
+    // The username: checked live, saved by the server once the account exists. Left empty, one is
+    // made from their name.
     const unameCtl = window._signupUsernameCtl;
+    if (unameCtl && !cleanUsernameTyping(document.getElementById('signupUsername')?.value)) unameCtl.pickOne(name);
     const uname = cleanUsernameTyping(document.getElementById('signupUsername')?.value);
-    if (!uname) {
-      _formFieldError(errorEl, 'Choose a username. Tap one of the suggestions, or type your own.', 'signupUsername');
-      return;
-    }
     if (!/^[a-z0-9_]{3,30}$/.test(uname)) {
       _formFieldError(errorEl, 'Use 3 to 30 letters, numbers or underscores for your username.', 'signupUsername');
       return;
@@ -4093,7 +4228,8 @@ function nextSignupStep() {
     }
     appState.signupUsername = uname;
     currentUser.name = name;
-    currentUser.age = age;
+    currentUser.birthDate = born;
+    currentUser.age = ageOn(born);
   }
 
   if (appState.signupStep === 2) {
@@ -4105,8 +4241,13 @@ function nextSignupStep() {
       _formFieldError(errorEl, 'Choose who you want to meet.', document.getElementById('signupMeetLabel'));
       return;
     }
+    if (!appState.signupIntent) {
+      _formFieldError(errorEl, 'Choose what you’re looking for.', 'signupIntentGrid');
+      return;
+    }
     currentUser.interestedIn = appState.signupInterestedIn;
     currentUser.gender = appState.signupGender;
+    currentUser.intent = appState.signupIntent;
   }
 
   if (appState.signupStep === 3 && !currentUser.image && !currentUser.avatar) {
@@ -4115,27 +4256,10 @@ function nextSignupStep() {
   }
 
   if (appState.signupStep === 4) {
-    if (!appState.signupIntent) {
-      _formFieldError(errorEl, 'Choose what you’re looking for.', 'signupIntentGrid');
-      return;
-    }
-    currentUser.intent = appState.signupIntent;
-  }
-
-  if (appState.signupStep === 5) {
+    // All optional: a blank answer stays blank rather than becoming something they didn't say.
     currentUser.interests = [...appState.signupInterests];
-  }
-
-  if (appState.signupStep === 6) {
-    const bio = document.getElementById('signupBio').value.trim();
-    const location = document.getElementById('signupLocation').value.trim();
-    if (!bio || bio.length < 10) {
-      _formFieldError(errorEl, 'Write a short bio of at least 10 characters.', 'signupBio');
-      return;
-    }
-    currentUser.bio = bio;
-    // Location is optional: a blank answer stays blank rather than becoming Lagos.
-    currentUser.location = location;
+    currentUser.bio = document.getElementById('signupBio').value.trim();
+    currentUser.location = document.getElementById('signupLocation').value.trim();
     if (typeof calculateProfileCompleteness === 'function') {
       calculateProfileCompleteness();
     }
@@ -4274,6 +4398,24 @@ function setupUsernameField({ inputId, statusId, suggestId, getName, getOwn }) {
     render();
   };
   ctl.check = check;
+  // Puts a free username in an empty box: the server's first suggestion, or one made here.
+  ctl.pickOne = (name) => {
+    const free = ctl.suggestions[0];
+    input.value = ctl.picked = free || makeStarterUsername(name);
+    ctl.value = input.value;
+    ctl.state = free ? 'free' : 'checking';
+    ctl.suggestions = ctl.suggestions.slice(1);
+    render();
+    if (!free) check(true);
+  };
+  // Their name changed: a username picked for the old name makes way; one they typed stays.
+  ctl.nameChanged = async () => {
+    if (ctl.picked && input.value === ctl.picked) input.value = ctl.value = '';
+    if (cleanUsernameTyping(input.value)) return;
+    ctl.state = 'empty';
+    await fetchSuggestions();
+    if (!input.value && ctl.suggestions.length && document.activeElement !== input) ctl.pickOne();
+  };
   ctl.refreshSuggestions = () => { if (!cleanUsernameTyping(input.value)) fetchSuggestions(); };
   // Waits for the answer about what's in the box (used when the person presses Continue).
   ctl.settle = async () => {
@@ -4609,8 +4751,9 @@ async function completeSignup() {
   if (phone.startsWith('0')) phone = phone.slice(1);
   const password = document.getElementById('signupPassword')?.value || '';
   const errorEl = document.getElementById('signupError' + SIGNUP_LOGIN);
-  const signupAge = Number(currentUser?.age);
-  if (!Number.isFinite(signupAge) || signupAge < 18 || signupAge > 100) {
+  const born = readBirthday(currentUser?.birthDate);
+  const signupAge = born ? ageOn(born) : 0;
+  if (signupAge < 18 || signupAge > 100 || tooYoungHere()) {
     if (errorEl) errorEl.textContent = 'You must be 18 or older to join.';
     return;
   }
@@ -4637,15 +4780,10 @@ async function completeSignup() {
     return;
   }
 
-  const isStrong = evaluatePasswordStrength(password);
-  if (!isStrong) {
-    _formFieldError(errorEl, 'Use 8+ characters with a capital letter, a number and a symbol.', 'signupPassword');
-    return;
-  }
-
-  const confirmPassword = document.getElementById('signupConfirmPassword')?.value || '';
-  if (password !== confirmPassword) {
-    _formFieldError(errorEl, 'The two passwords don’t match. Type the same password in both boxes.', 'signupConfirmPassword');
+  evaluatePasswordStrength(password);
+  const weak = passwordProblem(password, [email, usernamePart, currentUser.name, appState.signupUsername]);
+  if (weak) {
+    _formFieldError(errorEl, weak, 'signupPassword');
     return;
   }
 
@@ -4691,7 +4829,6 @@ async function completeSignup() {
   }
 
   const signupName = (currentUser.name || document.getElementById('signupName')?.value || '').trim();
-  const finalSignupAge = (Number.isFinite(signupAge) && signupAge >= 18) ? signupAge : (parseInt(document.getElementById('signupAge')?.value) || 18);
   const signupGender = currentUser.gender || appState.signupGender || '';
   const signupInterests = [...(currentUser.interests || appState.signupInterests || [])];
   const signupBio = (currentUser.bio || document.getElementById('signupBio')?.value || '').trim();
@@ -4718,7 +4855,8 @@ async function completeSignup() {
       console.warn("Signup error code:", err.code, err.message);
       const msgs = {
         'auth/email-already-in-use': 'An account with this email address already exists. Sign in instead.',
-        'auth/weak-password': 'Password is too weak. Please use at least 8 characters with uppercase, numbers, and symbols.',
+        'auth/weak-password': 'That password is easy to guess. Try a longer one.',
+        'auth/password-does-not-meet-requirements': 'Add a capital letter, a number and a symbol to your password.',
         'auth/invalid-email': 'Please enter a valid, real email address.',
         'auth/network-request-failed': 'Connection problem. Check your internet and try again.'
       };
@@ -4736,7 +4874,8 @@ async function completeSignup() {
     currentUser.id = user.uid;
     currentUser.name = userName;
     currentUser.displayName = userName;
-    currentUser.age = finalSignupAge;
+    currentUser.age = signupAge;
+    currentUser.birthDate = born;
     currentUser.gender = signupGender;
     currentUser.bio = signupBio;
     currentUser.interests = signupInterests;
@@ -4757,7 +4896,8 @@ async function completeSignup() {
       displayName: userName,
       // The username is saved by the server (claimSignupUsername below), which keeps every
       // username unique. The app can't write it to the account itself.
-      age: finalSignupAge,
+      age: signupAge,
+      birthDate: born,
       bio: signupBio,
       gender: signupGender,
       interests: signupInterests,
@@ -4819,8 +4959,10 @@ async function completeSignup() {
     await Promise.all([publish, phoneSave, usernameSave]);
 
     // Firebase Auth owns the credentials. Never keep a (base64 = recoverable) copy of the password in the browser.
+    dropDraft(SIGNUP_DRAFT);
+    const { birthDate, ...known } = profileData; // the birthday stays with the account
     saveRegisteredUser({
-      ...profileData,
+      ...known,
       email: email.toLowerCase(),
       phone: phone,
       uid: user.uid,
@@ -16844,7 +16986,12 @@ function fillEditProfileForm(u = currentUser || {}) {
   const life = (u.lifestyle && typeof u.lifestyle === 'object') ? u.lifestyle : {};
   const age = Number(u.age);
   set('editName', u.name || u.displayName || '');
-  set('editAge', Number.isFinite(age) && age >= 18 ? age : '');
+  set('editBirthday', birthdayText(u.birthDate));
+  const birthday = document.getElementById('editBirthday'), hint = document.getElementById('editBirthdayHint');
+  if (birthday) birthday.readOnly = u.birthdayFixed === true;
+  if (hint) hint.textContent = hint._usual = u.birthdayFixed === true ? `Your profile shows ${age}. To change your birthday again, contact us.`
+    : u.birthDate ? `Your profile shows ${age}. You can correct your birthday once.`
+      : age >= 18 ? `Your profile shows ${Math.floor(age)}. Add your birthday and your age stays right.` : 'You must be 18 or older. Only your age shows.';
   set('editGender', u.gender || '');
   set('editLocation', String(u.location || '').replace(/^[📍\s]+/, '').trim());
   set('editBio', String(u.bio || '').trim());
@@ -17381,7 +17528,7 @@ async function handleSignupPhotoUpload(event) {
   if (await rejectIfAiPhoto(file, event.target)) return;
 
   try {
-    const dataUrl = await profilePhotoFrom(file, { name: document.getElementById('signupName')?.value, age: document.getElementById('signupAge')?.value });
+    const dataUrl = await profilePhotoFrom(file, { name: document.getElementById('signupName')?.value, age: currentUser.age });
     if (!dataUrl) return;
     window._signupPhotos[_activePhotoSlot] = dataUrl;
 
@@ -17393,6 +17540,7 @@ async function handleSignupPhotoUpload(event) {
 
     // Update the slot UI
     _renderSignupPhotoSlot(_activePhotoSlot, dataUrl);
+    keepSignup(true);
 
     const errEl = document.getElementById('signupError3');
     if (errEl) errEl.textContent = '';
@@ -17431,6 +17579,7 @@ function _renderSignupPhotoSlot(slotIndex, dataUrl) {
         : '<svg class="i" aria-hidden="true"><use href="#i-plus"/></svg>';
       removeBtn.remove();
       if (slotIndex === 0) { currentUser.image = null; currentUser.avatar = null; }
+      keepSignup(true);
     };
     slotEl.appendChild(removeBtn);
   }
@@ -17439,24 +17588,28 @@ function _renderSignupPhotoSlot(slotIndex, dataUrl) {
 function saveProfile() {
   const val = (id) => (document.getElementById(id)?.value || '').trim();
   const name = val('editName');
-  const age = parseInt(val('editAge'), 10);
+  const typedBirthday = val('editBirthday');
+  const born = readBirthday(typedBirthday);
   const bio = val('editBio');
   const errEl = document.getElementById('editProfileError');
   const setErr = (msg, fieldId) => {
     if (errEl) errEl.textContent = msg;
-    ['editName', 'editAge', 'editBio'].forEach(id => document.getElementById(id)?.removeAttribute('aria-invalid'));
+    ['editName', 'editBirthday', 'editBio'].forEach(id => document.getElementById(id)?.removeAttribute('aria-invalid'));
     const f = document.getElementById(fieldId);
     if (f) { f.setAttribute('aria-invalid', 'true'); f.focus(); }
   };
 
   if (!name) return setErr('Enter your name.', 'editName');
   if (nameLooksLikeTheApp(name)) return setErr('Use your own name. Names like ours are kept for the app.', 'editName');
-  if (!Number.isFinite(age) || age < 18 || age > 80) return setErr('Enter an age between 18 and 80.', 'editAge');
-  if (!bio) return setErr('Write a short bio.', 'editBio');
+  // Someone who joined with only an age can leave the birthday empty: their age stays as it is.
+  const keepsAge = !typedBirthday && !currentUser.birthDate && Number(currentUser.age) >= 18;
+  if (!born && !keepsAge) return setErr('Enter your birthday as day, month and year, like 24/08/2001.', 'editBirthday');
+  if (born && ageOn(born) < 18) return setErr('Hook Me by Sam is only for people aged 18 and over. Check your birthday.', 'editBirthday');
+  if (born && ageOn(born) > 100) return setErr('Check the year of your birthday.', 'editBirthday');
   setErr('', '');
 
   currentUser.name = name;
-  currentUser.age = age;
+  if (born) { currentUser.birthDate = born; currentUser.age = ageOn(born); }
   currentUser.bio = bio;
   currentUser.location = val('editLocation');
   const editGenderVal = val('editGender');
@@ -17484,6 +17637,7 @@ function saveProfile() {
       name: currentUser.name,
       displayName: currentUser.name,
       age: currentUser.age,
+      ...(born ? { birthDate: born } : {}),
       gender: currentUser.gender || '',
       bio: currentUser.bio,
       location: currentUser.location,
@@ -22494,20 +22648,19 @@ async function submitForgotPassword() {
 
   if (typeof fbAuth !== 'undefined' && fbAuth) {
     try {
-      await fbAuth.sendPasswordResetEmail(email);
-      showToast('Password reset email sent! Check your inbox and spam folder.', 'info');
+      // Whether an address has an account is nobody else's business, so the answer is always the same.
+      await fbAuth.sendPasswordResetEmail(email).catch(err => { if (err.code !== 'auth/user-not-found') throw err; });
+      showToast('If that email has an account, a reset link is on its way. Check your spam folder too.', 'info', 6000);
       closeForgotPasswordModal();
     } catch (err) {
       console.warn("Forgot password error:", err.code, err.message);
       let msg = 'Could not send reset email. Please try again.';
-      if (err.code === 'auth/user-not-found') {
-        msg = 'No account found with this email. Please check spelling or sign up.';
-      } else if (err.code === 'auth/invalid-email') {
+      if (err.code === 'auth/invalid-email') {
         msg = 'Invalid email address format.';
       } else if (err.code === 'auth/too-many-requests') {
         msg = 'Too many requests. Please wait a few minutes before trying again.';
-      } else if (err.message) {
-        msg = err.message;
+      } else if (err.code === 'auth/network-request-failed') {
+        msg = 'Connection problem. Check your internet and try again.';
       }
       if (errEl) errEl.textContent = msg;
     }
@@ -22518,7 +22671,7 @@ async function submitForgotPassword() {
     showToast('Cannot connect to authentication service right now.', 'error');
   }
 
-  if (btn) { btn.disabled = false; btn.textContent = 'Send Reset Email'; }
+  if (btn) { btn.disabled = false; btn.textContent = 'Send reset link'; }
 }
 
 let _fpPhoneOtpSent = false;
@@ -23589,15 +23742,17 @@ window.loadProfilesForDiscovery = async function() {
 };
 
 // ==========================================================
-// ONBOARDING WIZARD: 5 steps for a new account. Nothing is pre-selected and
-// only what the person chose is saved.
+// ONBOARDING WIZARD: 4 steps for a new account. Nothing is pre-selected and
+// only what the person chose is saved. Closed half-way, it opens at the same step.
 // ==========================================================
-const OB_STEPS = 6; // 1 name, 2 you, 3 photos, 4 goal, 5 interests, 6 bio
+const OB_STEPS = 4; // 1 name and birthday, 2 you and your goal, 3 photos, 4 interests and bio
+const OB_DRAFT = 'hmbs_welcome_draft';
 const _obState = {
   currentStep: 1,
   name: '',
   username: '',
   age: '',
+  birthday: '',
   gender: '',
   interestedIn: '',
   intent: '',
@@ -23605,6 +23760,15 @@ const _obState = {
   bio: '',
   photos: []
 };
+function keepWelcome(withPhotos = false) {
+  const uid = (typeof fbAuth !== 'undefined' && fbAuth?.currentUser?.uid) || '';
+  if (!uid || document.getElementById('onboardingWizard')?.style.display !== 'flex') return;
+  const val = (id) => (document.getElementById(id)?.value || '').trim();
+  const { gender, interestedIn, intent, interests, currentStep, photos } = _obState;
+  saveDraft(OB_DRAFT, { uid, gender, interestedIn, intent, interests, currentStep, name: val('obNameInput'), username: val('obUsernameInput'), birthday: val('obBirthday'), bio: val('obBioInput') }, withPhotos ? photos : null);
+}
+window.addEventListener('pagehide', () => keepWelcome());
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') keepWelcome(); });
 
 // Photos in the welcome steps (accounts made with Google never had this step).
 function renderObPhotos() {
@@ -23630,6 +23794,7 @@ async function handleObPhoto(event) {
     if (!small) return;
     _obState.photos[Math.min(_obState.slot || 0, _obState.photos.length)] = small; // no gaps
     renderObPhotos();
+    keepWelcome(true);
     const err = document.getElementById('obPhotoError');
     if (err) err.textContent = '';
   } catch (_) { showToast('We couldn’t open that photo. Try another one.', 'error'); }
@@ -23654,7 +23819,16 @@ function showOnboardingWizard(prefillName) {
   _obState.intent = curUser.intent || '';
   _obState.interests = Array.isArray(curUser.interests) ? [...curUser.interests] : [];
   _obState.bio = curUser.bio || '';
+  _obState.birthday = birthdayText(curUser.birthDate);
   _obState.photos = (Array.isArray(curUser.photos) && curUser.photos.filter(Boolean).length ? curUser.photos.filter(Boolean) : [curUser.image || curUser.avatar].filter(Boolean)).slice(0, 6);
+  // What this same person had answered before the app was closed.
+  const kept = readDraft(OB_DRAFT);
+  const mine = kept && kept.uid === (typeof fbAuth !== 'undefined' && fbAuth?.currentUser?.uid) ? kept : null;
+  if (mine) {
+    for (const k of ['name', 'username', 'birthday', 'gender', 'interestedIn', 'intent', 'bio']) if (mine[k]) _obState[k] = mine[k];
+    if (Array.isArray(mine.interests) && mine.interests.length) _obState.interests = mine.interests;
+    if (mine.photos.length) _obState.photos = mine.photos.filter(Boolean).slice(0, 6);
+  }
   renderObPhotos();
 
   const nameInput = document.getElementById('obNameInput');
@@ -23673,10 +23847,11 @@ function showOnboardingWizard(prefillName) {
   const obName = document.getElementById('obNameInput');
   if (obName && !obName._usernameHook) {
     obName._usernameHook = true;
-    obName.addEventListener('change', () => window._obUsernameCtl?.refreshSuggestions());
+    obName.addEventListener('change', () => window._obUsernameCtl?.nameChanged());
   }
-  const ageInput = document.getElementById('obAgeInput');
-  if (ageInput) ageInput.value = _obState.age;
+  if (!_obState.username) window._obUsernameCtl.nameChanged?.();
+  const birthdayInput = document.getElementById('obBirthday');
+  if (birthdayInput) { birthdayInput.value = _obState.birthday; birthdayInput.readOnly = curUser.birthdayFixed === true; typeBirthday(birthdayInput); }
   const bioInput = document.getElementById('obBioInput');
   if (bioInput) {
     bioInput.value = _obState.bio;
@@ -23731,22 +23906,20 @@ function showOnboardingWizard(prefillName) {
   // If existing user is completing their profile:
   const obTitle = document.getElementById('obTitle');
   const obSub = document.querySelector('#obStep1 .wiz-sub');
-  if (targetName && (!targetAge || !_obState.gender || !_obState.username)) {
-    if (obTitle) obTitle.textContent = `Good to have you, ${String(targetName).trim().split(/\s+/)[0]}`;
-    if (obSub) obSub.textContent = 'Six quick steps, about two minutes.';
-  } else {
-    if (obTitle) obTitle.textContent = 'What should we call you?';
-    if (obSub) obSub.textContent = 'Six quick steps, about two minutes.';
-  }
+  if (obTitle) obTitle.textContent = targetName && (!targetAge || !_obState.gender || !_obState.username)
+    ? `Good to have you, ${String(targetName).trim().split(/\s+/)[0]}` : 'What should we call you?';
+  if (obSub) obSub.textContent = mine ? 'We kept your answers, so carry on where you stopped.' : 'Four quick steps.';
 
-  _obState.currentStep = 1;
+  // Back to where they stopped, if what comes before it is all there.
+  const born = readBirthday(_obState.birthday);
+  const firstDone = _obState.name && _obState.savedUsername && (born ? ageOn(born) >= 18 : targetAge) && !tooYoungHere();
+  if (firstDone && born) { _obState.birthDate = born; _obState.age = ageOn(born); }
+  const need = !mine || !firstDone ? 1 : !_obState.gender ? 2 : !_obState.photos.length ? 3 : OB_STEPS;
+  _obState.currentStep = Math.max(1, Math.min(Number(mine?.currentStep) || 1, need));
   wiz.style.display = 'flex';
-  _obShowStep(1);
+  _obShowStep(_obState.currentStep);
 
-  let focusTarget = '#obNameInput';
-  if (targetName && !_obState.username) focusTarget = '#obUsernameInput';
-  else if (targetName && _obState.username && !targetAge) focusTarget = '#obAgeInput';
-  else if (targetName && !targetAge) focusTarget = '#obAgeInput';
+  const focusTarget = _obState.currentStep > 1 ? `#obTitle${_obState.currentStep}` : targetName && !targetAge ? '#obBirthday' : '#obNameInput';
   dialogOpened(wiz, { focus: focusTarget });
 
   if (bioInput && !bioInput._counterBound) {
@@ -23775,7 +23948,7 @@ function renderObCard() {
   if (!box) return;
   const val = (id) => (document.getElementById(id)?.value || '').trim();
   fillCardPreview(box, {
-    name: val('obNameInput') || _obState.name, age: val('obAgeInput') || _obState.age, bio: val('obBioInput'),
+    name: val('obNameInput') || _obState.name, age: _obState.age, bio: val('obBioInput'),
     location: currentUser.location, intent: _obState.intent, photos: _obState.photos, interests: _obState.interests,
   });
 }
@@ -23797,8 +23970,6 @@ function _obShowStep(stepNum) {
   if (fill) fill.style.width = (stepNum / OB_STEPS * 100) + '%';
   document.getElementById('obProgress')?.setAttribute('aria-valuenow', String(stepNum));
 
-  const skipBtn = document.getElementById('obSkipBtn');
-  if (skipBtn) skipBtn.style.visibility = stepNum > 3 && stepNum < OB_STEPS ? 'visible' : 'hidden'; // the first three are needed
   const backBtn = document.getElementById('obBackBtn');
   if (backBtn) backBtn.style.visibility = stepNum > 1 ? 'visible' : 'hidden';
   const nextBtn = document.getElementById('obNextBtn');
@@ -23806,6 +23977,7 @@ function _obShowStep(stepNum) {
 
   document.querySelector('#onboardingWizard .wiz-scroll')?.scrollTo(0, 0);
   _obState.currentStep = stepNum;
+  keepWelcome();
   if (stepNum === OB_STEPS) { document.getElementById('obCard')?.replaceChildren(); renderObCard(); }
   const heading = target?.querySelector('h1');
   if (heading) { heading.setAttribute('tabindex', '-1'); if (stepNum > 1) heading.focus({ preventScroll: true }); }
@@ -23858,6 +24030,7 @@ function toggleObInterest(el) {
   else _obState.interests = _obState.interests.filter(i => i !== label);
   const countEl = document.getElementById('obInterestCount');
   if (countEl) countEl.textContent = `${_obState.interests.length} of 5 selected`;
+  renderObCard();
 }
 window.toggleObInterest = toggleObInterest;
 
@@ -23877,13 +24050,15 @@ function obNext(fromStep) {
   if (fromStep === 1) {
     const nameInput = document.getElementById('obNameInput');
     const usernameInput = document.getElementById('obUsernameInput');
-    const ageInput  = document.getElementById('obAgeInput');
+    const birthdayInput = document.getElementById('obBirthday');
     const name = (nameInput?.value || '').trim();
+    if (usernameInput && !cleanUsernameTyping(usernameInput.value) && name) window._obUsernameCtl?.pickOne?.(name);
     const rawUsername = (usernameInput?.value || '').trim().toLowerCase().replace(/^@/, '');
-    const age  = parseInt(ageInput?.value || '0', 10);
+    const typedBirthday = (birthdayInput?.value || '').trim();
+    const born = readBirthday(typedBirthday);
     _obFieldError('obNameInput', 'obNameError', '');
     _obFieldError('obUsernameInput', 'obUsernameError', '');
-    _obFieldError('obAgeInput', 'obAgeError', '');
+    _obFieldError('obBirthday', 'obBirthdayError', '');
     if (!name) {
       _obFieldError('obNameInput', 'obNameError', 'Enter your first name.');
       nameInput?.focus();
@@ -23894,13 +24069,12 @@ function obNext(fromStep) {
       usernameInput?.focus();
       return;
     }
-    if (!age || age < 18 || age > 99) {
-      _obFieldError('obAgeInput', 'obAgeError', 'Enter an age from 18 to 99. Hook Me by Sam is for adults.');
-      ageInput?.focus();
-      return;
-    }
+    // An account from before birthdays were asked for already has an adult age, and keeps it.
+    const keepsAge = !typedBirthday && Number(currentUser.age) >= 18 && !tooYoungHere();
+    if (!keepsAge && birthdayTurnedAway(born, why => { _obFieldError('obBirthday', 'obBirthdayError', why); birthdayInput?.focus(); })) return;
     _obState.name = name;
-    _obState.age  = age;
+    _obState.birthDate = born;
+    _obState.age  = born ? ageOn(born) : Number(currentUser.age);
     // A new username is saved by the server right here, so a taken one is fixed on this step.
     const signedIn = typeof fbAuth !== 'undefined' && fbAuth?.currentUser && typeof claimAccountUsername === 'function';
     if (signedIn && rawUsername !== _obState.savedUsername) {
@@ -23964,6 +24138,7 @@ async function obFinish() {
   if (_obState.name) currentUser.name = _obState.name;
   if (_obState.username) currentUser.username = _obState.username;
   if (_obState.age) currentUser.age = _obState.age;
+  if (_obState.birthDate) currentUser.birthDate = _obState.birthDate;
   if (_obState.gender) currentUser.gender = _obState.gender;
   if (_obState.bio) currentUser.bio = _obState.bio;
   if (_obState.interests.length) currentUser.interests = _obState.interests;
@@ -23987,6 +24162,7 @@ async function obFinish() {
 
   appState.isLoggedIn = true;
   saveToStorage();
+  dropDraft(OB_DRAFT);
 
   // The save carries on by itself: with a network that doesn't answer, nobody waits here longer
   // than a moment. If it never arrives, it is sent again the next time the app opens.
@@ -24027,6 +24203,7 @@ async function saveUserProfileToFirestore(user) {
     displayName: userName,
     // No username here: only the server saves it (POST /usernames/claim), so it stays unique.
     age: cleanAge,
+    ...(readBirthday(target.birthDate) ? { birthDate: target.birthDate } : {}),
     gender: target.gender || '',
     bio: target.bio || '',
     interests: Array.isArray(target.interests) ? target.interests : [],
@@ -24070,11 +24247,6 @@ async function saveUserProfileToFirestore(user) {
 window.saveUserProfileToFirestore = saveUserProfileToFirestore;
 
 // Skipping the optional steps keeps everything given so far.
-function skipOnboarding() {
-  return obFinish();
-}
-window.skipOnboarding = skipOnboarding;
-
 // Override handleGoogleLoginSuccess for brand new users to use the wizard
 const _origGoogleSuccess = window.handleGoogleLoginSuccess;
 window.handleGoogleLoginSuccess = async function(user, credential) {

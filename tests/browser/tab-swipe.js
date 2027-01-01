@@ -44,13 +44,18 @@ async function openApp(chrome, { width = 360, height = 800, reduced = false } = 
   await send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 2, mobile: true });
   await send('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 5 });
   await send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: reduced ? 'reduce' : 'no-preference' }] });
-  await send('Page.navigate', { url: `http://localhost:${PORT}/` });
-  for (let i = 0; i < 150; i++) { await sleep(100); if (await run(() => document.readyState === 'complete' && typeof handleGuestLogin === 'function' && typeof endTabSwipe === 'function')) break; }
-  await run(() => { localStorage.setItem('hmbs_coach_discover_v1', '1'); localStorage.setItem('hmbs_pwa_dismissed', '1'); document.getElementById('ageGateOverlay')?.remove(); handleGuestLogin(); });
-  await sleep(1500);
+  // Opening the app; called again, it is the app closed and opened, with what the phone kept.
+  const open = async () => {
+    await run(() => { window.__closing = true; }).catch(() => {});
+    await send('Page.navigate', { url: `http://localhost:${PORT}/` });
+    for (let i = 0; i < 150; i++) { await sleep(100); if (await run(() => !window.__closing && document.readyState === 'complete' && typeof handleGuestLogin === 'function' && typeof endTabSwipe === 'function')) break; }
+    await run(() => { localStorage.setItem('hmbs_coach_discover_v1', '1'); localStorage.setItem('hmbs_pwa_dismissed', '1'); document.getElementById('ageGateOverlay')?.remove(); handleGuestLogin(); });
+    await sleep(1500);
+  };
+  await open();
   const touch = (type, ...pts) => send('Input.dispatchTouchEvent', { type, touchPoints: pts.map(([x, y], id) => ({ x, y, id })) });
   const app = {
-    run, touch, errors,
+    run, touch, errors, reopen: open,
     tab: async (t) => { await run((t) => { switchTab(t); }, t); await sleep(500); },
     middle: (sel, fy = 0.5) => run((s, fy) => { const r = document.querySelector(s).getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height * fy]; }, sel, fy),
     async swipe([x, y], dx, dy = 0, { steps = 12, ms = 12, end = 'touchEnd', halfway } = {}) {

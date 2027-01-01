@@ -40,23 +40,23 @@
   <link rel="preconnect" href="https://www.gstatic.com" crossorigin>
   <link rel="preconnect" href="https://firestore.googleapis.com" crossorigin>
   <link rel="preconnect" href="https://matchmaker-ohio.onrender.com" crossorigin>
-  <link rel="stylesheet" href="style.css?v=213.0">
-  <link rel="stylesheet" href="premium.css?v=213.0">
-  <link rel="stylesheet" href="css/tokens.css?v=213.0">
-  <link rel="stylesheet" href="css/base.css?v=213.0">
-  <link rel="stylesheet" href="css/components.css?v=213.0">
-  <link rel="stylesheet" href="css/shell.css?v=213.0">
-  <link rel="stylesheet" href="css/auth.css?v=213.0">
-  <link rel="stylesheet" href="css/discovery.css?v=213.0">
-  <link rel="stylesheet" href="css/matches.css?v=213.0">
-  <link rel="stylesheet" href="css/paywall.css?v=213.0">
-  <link rel="stylesheet" href="css/inbox.css?v=213.0">
-  <link rel="stylesheet" href="css/chat.css?v=213.0">
-  <link rel="stylesheet" href="css/call.css?v=213.0">
-  <link rel="stylesheet" href="css/account.css?v=213.0">
-  <link rel="stylesheet" href="css/social.css?v=213.0">
-  <link rel="stylesheet" href="css/theme-bold.css?v=213.0">
-  <link rel="stylesheet" href="css/look.css?v=213.0">
+  <link rel="stylesheet" href="style.css?v=214.0">
+  <link rel="stylesheet" href="premium.css?v=214.0">
+  <link rel="stylesheet" href="css/tokens.css?v=214.0">
+  <link rel="stylesheet" href="css/base.css?v=214.0">
+  <link rel="stylesheet" href="css/components.css?v=214.0">
+  <link rel="stylesheet" href="css/shell.css?v=214.0">
+  <link rel="stylesheet" href="css/auth.css?v=214.0">
+  <link rel="stylesheet" href="css/discovery.css?v=214.0">
+  <link rel="stylesheet" href="css/matches.css?v=214.0">
+  <link rel="stylesheet" href="css/paywall.css?v=214.0">
+  <link rel="stylesheet" href="css/inbox.css?v=214.0">
+  <link rel="stylesheet" href="css/chat.css?v=214.0">
+  <link rel="stylesheet" href="css/call.css?v=214.0">
+  <link rel="stylesheet" href="css/account.css?v=214.0">
+  <link rel="stylesheet" href="css/social.css?v=214.0">
+  <link rel="stylesheet" href="css/theme-bold.css?v=214.0">
+  <link rel="stylesheet" href="css/look.css?v=214.0">
   <meta name="theme-color" content="#0A0710" id="metaThemeColor">
   <!-- No automatic reload when an app update arrives: the service worker fetches the page,
        scripts and styles from the network first, so the app already opened on the newest code.
@@ -276,7 +276,7 @@
           </div>
 
           <!-- Start page: new people first. The Google button (.auth-alt) sits between these two. -->
-          <div class="lp-start lp-start-new"><button type="button" class="btn btn-primary btn-lg btn-block" onclick="goToSignup()">Create an account</button></div>
+          <div class="lp-start lp-start-new"><button type="button" class="btn btn-primary btn-lg btn-block" id="startSignupBtn" onclick="goToSignup()">Create an account</button></div>
           <div class="lp-start lp-start-have"><button type="button" class="btn btn-ghost btn-lg btn-block" onclick="setLoginView('signin')">I already have an account</button></div>
 
           <div class="notice notice-danger" id="loginRateLimitBanner" role="alert" style="display:none">
@@ -383,21 +383,22 @@
       <div class="screen auth-screen" id="signupScreen">
         <div class="auth-wrap auth-wrap-form">
           <!-- The same bar, words and steps as the welcome steps after a Google sign-in (#onboardingWizard),
-               then the login. script.js: SIGNUP_LOGIN and SIGNUP_CODE are the last two steps. -->
+               then the login. script.js: SIGNUP_LOGIN and SIGNUP_CODE are the last two steps. What they typed is kept on
+               the phone (never the password), so closing the app loses nothing. -->
           <header class="signup-head">
             <div class="signup-bar">
               <button type="button" class="btn btn-ghost btn-icon" onclick="prevSignupStep()" aria-label="Back">
                 <svg class="i" aria-hidden="true"><use href="#i-arrow-left"/></svg>
               </button>
-              <span class="wiz-step-label signup-count" id="signupStepCount" aria-live="polite">Step 1 of 7</span>
+              <span class="wiz-step-label signup-count" id="signupStepCount" aria-live="polite">Step 1 of 5</span>
             </div>
-            <div class="wiz-line" role="progressbar" aria-label="Sign-up progress" aria-valuemin="1" aria-valuemax="7" aria-valuenow="1" id="signupProgress"><div class="wiz-line-fill" id="signupProgressFill" style="width:14.3%"></div></div>
+            <div class="wiz-line" role="progressbar" aria-label="Sign-up progress" aria-valuemin="1" aria-valuemax="5" aria-valuenow="1" id="signupProgress"><div class="wiz-line-fill" id="signupProgressFill" style="width:20%"></div></div>
           </header>
 
-          <!-- Step 1: name, username and age -->
+          <!-- Step 1: name, username (one is picked for them) and birthday -->
           <section class="signup-step active" id="signupStep1" aria-labelledby="signupTitle1">
             <h1 class="wiz-title" id="signupTitle1" tabindex="-1">What should we call you?</h1>
-            <p class="wiz-sub">Six quick steps, then your login.</p>
+            <p class="wiz-sub">Four quick steps, then your login.</p>
 
             <div class="field">
               <label class="field-label" for="signupName">First name</label>
@@ -415,16 +416,17 @@
             </div>
 
             <div class="field">
-              <label class="field-label" for="signupAge">Age</label>
-              <input class="input" id="signupAge" type="number" min="18" max="99" inputmode="numeric">
-              <span class="field-hint">You must be 18 or older.</span>
+              <label class="field-label" for="signupBirthday">Birthday</label>
+              <input class="input" id="signupBirthday" type="text" inputmode="numeric" placeholder="DD/MM/YYYY" maxlength="10" autocomplete="bday" oninput="typeBirthday(this)" aria-describedby="signupBirthdayHint">
+              <span class="field-hint" id="signupBirthdayHint" aria-live="polite">You must be 18 or older. Only your age shows, never your birthday.</span>
             </div>
 
             <div class="field-error auth-error" id="signupError1" role="alert"></div>
             <p class="auth-switch">Already have an account? <button type="button" class="btn btn-ghost btn-sm" onclick="goToLogin('signin')">Sign in</button></p>
+            <p class="auth-switch" id="signupRestart" hidden>We kept your answers. <button type="button" class="btn btn-ghost btn-sm" onclick="restartSignup()">Start over</button></p>
           </section>
 
-          <!-- Step 2: gender and who they want to meet -->
+          <!-- Step 2: gender, who they want to meet and what they are looking for -->
           <section class="signup-step" id="signupStep2" aria-labelledby="signupTitle2">
             <h1 class="wiz-title" id="signupTitle2" tabindex="-1">Who are you hoping to meet?</h1>
             <p class="wiz-sub">You can change this later.</p>
@@ -445,6 +447,27 @@
                 <button type="button" class="choice meet-option" role="radio" aria-checked="false" data-val="men" onclick="selectSignupInterestedIn('men', this)">Men</button>
                 <button type="button" class="choice meet-option" role="radio" aria-checked="false" data-val="women" onclick="selectSignupInterestedIn('women', this)">Women</button>
                 <button type="button" class="choice meet-option" role="radio" aria-checked="false" data-val="everyone" onclick="selectSignupInterestedIn('everyone', this)">Everyone</button>
+              </div>
+            </div>
+
+            <div class="field">
+              <span class="field-label" id="signupGoalLabel">What are you looking for?</span>
+              <div class="choice-list" id="signupIntentGrid" role="radiogroup" aria-labelledby="signupGoalLabel">
+                <button type="button" class="choice signup-intent-pill" role="radio" aria-checked="false" data-intent="relationship" onclick="selectSignupIntent('relationship', this)">
+                  <svg class="i" aria-hidden="true"><use href="#i-heart"/></svg>A serious relationship
+                </button>
+                <button type="button" class="choice signup-intent-pill" role="radio" aria-checked="false" data-intent="long-term dating" onclick="selectSignupIntent('long-term dating', this)">
+                  <svg class="i" aria-hidden="true"><use href="#i-wine"/></svg>Long-term, open to short
+                </button>
+                <button type="button" class="choice signup-intent-pill" role="radio" aria-checked="false" data-intent="casual dating" onclick="selectSignupIntent('casual dating', this)">
+                  <svg class="i" aria-hidden="true"><use href="#i-sparkles"/></svg>Casual dating
+                </button>
+                <button type="button" class="choice signup-intent-pill" role="radio" aria-checked="false" data-intent="friendship" onclick="selectSignupIntent('friendship', this)">
+                  <svg class="i" aria-hidden="true"><use href="#i-coffee"/></svg>New friends
+                </button>
+                <button type="button" class="choice signup-intent-pill" role="radio" aria-checked="false" data-intent="figuring it out" onclick="selectSignupIntent('figuring it out', this)">
+                  <svg class="i" aria-hidden="true"><use href="#i-compass"/></svg>Still figuring it out
+                </button>
               </div>
             </div>
 
@@ -484,38 +507,10 @@
             <div class="field-error auth-error" id="signupError3" role="alert"></div>
           </section>
 
-          <!-- Step 4: what they are looking for -->
+          <!-- Step 4: interests, bio, area and the finished card. All optional. -->
           <section class="signup-step" id="signupStep4" aria-labelledby="signupTitle4">
-            <h1 class="wiz-title" id="signupTitle4" tabindex="-1">What are you looking for?</h1>
-            <p class="wiz-sub">People with the same goal are easier to connect with.</p>
-
-            <div class="field">
-              <div class="choice-list" id="signupIntentGrid" role="radiogroup" aria-label="What are you looking for">
-                <button type="button" class="choice signup-intent-pill" role="radio" aria-checked="false" data-intent="relationship" onclick="selectSignupIntent('relationship', this)">
-                  <svg class="i" aria-hidden="true"><use href="#i-heart"/></svg>A serious relationship
-                </button>
-                <button type="button" class="choice signup-intent-pill" role="radio" aria-checked="false" data-intent="long-term dating" onclick="selectSignupIntent('long-term dating', this)">
-                  <svg class="i" aria-hidden="true"><use href="#i-wine"/></svg>Long-term, open to short
-                </button>
-                <button type="button" class="choice signup-intent-pill" role="radio" aria-checked="false" data-intent="casual dating" onclick="selectSignupIntent('casual dating', this)">
-                  <svg class="i" aria-hidden="true"><use href="#i-sparkles"/></svg>Casual dating
-                </button>
-                <button type="button" class="choice signup-intent-pill" role="radio" aria-checked="false" data-intent="friendship" onclick="selectSignupIntent('friendship', this)">
-                  <svg class="i" aria-hidden="true"><use href="#i-coffee"/></svg>New friends
-                </button>
-                <button type="button" class="choice signup-intent-pill" role="radio" aria-checked="false" data-intent="figuring it out" onclick="selectSignupIntent('figuring it out', this)">
-                  <svg class="i" aria-hidden="true"><use href="#i-compass"/></svg>Still figuring it out
-                </button>
-              </div>
-            </div>
-
-            <div class="field-error auth-error" id="signupError4" role="alert"></div>
-          </section>
-
-          <!-- Step 5: interests -->
-          <section class="signup-step" id="signupStep5" aria-labelledby="signupTitle5">
-            <h1 class="wiz-title" id="signupTitle5" tabindex="-1">What are you into?</h1>
-            <p class="wiz-sub">Pick up to 5. They show on your profile and help start conversations.</p>
+            <h1 class="wiz-title" id="signupTitle4" tabindex="-1">What are you into?</h1>
+            <p class="wiz-sub">Pick up to 5, and say something if you like. You can leave all of this for later.</p>
 
             <div class="interest-tags-grid" role="group" aria-label="Interests">
               <button type="button" class="chip chip-choice" aria-pressed="false" onclick="toggleInterest('Music 🎵', this)">Music</button>
@@ -541,22 +536,14 @@
             </div>
             <p class="wiz-count" id="signupInterestCount" role="status">0 of 5 picked</p>
 
-            <div class="field-error auth-error" id="signupError5" role="alert"></div>
-          </section>
-
-          <!-- Step 6: bio, area and the finished card -->
-          <section class="signup-step" id="signupStep6" aria-labelledby="signupTitle6">
-            <h1 class="wiz-title" id="signupTitle6" tabindex="-1">Say something</h1>
-            <p class="wiz-sub">One line is enough. People read this before they like you.</p>
-
             <div class="field">
-              <label class="field-label" for="signupBio">Bio</label>
+              <label class="field-label" for="signupBio">A line about you</label>
               <textarea class="textarea" id="signupBio" rows="3" maxlength="200" placeholder="What should people know about you?"></textarea>
-              <span class="field-hint">At least 10 characters. It goes straight onto your card.</span>
+              <span class="field-hint">It goes straight onto your card.</span>
             </div>
 
             <div class="field">
-              <label class="field-label" for="signupLocation">Your area <span class="u-muted">(optional)</span></label>
+              <label class="field-label" for="signupLocation">Your area</label>
               <div class="input-wrap">
                 <svg class="i" aria-hidden="true"><use href="#i-map-pin"/></svg>
                 <input class="input" id="signupLocation" type="text" placeholder="e.g. Yaba, Lagos" autocomplete="address-level2">
@@ -566,12 +553,12 @@
             <p class="field-label signup-card-label">Your card</p>
             <div class="my-card my-card-sm" id="signupCard"></div>
 
-            <div class="field-error auth-error" id="signupError6" role="alert"></div>
+            <div class="field-error auth-error" id="signupError4" role="alert"></div>
           </section>
 
-          <!-- Step 7: the account -->
-          <section class="signup-step" id="signupStep7" aria-labelledby="signupTitle7">
-            <h1 class="wiz-title" id="signupTitle7" tabindex="-1">Last thing: your login</h1>
+          <!-- Step 5: the account -->
+          <section class="signup-step" id="signupStep5" aria-labelledby="signupTitle5">
+            <h1 class="wiz-title" id="signupTitle5" tabindex="-1">Last thing: your login</h1>
             <p class="wiz-sub" id="signupLoginSub">Use an email you can open. We send you a link to confirm it.</p>
 
             <div class="field">
@@ -607,26 +594,12 @@
                   <div class="pw-strength-bar" id="pwBar3"></div>
                   <div class="pw-strength-bar" id="pwBar4"></div>
                 </div>
-                <div class="pw-strength-text"><strong id="pwStrengthLabel">Use 8 or more, with a capital letter, a number and a symbol</strong></div>
+                <div class="pw-strength-text"><strong id="pwStrengthLabel">8 or more characters, with letters and a number or symbol</strong></div>
                 <ul class="pw-req-list">
                   <li class="pw-req-item" id="reqLength"></li>
-                  <li class="pw-req-item" id="reqUpper"></li>
-                  <li class="pw-req-item" id="reqNumber"></li>
-                  <li class="pw-req-item" id="reqSymbol"></li>
+                  <li class="pw-req-item" id="reqMix"></li>
                 </ul>
               </div>
-            </div>
-
-            <div class="field">
-              <label class="field-label" for="signupConfirmPassword">Confirm password</label>
-              <div class="input-wrap">
-                <svg class="i" aria-hidden="true"><use href="#i-lock"/></svg>
-                <input class="input" id="signupConfirmPassword" type="password" placeholder="Type it again" autocomplete="new-password" oninput="checkPasswordMatch()">
-                <button class="input-action" type="button" onclick="togglePasswordVisibility('signupConfirmPassword', this)" aria-label="Show password" aria-pressed="false">
-                  <svg class="i" aria-hidden="true"><use href="#i-eye"/></svg>
-                </button>
-              </div>
-              <div class="field-hint" id="pwMatchFeedback" role="status" style="display:none"></div>
             </div>
 
             <p class="auth-legal">By creating an account you agree to our
@@ -634,12 +607,12 @@
               <button type="button" class="link-btn" onclick="openPrivacyModal()">Privacy Policy</button>.
             </p>
 
-            <div class="field-error auth-error" id="signupError7" role="alert"></div>
+            <div class="field-error auth-error" id="signupError5" role="alert"></div>
           </section>
 
-          <!-- Step 8: email code. Shown only when email codes are on; the account is made once the code is right. -->
-          <section class="signup-step" id="signupStep8" aria-labelledby="signupTitle8">
-            <h1 class="wiz-title" id="signupTitle8" tabindex="-1">Check your email</h1>
+          <!-- Step 6: email code. Shown only when email codes are on; the account is made once the code is right. -->
+          <section class="signup-step" id="signupStep6" aria-labelledby="signupTitle6">
+            <h1 class="wiz-title" id="signupTitle6" tabindex="-1">Check your email</h1>
             <p class="wiz-sub">We sent a 6-digit code to <strong id="signupCodeEmail"></strong>. It can take a minute to arrive, so check your spam folder too.</p>
 
             <div class="field">
@@ -655,7 +628,7 @@
               </div>
             </div>
 
-            <div class="field-error auth-error" id="signupError8" role="alert"></div>
+            <div class="field-error auth-error" id="signupError6" role="alert"></div>
           </section>
 
           <div class="signup-actions">
@@ -1350,8 +1323,9 @@
               </div>
               <div class="dlg-grid-2">
                 <div class="field">
-                  <label class="field-label" for="editAge">Age</label>
-                  <input class="input" id="editAge" type="number" min="18" max="80" inputmode="numeric" placeholder="18+">
+                  <label class="field-label" for="editBirthday">Birthday</label>
+                  <input class="input" id="editBirthday" type="text" inputmode="numeric" placeholder="DD/MM/YYYY" maxlength="10" autocomplete="bday" oninput="typeBirthday(this)" aria-describedby="editBirthdayHint">
+                  <span class="field-hint" id="editBirthdayHint" aria-live="polite"></span>
                 </div>
                 <div class="field">
                   <label class="field-label" for="editGender">Gender</label>
@@ -2357,24 +2331,24 @@
   <!-- Paystack Inline Payment Gateway SDK -->
 
   <!-- Firebase v9 Compat SDKs (Auth, Firestore, Storage) -->
-  <script src="legal-content.js?v=213.0" defer></script>
+  <script src="legal-content.js?v=214.0" defer></script>
   <script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-app-compat.js"></script>
   <script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-auth-compat.js"></script>
   <script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-firestore-compat.js"></script>
 
   <!-- Firebase & Paystack Adapter Module -->
-  <script src="firebase-config.js?v=213.0"></script>
+  <script src="firebase-config.js?v=214.0"></script>
 
   <!-- Main Application Logic -->
-  <script src="script.js?v=213.0"></script>
-  <script src="gist-view.js?v=213.0"></script>
-  <script src="padi-view.js?v=213.0"></script>
-  <script src="linkup-view.js?v=213.0"></script>
-  <script src="photo-editor.js?v=213.0"></script>
-  <script src="stickers.js?v=213.0"></script>
-  <script src="profile-view.js?v=213.0"></script>
-  <script src="tab-swipe.js?v=213.0"></script>
-  <script src="swipe-close.js?v=213.0"></script>
+  <script src="script.js?v=214.0"></script>
+  <script src="gist-view.js?v=214.0"></script>
+  <script src="padi-view.js?v=214.0"></script>
+  <script src="linkup-view.js?v=214.0"></script>
+  <script src="photo-editor.js?v=214.0"></script>
+  <script src="stickers.js?v=214.0"></script>
+  <script src="profile-view.js?v=214.0"></script>
+  <script src="tab-swipe.js?v=214.0"></script>
+  <script src="swipe-close.js?v=214.0"></script>
 
     <!-- =====================================================
          MODAL: PREVIEW AS MATCH (Interactive Discovery Card Preview)
@@ -2449,14 +2423,14 @@
   <div id="onboardingWizard" class="wiz" role="dialog" aria-modal="true" aria-labelledby="obTitle" style="display:none">
     <div class="wiz-bar">
       <button type="button" class="btn btn-icon btn-ghost" id="obBackBtn" onclick="obBackCurrent()" style="visibility:hidden" aria-label="Go back"><svg class="i" aria-hidden="true"><use href="#i-arrow-left"/></svg></button>
-      <div class="wiz-progress"><span class="wiz-step-label" id="obStepLabel" aria-live="polite">Step 1 of 6</span></div>
-      <button type="button" class="btn btn-ghost btn-sm" onclick="skipOnboarding()" id="obSkipBtn">Skip</button>
+      <div class="wiz-progress"><span class="wiz-step-label" id="obStepLabel" aria-live="polite">Step 1 of 4</span></div>
+      <span aria-hidden="true"></span>
     </div>
 
-    <div class="wiz-line" role="progressbar" aria-label="Profile progress" aria-valuemin="1" aria-valuemax="6" aria-valuenow="1" id="obProgress"><div class="wiz-line-fill" id="obProgressFill" style="width:16.6%"></div></div>
+    <div class="wiz-line" role="progressbar" aria-label="Profile progress" aria-valuemin="1" aria-valuemax="4" aria-valuenow="1" id="obProgress"><div class="wiz-line-fill" id="obProgressFill" style="width:25%"></div></div>
 
     <div class="wiz-scroll">
-      <!-- Step 1: name and age -->
+      <!-- Step 1: name, username and birthday -->
       <section class="ob-step active" id="obStep1" aria-labelledby="obTitle">
         <h1 class="wiz-title" id="obTitle">Welcome to Hook Me by Sam</h1>
         <p class="wiz-sub">Set up your profile in a minute. It’s how people here will know you.</p>
@@ -2476,10 +2450,10 @@
           <p class="field-error" id="obUsernameError" role="alert"></p>
         </div>
         <div class="field">
-          <label class="field-label" for="obAgeInput">Age</label>
-          <input class="input" id="obAgeInput" type="number" min="18" max="99" inputmode="numeric" aria-describedby="obAgeHelp">
-          <p class="field-hint" id="obAgeHelp">You must be 18 or older.</p>
-          <p class="field-error" id="obAgeError" role="alert"></p>
+          <label class="field-label" for="obBirthday">Birthday</label>
+          <input class="input" id="obBirthday" type="text" inputmode="numeric" placeholder="DD/MM/YYYY" maxlength="10" autocomplete="bday" oninput="typeBirthday(this)" aria-describedby="obBirthdayHint">
+          <p class="field-hint" id="obBirthdayHint" aria-live="polite">You must be 18 or older. Only your age shows, never your birthday.</p>
+          <p class="field-error" id="obBirthdayError" role="alert"></p>
         </div>
       </section>
 
@@ -2504,6 +2478,16 @@
             <button type="button" class="choice" role="radio" aria-checked="false" data-val="Everyone" onclick="selectObInterestIn(this)">Everyone</button>
           </div>
         </div>
+        <div class="field">
+          <span class="field-label" id="obGoalLabel">What are you looking for?</span>
+        <div class="choice-list" id="obIntentGrid" role="radiogroup" aria-labelledby="obGoalLabel">
+          <button type="button" class="choice" role="radio" aria-checked="false" data-intent="relationship" onclick="selectObIntent(this)"><svg class="i" aria-hidden="true"><use href="#i-heart"/></svg>A serious relationship</button>
+          <button type="button" class="choice" role="radio" aria-checked="false" data-intent="long-term dating" onclick="selectObIntent(this)"><svg class="i" aria-hidden="true"><use href="#i-wine"/></svg>Long-term, open to short</button>
+          <button type="button" class="choice" role="radio" aria-checked="false" data-intent="casual dating" onclick="selectObIntent(this)"><svg class="i" aria-hidden="true"><use href="#i-sparkles"/></svg>Casual dating</button>
+          <button type="button" class="choice" role="radio" aria-checked="false" data-intent="friendship" onclick="selectObIntent(this)"><svg class="i" aria-hidden="true"><use href="#i-coffee"/></svg>New friends</button>
+          <button type="button" class="choice" role="radio" aria-checked="false" data-intent="figuring it out" onclick="selectObIntent(this)"><svg class="i" aria-hidden="true"><use href="#i-compass"/></svg>Still figuring it out</button>
+        </div>
+        </div>
       </section>
 
       <!-- Step 3: photos -->
@@ -2515,23 +2499,10 @@
         <input type="file" id="obPhotoFile" accept="image/*" style="display:none" onchange="handleObPhoto(event)">
       </section>
 
-      <!-- Step 4: what you are looking for -->
+      <!-- Step 4: interests and bio. All optional. -->
       <section class="ob-step" id="obStep4" aria-labelledby="obTitle4">
-        <h1 class="wiz-title" id="obTitle4">What are you looking for?</h1>
-        <p class="wiz-sub">People with the same goal are easier to connect with.</p>
-        <div class="choice-list" id="obIntentGrid" role="radiogroup" aria-label="What are you looking for">
-          <button type="button" class="choice" role="radio" aria-checked="false" data-intent="relationship" onclick="selectObIntent(this)"><svg class="i" aria-hidden="true"><use href="#i-heart"/></svg>A serious relationship</button>
-          <button type="button" class="choice" role="radio" aria-checked="false" data-intent="long-term dating" onclick="selectObIntent(this)"><svg class="i" aria-hidden="true"><use href="#i-wine"/></svg>Long-term, open to short</button>
-          <button type="button" class="choice" role="radio" aria-checked="false" data-intent="casual dating" onclick="selectObIntent(this)"><svg class="i" aria-hidden="true"><use href="#i-sparkles"/></svg>Casual dating</button>
-          <button type="button" class="choice" role="radio" aria-checked="false" data-intent="friendship" onclick="selectObIntent(this)"><svg class="i" aria-hidden="true"><use href="#i-coffee"/></svg>New friends</button>
-          <button type="button" class="choice" role="radio" aria-checked="false" data-intent="figuring it out" onclick="selectObIntent(this)"><svg class="i" aria-hidden="true"><use href="#i-compass"/></svg>Still figuring it out</button>
-        </div>
-      </section>
-
-      <!-- Step 5: interests -->
-      <section class="ob-step" id="obStep5" aria-labelledby="obTitle5">
-        <h1 class="wiz-title" id="obTitle5">What are you into?</h1>
-        <p class="wiz-sub">Pick up to 5. They show on your profile and help start conversations.</p>
+        <h1 class="wiz-title" id="obTitle4">What are you into?</h1>
+        <p class="wiz-sub">Pick up to 5, and say something if you like. You can leave all of this for later.</p>
         <div class="chip-row" id="obInterestsGrid">
           <button type="button" class="chip chip-choice" aria-pressed="false" onclick="toggleObInterest(this)">Music</button>
           <button type="button" class="chip chip-choice" aria-pressed="false" onclick="toggleObInterest(this)">Travel</button>
@@ -2555,14 +2526,8 @@
           <button type="button" class="chip chip-choice" aria-pressed="false" onclick="toggleObInterest(this)">Photography</button>
         </div>
         <p class="wiz-count" id="obInterestCount" role="status">0 of 5 selected</p>
-      </section>
-
-      <!-- Step 6: bio -->
-      <section class="ob-step" id="obStep6" aria-labelledby="obTitle6">
-        <h1 class="wiz-title" id="obTitle6">Last thing: say something</h1>
-        <p class="wiz-sub">One line is enough. It goes straight onto your card.</p>
         <div class="field">
-          <label class="field-label" for="obBioInput">Bio</label>
+          <label class="field-label" for="obBioInput">A line about you</label>
           <textarea class="textarea" id="obBioInput" rows="3" maxlength="200"></textarea>
           <p class="field-hint"><span id="obBioCount">0</span>/200</p>
         </div>

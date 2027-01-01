@@ -468,6 +468,11 @@ async function syncPublicProfileToBackend(payload) {
       ...(body ? { body } : {})
     });
     if (res.status === 403) handleEmailUnverified(403, await res.json().catch(() => ({})));
+    if (res.ok) {
+      // The birthday and age the server settled on (a second change of birthday isn't taken).
+      const { profile } = await res.json().catch(() => ({}));
+      if (profile && profile.birthDate && typeof takeBirthday === 'function' && typeof currentUser !== 'undefined') takeBirthday(currentUser, profile);
+    }
     return res.ok;
   } catch (err) {
     console.warn('Public profile sync failed:', err.message);
@@ -838,6 +843,8 @@ function listenToAuthChanges() {
         targetUser.avatar = targetUser.image;
       }
       
+      // With a birthday the age is worked out, so it is right on the day it changes.
+      if (typeof takeBirthday === 'function') takeBirthday(targetUser, targetUser);
       if (typeof currentUser !== 'undefined') {
         Object.assign(currentUser, targetUser);
       }
