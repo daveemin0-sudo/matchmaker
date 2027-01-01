@@ -65,6 +65,14 @@ test('a new plan takes the place of the open one, and is asked again', async () 
   assert.equal((await answer('ada', 'tunde', 'in', 'linkup_' + lid('a'))).json.code, 'moved');
 });
 
+test('a plan whose time has passed keeps its answer when a new one is made', async () => {
+  await ask('ada'); await answer('tunde', 'ada', 'in');
+  const a = card('a'); store.set('matches/ada_tunde/messages/linkup_' + lid('a'), { ...a, linkup: { ...a.linkup, atMs: Date.now() - HOUR } });
+  assert.equal((await ask('tunde', { lid: lid('b') })).status, 200);
+  assert.equal(card('a').linkup.state, 'open', 'they met: it was not moved'); assert.equal(card('a').linkupOpen, false);
+  assert.equal(card('b').linkup.state, 'open');
+});
+
 test('what a plan needs; blocked chats and "only verified people" are respected', async () => {
   for (const bad of [{ what: ' ' }, { place: '' }, { atMs: Date.now() - HOUR }, { atMs: Date.now() + 90 * 24 * HOUR }, { atMs: 'soon' }, { what: 'x'.repeat(61) }, { lid: '../x' }]) assert.equal((await ask('ada', bad)).status, 400, JSON.stringify(bad));
   store.set('users/tunde', { displayName: 'tunde', privacy: { onlyVerified: true } }); assert.equal((await ask('ada')).json.code, 'verify');

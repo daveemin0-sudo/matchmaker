@@ -30,13 +30,18 @@ test.before(() => h.start());
 test.beforeEach(() => h.reset());
 test.after(() => h.stop());
 
-test('clear removes both people\'s messages and keeps the match', async () => {
+test('clear is only for the person who asked: the other keeps the chat, and the match stays', async () => {
   seedConversation();
-  const r = await end('bob', { partnerId: 'alice', action: 'clear' });
+  const messages = keys(`matches/${M}/messages/`), last = store.get(`matches/${M}`).lastMessage;
+  const r = await end('bob', { partnerId: 'alice', action: 'clear', upTo: 1700000000123 });
   assert.equal(r.status, 200);
-  assert.deepEqual(keys(`matches/${M}/messages/`), []);
-  assert.ok(store.has(`matches/${M}`));
-  assert.equal(store.get(`matches/${M}`).lastMessage, '');
+  assert.deepEqual(keys(`matches/${M}/messages/`), messages);
+  const m = store.get(`matches/${M}`);
+  assert.equal(m.lastMessage, last, 'her list is unchanged');
+  assert.deepEqual(m.clearedFor, { bob: 1700000000123 });
+  // A time that hasn't come yet would hide new messages: the server's own time is used.
+  await end('bob', { partnerId: 'alice', action: 'clear', upTo: Date.now() + 9e9 });
+  assert.ok(Math.abs(store.get(`matches/${M}`).clearedFor.bob - Date.now()) < 5000);
   assert.ok(store.has('matches/alice_carol/messages/k'), 'other conversations untouched');
 });
 

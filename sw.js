@@ -8,7 +8,7 @@
    - Images, fonts, icons: from the phone first, the network only when missing.
    - Everything else (Firebase, the backend, other sites): never touched here.
    ------------------------------------------------------------------ */
-const SW_VERSION = "v210.0";
+const SW_VERSION = "v211.0";
 const CACHE_NAME = `hmbs-${SW_VERSION}`;
 const V = SW_VERSION.slice(1);
 
@@ -94,6 +94,22 @@ function fetchAndCache(req) {
 }
 
 // ── Native Push & Notification Handlers ─────────────────────────
+// Is this message's chat open in front of them already? Each visible window is asked, and a window
+// that doesn't answer at once counts as no. Apple's browsers take the permission away from a site
+// that gets a push without showing it, so there the notification always shows.
+const MUST_SHOW = /AppleWebKit/.test(self.navigator?.userAgent || '') && !/Chrome|Chromium|CriOS|Android/.test(self.navigator?.userAgent || '');
+async function chatAlreadyOpen(data) {
+  if (MUST_SHOW || !data.matchId) return false;
+  const windows = await self.clients.matchAll({ type: "window", includeUncontrolled: true });
+  const answers = await Promise.all(windows.filter(w => w.visibilityState === "visible").map(w => new Promise(done => {
+    const line = new MessageChannel();
+    const giveUp = setTimeout(() => done(false), 500);
+    line.port1.onmessage = (e) => { clearTimeout(giveUp); done(e.data === true); };
+    w.postMessage({ type: "IS_CHAT_OPEN", data }, [line.port2]);
+  })));
+  return answers.includes(true);
+}
+
 self.addEventListener("push", (event) => {
   let data = {};
   if (event.data) {
@@ -137,7 +153,10 @@ self.addEventListener("push", (event) => {
     ]
   };
 
-  event.waitUntil(self.registration.showNotification(title, options));
+  event.waitUntil((async () => {
+    if (!isIncomingCall && await chatAlreadyOpen(payloadData).catch(() => false)) return;
+    await self.registration.showNotification(title, options);
+  })());
 });
 
 self.addEventListener("notificationclick", (event) => {

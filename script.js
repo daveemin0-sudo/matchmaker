@@ -675,6 +675,7 @@ function applyMatchesUpdate(realMatches) {
       if (!conversations[m.id]) {
         conversations[m.id] = { messages: [] };
       }
+      noteChatCleared(m.id, m.clearedAt);
       // If match doc has latest message from partner, check if it's genuinely a new incoming message
       if (m.lastMessage && m.lastSender && fbAuth?.currentUser && m.lastSender !== fbAuth.currentUser.uid) {
         const msgs = conversations[m.id].messages;
@@ -689,7 +690,7 @@ function applyMatchesUpdate(realMatches) {
         );
 
         // Check if message is older than existing messages or already read
-        const isOlderOrRead = (msgTime <= maxExistingTimestamp) || (msgTime <= lastReadTime);
+        const isOlderOrRead = (msgTime <= maxExistingTimestamp) || (msgTime <= lastReadTime) || (msgTime <= chatClearedAt(m.id));
 
         if (!alreadyExists && !isOlderOrRead) {
           const isViewing = (appState.currentScreen === 'chat' && appState.currentChatId === m.id);
@@ -708,7 +709,8 @@ function applyMatchesUpdate(realMatches) {
             movePartnerToTop(m.id);
           }
 
-          if (!isViewing && !wasAlreadyNotified(m.id, m.lastUpdated ? msgTime : 0, m.lastMessage)) {
+          // A muted chat still moves up and counts as unread, without a pop-up or a sound.
+          if (!isViewing && !mutedChatIds.has(m.id) && !wasAlreadyNotified(m.id, m.lastUpdated ? msgTime : 0, m.lastMessage)) {
             hasNewIncomingMessage = true;
             showToast(`${m.name}: ${m.lastMessage.substring(0, 36)}...`, 'info');
             triggerSystemNotification(`💬 ${m.name}`, {
@@ -1290,7 +1292,7 @@ function syncMatchedUsersFromConversations() {
 // Replaces a temporary chat entry with the person's real name and photo, and updates the
 // open chat and call screens if they show this person.
 const _partnerRefreshes = new Map();
-function refreshPartnerProfile(partnerId) {
+function refreshPartnerProfile(partnerId, { fresh = false } = {}) {
   if (!partnerId || typeof resolvePartnerProfile !== 'function') return Promise.resolve(null);
   if (_partnerRefreshes.has(partnerId)) return _partnerRefreshes.get(partnerId);
   const job = (async () => {
@@ -1301,7 +1303,7 @@ function refreshPartnerProfile(partnerId) {
     let profile = null;
     for (let attempt = 0; attempt < 3 && !profile; attempt++) {
       if (attempt) await new Promise(r => setTimeout(r, 1500 * attempt));
-      profile = await resolvePartnerProfile(partnerId).catch(() => null);
+      profile = await resolvePartnerProfile(partnerId, { fresh }).catch(() => null);
     }
     if (!profile) { _partnerRefreshes.delete(partnerId); return null; }
     const STOCK = 'photo-1534528741775';
@@ -1313,6 +1315,11 @@ function refreshPartnerProfile(partnerId) {
       if (image) entry.image = image;
       if (profile.age) entry.age = profile.age;
       if (profile.bio) entry.bio = profile.bio;
+      if (Array.isArray(profile.interests)) entry.tags = profile.interests;
+      for (const k of ['intent', 'occupation', 'education', 'workout', 'drinking', 'smoking', 'prompts', 'padi', 'profileAt']) {
+        if (profile[k]) entry[k] = profile[k];
+        else if (fresh) delete entry[k]; // taken off their profile
+      }
       entry.placeholder = false;
       try { saveToStorage(); } catch (_) {}
     }
@@ -1322,6 +1329,8 @@ function refreshPartnerProfile(partnerId) {
       const avatarEl = document.getElementById('chatPartnerAvatar');
       if (nameEl && shown.name) nameEl.textContent = shown.name;
       if (avatarEl) avatarEl.innerHTML = shown.image ? `<img src="${escHtml(mediaUrl(shown.image, 'thumb'))}" alt="">` : escHtml((shown.name || '?').charAt(0).toUpperCase());
+      // No messages yet: the ideas for a first one can now use what they wrote on their profile.
+      if (!(conversations[partnerId]?.messages || []).length) renderChatThread();
     }
     if (typeof activeCallPartnerId !== 'undefined' && activeCallPartnerId === partnerId) {
       for (const id of ['callName', 'videoCallName']) {
@@ -1623,6 +1632,7 @@ function showScreen(screenId, { fromHistory = false } = {}) {
   // Show/hide nav and header appropriately
   const isAuth = AUTH_SCREENS.includes(screenId);
   const isChat = screenId === 'chat';
+  if (!isChat) stopWatchingTyping(); // openChat starts it again
 
   if (isChat) {
     document.body.classList.add('in-chat');
@@ -6862,12 +6872,8 @@ function setPrivacy(patch) {
   applyPrivacyUI();
   // Show the change straight away in an open chat (header and ticks).
   if (appState.currentChatId) {
-    const statusEl = document.getElementById('chatPartnerStatus');
-    if (statusEl) {
-      const st = getUserOnlineStatus(appState.currentChatId);
-      statusEl.className = 'chat-partner-status' + (st.isOnline ? ' is-online' : '');
-      statusEl.innerHTML = st.isOnline ? '<span class="presence-dot" aria-hidden="true"></span>Active now' : escHtml(st.label);
-    }
+    if (lastSeenHidden()) stopWatchingTyping(); else watchTyping(appState.currentChatId);
+    paintChatPartnerStatus();
     if (typeof renderChatThread === 'function') renderChatThread();
   }
 }
@@ -7043,10 +7049,7 @@ function syncMatchesPresenceListeners() {
       const unsub = fbDb.collection('presence').doc(id).onSnapshot(doc => {
         if (doc && doc.exists && doc.data() && doc.data().hidden === true) {
           _presenceCache[id] = { hidden: true };
-          if (appState.currentChatId === id) {
-            const statusEl = document.getElementById('chatPartnerStatus');
-            if (statusEl) { statusEl.className = 'chat-partner-status'; statusEl.textContent = ''; }
-          }
+          paintChatPartnerStatus(id);
           document.querySelector(`.convo-item[data-partner-id="${id}"] .convo-online-dot`)?.remove();
         } else if (doc && doc.exists) {
           const pd = doc.data();
@@ -7064,19 +7067,7 @@ function syncMatchesPresenceListeners() {
           };
 
           // Update chat header if active
-          if (appState.currentChatId === id) {
-            const statusEl = document.getElementById('chatPartnerStatus');
-            if (statusEl) {
-              const status = getUserOnlineStatus(id);
-              if (status.isOnline) {
-                statusEl.className = 'chat-partner-status is-online';
-                statusEl.innerHTML = '<span class="presence-dot" aria-hidden="true"></span>Active now';
-              } else {
-                statusEl.className = 'chat-partner-status';
-                statusEl.textContent = status.label;
-              }
-            }
-          }
+          paintChatPartnerStatus(id);
 
           // Live update dot in conversation list
           const convoWrapper = document.querySelector(`.convo-item[data-partner-id="${id}"] .convo-avatar-wrap`);
@@ -8794,6 +8785,15 @@ function isForOpenChat(data) {
 }
 window.isForOpenChat = isForOpenChat;
 
+// A message push for a chat this person muted (the server holds these back too; this covers one
+// sent just before they muted it).
+function isForMutedChat(data) {
+  const me = (typeof fbAuth !== 'undefined' && fbAuth?.currentUser?.uid) || '';
+  const ids = [data?.fromUserId, ...String(data?.matchId || '').split('_')].filter(x => x && x !== me);
+  return ids.some(x => mutedChatIds.has(x));
+}
+window.isForMutedChat = isForMutedChat;
+
 // ---------- What the other person's phone sends is never trusted ----------
 // A message is written by the sender's phone, so any part of it could have been tampered with.
 // Its id, links and reactions go into the page, so only the shapes the app itself makes get
@@ -8979,9 +8979,10 @@ function openChat(profileId, { fromHistory = false } = {}) {
   // Populate WhatsApp-style in-chat header
   const partner = matchedUsers.find(u => u.id === profileId) || PROFILES_DATA.find(u => u.id === profileId);
   if (!partner || partner.placeholder) refreshPartnerProfile(profileId);
+  // Their photo and answers as they are now: read again at most once a day for each chat opened.
+  else if (partner.isRealUser && !isSampleProfileId(profileId) && Date.now() - (partner.profileAt || 0) > 24 * 60 * 60 * 1000) refreshPartnerProfile(profileId, { fresh: true });
   const nameEl = document.getElementById('chatPartnerName');
   const avatarEl = document.getElementById('chatPartnerAvatar');
-  const statusEl = document.getElementById('chatPartnerStatus');
   const photo = partner?.image || partner?.photoUrl || '';
 
   if (nameEl) nameEl.textContent = partner ? partner.name : 'Chat';
@@ -8990,16 +8991,7 @@ function openChat(profileId, { fromHistory = false } = {}) {
       ? `<img src="${escHtml(mediaUrl(photo, 'thumb'))}" alt="">`
       : escHtml(partner && partner.name ? partner.name.charAt(0).toUpperCase() : '?');
   }
-  if (statusEl) {
-    const currentStatus = getUserOnlineStatus(profileId);
-    if (currentStatus.isOnline) {
-      statusEl.className = 'chat-partner-status is-online';
-      statusEl.innerHTML = '<span class="presence-dot" aria-hidden="true"></span>Active now';
-    } else {
-      statusEl.className = 'chat-partner-status';
-      statusEl.textContent = currentStatus.label;
-    }
-  }
+  paintChatPartnerStatus(profileId);
 
   // Subscribe to partner live presence changes if on Firebase
   if (typeof _activePresenceListener === 'function') {
@@ -9015,21 +9007,11 @@ function openChat(profileId, { fromHistory = false } = {}) {
           if (typeof d.lastSeen === 'number') lastSeenMs = d.lastSeen;
           else if (d.lastSeen?.toMillis) lastSeenMs = d.lastSeen.toMillis();
           else if (d.lastSeen?.seconds) lastSeenMs = d.lastSeen.seconds * 1000;
-          _presenceCache[profileId] = {
+          _presenceCache[profileId] = d.hidden === true ? { hidden: true } : {
             isOnline: Boolean(d.isOnline),
             lastSeen: lastSeenMs
           };
-          const updated = getUserOnlineStatus(profileId);
-          const currentStatusEl = document.getElementById('chatPartnerStatus');
-          if (currentStatusEl && appState.currentChatId === profileId) {
-            if (updated.isOnline) {
-              currentStatusEl.className = 'chat-partner-status is-online';
-              currentStatusEl.innerHTML = '<span class="presence-dot" aria-hidden="true"></span>Active now';
-            } else {
-              currentStatusEl.className = 'chat-partner-status';
-              currentStatusEl.textContent = updated.label;
-            }
-          }
+          paintChatPartnerStatus(profileId);
         }
       }, err => console.warn('Presence listener:', err.message));
     } catch (e) {}
@@ -9058,6 +9040,7 @@ function openChat(profileId, { fromHistory = false } = {}) {
   const setupRealtimeChat = (uid) => {
     if (!uid || appState.currentChatId !== profileId) return;
     const matchId = [uid, profileId].sort().join('_');
+    watchTyping(profileId);
     if (typeof activeRealtimeListener === 'function') {
       try { activeRealtimeListener(); } catch (_) {}
       activeRealtimeListener = null;
@@ -9148,6 +9131,8 @@ function openChat(profileId, { fromHistory = false } = {}) {
         const newLastTime = newMsgs.length > 0 ? (newMsgs[newMsgs.length - 1].timestamp || 0) : 0;
         if (prevLastTime > 0 && newLastTime > prevLastTime) {
           sortMatchedUsersByLatest();
+          // What they were typing is here.
+          if (appState.isTypingVisible && newMsgs[newMsgs.length - 1].sender === 'them') removeTypingIndicator();
         }
 
         renderChatThread();
@@ -9228,11 +9213,14 @@ function toggleMuteMatch(matchId, isMuted) {
 }
 window.toggleMuteMatch = toggleMuteMatch;
 
-// Three first-message ideas for a chat with no messages yet, built from the other person's profile.
+// Three first-message ideas for a chat with no messages yet, built from the other person's profile:
+// what they wrote themselves comes first, as that is what people answer.
 function chatEmptyStarters(partner) {
+  const wrote = (Array.isArray(partner?.prompts) ? partner.prompts : [])
+    .filter(p => p && p.question && String(p.answer || '').trim()).slice(0, 2).map(p => promptIcebreaker(p.question));
   const compat = typeof calculateCompatibility === 'function' ? calculateCompatibility(currentUser, partner) : null;
-  const ideas = (compat && Array.isArray(compat.icebreakers) ? compat.icebreakers : [])
-    .map(t => String(t || '').replace(/^["“']+|["”']+$/g, '').trim()).filter(Boolean);
+  const ideas = [...new Set([...wrote, ...(compat && Array.isArray(compat.icebreakers) ? compat.icebreakers : [])]
+    .map(t => String(t || '').replace(/^["“']+|["”']+$/g, '').trim()).filter(Boolean))];
   for (const t of ['How is your day going?', 'What is your favourite way to spend a weekend?', 'What made you smile today?']) {
     if (ideas.length >= 3) break;
     if (!ideas.includes(t)) ideas.push(t);
@@ -9275,33 +9263,45 @@ function openFullPhotoModal(url) {
   dialogOpened(ov, { close, focus: '.viewer-btn' });
 }
 
+// "Clear chat" is for the person who pressed it, on all their devices. Everything up to this time
+// (the server's clock, like the messages' own times) stays out of their copy of the chat.
+function chatClearedAt(partnerId) {
+  try { return parseInt(localStorage.getItem('hmbs_cleared_' + partnerId) || '0', 10) || 0; } catch (_) { return 0; }
+}
+function noteChatCleared(partnerId, atMs) {
+  if (!(atMs > chatClearedAt(partnerId))) return;
+  try { localStorage.setItem('hmbs_cleared_' + partnerId, String(atMs)); } catch (_) {}
+  const c = conversations[partnerId];
+  if (!c || !Array.isArray(c.messages)) return;
+  const kept = c.messages.filter(x => messageTimeMs(x) > atMs);
+  if (kept.length === c.messages.length) return;
+  c.messages = kept;
+  if (isChatOnScreen(partnerId)) renderChatThread();
+}
+
 async function clearCurrentChatHistory() {
   const menu = document.getElementById('chatDropdownMenu');
   if (menu) menu.style.display = 'none';
   if (!appState.currentChatId) return;
+  const chatId = appState.currentChatId;
+  const them = (matchedUsers.find(u => u.id === chatId) || {}).name || 'The other person';
   const okClear = await confirmDialog({
     title: 'Clear this chat?',
-    message: 'All messages in this conversation are deleted for both of you. The match stays.',
+    message: `The messages go from your side, on all your devices. ${them} still has their copy, and the match stays.`,
     confirmLabel: 'Clear chat', danger: true
   });
   if (okClear) {
-    const chatId = appState.currentChatId;
-    const now = Date.now();
-    try {
-      localStorage.setItem('hmbs_cleared_' + chatId, String(now));
-    } catch (_) {}
+    // Up to the newest message there is, not this phone's clock: a fast clock would hide new ones.
+    const msgs = conversations[chatId]?.messages || [];
+    const newest = Math.max(0, ...msgs.map(messageTimeMs), Number((matchedUsers.find(u => u.id === chatId) || {}).lastUpdated) || 0);
+    try { localStorage.setItem('hmbs_cleared_' + chatId, String(Math.max(chatClearedAt(chatId), newest || Date.now()))); } catch (_) {}
+    if (conversations[chatId]) conversations[chatId].messages = [];
 
-    if (conversations[chatId]) {
-      conversations[chatId].messages = [];
-    }
-
-    // Clear from Firestore so it never re-appears on reload or other device
-    const uid = (typeof fbAuth !== 'undefined' && fbAuth?.currentUser?.uid) || currentUser?.id || currentUser?.uid;
-    if (uid && typeof clearChatMessagesInFirestore === 'function' && typeof fbAuth !== 'undefined' && fbAuth?.currentUser) {
-      const matchId = [uid, chatId].sort().join('_');
-      clearChatMessagesInFirestore(matchId).then(ok => {
-        if (!ok) showToast("Couldn't clear the chat for both of you. It's cleared on this device only; try again when you're online.", 'error');
-      }).catch(() => {});
+    const uid = (typeof fbAuth !== 'undefined' && fbAuth?.currentUser?.uid) || '';
+    if (uid && typeof clearChatOnServer === 'function') {
+      clearChatOnServer(chatId, chatClearedAt(chatId)).then(ok => {
+        if (!ok) showToast('Cleared on this phone only. Try again when you’re online to clear it on your other devices.', 'error', 6000);
+      });
     }
 
     renderChatThread();
@@ -10732,7 +10732,7 @@ async function retryFailedMessage(partnerId, msgId) {
         const matchId = [fbAuth.currentUser.uid, partnerId].sort().join('_');
         // A link that only works on this phone would reach them as a voice note that never plays.
         const playable = /^(https:|data:)/.test(String(cloudUrl || ''));
-        const delivered = playable && await sendRealtimeMessage(matchId, '', true, cloudUrl, '', null, '', false, msgId, msg.duration || '0:05');
+        const delivered = playable && await sendRealtimeMessage(matchId, '', true, cloudUrl, '', msg.replyTo || null, '', false, msgId, msg.duration || '0:05', { forwarded: msg.forwarded === true });
         if (!delivered) {
           msg._uploadFailed = true;
           delete msg._uploading;
@@ -10807,7 +10807,7 @@ async function retryFailedMessage(partnerId, msgId) {
       // Standard text message
       if (typeof sendRealtimeMessage === 'function' && typeof fbAuth !== 'undefined' && fbAuth?.currentUser) {
         const matchId = [fbAuth.currentUser.uid, partnerId].sort().join('_');
-        const delivered = await sendRealtimeMessage(matchId, msg.text, false, '', '', msg.replyTo || null, '', false, msgId);
+        const delivered = await sendRealtimeMessage(matchId, msg.text, false, '', '', msg.replyTo || null, '', false, msgId, '', { forwarded: msg.forwarded === true });
         if (!delivered) {
           msg._uploadFailed = true;
           delete msg._uploading;
@@ -11137,6 +11137,15 @@ function startReplyToMessage(msgId) {
 
   const input = document.getElementById('chatInput');
   if (input) input.focus();
+}
+
+// What the message being sent answers, ready to send with it (and the reply bar put away).
+// Text, voice notes and photos all use it.
+function takeReply() {
+  if (!_replyingToState) return null;
+  const { id, senderName, text, imageUrl } = _replyingToState;
+  cancelReplyMessage();
+  return { id, senderName, text, imageUrl: imageUrl || '' };
 }
 
 function cancelReplyMessage() {
@@ -12542,6 +12551,7 @@ async function confirmMediaSend() {
   const partnerId = appState.currentChatId;
   if (viewOnce) { await sendViewOnceItems(queueSnapshot, partnerId); return; }
 
+  let replyTo = takeReply(); // the first one sent carries what it answers
   for (const item of queueSnapshot) {
     const { file, isVideo } = item;
 
@@ -12565,8 +12575,10 @@ async function confirmMediaSend() {
       text: (captionText && queueSnapshot.indexOf(item) === 0) ? captionText : '',
       read: true,
       timestamp: Date.now(),
+      ...(replyTo ? { replyTo } : {}),
       _uploading: true
     };
+    replyTo = null;
 
     conversations[partnerId].messages.push(newMsg);
     movePartnerToTop(partnerId);
@@ -12630,7 +12642,7 @@ async function confirmMediaSend() {
       if (partnerPayloadUrl && signedIn) {
         const matchId = [fbAuth.currentUser.uid, partnerId].sort().join('_');
         const msgText = isVideo2 ? (captionForMsg || 'Video') : (captionForMsg || 'Photo');
-        sent = await sendRealtimeMessage(matchId, msgText, false, '', isVideo2 ? '' : partnerPayloadUrl, null, isVideo2 ? partnerPayloadUrl : '', isVideo2, localMsgId2);
+        sent = await sendRealtimeMessage(matchId, msgText, false, '', isVideo2 ? '' : partnerPayloadUrl, newMsg.replyTo || null, isVideo2 ? partnerPayloadUrl : '', isVideo2, localMsgId2);
       }
       if (!sent) {
         // It never left this phone: say so and keep the file, so "Tap to retry" can send it.
@@ -15498,12 +15510,7 @@ function sendMessage() {
     conversations[appState.currentChatId] = { messages: [] };
   }
 
-  const replyPayload = _replyingToState ? {
-    id: _replyingToState.id,
-    senderName: _replyingToState.senderName,
-    text: _replyingToState.text,
-    imageUrl: _replyingToState.imageUrl || ''
-  } : null;
+  const replyPayload = takeReply();
 
   const localMsgId = 'local_' + Date.now() + '_' + Math.random().toString(36).substring(2, 8);
   const newMsgObj = {
@@ -15523,8 +15530,8 @@ function sendMessage() {
   if (typeof noteRatingMessageSent === 'function') noteRatingMessageSent();
   input.value = '';
   input.style.height = 'auto';
+  _typingSent = { matchId: '', at: 0 };
   onChatInputChange(); // swap the send button back to the mic, like WhatsApp
-  cancelReplyMessage();
 
   movePartnerToTop(appState.currentChatId);
   renderChatThread();
@@ -16388,6 +16395,7 @@ async function sendVoiceNote() {
   const partnerId = _voiceRecChatId;
   if (!partnerId || appState.currentChatId !== partnerId) { cancelVoiceRecording(); return; }
   _voiceRecChatId = null;   // sent: it goes to partnerId even if they leave the chat right after
+  const replyTo = takeReply();
   clearInterval(voiceRecTimerInterval);
   _stopLiveAudioVisualizer();
 
@@ -16442,7 +16450,8 @@ async function sendVoiceNote() {
         audioUrl: initialAudioUrl,
         seed: Math.floor(Math.random() * 10000),
         read: true,
-        timestamp: Date.now()
+        timestamp: Date.now(),
+        ...(replyTo ? { replyTo } : {})
       };
 
       // Push and render IMMEDIATELY so user sees the message bubble right away!
@@ -16485,7 +16494,7 @@ async function sendVoiceNote() {
             if (bubble) bubble.dataset.audiosrc = finalRemoteUrl;
 
             if (typeof sendRealtimeMessage === 'function') {
-              const delivered = await sendRealtimeMessage(matchId, '', true, finalRemoteUrl, '', null, '', false, msgId, durationStr);
+              const delivered = await sendRealtimeMessage(matchId, '', true, finalRemoteUrl, '', replyTo, '', false, msgId, durationStr);
               if (!delivered) {
                 newMsg._uploadFailed = true;
                 renderChatThread();
@@ -20157,7 +20166,12 @@ function sendStoryDirectMessage(story, replyText) {
   const partnerAvatar = story.thumb || story.image || '';
 
   // Ensure conversation exists
-  let existingUser = matchedUsers.find(u => u.id === partnerId || u.name === partnerName);
+  let existingUser = matchedUsers.find(u => u.id === partnerId);
+  // Only matches can write to each other: no made-up chat with someone who hasn't matched.
+  if (!existingUser && typeof fbAuth !== 'undefined' && fbAuth?.currentUser) {
+    showToast('You can reply to a status after you match.', 'info');
+    return false;
+  }
   if (!existingUser) {
     existingUser = {
       id: partnerId,
@@ -20245,8 +20259,7 @@ function sendStoryReply() {
   const story = list[currentStoryIndex];
   if (!story) return;
 
-  sendStoryDirectMessage(story, val);
-  showToast(`Reply sent to ${story.name}`, 'gold');
+  if (sendStoryDirectMessage(story, val) !== false) showToast(`Reply sent to ${story.name}`, 'gold');
   closeStoryViewer();
 }
 
@@ -20258,23 +20271,72 @@ function handleStoryKeydown(e) {
 // CHAT TYPING INDICATOR
 // ==========================================================
 
+// The line under their name: "typing…", else "Active now" or when they were last here.
+function paintChatPartnerStatus(partnerId = appState.currentChatId) {
+  const el = document.getElementById('chatPartnerStatus');
+  if (!el || !partnerId || appState.currentChatId !== partnerId) return;
+  const st = getUserOnlineStatus(partnerId);
+  const typing = Boolean(appState.isTypingVisible);
+  el.className = 'chat-partner-status' + (typing || st.isOnline ? ' is-online' : '');
+  if (typing) el.textContent = 'typing…';
+  else if (st.isOnline) el.innerHTML = '<span class="presence-dot" aria-hidden="true"></span>Active now';
+  else el.textContent = st.label;
+}
+
+// Telling them you're typing. Written only while they are in the app (so it costs nothing the rest
+// of the time), at most once every 6 seconds, and never by someone who hides when they're active.
+// Nothing is written to say it stopped: the dots go by themselves, or when the message arrives.
+const TYPING_AGAIN_MS = 6000, TYPING_SHOWN_MS = 8000;
+let _typingSent = { matchId: '', at: 0 };
+let _typingWatch = { partnerId: '', stop: null, last: undefined, timer: null };
+
+function noteTyping() {
+  const pid = appState.currentChatId;
+  const uid = (typeof fbAuth !== 'undefined' && fbAuth?.currentUser?.uid) || '';
+  const input = document.getElementById('chatInput');
+  if (!pid || !uid || !input || !input.value.trim() || _editingState) return;
+  if (!getUserOnlineStatus(pid).isOnline) return;
+  const matchId = [uid, pid].sort().join('_');
+  if (_typingSent.matchId === matchId && Date.now() - _typingSent.at < TYPING_AGAIN_MS) return;
+  _typingSent = { matchId, at: Date.now() };
+  if (typeof sendTyping === 'function') sendTyping(matchId);
+}
+window.noteTyping = noteTyping;
+
+function stopWatchingTyping() {
+  clearTimeout(_typingWatch.timer);
+  if (_typingWatch.stop) { try { _typingWatch.stop(); } catch (_) {} }
+  _typingWatch = { partnerId: '', stop: null, last: undefined, timer: null };
+  if (appState.isTypingVisible) removeTypingIndicator();
+}
+
+// Shows their dots while this chat is open.
+function watchTyping(partnerId) {
+  const uid = (typeof fbAuth !== 'undefined' && fbAuth?.currentUser?.uid) || '';
+  if (_typingWatch.partnerId === partnerId && _typingWatch.stop) return;
+  stopWatchingTyping();
+  if (!uid || !partnerId || typeof listenToTyping !== 'function' || isSampleProfileId(partnerId) || lastSeenHidden()) return;
+  const mine = _typingWatch = { partnerId, stop: null, last: undefined, timer: null };
+  mine.stop = listenToTyping([uid, partnerId].sort().join('_'), partnerId, (atMs) => {
+    if (_typingWatch !== mine) return;
+    const first = mine.last === undefined;
+    if (!first && atMs === mine.last) return; // our own typing changed, not theirs
+    mine.last = atMs;
+    // What was there before the chat opened may be old; what comes in while it's open is now.
+    if (!atMs || Math.abs(Date.now() - atMs) > (first ? TYPING_SHOWN_MS : 60000)) return;
+    if (!isChatOnScreen(partnerId)) return;
+    showTypingIndicator();
+    clearTimeout(mine.timer);
+    mine.timer = setTimeout(removeTypingIndicator, TYPING_SHOWN_MS);
+  });
+}
+
 function showTypingIndicator() {
   const container = document.getElementById('chatMessages');
-  if (!container || appState.isTypingVisible) return;
+  if (!container || (appState.isTypingVisible && document.getElementById('typingIndicator'))) return;
   appState.isTypingVisible = true;
 
-  // Header status indicator
-  const partnerId = appState.currentChatId;
-  const partner = (typeof matchedUsers !== 'undefined' ? matchedUsers : []).find(u => u.id === partnerId) || (typeof PROFILES_DATA !== 'undefined' ? PROFILES_DATA : []).find(u => u.id === partnerId);
-  const pName = partner ? partner.name : 'Match';
-  const statusEl = document.getElementById('chatPartnerStatus');
-  if (statusEl) {
-    if (statusEl.dataset.prevStatus === undefined) {
-      statusEl.dataset.prevStatus = statusEl.textContent;
-    }
-    statusEl.textContent = 'typing…';
-    statusEl.style.color = 'var(--success)';
-  }
+  paintChatPartnerStatus();
 
   // Bubble in thread
   const typingEl = document.createElement('div');
@@ -20295,13 +20357,7 @@ function removeTypingIndicator() {
   const el = document.getElementById('typingIndicator');
   if (el) el.remove();
   appState.isTypingVisible = false;
-
-  const statusEl = document.getElementById('chatPartnerStatus');
-  if (statusEl && statusEl.dataset.prevStatus !== undefined) {
-    statusEl.textContent = statusEl.dataset.prevStatus;
-    statusEl.style.color = '';
-    delete statusEl.dataset.prevStatus;
-  }
+  paintChatPartnerStatus();
 }
 
 // ==========================================================
@@ -21289,6 +21345,8 @@ function triggerSystemNotification(title, options = {}) {
 // Handle notification tap messages sent from Service Worker
 if ('serviceWorker' in navigator) {
   navigator.serviceWorker.addEventListener('message', async (event) => {
+    // Asked before a notification is shown: is this chat already in front of them?
+    if (event.data?.type === 'IS_CHAT_OPEN') { event.ports?.[0]?.postMessage(isForOpenChat(event.data.data) === true); return; }
     if (event.data?.type === 'OPEN_FROM_PUSH') { openFromPush(event.data.open); return; }
     if (event.data?.type === 'PUSH_NOTIFICATION_CLICK' && event.data.matchId) {
       if (typeof openChat === 'function') {
@@ -22068,6 +22126,7 @@ function _forwardOneMessage(sourceMsg, targetUserId) {
     isVoice: sourceMsg.isVoice || false,
     audioUrl: sourceMsg.audioUrl || '',
     duration: sourceMsg.duration || '',
+    ...(sourceMsg.sticker ? { sticker: true } : {}),
     forwarded: true,
     read: true,
     timestamp: Date.now()
@@ -22080,7 +22139,8 @@ function _forwardOneMessage(sourceMsg, targetUserId) {
   if (typeof sendRealtimeMessage === 'function' && typeof fbAuth !== 'undefined' && fbAuth?.currentUser) {
     const matchId = [fbAuth.currentUser.uid, targetUserId].sort().join('_');
     sendRealtimeMessage(matchId, forwardedMsg.text, forwardedMsg.isVoice, forwardedMsg.audioUrl, forwardedMsg.imageUrl,
-      null, forwardedMsg.videoUrl, forwardedMsg.isVideo, localId, forwardedMsg.duration);
+      null, forwardedMsg.videoUrl, forwardedMsg.isVideo, localId, forwardedMsg.duration,
+      { forwarded: true, sticker: forwardedMsg.sticker === true });
   }
   void targetName;
 }

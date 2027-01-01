@@ -150,8 +150,9 @@ jobs:
           disable-animations: true
           emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
           working-directory: android
-          # If the app itself crashed, print what crashed: the test report only says "Process crashed".
-          script: ./gradlew :app:connectedDebugAndroidTest --no-daemon --stacktrace || { adb logcat -b crash -d | tail -120; exit 1; }
+          # If the app itself crashed, print what crashed, and which processes Android ended: the test
+          # report only says "Process crashed".
+          script: ./gradlew :app:connectedDebugAndroidTest --no-daemon --stacktrace || { adb logcat -b crash -d | tail -120; echo "--- what Android ended, and why"; adb logcat -d | grep -iE "Killing|has died|am_kill|am_proc_died|Force stopping|WebView.*(updat|replac)" | tail -60; exit 1; }
 
       - name: Upload emulator test report
         if: always()

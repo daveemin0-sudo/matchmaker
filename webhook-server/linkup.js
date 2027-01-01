@@ -3,7 +3,8 @@
 
    It is a message in the chat, so it is deleted, reported and kept offline like any other:
    matches/{id}/messages/linkup_{lid}   { …message, linkupOpen, linkup: { what, place, atMs, in: [uid], state, by, offBy? } }
-   state: 'open', 'off' (someone can't, or called it off) or 'moved' (a newer plan took its place).
+   state: 'open', 'off' (someone can't, or called it off) or 'moved' (a newer plan took its place;
+   one whose time has passed stays as it was: they may well have met).
    Only this server writes linkup (the Firestore rules refuse it from phones), so nobody can say
    "I'm in" for the other person. */
 const SOON_MS = 5 * 60 * 1000;
@@ -59,7 +60,7 @@ function install(app, d) {
         const mine = await tx.get(msgRef), old = [];
         if (mine.exists) return true;
         for (const s of open.docs) { const v = await tx.get(s.ref); if (v.exists) old.push(v); }
-        for (const v of old) { const m = v.data() || {}; if (m.linkupOpen === true) tx.set(v.ref, { linkupOpen: false, linkup: { ...m.linkup, state: 'moved' } }, { merge: true }); }
+        for (const v of old) { const m = v.data() || {}; if (m.linkupOpen === true) tx.set(v.ref, { linkupOpen: false, linkup: { ...m.linkup, state: m.linkup.atMs < now() ? m.linkup.state : 'moved' } }, { merge: true }); }
         tx.set(msgRef, { ...message(c.uid, text), linkupOpen: true, linkup: { what, place, atMs, in: [c.uid], state: 'open', by: c.uid } });
         tx.set(c.ref, { lastMessage: text.slice(0, 200), lastSender: c.uid, lastUpdated: stamp() }, { merge: true });
         return false;
