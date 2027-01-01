@@ -382,10 +382,24 @@ const BROKEN_IMG_PLACEHOLDER = 'data:image/svg+xml;charset=utf-8,' + encodeURICo
 document.addEventListener('error', (e) => {
   const img = e.target;
   if (!img || img.tagName !== 'IMG' || img.dataset.fallback === '1') return;
+  const was = img.currentSrc || img.src || '';
   img.dataset.fallback = '1';
+  if (/^https?:/.test(was)) img.dataset.was = was;
   img.classList.add('img-fallback');
   img.src = BROKEN_IMG_PLACEHOLDER;
 }, true);
+// The network is back: the pictures it cost are asked for again, where they stand.
+window.addEventListener('online', () => setTimeout(() => {
+  document.querySelectorAll('img[data-was]').forEach(img => {
+    const was = img.dataset.was;
+    delete img.dataset.was;
+    // Something else has been put there since.
+    if (img.src !== BROKEN_IMG_PLACEHOLDER) return;
+    delete img.dataset.fallback;
+    img.classList.remove('img-fallback');
+    img.src = was;
+  });
+}, 1500));
 
 function isRealUserLoggedIn() {
   return Boolean(
@@ -529,6 +543,7 @@ function initMainApp() {
   updateGistBadge();
   if (firstRun && OPEN_AT_START) setTimeout(() => openFromPush(OPEN_AT_START), 600);
   if (firstRun) setTimeout(() => sendWhatWasLeft().catch(() => {}), 12000);
+  if (firstRun) setTimeout(() => finishPayments(), 6000);
   if (isRealUserLoggedIn()) {
     // Purge any guest/demo dummy AI profiles so the logged-in user only interacts with 100% real users
     matchedUsers = (matchedUsers || []).filter(u => !DUMMY_USER_IDS.includes(u.id));
@@ -572,7 +587,7 @@ function initMainApp() {
   }
 
   // Register service worker for PWA & Push
-  if ('serviceWorker' in navigator) {
+  if ('serviceWorker' in navigator && !appLinkLost()) {
     navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).then((reg) => {
       // Periodically check for SW updates
       setInterval(() => { reg.update().catch(() => {}); }, 10 * 60 * 1000);
@@ -1556,21 +1571,23 @@ function saveToStorage() {
     if (e.name === 'QuotaExceededError' || e.code === 22) {
       console.warn('Storage quota exceeded; applying emergency trim without wiping conversations');
       try {
-        const emergencyConvos = {};
-        for (const chatId in conversations) {
-          const msgs = conversations[chatId]?.messages;
-          emergencyConvos[chatId] = {
-            ...conversations[chatId],
-            messages: Array.isArray(msgs) ? msgs.slice(-20).map(m => ({
-              id: m.id,
-              sender: m.sender,
-              text: m.text || '',
-              timestamp: m.timestamp,
-              read: m.read
-            })) : []
-          };
+        // Under the same name the chats are read back from, or the trim would be lost. Pictures kept
+        // inside a message are what fills the phone's space, so those go and links stay.
+        const uid = (typeof fbAuth !== 'undefined' && fbAuth?.currentUser ? fbAuth.currentUser.uid : (currentUser?.id || window.__currentAuthUid || null));
+        const key = typeof getScopedStorageKey === 'function' ? getScopedStorageKey('convos', uid) : 'hmbs_convos';
+        if (window.__convosLoadedFor && window.__convosLoadedFor !== (uid || 'guest')) return;
+        const light = (v) => (typeof v === 'string' && v.startsWith('data:') ? '' : v);
+        for (const keep of [20, 5]) {
+          const emergencyConvos = {};
+          for (const chatId in conversations) {
+            const msgs = conversations[chatId]?.messages;
+            emergencyConvos[chatId] = { ...conversations[chatId], messages: Array.isArray(msgs)
+              ? msgs.slice(-keep).map(m => ({ ...m, imageUrl: light(m.imageUrl), videoUrl: light(m.videoUrl), audioUrl: light(m.audioUrl) })) : [] };
+          }
+          try { localStorage.setItem(key, JSON.stringify(emergencyConvos)); break; }
+          catch (again) { if (keep === 5) throw again; }
         }
-        localStorage.setItem('hmbs_convos', JSON.stringify(emergencyConvos));
+        persistToIndexedDB('conversations', conversations);
       } catch (innerErr) {
         console.warn('Emergency convos trim save error:', innerErr);
       }
@@ -19414,13 +19431,12 @@ async function simulatePurchase() {
       if (btn) { btn.disabled = true; btn.setAttribute('aria-busy', 'true'); }
       if (label) { label.textContent = 'Confirming payment…'; }
 
-      const result = await verifyPaymentOnBackend(response.reference, tier);
+      savePaidReference({ reference: response.reference, tier });
+      const result = await confirmPaidReference([0, 3000, 8000]);
 
       resetCta();
-      if (result.success) {
-        appState.vipLevel = result.level || appState.selectedVipLevel || 'gold';
-        completeVipUpgrade();
-      }
+      if (result.later) showToast('Payment received. Your membership is taking a moment to switch on. Don’t pay again: it switches on by itself.', 'info', 9000);
+      else if (!result.success) showToast(result.error || 'Could not confirm payment.', 'error', 7000);
     });
   } else {
     resetCta();
@@ -19428,7 +19444,44 @@ async function simulatePurchase() {
   }
 }
 
+// A website payment that went through but that our server hasn't confirmed yet (weak network, server
+// starting up). Kept on the phone and asked about until there is a clear answer, so nobody who has
+// paid is told it failed.
+const PAID_REF_KEY = 'hmbs_paid_reference';
+function savePaidReference(p) {
+  const uid = fbAuth?.currentUser?.uid;
+  try { if (p && uid) localStorage.setItem(PAID_REF_KEY, JSON.stringify({ ...p, uid, at: Date.now() })); else localStorage.removeItem(PAID_REF_KEY); } catch (_) {}
+}
+let _confirmingPaid = null;
+function confirmPaidReference(waits = [0]) {
+  return _confirmingPaid || (_confirmingPaid = (async () => {
+    let p = null;
+    try { p = JSON.parse(localStorage.getItem(PAID_REF_KEY) || 'null'); } catch (_) {}
+    if (!p || !p.reference || p.uid !== fbAuth?.currentUser?.uid || Date.now() - p.at > 7 * 24 * 60 * 60 * 1000) return { success: false };
+    let result = { success: false, later: true };
+    for (const wait of waits) {
+      if (wait) await new Promise(r => setTimeout(r, wait));
+      result = await verifyPaymentOnBackend(p.reference, p.tier);
+      if (!result.later) break;
+    }
+    if (!result.later) savePaidReference(null);
+    if (result.success) {
+      appState.vipLevel = result.level || appState.selectedVipLevel || 'gold';
+      completeVipUpgrade();
+    }
+    return result;
+  })().finally(() => { _confirmingPaid = null; }));
+}
+// Anything paid for and not switched on yet, from the website or Google Play.
+function finishPayments() {
+  if (!fbAuth?.currentUser) return;
+  confirmPaidReference().catch(() => {});
+  if (_playUnconfirmed) restorePlayPurchases(true);
+}
+window.addEventListener('online', () => setTimeout(finishPayments, 2000));
+
 // ---------- Google Play billing (the Play Store app) ----------
+let _playUnconfirmed = false; // Google says paid, our server hasn't answered yet
 // Plans are Play subscriptions: hookme_plus / hookme_gold / hookme_platinum, each with the base
 // plans weekly, monthly and quarterly. The backend checks every purchase with Google before
 // granting it (/play/verify); the app never decides who is a member.
@@ -19499,9 +19552,15 @@ async function buyWithGooglePlay() {
     const p = await nativePlugin('HookBilling').purchase({ productId: PLAY_PRODUCT_FOR[level], offerToken: plan.offerToken, accountId, oldPurchaseToken: old ? old.purchaseToken : '' });
     if (p.state === 'pending') { showToast('Payment pending. Your membership starts as soon as Google Play confirms it.', 'info', 6000); return; }
     if (label) label.textContent = 'Confirming with Google Play…';
-    const r = await verifyPlayPurchase(p.productId, p.purchaseToken);
-    if (_applyPlayResult(r)) completeVipUpgrade();
-    else showToast('Google Play hasn’t confirmed the payment yet. If you were charged, it will turn on shortly.', 'error', 6000);
+    // Paid. From here on, no answer from our server is a wait, never "the purchase failed".
+    _playUnconfirmed = true;
+    for (const wait of [0, 3000, 8000]) {
+      if (wait) await new Promise(done => setTimeout(done, wait));
+      const r = await verifyPlayPurchase(p.productId, p.purchaseToken).catch(() => null);
+      if (_applyPlayResult(r)) { _playUnconfirmed = false; completeVipUpgrade(); return; }
+    }
+    showToast('Payment received. Your membership is taking a moment to switch on. Don’t pay again: it switches on by itself.', 'info', 9000);
+    setTimeout(finishPayments, 60000);
   } catch (e) {
     const code = e && (e.code || e.message);
     if (code === 'CANCELLED' || code === 'cancelled') return;
@@ -19520,7 +19579,7 @@ async function restorePlayPurchases(announce) {
       if (p.state !== 'purchased') continue;
       if (_applyPlayResult(await verifyPlayPurchase(p.productId, p.purchaseToken))) any = true;
     }
-    if (any) { applyVipUI(); saveToStorage(); if (announce) completeVipUpgrade(); }
+    if (any) { _playUnconfirmed = false; applyVipUI(); saveToStorage(); if (announce) completeVipUpgrade(); }
   } catch (_) {}
 }
 (function watchPlayPurchases() {
@@ -24918,8 +24977,23 @@ if (document.readyState === 'loading') {
 // Keep the app saved on the phone (sw.js) so it opens at once, even on a weak network.
 // A new release downloads quietly in the background and shows the next time the app starts.
 // The page is never reloaded under the person (no double load).
+// In the Android app the saved page must still be linked to the phone (push, Back, payments). If it
+// ever isn't, this phone goes back to always downloading the page, for good.
+function appLinkLost() { try { return localStorage.getItem('hmbs_app_link_lost') === '1'; } catch (_) { return false; } }
+(function checkAppLink() {
+  if (!/; wv\)/.test(navigator.userAgent) || !('serviceWorker' in navigator)) return;
+  try {
+    if (window.Capacitor) { localStorage.setItem('hmbs_in_app', '1'); return; }
+    // Never linked before: another app's browser, not ours.
+    if (localStorage.getItem('hmbs_in_app') !== '1' || appLinkLost()) return;
+    localStorage.setItem('hmbs_app_link_lost', '1');
+    navigator.serviceWorker.getRegistrations().then(all => Promise.all(all.map(r => r.unregister())))
+      .then(() => { if (navigator.onLine) location.reload(); }).catch(() => {});
+  } catch (_) {}
+})();
+
 (function keepAppOnPhone() {
-  if (!('serviceWorker' in navigator) || !/^https?:$/.test(location.protocol)) return;
+  if (!('serviceWorker' in navigator) || !/^https?:$/.test(location.protocol) || appLinkLost()) return;
   let reg = null, lastCheck = Date.now();
   const start = () => navigator.serviceWorker.register('/sw.js', { updateViaCache: 'none' }).then(r => { reg = r; }).catch(() => {});
   if (document.readyState === 'complete') setTimeout(start, 1500);

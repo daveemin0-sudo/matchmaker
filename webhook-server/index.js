@@ -496,12 +496,18 @@ function expiryForTier(tier) {
 
 async function verifyPaystackReference(reference) {
   const secretKey = (PAYSTACK_SECRET_KEY || '').trim().replace(/[\r\n\t]/g, '');
-  const response = await fetch(`https://api.paystack.co/transaction/verify/${encodeURIComponent(reference)}`, {
-    headers: { Authorization: `Bearer ${secretKey}` }
-  });
-  const data = await response.json();
+  // No answer yet isn't a no: Paystack busy or out of reach, or the payment still going through.
+  const later = () => Object.assign(new Error('Your payment is still being confirmed.'), { later: true });
+  let response, data;
+  try {
+    response = await fetch(`https://api.paystack.co/transaction/verify/${encodeURIComponent(reference)}`, {
+      headers: { Authorization: `Bearer ${secretKey}` }
+    });
+    data = await response.json();
+  } catch (_) { throw later(); }
+  if (response.status >= 500 || response.status === 429 || ['ongoing', 'pending', 'processing', 'queued'].includes(data.data?.status)) throw later();
   if (!response.ok || !data.status || data.data?.status !== 'success') {
-    throw new Error(data.message || 'Payment not verified.');
+    throw new Error((!response.ok || !data.status) && data.message ? data.message : 'This payment didn’t go through.');
   }
   return data.data;
 }
@@ -2876,6 +2882,7 @@ app.post('/payment/verify', requireAuth, async (req, res) => {
     return res.json({ success: true, alreadyProcessed: !granted, level: vipLevelOf(now) });
   } catch (err) {
     console.error('Payment verification error:', err.message);
+    if (err.later) return res.status(503).json({ success: false, error: err.message });
     if (/amount or currency/i.test(err.message || '')) {
       securityEvent('payment_mismatch', { req, detail: { reason: 'amount', reference: String(reference).slice(0, 60), tier: Number(tier) } });
     }

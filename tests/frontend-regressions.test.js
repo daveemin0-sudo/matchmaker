@@ -13,7 +13,6 @@ test('an app update never reloads the page (no double load); the app opens from 
   assert.doesNotMatch(read('script.js'), /location\.reload\(\); return; \}/);
   const sw = read('sw.js');
   assert.match(sw, /e\.respondWith\(staleWhileRevalidate\(new Request\("\/"\), e\)\)/, 'the page: saved copy at once, refreshed in the background');
-  assert.match(sw, /if \(req\.mode === "navigate" && IN_APP\) return;/, 'in the Android app the page comes from the network, so Capacitor can add its bridge');
   assert.match(sw, /const IN_APP = \/; wv\\\)\/\.test/);
   assert.match(sw, /url\.pathname === "\/" \|\| url\.pathname === "\/index\.html"/, 'other pages (admin, delete account, legal) are not replaced by the app');
   assert.match(sw, /\.map\(p => \(p === "\/" \? p : `\$\{p\}\?v=\$\{V\}`\)\)/, 'the shell is saved under the exact addresses the page asks for');

@@ -8,7 +8,7 @@
    - Images, fonts, icons: from the phone first, the network only when missing.
    - Everything else (Firebase, the backend, other sites): never touched here.
    ------------------------------------------------------------------ */
-const SW_VERSION = "v212.0";
+const SW_VERSION = "v213.0";
 const CACHE_NAME = `hmbs-${SW_VERSION}`;
 const V = SW_VERSION.slice(1);
 
@@ -22,15 +22,18 @@ const APP_SHELL = [
   "/firebase-config.js", "/script.js", "/gist-view.js", "/padi-view.js", "/linkup-view.js", "/photo-editor.js", "/stickers.js", "/profile-view.js", "/tab-swipe.js", "/swipe-close.js",
 ].map(p => (p === "/" ? p : `${p}?v=${V}`)).concat([
   "/fonts/bricolage-grotesque-latin-wght-normal.woff2",
-  "/fonts/plus-jakarta-sans-latin-wght-normal.woff2",
   "/manifest.json",
 ]);
 
-// Inside the Android app (a WebView, "wv"), the page itself always comes from the network: Capacitor
-// adds its link to the phone (plugins, push, Back) to the page as it downloads, and a saved copy
-// would miss it. The large code and style files still come from the phone.
+// Inside the Android app (a WebView, "wv") the page comes from the network first, and the saved one
+// opens when there is no network or it takes too long. Capacitor links the app to the phone (push,
+// Back, payments). A WebView from Chrome 100 on gets that link before any page runs, so the saved
+// page has it too. An older one only gets it in the page as it downloads, so there the page is left
+// alone. script.js checks the link is really there (checkAppLink).
 const IN_APP = /; wv\)/.test(self.navigator.userAgent || "");
-const SHELL = IN_APP ? APP_SHELL.filter((u) => u !== "/") : APP_SHELL;
+const APP_PAGE_CAN_BE_SAVED = Number((/Chrome\/(\d+)/.exec(self.navigator.userAgent || "") || [])[1]) >= 100;
+const APP_PAGE_WAIT_MS = 5000;
+const SHELL = IN_APP && !APP_PAGE_CAN_BE_SAVED ? APP_SHELL.filter((u) => u !== "/") : APP_SHELL;
 
 const CACHE_FIRST_EXT = /\.(png|jpe?g|webp|gif|svg|woff2?|ttf|ico|mp3)$/i;
 
@@ -56,7 +59,10 @@ self.addEventListener("fetch", (e) => {
   if (url.pathname === "/sw.js" || url.pathname === "/firebase-messaging-sw.js") return;
 
   // Opening the app: the saved page at once, refreshed in the background.
-  if (req.mode === "navigate" && IN_APP) return;
+  if (req.mode === "navigate" && IN_APP) {
+    if (APP_PAGE_CAN_BE_SAVED && (url.pathname === "/" || url.pathname === "/index.html")) e.respondWith(networkThenSaved(req));
+    return;
+  }
   if (req.mode === "navigate" && (url.pathname === "/" || url.pathname === "/index.html")) {
     e.respondWith(staleWhileRevalidate(new Request("/"), e));
     return;
@@ -74,6 +80,15 @@ self.addEventListener("fetch", (e) => {
   e.respondWith(fetch(req).then((res) => { if (res.ok) { const c = res.clone(); caches.open(CACHE_NAME).then((cache) => cache.put(req, c)); } return res; })
     .catch(() => caches.match(req)));
 });
+
+// The network's page if it comes in time, else the one on the phone. With neither, the error is passed
+// on and the app shows its own "You're offline" page.
+function networkThenSaved(req) {
+  const fresh = fetch(req);
+  const saved = () => caches.match("/").then((hit) => hit || fresh);
+  const late = new Promise((done) => setTimeout(done, APP_PAGE_WAIT_MS, "late"));
+  return Promise.race([fresh.then((res) => (res.status >= 500 ? "late" : res)), late]).then((first) => (first === "late" ? saved() : first), saved);
+}
 
 function staleWhileRevalidate(req, e) {
   return caches.open(CACHE_NAME).then((cache) => cache.match(req).then((cached) => {
