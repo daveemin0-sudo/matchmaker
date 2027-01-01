@@ -103,7 +103,7 @@ test('the reads Discover needs run side by side, and the log says how long it to
   const at = src.indexOf("app.get('/discovery'");
   const route = src.slice(at, src.indexOf('\n});', at));
   assert.match(route, /Promise\.all\(\[\s*persistentRateLimit\('discovery:'/, 'rate limit and email check together');
-  assert.match(route, /viewerReady,[\s\S]*?profilesPage\(null\)\s*\]\)/, 'viewer, blocks, swipes, likes, boosts and the first page together');
+  assert.match(route, /viewerReady,[\s\S]*?profilesPage\(startId\)\s*\]\)/, 'viewer, blocks, swipes, likes, boosts and the first page together');
   assert.match(route, /page === 0 \? firstPage : await profilesPage\(cursor\)/);
   assert.match(route, /ms, \$\{Math\.round\(body\.length \/ 1024\)\} KB/);
 });
@@ -121,20 +121,24 @@ test('the background sync downloads Discover again only when the cards are old o
   const now = 1_000_000_000;
   assert.equal(ctx.f(now), true, 'never loaded: load');
   ctx.window._discoveryLoadedAt = now - 15 * 1000;
-  ctx.profileStack = [1, 2, 3, 4, 5];
+  ctx.profileStack = Array(9).fill(1);
   assert.equal(ctx.f(now), false, '15 s later with cards left: no download');
   ctx.profileStack = [1];
   assert.equal(ctx.f(now), false, 'running low, but loaded 15 s ago: wait');
   ctx.window._discoveryLoadedAt = now - 61 * 1000;
   assert.equal(ctx.f(now), true, 'running low a minute later: load');
-  ctx.profileStack = [1, 2, 3, 4, 5];
+  ctx.profileStack = Array(9).fill(1);
   assert.equal(ctx.f(now), false);
+  ctx.profileStack = Array(8).fill(1);
+  assert.equal(ctx.f(now), false, 'eight left, and the last load had nobody more: no need to hurry');
+  ctx.window._masterDiscoveryPool = Array(60).fill(1);
+  assert.equal(ctx.f(now), true, 'eight left and more to fetch: load before the last card');
   ctx.window._discoveryLoadedAt = now - 5 * 60 * 1000;
   assert.equal(ctx.f(now), true, 'five minutes old: load');
 
   const refresh = js.slice(js.indexOf('async function refreshAppData('), js.indexOf('// Discover\'s cards are fetched again'));
   assert.match(refresh, /currentScreen === 'discovery' && \(manual \|\| discoveryNeedsRefresh\(\)\)/);
-  assert.match(js, /if \(!\(window\._discoveryWhy && window\._discoveryWhy\.failed\)\) window\._discoveryLoadedAt = Date\.now\(\);/);
+  assert.match(js, /const failed = Boolean\(window\._discoveryWhy && window\._discoveryWhy\.failed\);\s*if \(!failed\) window\._discoveryLoadedAt = Date\.now\(\);/);
 });
 
 test('saved Discover cards keep web photo links, so the next open shows photos straight away', () => {

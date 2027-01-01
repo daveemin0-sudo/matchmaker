@@ -7,6 +7,7 @@ const fetch = require('node-fetch');
 const linkPreview = require('./link-preview');
 const membership = require('./membership');
 const gistFeature = require('./gist');
+const ranking = require('./ranking');
 const padiFeature = require('./padi');
 const linkupFeature = require('./linkup');
 const commentsFeature = require('./comments');
@@ -2099,6 +2100,45 @@ async function wantsFor(ids) {
   return out;
 }
 
+// When each member was last here, for the order of Discover only (ranking.js). Nothing for someone
+// who hides their last seen. Kept a few minutes, like the locations above.
+const activeCache = new Map();
+const ACTIVE_CACHE_MS = 10 * 60 * 1000;
+async function lastHereFor(ids) {
+  const now = Date.now(), out = new Map(), missing = [];
+  for (const id of ids) {
+    const hit = activeCache.get(id);
+    if (hit && now - hit.at < ACTIVE_CACHE_MS) out.set(id, hit.ms); else missing.push(id);
+  }
+  if (activeCache.size > 20000) activeCache.clear();
+  for (let i = 0; i < missing.length; i += 100) {
+    const chunk = missing.slice(i, i + 100);
+    const snaps = await db.getAll(...chunk.map(id => db.collection('presence').doc(id)));
+    snaps.forEach((s, j) => {
+      const p = (s && s.exists && s.data()) || {};
+      const ms = p.hidden ? 0 : Math.max(presenceMillis(p.lastSeen), presenceMillis(p.updatedAt));
+      activeCache.set(chunk[j], { ms, at: now });
+      out.set(chunk[j], ms);
+    });
+  }
+  return out;
+}
+// What a member tends to like, from the last people they liked. Worked out a few times a day.
+const tasteCache = new Map();
+const TASTE_CACHE_MS = 6 * 60 * 60 * 1000;
+async function tasteOf(uid, likedIds) {
+  if (likedIds.length < ranking.TASTE_MIN) return null;
+  const hit = tasteCache.get(uid);
+  if (hit && Date.now() - hit.at < TASTE_CACHE_MS) return hit.taste;
+  const snaps = await db.getAll(...likedIds.slice(0, 30).map(id => db.collection('public_profiles').doc(id)), { fieldMask: ['interests', 'age'] });
+  const taste = ranking.tasteFrom(snaps.filter(s => s.exists).map(s => s.data()));
+  if (tasteCache.size > 5000) tasteCache.clear();
+  tasteCache.set(uid, { taste, at: Date.now() });
+  return taste;
+}
+// More members than one page: each request starts reading at a different place.
+let manyProfiles = false;
+
 app.get('/discovery', requireAuth, async (req, res) => {
   try {
     const startedAt = Date.now();
@@ -2132,12 +2172,15 @@ app.get('/discovery', requireAuth, async (req, res) => {
       }
       return { geo, wants };
     })();
-    // The viewer's own gender, from their public profile.
-    const viewerGenderReady = db.collection('public_profiles').doc(uid).get().then(s => String(((s.exists && s.data()) || {}).gender || '').toLowerCase()).catch(() => '');
+    // The viewer's own public profile: their gender, and what they have in common with people.
+    const viewerProfileReady = db.collection('public_profiles').doc(uid).get().then(s => (s.exists && s.data()) || {}).catch(() => ({}));
     if (['men', 'women', 'everyone'].includes(interestedIn)) wantsCache.set(uid, { wants: interestedIn, at: Date.now() });
     // Settings > Distance. People whose distance isn't known are still shown.
     const maxDistance = Number(req.query.maxDistance) >= 1 ? Math.min(Math.floor(Number(req.query.maxDistance)), 20000) : null;
     const verifiedOnly = req.query.verifiedOnly === '1';
+    // Filters > Looking for. People who haven't said are still shown, as on the phone.
+    const wantIntent = ranking.intentKey(req.query.intent);
+    const startId = manyProfiles ? ranking.startingId(uid) : null;
     const profilesPage = (cursor) => {
       let q = db.collection('public_profiles').where('active','==',true)
         .orderBy(admin.firestore.FieldPath.documentId()).limit(DISCOVERY_PAGE);
@@ -2154,25 +2197,28 @@ app.get('/discovery', requireAuth, async (req, res) => {
       db.collection('swipes').where('fromUserId','==',uid).get(),
       db.collection('swipes').where('toUserId','==',uid).get(),
       db.collection('public_profiles').where('boostedUntil','>',admin.firestore.Timestamp.now()).limit(30).get().catch(() => ({ docs: [] })),
-      profilesPage(null)
+      profilesPage(startId)
     ]);
     const viewerGeo = viewer.geo;
     interestedIn = viewer.wants;
-    const viewerGender = await viewerGenderReady.then(g => (GENDERS_FOR.men.includes(g) || GENDERS_FOR.women.includes(g) ? g : ''));
+    const me = await viewerProfileReady, myGender = String(me.gender || '').toLowerCase();
+    const viewerGender = GENDERS_FOR.men.includes(myGender) || GENDERS_FOR.women.includes(myGender) ? myGender : '';
     const wantGenders = GENDERS_FOR[interestedIn] || null;
     const origin = serverOrigin(req);
     // Super Likes and Platinum likes (with their note) come first, then profiles boosted right now.
     const priorityNotes = new Map();
     const superLikers = new Set();
-    const likedViewer = new Set();
+    const likedViewer = new Set(), passedViewer = new Set();
+    const passBackAfter = Date.now() - PASS_COMES_BACK_MS;
+    const priorityLikes = [];
     likedMe.forEach(s => {
-      const d = s.data() || {};
-      if (!d.fromUserId || d.action === 'pass') return;
-      likedViewer.add(String(d.fromUserId));
-      if (d.action === 'superlike') superLikers.add(String(d.fromUserId));
-      if (d.priority || d.action === 'superlike') priorityNotes.set(String(d.fromUserId), String(d.note || ''));
+      const d = s.data() || {}, from = String(d.fromUserId || ''), at = swipeMillis(d.timestamp || d.createdAt);
+      if (!from) return;
+      if (d.action === 'pass') { if (at > passBackAfter) passedViewer.add(from); return; }
+      likedViewer.add(from);
+      if (d.action === 'superlike') superLikers.add(from);
+      if (d.priority || d.action === 'superlike') { priorityNotes.set(from, String(d.note || '')); priorityLikes.push({ from, at }); }
     });
-    const priorityIds = [...priorityNotes.keys(), ...boosted.docs.map(d => d.id).filter(id => !priorityNotes.has(id))];
     const excluded = new Set([uid]);
     const blockedIds = new Set(), swipedIds = new Set();
     outgoing.forEach(s => { const d=s.data()||{}; if(d.blockedUserId) { excluded.add(String(d.blockedUserId)); blockedIds.add(String(d.blockedUserId)); } });
@@ -2180,45 +2226,56 @@ app.get('/discovery', requireAuth, async (req, res) => {
     // People they liked stay out of Discover. People they passed come back after a week, as in
     // most dating apps, so a small community doesn't run dry. A pass from unmatching or blocking
     // never comes back (those are blocks too).
-    const passBackAfter = Date.now() - PASS_COMES_BACK_MS;
+    const seenBefore = new Set(), likes = [];
     swipes.forEach(s => {
       const d = s.data() || {};
       if (!d.toUserId) return;
       const when = swipeMillis(d.timestamp || d.createdAt);
       // A swipe with no readable time stays hidden.
       const comesBack = d.action === 'pass' && !d.unmatched && !d.blocked && when > 0 && when < passBackAfter;
-      if (comesBack) return;
+      if (comesBack) { seenBefore.add(String(d.toUserId)); return; }
+      if (d.action !== 'pass') likes.push({ to: String(d.toUserId), when });
       excluded.add(String(d.toUserId)); swipedIds.add(String(d.toUserId));
     });
+    // The newest first, and only people still waiting for an answer, so old ones never push a new
+    // Super Like or a Boost out of the thirty looked up below.
+    priorityLikes.sort((a, b) => b.at - a.at);
+    const priorityIds = [...new Set([...priorityLikes.map(l => l.from), ...boosted.docs.map(d => d.id)])].filter(id => !excluded.has(id));
     // Why each active profile wasn't shown, one reason per person, so an empty Discover can
     // say why ("you've seen everyone") and the server log shows counts (never who).
     const skipped = new Map();
     const skip = (id, reason) => { if (!skipped.has(id)) skipped.set(id, reason); return false; };
 
     const users = [];
+    // Everyone who fits, to be put in order (ranking.js) before the first ones go out.
+    const near = [], taken = new Set();
     // People who fit everything but the distance limit. When everyone nearby has been seen,
     // the nearest of these come after them (marked beyondLimit), so Discover isn't left
     // empty while members are still few and far apart.
     const further = [];
     // Profiles that pass the other filters, then their distance from the viewer is added (and
-    // the distance limit applied) in one read of their saved locations per page.
-    const pushProfiles = async (docs) => {
-      const fits = docs.filter(fitsViewer);
+    // the distance limit applied) in one read of their saved locations per page. `first`: Super
+    // Likes, Platinum likes and Boosts, which keep the order they came in.
+    const gather = async (docs, first = false) => {
+      const fits = docs.filter(d => !taken.has(d.id) && fitsViewer(d));
       if (!fits.length) return;
       const [geo, wants] = await Promise.all([
         viewerGeo ? storedGeoFor(fits.map(d => d.id)) : new Map(),
         viewerGender ? wantsFor(fits.map(d => d.id)).catch(() => new Map()) : new Map()
       ]);
       for (const doc of fits) {
-        if (users.length >= limit || excluded.has(doc.id)) continue;
         // It has to suit both: someone who only wants to meet women isn't shown to men (unless
         // they liked this person themselves).
         const theirs = GENDERS_FOR[wants.get(doc.id)];
         if (theirs && !theirs.includes(viewerGender) && !likedViewer.has(doc.id)) { skip(doc.id, 'theirChoice'); continue; }
         const d = doc.data() || {};
         const dist = viewerGeo ? distanceFields(viewerGeo, geo.get(doc.id) || cityCoords(d.city)) : {};
-        if (maxDistance && dist.distanceKm !== undefined && dist.distanceKm > maxDistance) { further.push({ doc, dist }); continue; }
-        pushProfile(doc, dist);
+        taken.add(doc.id);
+        const tooFar = maxDistance && dist.distanceKm !== undefined && dist.distanceKm > maxDistance;
+        // "You'll be shown first in their Discover" holds however far away they are.
+        if (first && (!tooFar || priorityNotes.has(doc.id))) pushProfile(doc, tooFar ? { ...dist, beyondLimit: true } : dist);
+        else if (tooFar) further.push({ doc, dist });
+        else near.push({ doc, dist });
       }
     };
     const fitsViewer = (doc) => {
@@ -2234,11 +2291,13 @@ app.get('/discovery', requireAuth, async (req, res) => {
         const gender = String(d.gender || '').toLowerCase();
         if (wantGenders && gender && !wantGenders.includes(gender)) return skip(doc.id, 'gender');
         if (verifiedOnly && d.verified !== true) return skip(doc.id, 'verified');
+        if (wantIntent && ranking.intentKey(d.intent) && ranking.intentKey(d.intent) !== wantIntent) return skip(doc.id, 'intent');
         // Incognito: only people they've liked see them.
         if (incognitoOn(d) && !likedViewer.has(doc.id)) return skip(doc.id, 'incognito');
         return true;
     };
     const pushProfile = (doc, dist) => {
+        if (users.length >= limit || excluded.has(doc.id)) return;
         const d = doc.data() || {}, age = Number(d.age);
         // Photos go out as links (see /profile-photo above), never inside the list.
         const userImage = photoLink(origin, doc.id, d.image || d.avatar || (Array.isArray(d.photos) && d.photos[0]) || '');
@@ -2246,19 +2305,41 @@ app.get('/discovery', requireAuth, async (req, res) => {
         const userPhotos = listed.length > 0 ? listed : (userImage ? [userImage] : []);
         excluded.add(doc.id);
         const priority = priorityNotes.has(doc.id);
-        users.push({id:doc.id,name:d.displayName||'User',age:Math.floor(age),bio:d.bio||'',gender:d.gender||'',image:userImage,photos:userPhotos,tags:Array.isArray(d.interests)?d.interests:[],city:d.city||'',...profileAnswersForList(d),...(d.voiceIntro&&d.voiceIntro.durationSeconds?{voiceIntro:{duration:d.voiceIntro.duration,hasAudio:true}}:{}),...(priority?{priorityLike:true,likeNote:priorityNotes.get(doc.id)||''}:{}),...(superLikers.has(doc.id)?{superLiked:true}:{}),...(d.verified===true?{isVerified:true}:{}),...dist,isRealUser:true});
+        users.push({id:doc.id,name:d.displayName||'User',age:Math.floor(age),bio:d.bio||'',gender:d.gender||'',image:userImage,photos:userPhotos,tags:Array.isArray(d.interests)?d.interests:[],city:d.city||'',...profileAnswersForList(d),...(d.voiceIntro&&d.voiceIntro.durationSeconds?{voiceIntro:{duration:d.voiceIntro.duration,hasAudio:true}}:{}),...(priority?{priorityLike:true,likeNote:priorityNotes.get(doc.id)||''}:{}),...(superLikers.has(doc.id)?{superLiked:true}:{}),...(d.verified===true?{isVerified:true}:{}),...(ranking.isNew(joinedMs(doc))?{isNew:true}:{}),...dist,isRealUser:true});
     };
+    // When their profile first went up. Firestore keeps that with every document.
+    const joinedMs = (doc) => (doc.createTime && typeof doc.createTime.toMillis === 'function' ? doc.createTime.toMillis() : 0);
     if (priorityIds.length) {
       const refs = priorityIds.slice(0, 30).map(id => db.collection('public_profiles').doc(id));
       const snaps = await db.getAll(...refs);
-      await pushProfiles(snaps.filter(s => s.exists));
+      await gather(snaps.filter(s => s.exists), true);
     }
-    let cursor = null;
-    for (let page = 0; page < DISCOVERY_MAX_PAGES && users.length < limit; page++) {
+    // Read until there are plenty to choose from, not just enough to fill the screen.
+    const enough = Math.max(limit * 2, 120);
+    let cursor = null, wrapped = !startId;
+    // (Starting partway costs one page more, for the short one at the end of the list.)
+    for (let page = 0; page < DISCOVERY_MAX_PAGES + (startId ? 1 : 0) && near.length < enough; page++) {
       const snap = page === 0 ? firstPage : await profilesPage(cursor);
-      await pushProfiles(snap.docs);
-      if (snap.size < DISCOVERY_PAGE) break;
-      cursor = snap.docs[snap.docs.length - 1];
+      await gather(snap.docs);
+      if (snap.size === DISCOVERY_PAGE) { manyProfiles = true; cursor = snap.docs[snap.docs.length - 1]; } else {
+        if (wrapped) break;
+        cursor = null; // the end of the list: carry on from its beginning
+      }
+      if (!cursor) wrapped = true;
+      else if (startId && wrapped && cursor.id > startId) break; // back where it started
+    }
+    if (near.length) {
+      likes.sort((a, b) => b.when - a.when);
+      // Without these the order is a little plainer, so a failed read never empties Discover.
+      const [lastHere, taste] = await Promise.all([
+        lastHereFor(near.map(n => n.doc.id)).catch(() => new Map()),
+        tasteOf(uid, likes.map(l => l.to)).catch(() => null)
+      ]);
+      const people = near.map(({ doc, dist }) => ({
+        id: doc.id, doc, dist, profile: doc.data() || {}, distanceKm: dist.distanceKm, activeMs: lastHere.get(doc.id) || 0, joinedMs: joinedMs(doc),
+        likedYou: likedViewer.has(doc.id), passedYou: passedViewer.has(doc.id) && !likedViewer.has(doc.id), seenBefore: seenBefore.has(doc.id)
+      }));
+      for (const n of ranking.rank({ id: uid, interests: me.interests, intent: me.intent, taste }, people)) pushProfile(n.doc, n.dist);
     }
     if (users.length < limit && further.length) {
       further.sort((a, b) => a.dist.distanceKm - b.dist.distanceKm);
@@ -3710,8 +3791,15 @@ app.get('/likes/received', requireAuth, async (req, res) => {
       db.collection('blocks').where('blockedBy', '==', uid).get(),
       db.collection('blocks').where('blockedUserId', '==', uid).get()
     ]);
-    const answered = new Set();
-    mine.forEach(s => { const d = s.data() || {}; if (d.toUserId) answered.add(String(d.toUserId)); });
+    // A like that came after you passed them is a new one. Discover can bring them back to you, or
+    // you to them, after a week, so an old pass doesn't hide it.
+    const answered = new Set(), passedAt = new Map();
+    mine.forEach(s => {
+      const d = s.data() || {}, to = String(d.toUserId || ''), at = swipeMillis(d.timestamp || d.createdAt);
+      if (!to) return;
+      if (d.action === 'pass' && !d.unmatched && !d.blocked && at > 0) passedAt.set(to, Math.max(at, passedAt.get(to) || 0));
+      else answered.add(to);
+    });
     blockedByMe.forEach(s => { const d = s.data() || {}; if (d.blockedUserId) answered.add(String(d.blockedUserId)); });
     blockedMe.forEach(s => { const d = s.data() || {}; if (d.blockedBy) answered.add(String(d.blockedBy)); });
     const latest = new Map();
@@ -3719,7 +3807,8 @@ app.get('/likes/received', requireAuth, async (req, res) => {
       const d = s.data() || {};
       const from = String(d.fromUserId || '');
       if (!from || d.unmatched || answered.has(from) || !['like', 'superlike'].includes(d.action)) return;
-      const at = d.timestamp?.toMillis ? d.timestamp.toMillis() : 0;
+      const at = swipeMillis(d.timestamp || d.createdAt);
+      if (passedAt.has(from) && !(at > passedAt.get(from))) return;
       const prev = latest.get(from);
       if (!prev || at > prev.at) latest.set(from, { at, superlike: d.action === 'superlike', note: d.note ? String(d.note) : '', about: d.noteAbout || null });
     });

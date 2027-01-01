@@ -785,8 +785,11 @@ async function refreshAppData({ manual = false, background = false, resume = fal
 }
 
 // Discover's cards are fetched again in the background only after a few minutes, or sooner
-// (after a minute) when fewer than 3 are left. New people still arrive without a pull.
+// (after a minute) when they run low: at 8 when the last load came back full, so the next people
+// are ready before the last card, and under 3 when there was nobody more to fetch. New people still arrive without a pull.
 const DISCOVERY_STALE_MS = 5 * 60 * 1000;
+const DISCOVERY_LOW_STACK = 8;
+const DISCOVERY_FULL_LOAD = 60;
 const DISCOVERY_LOW_STACK_MS = 60 * 1000;
 function discoveryNeedsRefresh(now = Date.now()) {
   const loadedAt = Number(window._discoveryLoadedAt) || 0;
@@ -794,7 +797,8 @@ function discoveryNeedsRefresh(now = Date.now()) {
   const age = now - loadedAt;
   if (age >= DISCOVERY_STALE_MS) return true;
   const left = Array.isArray(profileStack) ? profileStack.length : 0;
-  return left < 3 && age >= DISCOVERY_LOW_STACK_MS;
+  const low = (window._masterDiscoveryPool || []).length >= DISCOVERY_FULL_LOAD ? DISCOVERY_LOW_STACK : 2;
+  return left <= low && age >= DISCOVERY_LOW_STACK_MS;
 }
 window.discoveryNeedsRefresh = discoveryNeedsRefresh;
 
@@ -1008,7 +1012,13 @@ async function loadProfilesForDiscovery() {
       if (typeof refreshSwipeAllowance === 'function') refreshSwipeAllowance().catch(() => {});
       const fresh = await fetchRealUsersFromFirestore();
       // When the cards last came in, so the background sync doesn't download them again and again.
-      if (!(window._discoveryWhy && window._discoveryWhy.failed)) window._discoveryLoadedAt = Date.now();
+      const failed = Boolean(window._discoveryWhy && window._discoveryWhy.failed);
+      if (!failed) window._discoveryLoadedAt = Date.now();
+      // No connection, or a busy server: the people already here stay, on screen and saved on the phone.
+      if (failed && !(fresh && fresh.length) && (window._masterDiscoveryPool || []).length) {
+        applyDiscoveryFilters({ keepTop: true });
+        return;
+      }
       // A card that already shows how far away someone is keeps it, even if this load came
       // back without it (it went out before the phone's location was known, say).
       const realUsers = keepKnownDistances(fresh, (window._masterDiscoveryPool || []).concat(profileStack || []));
@@ -5278,7 +5288,7 @@ function cardSignature(p) {
   const dist = typeof getDynamicProfileDistance === 'function' ? getDynamicProfileDistance(p) : (p.distance || '');
   return JSON.stringify([
     p.name, p.age, photos.length ? photos : [p.image || p.avatar || ''], dist, p.bio, p.tags,
-    Boolean(p.isVerified || p.verified), p.intent, p.location, Boolean(p.voiceIntro),
+    Boolean(p.isVerified || p.verified), p.intent, p.city || p.location, Boolean(p.isNew), Boolean(p.voiceIntro),
     p.priorityLike, p.superLiked, p.likeNote
   ]);
 }
@@ -5325,10 +5335,14 @@ const CARD_INTENTS = {
   'friendship': 'New friends', 'figuring it out': 'Still figuring it out', 'marriage': 'Marriage'
 };
 function cardMetaLine(p) {
-  const area = String(p.location || '').split(',')[0].trim();
+  const town = String(p.city || p.location || '').replace(/^[\s\u{1F4CD}]+/u, '').split(',')[0].trim();
+  // Without a distance, the badge at the top of the card already says the town.
+  const badge = typeof getDynamicProfileDistance === 'function' ? getDynamicProfileDistance(p) : '';
+  const area = town === badge ? '' : town;
   const wants = CARD_INTENTS[normalizeIntent(p.intent)] || '';
-  if (!area && !wants) return '';
-  return `<p class="card-meta">${area ? `<span class="card-area">${escHtml(area)}</span>` : ''}${wants ? `<span class="card-wants">${area ? ' · ' : ''}${wants}</span>` : ''}</p>`;
+  const where = [p.isNew ? 'New here' : '', area].filter(Boolean).join(' · ');
+  if (!where && !wants) return '';
+  return `<p class="card-meta">${where ? `<span class="card-area">${escHtml(where)}</span>` : ''}${wants ? `<span class="card-wants">${where ? ' · ' : ''}${wants}</span>` : ''}</p>`;
 }
 
 // The one thing they said that goes on the card: today's gist, then a friend's words, then the first
@@ -18004,7 +18018,7 @@ function onFilterAgeChange() {
   let max = parseInt(maxSlider?.value || 35, 10);
 
   if (min >= max) {
-    max = Math.min(min + 1, 75);
+    max = Math.min(min + 1, Number(maxSlider?.max) || 80);
     if (maxSlider) maxSlider.value = max;
   }
 
@@ -18061,8 +18075,10 @@ function updateFilterCountPreview() {
   const intent = _pendingFilterIntent || 'all';
 
   const verifiedOnly = Boolean(document.getElementById('filterVerifiedOnly')?.checked);
-  const count = getMatchingProfilesCount({ maxDistance: dist, minAge, maxAge, intent, verifiedOnly });
   const preview = document.getElementById('filterCountPreview');
+  // A member's people are chosen on the server, so this phone can't count who a wider filter adds.
+  if (preview && isRealUserLoggedIn()) { preview.textContent = ''; return; }
+  const count = getMatchingProfilesCount({ maxDistance: dist, minAge, maxAge, intent, verifiedOnly });
   if (preview) {
     preview.textContent = `· ${count} profile${count === 1 ? '' : 's'}`;
   }
@@ -18128,8 +18144,8 @@ function resetDiscoveryFilters() {
     c.setAttribute('aria-pressed', String(on));
   });
 
-  // Clear swiped in session so all profiles can be seen again
-  if (window._swipedProfileIds) window._swipedProfileIds.clear();
+  // Guests can see every sample again. For members the server knows who they have already answered.
+  if (window._swipedProfileIds && !isRealUserLoggedIn()) window._swipedProfileIds.clear();
 
   saveToStorage();
   if (isRealUserLoggedIn() && typeof loadProfilesForDiscovery === 'function') {
@@ -18170,6 +18186,7 @@ function discoveryEmptyReason() {
   if (hidden.intent) return { title: `Your "Looking for" filter hides ${people(hidden.intent)}`, sub: 'Set it to Anyone in Filters to see them.' };
   if (hidden.age) return { title: `Your age range hides ${people(hidden.age)}`, sub: 'Widen the age range in Filters to see them.' };
   if (hidden.distance) return { title: `${people(hidden.distance)} are past your distance`, sub: 'Raise the distance in Filters to see them.' };
+  if (why.intent) return { title: `Your "Looking for" filter hides ${people(why.intent)}`, sub: 'Set it to Anyone in Filters to see them.' };
   if (why.age) return { title: `Your age range hides ${people(why.age)}`, sub: 'Widen the age range in Filters to see them.' };
   if (why.gender) return { title: `${people(why.gender)} aren't who you're interested in`, sub: 'You can change who you want to meet in Edit profile.' };
   if (why.verified) return { title: 'No verified profiles here yet', sub: `${people(why.verified)} aren't verified yet. Show everyone in Filters to see them.` };
@@ -18230,6 +18247,9 @@ function applyDiscoveryFilters(options = {}) {
     if (p.id === currentUid || p.id === curUser.id || (window.__currentAuthUid && p.id === window.__currentAuthUid)) {
       return false;
     }
+
+    // Blocked since these people were loaded.
+    if (typeof isContactBlocked === 'function' && isContactBlocked(p.id)) return false;
 
     if (!options.includeSwiped && window._swipedProfileIds.has(p.id)) {
       return hide('swiped');
@@ -19085,8 +19105,19 @@ async function answerLiker(uid, like, done = null) {
   _likesYou.count = Math.max(0, (_likesYou.count || 1) - 1);
   renderLikesYou();
   if (typeof recordSwipeInBackend !== 'function') return;
+  // They leave Discover too, and come back if this isn't saved.
+  if (!window._swipedProfileIds) window._swipedProfileIds = new Set();
+  const swiped = window._swipedProfileIds, had = swiped.has(uid);
+  swiped.add(uid);
+  const at = Array.isArray(profileStack) ? profileStack.findIndex(p => p && p.id === uid) : -1;
+  const card = at >= 0 ? profileStack.splice(at, 1)[0] : null;
+  if (card) renderCardStack();
+  if (typeof renderDailyPicks === 'function') renderDailyPicks();
   const result = done || await recordSwipeInBackend(uid, like ? 'like' : 'pass');
   if (!result || !result.success) {
+    if (!had) swiped.delete(uid);
+    if (typeof renderDailyPicks === 'function') renderDailyPicks();
+    if (card && !profileStack.some(p => p && p.id === uid)) { profileStack.splice(Math.min(at, profileStack.length), 0, card); renderCardStack(); }
     // Not saved: put them back in the list.
     if (l && !(_likesYou.likes || []).some(x => x.id === uid)) {
       _likesYou.likes = [l, ...(_likesYou.likes || [])];

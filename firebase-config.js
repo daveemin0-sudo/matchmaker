@@ -983,6 +983,9 @@ async function fetchRealUsersFromFirestore() {
     if (Number(prefs.maxAge) >= 18) params.set('maxAge', String(prefs.maxAge));
     if (me.interestedIn) params.set('interestedIn', String(me.interestedIn));
     if (prefs.verifiedOnly) params.set('verifiedOnly', '1');
+    // "Looking for", so a narrow choice is filled from everyone and not only from the cards already here.
+    const wantIntent = typeof normalizeIntent === 'function' ? normalizeIntent(prefs.intent) : '';
+    if (wantIntent) params.set('intent', wantIntent);
     // Settings > Distance, applied on the server so it can page past people who are too far.
     if (Number(prefs.maxDistance) >= 1) params.set('maxDistance', String(Math.floor(Number(prefs.maxDistance))));
     // This phone's own spot (already rounded to about 1 km), so distances show straight away.

@@ -53,12 +53,12 @@ test('age range is applied on the server and clamped to adults', async () => {
   assert.ok(bad.json.users.every(u => u.age >= 18), 'never below 18');
 });
 
-test('reads are bounded: at most 5 pages of profiles per request', async () => {
+test('reads are bounded: at most 5 pages of profiles per request, 6 when it starts partway', async () => {
   for (let i = 0; i < 1400; i++) profile('x' + pad(i), { gender: 'Male' });
   state.queryReads = 0;
   const r = await discover('me', 'interestedIn=Women');
   assert.deepEqual(r.json.users, []);
-  assert.ok(state.queryReads <= 5 + 5, `profile queries bounded (got ${state.queryReads} queries)`);
+  assert.ok(state.queryReads <= 6 + 5, `profile queries bounded (got ${state.queryReads} queries)`);
 });
 
 test('the client sends preferences and refetches when they change', () => {
