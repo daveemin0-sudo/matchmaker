@@ -386,6 +386,7 @@ async function openGistProfile(person) {
 // A notification about Gist, a like or a friend's note opens the right place.
 function openFromPush(type) {
   if (type === 'gist_reply' || type === 'gist_today') { _gistAt = 0; switchTab('gist'); return true; }
+  if (type === 'chats_waiting') { switchTab('chatsList'); return true; }
   if (type === 'new_like') { if (typeof refreshLikesYou === 'function') refreshLikesYou(); switchTab('matches'); return true; }
   if (type === 'padi_note') { switchTab('profile'); loadPadi(true); setTimeout(() => document.getElementById('padiTitle')?.scrollIntoView({ block: 'start' }), 400); return true; }
   return false;

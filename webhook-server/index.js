@@ -3760,7 +3760,7 @@ app.post('/swipes/record', requireAuth, async (req, res) => {
         await comments.onMatch(req.user.uid, targetUserId, serverOrigin(req)).catch(err => console.warn('like comments to chat failed:', err.message));
         matched = true;
       }
-      if (!matched && result.isNew) nudges.liked(targetUserId, action === 'superlike').catch(err => console.warn('like alert failed:', err.message));
+      if (!matched && result.isNew) nudges.liked(targetUserId, req.user.uid, action === 'superlike').catch(err => console.warn('like alert failed:', err.message));
     }
 
     return res.json({
@@ -3856,38 +3856,6 @@ app.post('/incognito', requireAuth, async (req, res) => {
   }
 });
 
-// Who likes this person and hasn't had an answer: Map(their id → { at, superlike, note, about }).
-async function unansweredLikes(uid) {
-  const [incoming, mine, blockedByMe, blockedMe] = await Promise.all([
-    db.collection('swipes').where('toUserId', '==', uid).get(),
-    db.collection('swipes').where('fromUserId', '==', uid).get(),
-    db.collection('blocks').where('blockedBy', '==', uid).get(),
-    db.collection('blocks').where('blockedUserId', '==', uid).get()
-  ]);
-  // A like that came after you passed them is a new one. Discover can bring them back to you, or
-  // you to them, after a week, so an old pass doesn't hide it.
-  const answered = new Set(), passedAt = new Map();
-  mine.forEach(s => {
-    const d = s.data() || {}, to = String(d.toUserId || ''), at = swipeMillis(d.timestamp || d.createdAt);
-    if (!to) return;
-    if (d.action === 'pass' && !d.unmatched && !d.blocked && at > 0) passedAt.set(to, Math.max(at, passedAt.get(to) || 0));
-    else answered.add(to);
-  });
-  blockedByMe.forEach(s => { const d = s.data() || {}; if (d.blockedUserId) answered.add(String(d.blockedUserId)); });
-  blockedMe.forEach(s => { const d = s.data() || {}; if (d.blockedBy) answered.add(String(d.blockedBy)); });
-  const latest = new Map();
-  incoming.forEach(s => {
-    const d = s.data() || {};
-    const from = String(d.fromUserId || '');
-    if (!from || d.unmatched || answered.has(from) || !['like', 'superlike'].includes(d.action)) return;
-    const at = swipeMillis(d.timestamp || d.createdAt);
-    if (passedAt.has(from) && !(at > passedAt.get(from))) return;
-    const prev = latest.get(from);
-    if (!prev || at > prev.at) latest.set(from, { at, superlike: d.action === 'superlike', note: d.note ? String(d.note) : '', about: d.noteAbout || null });
-  });
-  return latest;
-}
-
 /*
  * "Likes you": people who liked me and whom I haven't answered yet (no swipe back, not matched,
  * not blocked either way). Everyone gets the count; Gold and Platinum get who they are.
@@ -3896,7 +3864,34 @@ app.get('/likes/received', requireAuth, async (req, res) => {
   try {
     const uid = req.user.uid;
     if (!(await persistentRateLimit('likes-received:' + uid, 60, 60 * 1000))) return res.status(429).json({ success: false, error: 'Please slow down.' });
-    const [me, latest] = await Promise.all([db.collection('users').doc(uid).get(), unansweredLikes(uid)]);
+    const [me, incoming, mine, blockedByMe, blockedMe] = await Promise.all([
+      db.collection('users').doc(uid).get(),
+      db.collection('swipes').where('toUserId', '==', uid).get(),
+      db.collection('swipes').where('fromUserId', '==', uid).get(),
+      db.collection('blocks').where('blockedBy', '==', uid).get(),
+      db.collection('blocks').where('blockedUserId', '==', uid).get()
+    ]);
+    // A like that came after you passed them is a new one. Discover can bring them back to you, or
+    // you to them, after a week, so an old pass doesn't hide it.
+    const answered = new Set(), passedAt = new Map();
+    mine.forEach(s => {
+      const d = s.data() || {}, to = String(d.toUserId || ''), at = swipeMillis(d.timestamp || d.createdAt);
+      if (!to) return;
+      if (d.action === 'pass' && !d.unmatched && !d.blocked && at > 0) passedAt.set(to, Math.max(at, passedAt.get(to) || 0));
+      else answered.add(to);
+    });
+    blockedByMe.forEach(s => { const d = s.data() || {}; if (d.blockedUserId) answered.add(String(d.blockedUserId)); });
+    blockedMe.forEach(s => { const d = s.data() || {}; if (d.blockedBy) answered.add(String(d.blockedBy)); });
+    const latest = new Map();
+    incoming.forEach(s => {
+      const d = s.data() || {};
+      const from = String(d.fromUserId || '');
+      if (!from || d.unmatched || answered.has(from) || !['like', 'superlike'].includes(d.action)) return;
+      const at = swipeMillis(d.timestamp || d.createdAt);
+      if (passedAt.has(from) && !(at > passedAt.get(from))) return;
+      const prev = latest.get(from);
+      if (!prev || at > prev.at) latest.set(from, { at, superlike: d.action === 'superlike', note: d.note ? String(d.note) : '', about: d.noteAbout || null });
+    });
     const ids = [...latest.keys()].sort((a, b) => latest.get(b).at - latest.get(a).at);
     const canSee = hasVipLevel(me.exists ? me.data() : {}, 'gold');
     if (!ids.length) return res.json({ success: true, count: 0, locked: !canSee, likes: [] });
@@ -4688,7 +4683,8 @@ async function sendPushToUser(userId, { title, body, data = {} }) {
         body: String(body || '').slice(0, 500),
         icon: '/icons/icon-192.png',
         badge: '/icons/badge-96.png',
-        tag: isIncomingCall ? `call_${data.callId}` : (data?.matchId || 'hmbs-notif'),
+        // One for each chat, and one for each other kind, so they don't replace each other.
+        tag: isIncomingCall ? `call_${data.callId}` : (data?.matchId || data?.type || 'hmbs-notif'),
         renotify: true,
         requireInteraction: isIncomingCall,
         vibrate: isIncomingCall ? [600, 300, 600, 300, 600, 300, 600] : [200, 100, 200],
@@ -6263,7 +6259,7 @@ const carriedStanding = carriedStandingFeature.install({
 });
 const comments = commentsFeature.install({ db, admin, photoLinks, memberName });
 
-const nudges = nudgesFeature.install({ db, sendPushToUser, memberName, hasVipLevel, unansweredLikes, whenText: linkupFeature.whenText, gist: gistFeature });
+const nudges = nudgesFeature.install({ db, sendPushToUser, memberName, hasVipLevel, whenText: linkupFeature.whenText, gist: gistFeature });
 
 linkupFeature.install(app, {
   onPlan: nudges.plan,

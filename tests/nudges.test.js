@@ -17,14 +17,17 @@ const h = createHarness({ port: 3347 });
 const { store, state, db } = h;
 test.before(() => h.start()); test.after(() => h.stop());
 
-let clock, sent, likes;
+let clock, sent;
 function setup() {
-  h.reset(); sent = []; likes = new Map([['x', { superlike: false }]]); clock = lagos(12);
+  h.reset(); sent = []; clock = lagos(12);
   const n = nudges.install({ db, now: () => clock, gist, whenText, memberName: (v, f) => v || f, hasVipLevel: (u) => Boolean(u && u.gold),
-    unansweredLikes: async () => likes, sendPushToUser: async (uid, p) => { sent.push([uid, p.title, p.body, p.data]); } });
+    sendPushToUser: async (uid, p) => { sent.push([uid, p.title, p.body, p.data]); } });
   for (const u of ['ada', 'ben', 'cy', 'dan']) store.set('users/' + u, { displayName: u[0].toUpperCase() + u.slice(1) });
+  for (const u of ['x', 'y']) store.set('public_profiles/' + u, { active: true });
   return n;
 }
+let count = 0;
+const say = (id, sender, ms, over = {}) => store.set(`matches/${id}/messages/m${++count}`, { sender, text: 'Hi', timestamp: at(ms), ...over });
 const titles = (uid) => sent.filter(s => s[0] === uid).map(s => s[1]);
 
 test('quiet hours: 9 pm to 9 am in Lagos, and what falls in them waits for the morning', () => {
@@ -34,28 +37,31 @@ test('quiet hours: 9 pm to 9 am in Lagos, and what falls in them waits for the m
 
 test('a like is told at once, without saying who; the next ones wait, and never at night', async () => {
   const n = setup();
-  assert.equal(await n.liked('ada', false), 'sent');
+  assert.equal(await n.liked('ada', 'x', false), 'sent');
   assert.deepEqual(sent, [['ada', 'Someone likes you', 'They could be in your Discover. Like them back and it’s a match.', { type: 'new_like' }]]);
-  clock += HOUR; assert.equal(await n.liked('ada', false), 'later'); assert.equal(await n.liked('ada', true), 'later'); assert.equal(sent.length, 1);
+  clock += HOUR; assert.equal(await n.liked('ada', 'x', false), 'later'); assert.equal(await n.liked('ada', 'y', true), 'later'); assert.equal(sent.length, 1);
   await n.sweep(); assert.equal(sent.length, 1, 'not before eight hours are up');
-  clock = lagos(20) + 1; likes.set('y', { superlike: true }); await n.sweep();
+  clock = lagos(20) + 1; await n.sweep();
   assert.deepEqual(titles('ada'), ['Someone likes you', 'Someone sent you a Super Like']);
   await n.sweep(); assert.equal(sent.length, 2, 'once');
-  clock = lagos(20) + HOUR * 2; await n.liked('ada', false); clock = lagos(5, 5); await n.sweep(); assert.equal(sent.length, 2);
-  likes = new Map(); clock = lagos(9, 5) + 1; await n.sweep(); assert.equal(sent.length, 2, 'they answered it meanwhile');
-  store.set('users/ben', { displayName: 'Ben', gold: true }); await n.liked('ben', false); assert.equal(sent.at(-1)[2], 'Open Likes you to see who.');
+  clock = lagos(20) + HOUR * 2; await n.liked('ada', 'x', false); clock = lagos(5, 5); await n.sweep(); assert.equal(sent.length, 2);
+  store.set('swipes/s', { fromUserId: 'ada', toUserId: 'x', action: 'like', timestamp: at(clock) });
+  clock = lagos(9, 5) + 1; await n.sweep(); assert.equal(sent.length, 2, 'they answered it meanwhile');
+  clock = lagos(22, 5); await n.liked('ada', 'x', false); store.set('public_profiles/y', { active: false }); await n.liked('ada', 'y', false); store.set('swipes/s', { fromUserId: 'ada', toUserId: 'x', action: 'pass', timestamp: at(clock + 1) });
+  clock = lagos(9, 6) + 1; await n.sweep(); assert.equal(sent.filter(s => s[0] === 'ada').length, 2, 'one passed on, the other account closed');
+  store.set('users/ben', { displayName: 'Ben', gold: true }); await n.liked('ben', 'x', false); assert.equal(sent.at(-1)[2], 'Open Likes you to see who.');
 });
 
 test('no like alert when it is switched off, for a closed or suspended account, or while they are in the app', async () => {
   const n = setup();
   store.set('users/ada', { notify: { likes: false } }); store.set('users/ben', { suspended: true }); store.set('users/cy', { deletedAt: 1 });
   store.set('presence/dan', { isOnline: true, lastSeen: at(clock - 30e3) });
-  for (const u of ['ada', 'ben', 'cy', 'dan', 'nobody']) assert.equal(await n.liked(u, false), 'no', u);
+  for (const u of ['ada', 'ben', 'cy', 'dan', 'nobody']) assert.equal(await n.liked(u, 'x', false), 'no', u);
   assert.equal(sent.length, 0);
 });
 
 test('two servers at once send one alert', async () => {
-  const n = setup(); await n.liked('ada', false); clock += HOUR; await n.liked('ada', false); clock = lagos(20) + 1; sent = [];
+  const n = setup(); await n.liked('ada', 'x', false); clock += HOUR; await n.liked('ada', 'x', false); clock = lagos(20) + 1; sent = [];
   await Promise.all([n.sweep(), n.sweep()]); assert.equal(sent.length, 1);
 });
 
@@ -64,30 +70,49 @@ test('a chat nobody answered for 20 hours, and a match nobody has written to: on
   store.set('matches/ada_ben', { users: ['ada', 'ben'], lastMessage: 'Hey, how was work?', lastSender: 'ben', lastUpdated: at(T), createdAt: at(T - 5 * DAY) });
   store.set('matches/ada_cy', { users: ['ada', 'cy'], createdAt: at(T) });
   store.set('matches/ada_dan', { users: ['ada', 'dan'], lastMessage: 'Missed voice call', lastSender: 'dan', lastUpdated: at(T), createdAt: at(T - DAY) });
+  say('ada_ben', 'ben', T); say('ada_dan', 'dan', T);
   await n.sweep();
   assert.deepEqual(titles('ada'), ['Reply to Ben?'], 'the reply comes before the hello, and a call isn’t something to answer');
-  assert.deepEqual(sent.find(s => s[0] === 'ada')[3], { type: 'reminder', matchId: 'ada_ben', fromUserId: 'ben' });
+  assert.deepEqual(sent.find(s => s[0] === 'ada')[3], { type: 'reminder', fromUserId: 'ben' });
   assert.deepEqual(titles('cy'), ['Say hello to Ada']); assert.deepEqual(titles('ben'), [], 'the one who wrote hears nothing'); assert.deepEqual(titles('dan'), []);
   sent = []; await n.sweep(); assert.equal(sent.length, 0);
   // Two days later ben writes again, unanswered: the same chat waits a week, another one doesn't.
   clock += 2 * DAY; const T2 = clock - 20 * HOUR - 60e3;
   store.set('matches/ada_ben', { ...store.get('matches/ada_ben'), lastUpdated: at(T2) }); await n.sweep(); assert.deepEqual(titles('ada'), []);
   clock += HOUR; const T3 = clock - 20 * HOUR - 60e3;
-  store.set('matches/ada_dan', { ...store.get('matches/ada_dan'), lastMessage: 'Hi', lastUpdated: at(T3) }); await n.sweep(); assert.deepEqual(titles('ada'), ['Reply to Dan?']);
+  store.set('matches/ada_dan', { ...store.get('matches/ada_dan'), lastMessage: 'Hi', lastUpdated: at(T3) }); say('ada_dan', 'dan', T3); await n.sweep(); assert.deepEqual(titles('ada'), ['Reply to Dan?']);
 });
 
 test('messages that came in the evening are reminded of in the morning, several in one', async () => {
   const n = setup(); await n.sweep(); // noon: the sweep has got this far
-  const M = (id, who, ms) => store.set('matches/' + id, { users: id.split('_'), lastMessage: 'Hi', lastSender: who, lastUpdated: at(ms), createdAt: at(ms - DAY) });
+  const M = (id, who, ms) => store.set('matches/' + id, { users: id.split('_'), lastMessage: 'Hi', lastSender: who, lastUpdated: at(ms), createdAt: at(ms - DAY) }) && say(id, who, ms);
   M('ada_ben', 'ben', lagos(23)); M('ada_cy', 'cy', lagos(2, 5)); M('ada_dan', 'dan', lagos(3, 5));
   clock = lagos(23, 5); await n.sweep(); assert.equal(sent.length, 0, 'not at night');
   clock = lagos(9, 6) + 1; await n.sweep();
-  assert.deepEqual(sent.map(s => s.slice(0, 3)), [['ada', '3 chats are waiting for you', 'From Ben, Cy and 1 more.']]); assert.deepEqual(sent[0][3], { type: 'reminder' });
+  assert.deepEqual(sent.map(s => s.slice(0, 3)), [['ada', '3 chats are waiting for you', 'From Ben, Cy and 1 more.']]); assert.deepEqual(sent[0][3], { type: 'chats_waiting' });
+});
+
+test('they answered with a call, or called without writing: nobody is told off for it', async () => {
+  const n = setup(); const T = clock - 20 * HOUR - 60e3;
+  store.set('matches/ada_ben', { users: ['ada', 'ben'], lastMessage: 'Call me', lastSender: 'ben', lastUpdated: at(T), createdAt: at(T - DAY) });
+  say('ada_ben', 'ben', T); say('ada_ben', 'ada', T + 60e3, { isCall: true });
+  store.set('matches/cy_dan', { users: ['cy', 'dan'], createdAt: at(T) }); say('cy_dan', 'cy', T + 60e3, { isCall: true });
+  await n.sweep(); assert.deepEqual(sent, []);
+});
+
+test('a chat that comes up after today’s reminder is kept for tomorrow, if it is still waiting then', async () => {
+  const n = setup(); clock = lagos(9) + 1;
+  const M = (id, who, ms) => store.set('matches/' + id, { users: id.split('_'), lastMessage: 'Hi', lastSender: who, lastUpdated: at(ms), createdAt: at(ms - DAY) }) && say(id, who, ms);
+  M('ada_ben', 'ben', clock - 20 * HOUR - 60e3); M('ada_cy', 'cy', clock - 18 * HOUR); M('ada_dan', 'dan', clock - 18 * HOUR);
+  await n.sweep(); clock += 3 * HOUR; await n.sweep(); assert.deepEqual(titles('ada'), ['Reply to Ben?']);
+  say('ada_dan', 'ada', clock); // answered meanwhile
+  clock = lagos(9, 5) + 1; await n.sweep(); assert.deepEqual(titles('ada'), ['Reply to Ben?', 'Reply to Cy?']);
+  clock = lagos(9, 6) + 1; await n.sweep(); assert.equal(sent.length, 2);
 });
 
 test('no reminder for a muted or cleared chat, one with a closed account, or when reminders are off', async () => {
   const n = setup(); const T = clock - 20 * HOUR - 60e3;
-  const M = (one, two) => store.set(`matches/${one}_${two}`, { users: [one, two], lastMessage: 'Hi', lastSender: two, lastUpdated: at(T), createdAt: at(T - DAY) });
+  const M = (one, two) => store.set(`matches/${one}_${two}`, { users: [one, two], lastMessage: 'Hi', lastSender: two, lastUpdated: at(T), createdAt: at(T - DAY) }) && say(`${one}_${two}`, two, T);
   M('ada', 'ben'); M('ada', 'cy'); M('ada', 'dan'); M('ben', 'cy');
   store.set('users/ada', { displayName: 'Ada', mutedChats: { ben: -1 }, clearedChats: { cy: T } }); store.set('users/dan', { deletedAt: 1 }); store.set('users/ben', { notify: { reminders: false } });
   await n.sweep(); assert.deepEqual(sent, []);
@@ -137,5 +162,5 @@ test('the switches are kept on the account, and "Your turn" shows only for a mes
   const old = Date.now() - 2 * HOUR, them = { sender: 'them', timestamp: old };
   assert.equal(ctx.isMyTurn({ id: 'b' }, them, null), true); assert.equal(ctx.isMyTurn({ id: 'm' }, them, null), false, 'muted');
   assert.equal(ctx.isMyTurn({ id: 'b' }, { sender: 'me', timestamp: old }, null), false); assert.equal(ctx.isMyTurn({ id: 'b' }, { ...them, timestamp: Date.now() }, null), false); assert.equal(ctx.isMyTurn({ id: 'b' }, { ...them, isCall: true }, null), false); assert.equal(ctx.isMyTurn({ id: 'b' }, undefined, null), false);
-  assert.match(fs.readFileSync(path.join(__dirname, '../sw.js'), 'utf8'), /"gist_today", "padi_note", "new_like"/);
+  assert.match(fs.readFileSync(path.join(__dirname, '../sw.js'), 'utf8'), /"gist_today", "padi_note", "new_like", "chats_waiting"/);
 });

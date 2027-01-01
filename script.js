@@ -7621,7 +7621,7 @@ function toggleMuteConversation(partnerId) {
 // "Your turn": they wrote last, you've read it, and it has been waiting for more than an hour.
 function isMyTurn(u, last, preview) {
   if (mutedChatIds.has(u.id) || archivedChatIds.has(u.id)) return false;
-  const theirs = preview ? !preview.mine && !preview.deletedNote && preview.icon !== 'phone' && preview.icon !== 'video' : Boolean(last && last.sender === 'them' && !last.isCall && !last.deleted);
+  const theirs = preview ? !preview.mine && !preview.deletedNote && !isOldCallRecord(u.lastMessage || '') : Boolean(last && last.sender === 'them' && !last.isCall && !last.deleted);
   const age = Date.now() - (preview ? preview.at : messageTimeMs(last));
   return theirs && age > 60 * 60 * 1000 && age < 14 * 24 * 60 * 60 * 1000;
 }
@@ -17824,7 +17824,7 @@ function saveNotifyKinds(map) {
   try { localStorage.setItem('hmbs_notify', JSON.stringify(clean)); } catch (_) {}
   const sub = document.getElementById('notifyKindsSub');
   const off = Object.keys(clean).length;
-  if (sub) sub.textContent = !off ? 'Likes, reminders, gist and news' : off === NOTIFY_KINDS.length ? 'Only messages, matches and calls' : `${off} switched off`;
+  if (sub) sub.textContent = !off ? 'Likes, reminders, gist and news' : off === NOTIFY_KINDS.length ? 'Only messages, matches, calls and replies' : `${off} switched off`;
 }
 function setNotifyKind(key, on) {
   const next = { ...notifyKinds() };
@@ -17841,7 +17841,7 @@ function openNotifyKinds() {
   const { overlay } = openSheetDialog({
     id: 'notifyKindsSheet',
     title: 'What to tell you about',
-    sub: 'Messages, matches and calls always come through. Nothing here is sent between 9 pm and 9 am, except a link-up reminder.',
+    sub: 'Messages, matches, calls and replies to you always come through. Likes, chats and gist stay quiet from 9 pm to 9 am.',
     body: `<div class="list">${NOTIFY_KINDS.map(k => `
       <label class="row">
         <span class="row-body"><span class="row-title">${k.title}</span><span class="row-sub">${k.sub}</span></span>

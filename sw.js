@@ -140,7 +140,7 @@ self.addEventListener("push", (event) => {
     icon: "/icons/icon-192.png",
     badge: "/icons/badge-96.png",
     vibrate: isIncomingCall ? [600, 300, 600, 300, 600, 300, 600, 300, 600] : [200, 100, 200],
-    tag: isIncomingCall ? `call_${payloadData.callId || Date.now()}` : (data.tag || payloadData.matchId || "hmbs-notif"),
+    tag: isIncomingCall ? `call_${payloadData.callId || Date.now()}` : (data.tag || payloadData.matchId || payloadData.type || "hmbs-notif"),
     renotify: true,
     requireInteraction: isIncomingCall, // Stays persistent on lock screen until answered
     data: payloadData,
@@ -169,7 +169,7 @@ self.addEventListener("notificationclick", (event) => {
     return;
   }
   // These open a place in the app, not one chat.
-  if (["gist_reply", "gist_today", "padi_note", "new_like"].includes(notifData.type) || (notifData.type === "reminder" && !notifData.matchId)) {
+  if (["gist_reply", "gist_today", "padi_note", "new_like", "chats_waiting"].includes(notifData.type)) {
     event.waitUntil(clients.matchAll({ type: "window", includeUncontrolled: true }).then((open) => {
       const app = open.find(c => c.url.startsWith(self.location.origin) && "focus" in c);
       if (app) { app.postMessage({ type: "OPEN_FROM_PUSH", open: notifData.type }); return app.focus(); }
@@ -177,7 +177,7 @@ self.addEventListener("notificationclick", (event) => {
     }));
     return;
   }
-  const partnerId = notifData.callerId || notifData.matchId;
+  const partnerId = notifData.callerId || notifData.matchId || notifData.fromUserId;
   const isAnswer = event.action === "answer";
   const queryParams = isAnswer
     ? `?autoAnswer=1&callId=${encodeURIComponent(notifData.callId || '')}&callType=${encodeURIComponent(notifData.callType || 'audio')}`
