@@ -61,6 +61,7 @@ async function openApp(chrome, { width = 360, height = 800, reduced = false } = 
     },
     // The open screen, the lit tab, and whether anything was left out of place.
     where: () => run(() => [appState.currentScreen, document.querySelector('.nav-tab.active').dataset.tab, document.querySelectorAll('.tab-coming, .tab-leaving, .screen[inert], .screen[style*="translate"]').length]),
+    jpg: async () => (await send('Page.captureScreenshot', { format: 'jpeg', quality: 55 })).data,
     png: async () => (await send('Page.captureScreenshot', { format: 'png' })).data,
     async shot(name) { if (shots) fs.writeFileSync(path.join(shots, name + '.jpg'), Buffer.from((await send('Page.captureScreenshot', { format: 'jpeg', quality: 45 })).data, 'base64')); },
   };
