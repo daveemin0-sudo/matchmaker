@@ -41,6 +41,7 @@ function makeWorld() {
     sent: [],
     toasts: [],
     showToast(msg) { ctx.toasts.push(msg); },
+    takeReply: () => null, // nothing is being answered
     movePartnerToTop() {}, renderChatThread() {}, renderConversationList() {}, renderChatsInbox() {},
     updateMatchesNotificationBadge() {}, saveToStorage() {}, triggerAutoReply() {},
     haptic() {},
