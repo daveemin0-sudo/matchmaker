@@ -11504,6 +11504,12 @@ function cancelReplyMessage() {
   }
 }
 
+// Slides to a row that is close. One that is far off is shown at once: a long slide takes seconds,
+// and a message arriving on the way would stop it halfway.
+function bringRowIntoView(row) {
+  const c = document.getElementById('chatMessages'), far = c ? Math.abs(row.getBoundingClientRect().top - c.getBoundingClientRect().top) > c.clientHeight * 2 : false;
+  row.scrollIntoView({ behavior: far ? 'auto' : 'smooth', block: 'center' });
+}
 async function scrollToQuotedMessage(msgId) {
   const pid = appState.currentChatId;
   if (!safeMessageId(msgId) || !pid) return;
@@ -11526,7 +11532,7 @@ async function scrollToQuotedMessage(msgId) {
     return;
   }
   {
-    targetRow.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    bringRowIntoView(targetRow);
     targetRow.classList.add('chat-highlight-pulse');
     setTimeout(() => targetRow.classList.remove('chat-highlight-pulse'), 2200);
   }
@@ -11641,7 +11647,7 @@ function highlightAndScrollToMatch(idx) {
   if (idx < 0 || idx >= _chatSearchResults.length) return;
   const target = _chatSearchResults[idx];
   target.classList.add('chat-highlight-pulse');
-  target.scrollIntoView({ behavior: 'smooth', block: 'center' });
+  bringRowIntoView(target);
 }
 
 function clearChatSearchHighlights() {
