@@ -19431,11 +19431,10 @@ async function simulatePurchase() {
       if (btn) { btn.disabled = true; btn.setAttribute('aria-busy', 'true'); }
       if (label) { label.textContent = 'Confirming payment…'; }
 
-      savePaidReference({ reference: response.reference, tier });
-      const result = await confirmPaidReference([0, 3000, 8000]);
+      const result = await confirmPaid(addPaidReference(response.reference, tier), [0, 3000, 8000]);
 
       resetCta();
-      if (result.later) showToast('Payment received. Your membership is taking a moment to switch on. Don’t pay again: it switches on by itself.', 'info', 9000);
+      if (result.later) { showToast('Payment received. Your membership is taking a moment to switch on. Don’t pay again: it switches on by itself.', 'info', 9000); askAgainLater(); }
       else if (!result.success) showToast(result.error || 'Could not confirm payment.', 'error', 7000);
     });
   } else {
@@ -19447,38 +19446,67 @@ async function simulatePurchase() {
 // A website payment that went through but that our server hasn't confirmed yet (weak network, server
 // starting up). Kept on the phone and asked about until there is a clear answer, so nobody who has
 // paid is told it failed.
-const PAID_REF_KEY = 'hmbs_paid_reference';
-function savePaidReference(p) {
-  const uid = fbAuth?.currentUser?.uid;
-  try { if (p && uid) localStorage.setItem(PAID_REF_KEY, JSON.stringify({ ...p, uid, at: Date.now() })); else localStorage.removeItem(PAID_REF_KEY); } catch (_) {}
+const PAID_KEY = 'hmbs_paid_references';
+const PAID_ASK_AGAIN_MS = [30, 60, 120, 300, 600].map(x => x * 1000);
+let _paid = null; // [{ reference, tier, uid, at }], also kept here in case the phone's storage is full
+function paidReferences() {
+  if (!_paid) { try { _paid = JSON.parse(localStorage.getItem(PAID_KEY) || '[]'); } catch (_) {} if (!Array.isArray(_paid)) _paid = []; }
+  return _paid;
 }
-let _confirmingPaid = null;
-function confirmPaidReference(waits = [0]) {
-  return _confirmingPaid || (_confirmingPaid = (async () => {
-    let p = null;
-    try { p = JSON.parse(localStorage.getItem(PAID_REF_KEY) || 'null'); } catch (_) {}
-    if (!p || !p.reference || p.uid !== fbAuth?.currentUser?.uid || Date.now() - p.at > 7 * 24 * 60 * 60 * 1000) return { success: false };
+function keepPaidReferences(list) {
+  _paid = list.filter(p => p && p.reference && Date.now() - p.at < 7 * 24 * 60 * 60 * 1000);
+  try { localStorage.setItem(PAID_KEY, JSON.stringify(_paid)); } catch (_) {}
+}
+function addPaidReference(reference, tier) {
+  const p = { reference, tier, uid: fbAuth?.currentUser?.uid || '', at: Date.now() };
+  keepPaidReferences([...paidReferences().filter(x => x.reference !== reference), p]);
+  return p;
+}
+const _confirmingPaid = new Map(); // one question at a time for each payment
+function confirmPaid(p, waits = [0]) {
+  if (_confirmingPaid.has(p.reference)) return _confirmingPaid.get(p.reference);
+  const job = (async () => {
     let result = { success: false, later: true };
     for (const wait of waits) {
       if (wait) await new Promise(r => setTimeout(r, wait));
+      // Only ever asked as the person who paid.
+      if (p.uid !== fbAuth?.currentUser?.uid) return { success: false, later: true };
       result = await verifyPaymentOnBackend(p.reference, p.tier);
       if (!result.later) break;
     }
-    if (!result.later) savePaidReference(null);
+    if (result.later) return result;
+    keepPaidReferences(paidReferences().filter(x => x.reference !== p.reference));
     if (result.success) {
       appState.vipLevel = result.level || appState.selectedVipLevel || 'gold';
       completeVipUpgrade();
     }
     return result;
-  })().finally(() => { _confirmingPaid = null; }));
+  })().finally(() => _confirmingPaid.delete(p.reference));
+  _confirmingPaid.set(p.reference, job);
+  return job;
 }
-// Anything paid for and not switched on yet, from the website or Google Play.
-function finishPayments() {
-  if (!fbAuth?.currentUser) return;
-  confirmPaidReference().catch(() => {});
-  if (_playUnconfirmed) restorePlayPurchases(true);
+// Anything paid for and not switched on yet, from the website or Google Play. Asked about again and
+// again, further and further apart, and when the app or the network comes back.
+let _paidTimer = null, _paidTries = 0;
+function askAgainLater() {
+  clearTimeout(_paidTimer);
+  if (_paidTries < PAID_ASK_AGAIN_MS.length) _paidTimer = setTimeout(finishPayments, PAID_ASK_AGAIN_MS[_paidTries++]);
 }
-window.addEventListener('online', () => setTimeout(finishPayments, 2000));
+async function finishPayments() {
+  const uid = fbAuth?.currentUser?.uid;
+  if (!uid) return;
+  let waiting = false;
+  for (const p of paidReferences().filter(x => x.uid === uid)) {
+    const r = await confirmPaid(p).catch(() => ({ later: true }));
+    if (r.later) waiting = true;
+    else if (!r.success) showToast(`${r.error || 'Your payment could not be confirmed.'} If you were charged, contact support.`, 'error', 9000);
+  }
+  if (_playUnconfirmed) { await restorePlayPurchases(true); waiting = waiting || _playUnconfirmed; }
+  if (waiting) askAgainLater(); else _paidTries = 0;
+}
+function finishPaymentsSoon() { if (document.visibilityState !== 'hidden' && (_playUnconfirmed || paidReferences().length)) { _paidTries = 0; setTimeout(finishPayments, 2000); } }
+window.addEventListener('online', finishPaymentsSoon);
+document.addEventListener('visibilitychange', finishPaymentsSoon);
 
 // ---------- Google Play billing (the Play Store app) ----------
 let _playUnconfirmed = false; // Google says paid, our server hasn't answered yet
@@ -19508,8 +19536,10 @@ async function _sha256Hex(text) {
 async function verifyPlayPurchase(productId, purchaseToken) {
   const headers = await getBackendAuthHeaders();
   const res = await fetch(`${BACKEND_URL}/play/verify`, { method: 'POST', headers, body: JSON.stringify({ productId, purchaseToken }) });
-  return res.json().catch(() => ({}));
+  return { ...(await res.json().catch(() => ({}))), status: res.status };
 }
+// Google or our server said no, for good: not "no answer yet".
+function playSaidNo(r) { return Boolean(r) && !r.success && ([400, 403].includes(r.status) || (r.status === 200 && Boolean(r.state) && !/PENDING/.test(r.state))); }
 function _applyPlayResult(r) {
   if (!r || !r.success || !r.level) return false;
   appState.isVip = true;
@@ -19554,13 +19584,15 @@ async function buyWithGooglePlay() {
     if (label) label.textContent = 'Confirming with Google Play…';
     // Paid. From here on, no answer from our server is a wait, never "the purchase failed".
     _playUnconfirmed = true;
+    let r = null;
     for (const wait of [0, 3000, 8000]) {
       if (wait) await new Promise(done => setTimeout(done, wait));
-      const r = await verifyPlayPurchase(p.productId, p.purchaseToken).catch(() => null);
+      r = await verifyPlayPurchase(p.productId, p.purchaseToken).catch(() => null);
       if (_applyPlayResult(r)) { _playUnconfirmed = false; completeVipUpgrade(); return; }
     }
+    if (playSaidNo(r)) { _playUnconfirmed = false; showToast(`${r.error || 'Google Play says this plan isn’t active.'} If you were charged, contact support.`, 'error', 9000); return; }
     showToast('Payment received. Your membership is taking a moment to switch on. Don’t pay again: it switches on by itself.', 'info', 9000);
-    setTimeout(finishPayments, 60000);
+    askAgainLater();
   } catch (e) {
     const code = e && (e.code || e.message);
     if (code === 'CANCELLED' || code === 'cancelled') return;

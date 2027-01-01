@@ -1959,7 +1959,8 @@ async function verifyPaymentOnBackend(reference, tier) {
     const data = await res.json();
     if (data.success) return { success: true, level: data.level || '' };
     // Our server or Paystack busy isn't a no: the payment is asked about again.
-    if (res.status >= 500 || res.status === 429) return { success: false, later: true };
+    // Nor is a sign-in that couldn't be checked just now.
+    if (res.status >= 500 || res.status === 429 || res.status === 401) return { success: false, later: true };
     return { success: false, error: data.error || 'Could not confirm payment.' };
   } catch (err) {
     console.error('Backend payment verification failed:', err);
@@ -2326,6 +2327,18 @@ window.addEventListener("load", () => {
    service instead of the browser's (WebView has no web push), so calls ring full screen and
    messages arrive with the app closed. The bridge is the HookPush plugin in android/.
    ========================================================== */
+
+// The app opened from the phone without a network, and the phone no longer had Firebase's own files:
+// nothing live can work, so the page loads again, once, when the network is back.
+function reloadForFirebase() {
+  if (typeof firebase !== 'undefined' || !navigator.onLine || document.visibilityState === 'hidden') return;
+  try { if (sessionStorage.getItem('hmbs_firebase_reload')) return; sessionStorage.setItem('hmbs_firebase_reload', '1'); } catch (_) { return; }
+  location.reload();
+}
+if (typeof firebase === 'undefined' && typeof window !== 'undefined' && window.addEventListener) {
+  window.addEventListener('online', () => setTimeout(reloadForFirebase, 2000));
+  document.addEventListener('visibilitychange', reloadForFirebase);
+}
 
 function isNativeApp() {
   try { return !!(window.Capacitor && window.Capacitor.isNativePlatform && window.Capacitor.isNativePlatform()); } catch (_) { return false; }

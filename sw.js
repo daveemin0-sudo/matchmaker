@@ -40,8 +40,13 @@ const CACHE_FIRST_EXT = /\.(png|jpe?g|webp|gif|svg|woff2?|ttf|ico|mp3)$/i;
 self.addEventListener("install", (e) => {
   self.skipWaiting();
   // Code files carry the release number, so the copy the phone just downloaded is the right one.
+  // The page and the code it can't open without must all be there. If one is missing, this release
+  // isn't installed yet: the one on the phone stays, whole, and the next start tries again.
+  const needed = (u) => u === "/" || /^\/(script|firebase-config)\.js|^\/css\/(tokens|base|components|shell)\.css/.test(u);
   e.waitUntil(caches.open(CACHE_NAME).then((cache) =>
-    Promise.all(SHELL.map((u) => fetch(new Request(u, { cache: u === "/" ? "no-cache" : "default" })).then((r) => (r.ok ? cache.put(u, r) : null)).catch(() => null)))));
+    Promise.all(SHELL.map((u) => fetch(new Request(u, { cache: u === "/" ? "no-cache" : "default" }))
+      .then((r) => { if (r.ok) return cache.put(u, r); if (needed(u)) throw new Error("missing " + u); })
+      .catch((err) => { if (needed(u)) throw err; })))));
 });
 
 self.addEventListener("activate", (e) => {

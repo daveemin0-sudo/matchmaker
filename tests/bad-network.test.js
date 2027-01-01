@@ -32,6 +32,9 @@ test('Android app: the network’s page first, the saved one with no network or 
   await assert.rejects(open(NEW_PHONE, down, null), /offline/, 'the app then shows its own offline page');
   assert.equal(await open(NEW_PHONE.replace('130', '91'), down), 'the WebView loads it itself', 'an old WebView gets its link from the download');
   assert.equal(await open(NEW_PHONE, down, 'saved page', 'https://x/terms'), 'the WebView loads it itself');
+  const on = {}, kept = []; let job;
+  const install = async (bad) => { kept.length = 0; vm.runInNewContext(sw, { self: { addEventListener: (t, f) => { on[t] = f; }, navigator: { userAgent: NEW_PHONE }, location: { origin: 'https://x' }, skipWaiting() {}, clients: {} }, caches: { open: async () => ({ put: async (u) => kept.push(u) }) }, Request: class { constructor(u) { this.url = u; } }, fetch: async (r) => ({ ok: !r.url.startsWith(bad) }), console, URL }); on.install({ waitUntil: (p) => { job = p; } }); return job; };
+  await install('/stickers.js'); assert.ok(kept.includes('/')); await assert.rejects(install('/script.js'), /missing/, 'never a saved page without its code');
   assert.match(sw, /const SHELL = IN_APP && !APP_PAGE_CAN_BE_SAVED \?/);
 });
 
@@ -49,28 +52,33 @@ test('Android app: a page that lost its link to the phone goes back to downloadi
   assert.equal((await run(undefined)).reloads, 0, 'another app’s browser');
 });
 
-test('a website payment: no answer means wait and ask again, a real no is said, and it is kept until then', async () => {
-  const mem = new Map(); let answers = [], done = 0;
-  const ctx = vm.createContext({ fbAuth: { currentUser: { uid: 'ada' } }, localStorage: { getItem: k => mem.get(k) ?? null, setItem: (k, v) => mem.set(k, v), removeItem: k => mem.delete(k) }, setTimeout: (f) => setTimeout(f, 0), appState: {}, completeVipUpgrade: () => { done++; },
-    verifyPaymentOnBackend: async () => answers.shift() });
-  vm.runInContext("const PAID_REF_KEY = 'hmbs_paid_reference'; let _confirmingPaid = null;" + fn('savePaidReference') + fn('confirmPaidReference'), ctx);
-  const later = { success: false, later: true };
-  ctx.savePaidReference({ reference: 'R1', tier: 2 });
-  answers = [later, later, later]; assert.equal((await ctx.confirmPaidReference([0, 1, 1])).later, true); assert.ok(mem.size, 'still kept');
-  ctx.fbAuth.currentUser.uid = 'ben'; assert.deepEqual({ ...(await ctx.confirmPaidReference()) }, { success: false }, 'someone else signed in'); assert.ok(mem.size); ctx.fbAuth.currentUser.uid = 'ada';
-  answers = [later, { success: true, level: 'plus' }]; assert.equal((await ctx.confirmPaidReference([0, 1, 1])).success, true); assert.equal(done, 1); assert.equal(ctx.appState.vipLevel, 'plus'); assert.equal(mem.size, 0);
-  ctx.savePaidReference({ reference: 'R2', tier: 2 }); answers = [{ success: false, error: 'This payment didn’t go through.' }];
-  assert.match((await ctx.confirmPaidReference([0, 1])).error, /didn’t go through/); assert.equal(mem.size, 0);
+test('a website payment: no answer means wait and ask again, a real no is said, and each payment is kept until then', async () => {
+  const mem = new Map(); let answers = {}, done = 0, full = false, timers = [], said = [];
+  const ctx = vm.createContext({ fbAuth: { currentUser: { uid: 'ada' } }, localStorage: { getItem: k => mem.get(k) ?? null, setItem: (k, v) => { if (full) throw new Error('full'); mem.set(k, v); } }, clearTimeout() {},
+    setTimeout: (f, ms) => { if (ms < 100) return setTimeout(f, 0); timers.push(ms); }, appState: {}, completeVipUpgrade: () => { done++; }, showToast: (m) => said.push(m), restorePlayPurchases() {}, document: { visibilityState: 'visible', addEventListener() {} }, window: { addEventListener() {} },
+    verifyPaymentOnBackend: async (ref) => answers[ref].shift() });
+  const at = app.indexOf("const PAID_KEY = "), end = app.indexOf('// ---------- Google Play billing (the Play Store app)', at);
+  vm.runInContext('let _playUnconfirmed = false;' + app.slice(at, end), ctx);
+  const later = { success: false, later: true }, kept = () => JSON.parse(mem.get('hmbs_paid_references') || '[]').map(p => p.reference);
+  answers = { R1: [later, later, later], R2: [{ success: true, level: 'plus' }] };
+  const one = ctx.confirmPaid(ctx.addPaidReference('R1', 2), [0, 1, 1]), two = ctx.confirmPaid(ctx.addPaidReference('R2', 1), [0]);
+  assert.equal((await two).success, true); assert.equal((await one).later, true); assert.deepEqual(kept(), ['R1'], 'the second payment didn’t wipe the first'); assert.equal(done, 1); assert.equal(ctx.appState.vipLevel, 'plus');
+  ctx.fbAuth.currentUser.uid = 'ben'; await ctx.finishPayments(); assert.equal((await ctx.confirmPaid({ reference: 'R1', uid: 'ada' })).later, true); assert.deepEqual(kept(), ['R1'], 'never asked as someone else'); ctx.fbAuth.currentUser.uid = 'ada';
+  answers.R1 = [later]; await ctx.finishPayments(); assert.deepEqual(timers, [30000], 'and asked again by itself');
+  answers.R1 = [{ success: false, error: 'This payment didn’t go through.' }]; await ctx.finishPayments(); assert.match(said.pop(), /didn’t go through\. If you were charged/); assert.deepEqual(kept(), []);
+  full = true; answers.R3 = [{ success: true }]; assert.equal((await ctx.confirmPaid(ctx.addPaidReference('R3', 1))).success, true, 'a full phone still asks');
   const back = vm.createContext({ BACKEND_URL: '', getBackendAuthHeaders: async () => ({}), console: { error() {} }, fetch: async () => { throw new Error('no network'); } }); vm.runInContext(cfn('verifyPaymentOnBackend'), back);
   assert.equal((await back.verifyPaymentOnBackend('R', 1)).later, true);
-  back.fetch = async () => ({ status: 503, json: async () => ({ success: false }) }); assert.equal((await back.verifyPaymentOnBackend('R', 1)).later, true);
+  for (const status of [503, 429, 401]) { back.fetch = async () => ({ status, json: async () => ({ success: false }) }); assert.equal((await back.verifyPaymentOnBackend('R', 1)).later, true, String(status)); }
   back.fetch = async () => ({ status: 400, json: async () => ({ success: false, error: 'No' }) }); assert.deepEqual({ ...(await back.verifyPaymentOnBackend('R', 1)) }, { success: false, error: 'No' });
 });
 
 test('Google Play: once paid, no answer from our server is never "couldn’t complete the purchase"', () => {
   const buy = fn('buyWithGooglePlay'), paid = buy.slice(buy.indexOf('Paid. From here on'));
   assert.match(paid, /verifyPlayPurchase\(p\.productId, p\.purchaseToken\)\.catch\(\(\) => null\)/); assert.match(paid, /Payment received\./);
-  assert.match(fn('finishPayments'), /if \(_playUnconfirmed\) restorePlayPurchases\(true\)/);
+  const ctx = vm.createContext({}); vm.runInContext(fn('playSaidNo'), ctx);
+  for (const no of [{ status: 403 }, { status: 400 }, { status: 200, state: 'REFUNDED' }]) assert.equal(ctx.playSaidNo(no), true, JSON.stringify(no));
+  for (const wait of [null, {}, { status: 502 }, { status: 401 }, { status: 200, success: true }, { status: 200, state: 'SUBSCRIPTION_STATE_PENDING' }]) assert.equal(ctx.playSaidNo(wait), false, JSON.stringify(wait));
 });
 
 const h = createHarness({ port: 3351, env: { PAYSTACK_SECRET_KEY: 'sk_test_x' } });
@@ -81,6 +89,12 @@ test('server: a payment still going through answers "later", not "failed"', asyn
   h.state.paystackVerifyResponse = { status: true, message: 'Verification successful', data: { status: 'ongoing' } }; assert.equal((await ask()).status, 503);
   h.state.paystackVerifyResponse = { status: true, message: 'Verification successful', data: { status: 'abandoned' } };
   const no = await ask(); assert.equal(no.status, 400); assert.match(no.json.error, /didn’t go through/);
+  // Paid, and the database fails while it is being written down.
+  h.state.paystackVerifyResponse = { status: true, data: { status: 'success', amount: 1, currency: 'NGN', customer: { email: 'ada@example.com' } } };
+  assert.equal((await ask()).status, 400, 'the wrong amount is a clear no');
+  const run = h.db.runTransaction; h.db.runTransaction = async () => { throw new Error('14 UNAVAILABLE'); };
+  const plan = /2:\s*\{[^}]*?amount\w*:\s*(\d+)/.exec(read('webhook-server/index.js')); h.state.paystackVerifyResponse.data.amount = plan ? Number(plan[1]) * 100 : 0; assert.ok(plan);
+  const broken = await ask(); h.db.runTransaction = run; assert.equal(broken.status, 503); assert.doesNotMatch(broken.json.error, /UNAVAILABLE/);
 });
 
 test('a full phone: chats are saved lighter under the right name, with links and details kept', () => {
