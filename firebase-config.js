@@ -773,7 +773,7 @@ function listenToAuthChanges() {
              // Keep local cache updated
              try {
                const cache = JSON.parse(localStorage.getItem('hmbs_profile_cache') || '{}');
-               cache[targetUser.email.toLowerCase()] = { ...targetUser };
+               cache[targetUser.email.toLowerCase()] = { ...targetUser, birthDate: undefined };
                localStorage.setItem('hmbs_profile_cache', JSON.stringify(cache));
              } catch (_) {}
 
@@ -878,7 +878,7 @@ function listenToAuthChanges() {
 
         if (isChatHash && chatPartnerId && typeof openChat === 'function') {
           openChat(chatPartnerId);
-        } else if (typeof showScreen === 'function' && window.appState?.currentScreen !== 'chat') {
+        } else if (typeof showScreen === 'function' && window.appState?.currentScreen !== 'chat' && !window.__makingAccount) { // the sign-up shows its own last page
           const cur = (typeof appState !== 'undefined' ? appState.currentScreen : null) || window.appState?.currentScreen;
           const targetScreen = (!cur || cur === 'login' || cur === 'signup') ? 'discovery' : cur;
           showScreen(targetScreen);
@@ -893,11 +893,12 @@ function listenToAuthChanges() {
         if (typeof appState !== 'undefined') appState.isLoggedIn = false;
         if (window.appState) window.appState.isLoggedIn = false;
         document.getElementById('loginScreen')?.classList.remove('active');
-        document.getElementById('signupScreen')?.classList.remove('active');
-        if (typeof showOnboardingWizard === 'function') {
+        // While the sign-up is saving its answers, it stays open and isn't asked for them again.
+        if (!window.__makingAccount) document.getElementById('signupScreen')?.classList.remove('active');
+        if (typeof showOnboardingWizard === 'function' && !window.__makingAccount) {
           showOnboardingWizard(targetUser.name || '');
         }
-        if (typeof showToast === 'function') {
+        if (typeof showToast === 'function' && !window.__makingAccount) {
           showToast('Complete your profile to show up in Discover.', 'info');
         }
       }

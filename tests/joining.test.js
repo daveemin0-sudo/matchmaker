@@ -74,6 +74,7 @@ test('a birthday typed the usual ways is read, and a day that isn’t real is no
   const p = page();
   for (const t of ['24/08/2001', '24/8/2001', '24-08-2001', '24 08 2001', '2001-08-24']) assert.equal(p.readBirthday(t), '2001-08-24', t);
   for (const t of ['', '31/02/2001', '24/13/2001', '24/08/01', '24/08', '01/01/1850', '01/01/2999', 'abc']) assert.equal(p.readBirthday(t), '', t);
+  assert.equal(p.readBirthday('24/092001'), '2001-09-24', 'corrected in the middle'); assert.equal(p.readBirthday('24082001'), '2001-08-24');
   assert.equal(p.ageOn('2001-08-24', '2026-08-23'), 24); assert.equal(p.ageOn('2001-08-24', '2026-08-24'), 25);
   assert.equal(p.ageOn('2008-02-29', '2026-02-28'), 17);
   for (const d of ['2001-08-24', '2008-02-29', '1999-12-31']) assert.equal(p.ageOn(d), birthday.ageOn(d), 'the phone and the server agree');
@@ -118,4 +119,51 @@ test('sign-up is five short steps, the line about them is optional, and the rese
   assert.doesNotMatch(next, /signupBio', |at least 10/);
   const reset = between('async function submitForgotPassword()', "let _fpPhoneOtpSent");
   assert.doesNotMatch(reset, /No account found/); assert.match(reset, /auth\/user-not-found'\) throw err/);
+});
+
+// A page with just enough in it to run the real functions.
+const screenWith = (active, more = {}) => {
+  const els = {}, el = (id) => (els[id] ||= { id, value: '', style: {}, dataset: {}, textContent: '', classList: { contains: () => active === id, add() {}, remove() {}, toggle() {} }, setAttribute() {}, removeAttribute() {}, querySelectorAll: () => [], addEventListener() {}, replaceChildren() {}, append() {}, appendChild() {}, focus() {} });
+  const mem = {};
+  const ctx = vm.createContext({ els, mem, console, window: {}, setTimeout, clearTimeout, appState: { signupStep: 1 }, localStorage: { getItem: (k) => mem[k] ?? null, setItem: (k, v) => { mem[k] = String(v); }, removeItem: (k) => { delete mem[k]; } },
+    document: { getElementById: (id) => (id === 'signupScreen' || id in els || more.any ? el(id) : null), querySelector: () => null, querySelectorAll: () => [], createElement: () => el('new' + Math.random()), addEventListener() {} }, clearOfflineIdbUserData: async () => {}, ...more });
+  return Object.assign(ctx, { el });
+};
+
+test('sign-up answers stay with the sign-up: they survive making the account, and never reach another one', async () => {
+  const typed = { name: 'Ade', username: 'ade_lagos', birthDate: '2001-02-01', age: 25, gender: 'Male', intent: 'friendship', photos: ['a'] };
+  for (const [screen, left] of [['signupScreen', { ...typed }], ['loginScreen', {}]]) {
+    const ctx = screenWith(screen, { currentUser: { ...typed }, conversations: {}, matchedUsers: [], blockedUsers: [], profileStack: [], _activePresenceListener: null, activeRealtimeListener: null });
+    vm.runInContext(between('async function purgeUserScopedData()', 'window.purgeUserScopedData') + 'this.go = purgeUserScopedData;', ctx);
+    await ctx.go();
+    assert.deepEqual(JSON.parse(JSON.stringify(ctx.currentUser)), left, screen);
+  }
+  assert.match(between('function goToLogin(view)', '\n}'), /keepSignup\(\);[\s\S]*delete currentUser\[k\]/);
+});
+
+test('while the account is being made, the welcome steps never open over the sign-up', () => {
+  const make = between('async function completeSignup()', '// INTELLIGENT MATCHMAKING');
+  assert.equal(make.split('__makingAccount = true').length, 2); assert.equal(make.split('__makingAccount = false').length, 3);
+  assert.equal(read('firebase-config.js').split('!window.__makingAccount').length, 5);
+});
+
+test('a picked username always comes from the name as it is now', async () => {
+  const server = { Ade: ['ade_lagos', 'ade22'], Bola: ['bola_lagos'] }; let name = 'Ade', slow;
+  const ctx = screenWith('signupScreen', { any: true, BACKEND_URL: 'x', checkUsernameAvailable: async (v, seed) => { if (slow) await slow; return v ? { ok: true, available: true } : { ok: true, suggestions: [...(server[seed] || [])] }; } });
+  ctx.document.activeElement = null;
+  vm.runInContext(between('function cleanUsernameTyping', 'window.cleanUsernameTyping') + between('function setupUsernameField', 'window.setupUsernameField') + between('function makeStarterUsername', 'window.makeStarterUsername') + 'this.setup = setupUsernameField;', ctx);
+  const ctl = ctx.setup({ inputId: 'u', statusId: 's', suggestId: 'g', getName: () => name }), box = ctx.el('u');
+  await ctl.nameChanged(); assert.equal(box.value, 'ade_lagos');
+  name = 'Bola'; let go; slow = new Promise((r) => { go = r; }); const asking = ctl.nameChanged();
+  ctl.pickOne('Bola'); assert.match(box.value, /^bola_\d{4}$/, 'Continue before the server answered: made from the new name');
+  go(); await asking; assert.match(box.value, /^bola_/);
+  box.value = 'my_own'; name = 'Ade'; await ctl.nameChanged(); assert.equal(box.value, 'my_own', 'one they typed stays');
+});
+
+test('the welcome steps: another person’s unfinished answers and photos are dropped, and a saved age is enough for an old account', () => {
+  const show = between('function showOnboardingWizard', '// Puts a person');
+  assert.match(show, /if \(kept && !mine\) dropDraft\(OB_DRAFT\)/);
+  assert.match(show, /const again = wiz\.style\.display === 'flex';\s*if \(again\) keepWelcome\(\);/);
+  assert.match(between('function obNext(', 'window.obNext'), /keepsAge = !typedBirthday && Number\(currentUser\.age\) >= 18;/);
+  for (const f of ['script.js', 'firebase-config.js']) assert.doesNotMatch(read(f), /ache\[[^\]]+\] = \{ \.\.\.(currentUser|targetUser) \}/, 'the copy left after signing out has no birthday');
 });

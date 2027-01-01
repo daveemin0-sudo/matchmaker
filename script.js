@@ -1209,9 +1209,11 @@ async function purgeUserScopedData() {
   const oldUid = window.__currentAuthUid;
   window.__currentAuthUid = null;
   if (currentUser && typeof currentUser === 'object') {
-    const isSigningUp = typeof appState !== 'undefined' && appState.signupStep > 0;
+    // Only while the sign-up itself is open: its answers are never another account's.
+    const isSigningUp = Boolean(document.getElementById('signupScreen')?.classList.contains('active'));
     const preservedSignup = isSigningUp ? {
       name: currentUser.name,
+      username: currentUser.username,
       age: currentUser.age,
       birthDate: currentUser.birthDate,
       gender: currentUser.gender,
@@ -1524,7 +1526,7 @@ function saveToStorage() {
     if (currentUser && currentUser.email && currentUser.name && !currentUser.name.includes('@')) {
       try {
         const pCache = JSON.parse(localStorage.getItem('hmbs_profile_cache') || '{}');
-        pCache[currentUser.email.toLowerCase()] = { ...currentUser };
+        pCache[currentUser.email.toLowerCase()] = { ...currentUser, birthDate: undefined }; // kept after signing out, so without it
         localStorage.setItem('hmbs_profile_cache', JSON.stringify(pCache));
       } catch (_) {}
     }
@@ -3490,7 +3492,7 @@ async function handleGoogleLoginSuccess(user, credential) {
     // Cache profile
     try {
       const cache = JSON.parse(localStorage.getItem('hmbs_profile_cache') || '{}');
-      cache[userEmail] = { ...currentUser };
+      cache[userEmail] = { ...currentUser, birthDate: undefined };
       localStorage.setItem('hmbs_profile_cache', JSON.stringify(cache));
     } catch (_) {}
 
@@ -3527,7 +3529,8 @@ async function handleGoogleLoginSuccess(user, credential) {
   currentUser.interests = Array.isArray(docData?.interests) ? docData.interests : [];
   currentUser.image = photo;
   currentUser.avatar = photo;
-  currentUser.photos = photo ? [photo] : [];
+  const photos = Array.isArray(docData?.photos) && docData.photos.filter(Boolean).length ? docData.photos.filter(Boolean) : (photo ? [photo] : []);
+  currentUser.photos = photos;
   currentUser.authProvider = 'google';
   currentUser.onboardingComplete = false;
 
@@ -3544,7 +3547,7 @@ async function handleGoogleLoginSuccess(user, credential) {
         authProvider: 'google',
         image: photo,
         avatar: photo,
-        photos: photo ? [photo] : [],
+        photos,
         updatedAt: (typeof firebase !== 'undefined' && firebase.firestore?.FieldValue?.serverTimestamp)
           ? firebase.firestore.FieldValue.serverTimestamp()
           : Date.now()
@@ -3836,7 +3839,10 @@ function ageOn(iso, today = lagosToday()) {
 }
 // "24/8/2001" (or what a phone fills in, "2001-08-24") as 2001-08-24; '' when it isn't a real day.
 function readBirthday(text) {
-  const t = String(text || '').trim();
+  let t = String(text || '').trim();
+  // Corrected in the middle, the slashes may be gone or misplaced: eight digits are still a date.
+  const digits = t.replace(/\D/g, '');
+  if (digits.length === 8 && !/^\d{4}-/.test(t)) t = `${digits.slice(0, 2)}/${digits.slice(2, 4)}/${digits.slice(4)}`;
   let [, y, m, d] = t.match(/^(\d{4})-(\d{1,2})-(\d{1,2})$/) || [];
   if (!y) [, d, m, y] = t.match(/^(\d{1,2})[/. -](\d{1,2})[/. -](\d{4})$/) || [];
   const day = new Date(Date.UTC(+y, m - 1, +d));
@@ -3944,6 +3950,7 @@ function goToSignup() {
   appState.signupStep = 1;
   showScreen('signup');
   restoreSignup();
+  if (window._signupPhotos?.[0]) currentUser.image = currentUser.avatar = window._signupPhotos[0];
   renderSignupStep();
 }
 
@@ -3993,6 +4000,7 @@ function restartSignup() {
   const birthday = document.getElementById('signupBirthday');
   if (birthday) typeBirthday(birthday);
   Object.assign(appState, { signupStep: 1, signupGender: '', signupInterestedIn: '', signupIntent: '', signupUsername: '' });
+  window._signupUsernameCtl?.check(true);
   Object.assign(currentUser, { name: '', birthDate: '', age: null, gender: '', interestedIn: '', intent: '', bio: '', location: '' });
   const again = document.getElementById('signupRestart');
   if (again) again.hidden = true;
@@ -4003,6 +4011,11 @@ function restartSignup() {
 window.restartSignup = restartSignup;
 
 function goToLogin(view) {
+  // Leaving the sign-up: the answers are kept for it, and taken out of the way of whoever signs in.
+  if (document.getElementById('signupScreen')?.classList.contains('active')) {
+    keepSignup();
+    for (const k of ['name', 'birthDate', 'age', 'gender', 'interestedIn', 'intent', 'interests', 'bio', 'location', 'image', 'avatar', 'photos']) delete currentUser[k];
+  }
   showScreen('login');
   setLoginView(view || (knownOnThisPhone() ? 'signin' : 'start'));
 }
@@ -4413,6 +4426,8 @@ function setupUsernameField({ inputId, statusId, suggestId, getName, getOwn }) {
     if (ctl.picked && input.value === ctl.picked) input.value = ctl.value = '';
     if (cleanUsernameTyping(input.value)) return;
     ctl.state = 'empty';
+    ctl.value = '';
+    ctl.suggestions = []; // those were made from the old name
     await fetchSuggestions();
     if (!input.value && ctl.suggestions.length && document.activeElement !== input) ctl.pickOne();
   };
@@ -4848,9 +4863,11 @@ async function completeSignup() {
     // Until the code is handed back, don't ask this new account for another one.
     if (haveProof) window.__emailProofPending = true;
     let userCredential;
+    window.__makingAccount = true;
     try {
       userCredential = await fbAuth.createUserWithEmailAndPassword(email, password);
     } catch (err) {
+      window.__makingAccount = false;
       window.__emailProofPending = false;
       console.warn("Signup error code:", err.code, err.message);
       const msgs = {
@@ -4976,6 +4993,7 @@ async function completeSignup() {
     if (errorEl) errorEl.textContent = '';
     const codeError = document.getElementById('signupError' + SIGNUP_CODE);
     if (codeError) codeError.textContent = '';
+    window.__makingAccount = false;
     showScreen('signupSuccess');
     hostProfilePhotos();
     initMainApp();
@@ -18875,7 +18893,7 @@ async function handleLogout(skipConfirm) {
   if (currentUser && currentUser.email && currentUser.name && !currentUser.name.includes('@')) {
     try {
       const pCache = JSON.parse(localStorage.getItem('hmbs_profile_cache') || '{}');
-      pCache[currentUser.email.toLowerCase()] = { ...currentUser };
+      pCache[currentUser.email.toLowerCase()] = { ...currentUser, birthDate: undefined }; // kept after signing out, so without it
       localStorage.setItem('hmbs_profile_cache', JSON.stringify(pCache));
     } catch (_) {}
   }
@@ -23804,6 +23822,9 @@ window.handleObPhoto = handleObPhoto;
 function showOnboardingWizard(prefillName) {
   const wiz = document.getElementById('onboardingWizard');
   if (!wiz) return;
+  // Signing in can open it twice: the second time nothing typed in between is lost.
+  const again = wiz.style.display === 'flex';
+  if (again) keepWelcome();
 
   const curUser = (typeof currentUser !== 'undefined' ? currentUser : window.currentUser) || {};
   const targetName = (prefillName || curUser.name || curUser.displayName || '').trim();
@@ -23824,6 +23845,7 @@ function showOnboardingWizard(prefillName) {
   // What this same person had answered before the app was closed.
   const kept = readDraft(OB_DRAFT);
   const mine = kept && kept.uid === (typeof fbAuth !== 'undefined' && fbAuth?.currentUser?.uid) ? kept : null;
+  if (kept && !mine) dropDraft(OB_DRAFT); // someone else's, photos included
   if (mine) {
     for (const k of ['name', 'username', 'birthday', 'gender', 'interestedIn', 'intent', 'bio']) if (mine[k]) _obState[k] = mine[k];
     if (Array.isArray(mine.interests) && mine.interests.length) _obState.interests = mine.interests;
@@ -23908,7 +23930,7 @@ function showOnboardingWizard(prefillName) {
   const obSub = document.querySelector('#obStep1 .wiz-sub');
   if (obTitle) obTitle.textContent = targetName && (!targetAge || !_obState.gender || !_obState.username)
     ? `Good to have you, ${String(targetName).trim().split(/\s+/)[0]}` : 'What should we call you?';
-  if (obSub) obSub.textContent = mine ? 'We kept your answers, so carry on where you stopped.' : 'Four quick steps.';
+  if (obSub) obSub.textContent = mine && !again && mine.currentStep > 1 ? 'We kept your answers, so carry on where you stopped.' : 'Four quick steps.';
 
   // Back to where they stopped, if what comes before it is all there.
   const born = readBirthday(_obState.birthday);
@@ -24070,7 +24092,7 @@ function obNext(fromStep) {
       return;
     }
     // An account from before birthdays were asked for already has an adult age, and keeps it.
-    const keepsAge = !typedBirthday && Number(currentUser.age) >= 18 && !tooYoungHere();
+    const keepsAge = !typedBirthday && Number(currentUser.age) >= 18;
     if (!keepsAge && birthdayTurnedAway(born, why => { _obFieldError('obBirthday', 'obBirthdayError', why); birthdayInput?.focus(); })) return;
     _obState.name = name;
     _obState.birthDate = born;
@@ -24175,6 +24197,7 @@ async function obFinish() {
   await Promise.race([saving, new Promise(done => setTimeout(done, 3000))]);
 
   _obCloseWizard();
+  dropDraft(OB_DRAFT);
   if (btn) { btn.disabled = false; btn.textContent = 'Finish'; }
 
   showScreen('discovery');
