@@ -1186,10 +1186,10 @@ function safePhotoUrl(value) {
 const safePhotoList = (list) => (Array.isArray(list) ? list : []).map(safePhotoUrl).filter(Boolean).slice(0, 6);
 
 // The optional answers from Edit profile (what they are looking for, work, education, exercise,
-// drinking, smoking and their prompt). They come from the user's own document, which the app
+// drinking, smoking, height, languages, children and their prompt). They come from the user's own document, which the app
 // writes directly, so each one is cut to plain, short text before anyone else sees it. A blank
 // answer is published as blank, so an answer someone removes also disappears for others.
-const PROFILE_ANSWER_LIMITS = { intent: 40, occupation: 60, education: 60, workout: 60, drinking: 60, smoking: 60 };
+const PROFILE_ANSWER_LIMITS = { intent: 40, occupation: 60, education: 60, workout: 60, drinking: 60, smoking: 60, height: 24, languages: 90, children: 30, familyPlans: 30 };
 function plainProfileText(value, max) {
   if (typeof value !== 'string') return '';
   return value.replace(/[\u0000-\u001f\u007f]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, max);
@@ -2108,23 +2108,29 @@ app.get('/profile-photo/:uid/:file', async (req, res) => {
   }
 });
 
+// The ages a member asked to meet, or null when they never chose any. 80 is the end of the slider: no limit.
+function agesWanted(d = {}) {
+  const a = d.ageWants, min = Number(a && a.min), max = Number(a && a.max);
+  return min >= 18 && max >= min ? { min, max: max >= 80 ? 200 : max } : null;
+}
 // Who each member wants to meet (their own private setting), kept ten minutes so refreshing
 // Discover doesn't read it again. Changing it, or saving a profile, counts straight away.
 const wantsCache = new Map();
 const WANTS_CACHE_MS = 10 * 60 * 1000;
-async function wantsFor(ids) {
+async function wantsFor(ids, agesOut = null) {
   const now = Date.now(), out = new Map(), missing = [];
   for (const id of ids) {
     const hit = wantsCache.get(id);
-    if (hit && now - hit.at < WANTS_CACHE_MS) out.set(id, hit.wants); else missing.push(id);
+    if (hit && now - hit.at < WANTS_CACHE_MS) { out.set(id, hit.wants); if (agesOut && hit.ages) agesOut.set(id, hit.ages); } else missing.push(id);
   }
   if (missing.length) {
     if (wantsCache.size > 5000) wantsCache.clear();
-    const snaps = await db.getAll(...missing.map(id => db.collection('users').doc(id)), { fieldMask: ['interestedIn'] });
+    const snaps = await db.getAll(...missing.map(id => db.collection('users').doc(id)), { fieldMask: ['interestedIn', 'ageWants'] });
     for (const s of snaps) {
-      const wants = String(((s.exists && s.data()) || {}).interestedIn || '').toLowerCase();
-      wantsCache.set(s.id, { wants, at: now });
+      const d = (s.exists && s.data()) || {}, wants = String(d.interestedIn || '').toLowerCase(), ages = agesWanted(d);
+      wantsCache.set(s.id, { wants, ages, at: now });
       out.set(s.id, wants);
+      if (agesOut && ages) agesOut.set(s.id, ages);
     }
   }
   return out;
@@ -2204,7 +2210,10 @@ app.get('/discovery', requireAuth, async (req, res) => {
     })();
     // The viewer's own public profile: their gender, and what they have in common with people.
     const viewerProfileReady = db.collection('public_profiles').doc(uid).get().then(s => (s.exists && s.data()) || {}).catch(() => ({}));
-    if (['men', 'women', 'everyone'].includes(interestedIn)) wantsCache.set(uid, { wants: interestedIn, at: Date.now() });
+    if (['men', 'women', 'everyone'].includes(interestedIn)) {
+      const known = wantsCache.get(uid);
+      if (known) wantsCache.set(uid, { ...known, wants: interestedIn });
+    }
     // Settings > Distance. People whose distance isn't known are still shown.
     const maxDistance = Number(req.query.maxDistance) >= 1 ? Math.min(Math.floor(Number(req.query.maxDistance)), 20000) : null;
     const verifiedOnly = req.query.verifiedOnly === '1';
@@ -2289,14 +2298,15 @@ app.get('/discovery', requireAuth, async (req, res) => {
     const gather = async (docs, first = false) => {
       const fits = docs.filter(d => !taken.has(d.id) && fitsViewer(d));
       if (!fits.length) return;
+      const ages = new Map(), myAge = Number(me.age);
       const [geo, wants] = await Promise.all([
         viewerGeo ? storedGeoFor(fits.map(d => d.id)) : new Map(),
-        viewerGender ? wantsFor(fits.map(d => d.id)).catch(() => new Map()) : new Map()
+        viewerGender || myAge ? wantsFor(fits.map(d => d.id), ages).catch(() => new Map()) : new Map()
       ]);
       for (const doc of fits) {
         // It has to suit both: someone who only wants to meet women isn't shown to men (unless
         // they liked this person themselves).
-        const theirs = GENDERS_FOR[wants.get(doc.id)];
+        const theirs = viewerGender ? GENDERS_FOR[wants.get(doc.id)] : null;
         if (theirs && !theirs.includes(viewerGender) && !likedViewer.has(doc.id)) { skip(doc.id, 'theirChoice'); continue; }
         const d = doc.data() || {};
         const dist = viewerGeo ? distanceFields(viewerGeo, geo.get(doc.id) || cityCoords(d.city)) : {};
@@ -2305,7 +2315,11 @@ app.get('/discovery', requireAuth, async (req, res) => {
         // "You'll be shown first in their Discover" holds however far away they are.
         if (first && (!tooFar || priorityNotes.has(doc.id))) pushProfile(doc, tooFar ? { ...dist, beyondLimit: true } : dist);
         else if (tooFar) further.push({ doc, dist });
-        else near.push({ doc, dist });
+        else {
+          // Someone who asked for other ages comes last, not never: most wouldn't see them back.
+          const asked = ages.get(doc.id);
+          near.push({ doc, dist, outsideAges: Boolean(asked && myAge && (myAge < asked.min || myAge > asked.max)) });
+        }
       }
     };
     const fitsViewer = (doc) => {
@@ -2365,8 +2379,8 @@ app.get('/discovery', requireAuth, async (req, res) => {
         lastHereFor(near.map(n => n.doc.id)).catch(() => new Map()),
         tasteOf(uid, likes.map(l => l.to)).catch(() => null)
       ]);
-      const people = near.map(({ doc, dist }) => ({
-        id: doc.id, doc, dist, profile: doc.data() || {}, distanceKm: dist.distanceKm, activeMs: lastHere.get(doc.id) || 0, joinedMs: joinedMs(doc),
+      const people = near.map(({ doc, dist, outsideAges }) => ({
+        id: doc.id, doc, dist, outsideAges, profile: doc.data() || {}, distanceKm: dist.distanceKm, activeMs: lastHere.get(doc.id) || 0, joinedMs: joinedMs(doc),
         likedYou: likedViewer.has(doc.id), passedYou: passedViewer.has(doc.id) && !likedViewer.has(doc.id), seenBefore: seenBefore.has(doc.id)
       }));
       for (const n of ranking.rank({ id: uid, interests: me.interests, intent: me.intent, taste }, people)) pushProfile(n.doc, n.dist);

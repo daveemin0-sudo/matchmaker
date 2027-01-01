@@ -32,6 +32,13 @@ jobs:
       - run: node tests/browser/tab-swipe.js
       - run: node tests/browser/swipe-close.js
       - run: node tests/browser/sign-up.js
+      - run: mkdir -p shots && SHOTS=shots node tests/browser/edit-profile.js
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: edit-profile-pictures
+          path: shots
+          retention-days: 3
 
   # Firestore security rules against the real Firestore emulator (needs Java).
   firestore-rules:
