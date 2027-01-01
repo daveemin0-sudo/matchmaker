@@ -3,6 +3,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const { createHarness } = require('./helpers/backend-harness');
 const gist = require('../webhook-server/gist');
+const list = require('../webhook-server/gist-questions');
 
 const h = createHarness({ port: 3311, env: { CLOUDINARY_URL: 'cloudinary://k:s@demo' } });
 const { store, state } = h;
@@ -32,7 +33,48 @@ test('the question changes at 6 pm in Lagos, the same for everyone, and none rep
   assert.equal(at('2026-12-27T17:59:59+01:00'), at('2026-12-26T18:00:00+01:00'));
   assert.equal(gist.endsAt(at('2026-12-26T20:00:00+01:00')), Date.parse('2026-12-27T18:00:00+01:00'));
   assert.equal(new Set(gist.QUESTIONS).size, gist.QUESTIONS.length);
-  assert.ok(gist.QUESTIONS.length >= 60); assert.ok(gist.QUESTIONS.every(q => q.length <= 80 && q.endsWith('?')));
+  assert.ok(gist.QUESTIONS.length >= 400); assert.ok(gist.QUESTIONS.every(q => q.length <= 80 && q.endsWith('?')));
+});
+
+test('a question stays away for over six months, each round has its own order, and kinds are mixed', () => {
+  const { QUESTIONS, KIND, FIRST, BIG_LIST_FROM: from, questionFor } = list, n = QUESTIONS.length;
+  assert.equal(gist.endsAt(from - 1), Date.parse('2027-01-03T18:00:00+01:00'), 'the big list starts at 6 pm in Lagos');
+  const last = new Map();
+  let soonest = Infinity;
+  for (let d = from - 9; d < from + n * 6; d++) { // nine days of the first list were shown before
+    const q = questionFor(d);
+    if (last.has(q)) soonest = Math.min(soonest, d - last.get(q));
+    last.set(q, d);
+    if (d > from && (d - from) % n) assert.notEqual(KIND.get(q), KIND.get(questionFor(d - 1)), 'two of a kind on day ' + d);
+  }
+  assert.ok(soonest >= 190, 'soonest repeat: ' + soonest + ' days');
+  const round = (r) => Array.from({ length: n }, (_, i) => questionFor(from + r * n + i));
+  assert.equal(new Set(round(0)).size, n, 'every question once in a round');
+  assert.notDeepEqual(round(0), round(1));
+  assert.deepEqual(KIND.size, n); assert.ok([...KIND.values()].every(Boolean), 'every question has a kind');
+  // The days before keep the question they had.
+  for (const d of [from - 1, from - 2, from - 60]) assert.equal(questionFor(d), FIRST[d % 60]);
+  // The order never depends on what was asked for first.
+  const path = require.resolve('../webhook-server/gist-questions'); delete require.cache[path];
+  const again = require(path), want = questionFor(from + n * 3 + 7);
+  assert.equal(again.questionFor(from + n * 3 + 7), want);
+});
+
+test('an answer and a reply keep the question they were written for, even if the list changes', async () => {
+  const ada = member('ada'), tunde = member('tunde', { gender: 'male' });
+  await say(ada, 'Party jollof.');
+  const key = `gist_answers/${day()}_ada`;
+  assert.equal(store.get(key).question, gist.questionFor(day()));
+  store.set(key, { ...store.get(key), question: 'An older question?' });
+  await like(tunde, 'ada'); await reply(tunde, 'ada', 'Whose party?');
+  assert.equal((await see(ada)).replies[0].question, 'An older question?');
+  // Saved before answers kept their question: it goes by the day.
+  const { question, ...before } = store.get('gist_replies/tunde_ada');
+  store.set('gist_replies/tunde_ada', { ...before, day: day() - 1 });
+  assert.equal((await see(ada)).replies[0].question, gist.questionFor(day() - 1));
+  // Last, because a report also hides the two from each other.
+  await h.request('POST', '/reports', { reportedUserId: 'ada', reason: 'harassment' }, tunde);
+  assert.equal(find('reports/')[0][1].gistAnswers[0].question, 'An older question?');
 });
 
 test('an answer is seen by the people it suits, on Discover too, and can be changed or removed', async () => {

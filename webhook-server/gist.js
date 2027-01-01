@@ -1,12 +1,13 @@
 /* Today's gist: one question a day for everyone, answered in a line or a short voice note.
 
-   gist_answers/{day}_{uid}          { day, uid, text | audioUrl + seconds, atMs }
-   gist_replies/{from}_{to}          { day, from, to, text, about, atMs, rid }: one waiting at a time
+   gist_answers/{day}_{uid}          { day, question, uid, text | audioUrl + seconds, atMs }
+   gist_replies/{from}_{to}          { day, question, from, to, text, about, atMs, rid }: one waiting at a time
    Both are read and written only here (the Firestore rules give phones no access).
 
    A reply goes with a like, so the daily like limit still counts. It waits in the other person's
    Gist until they like back or pass; when they match it becomes the first message in the chat. */
 const crypto = require('node:crypto');
+const { QUESTIONS, questionFor } = require('./gist-questions');
 const DAY_MS = 24 * 60 * 60 * 1000;
 const CHANGES_AT_MS = 17 * 60 * 60 * 1000; // 17:00 UTC is 6 pm in Lagos, all year
 const KEEP_DAYS = 7;
@@ -15,72 +16,8 @@ const MAX_SECONDS = 20;
 const LATE_MS = 15 * 60 * 1000;            // someone typing at 6 pm can still send
 const PASS_COMES_BACK_MS = 7 * DAY_MS;     // the same as Discover
 
-const QUESTIONS = [
-  'Which jollof wins?',
-  'What song gets you on the dance floor every single time?',
-  'What is your real order at the buka?',
-  'Island or mainland, and why?',
-  'What is the best thing your mum cooks?',
-  'What did you believe as a child that makes you laugh now?',
-  'What is your Sunday like, honestly?',
-  'What can you talk about for an hour without stopping?',
-  'What is the pettiest reason you said no to someone?',
-  'Suya at midnight or puff-puff in the morning?',
-  'What is one place in Nigeria everybody should see?',
-  'What makes you leave a party early?',
-  'Which film can you quote from start to finish?',
-  'What is your best excuse for being late?',
-  'What small thing makes your whole day better?',
-  'What was the last thing that made you laugh out loud?',
-  'What food do you refuse to share?',
-  'What would you do with a free Friday and a full tank?',
-  'What is your most Nigerian habit?',
-  'Who taught you to dance, and did it work?',
-  'What is the best advice an auntie ever gave you?',
-  'What is your go-to karaoke song?',
-  'Pounded yam, eba or amala?',
-  'What do your friends always call you for?',
-  'What is one thing you are proud of this year?',
-  'What is your idea of a perfect first date?',
-  'What is the bravest thing you have done?',
-  'What do you do when NEPA takes the light?',
-  'Which smell takes you straight back home?',
-  'What is one rule in your house as a child that made no sense?',
-  'What is your hidden talent?',
-  'Beach, bush or city for a weekend away?',
-  'What is the best gift you ever gave someone?',
-  'What do you spend too much money on?',
-  'What is your danfo or keke story?',
-  'What makes someone attractive straight away?',
-  'Which language do you want to learn, and for who?',
-  'What is one thing you will never eat again?',
-  'What was your first job, and how did it go?',
-  'What would your friends say is your best quality?',
-  'Early morning or late night, and what are you doing then?',
-  'What is your comfort meal after a bad day?',
-  'What is the most fun wedding you have been to?',
-  'What is one thing you are learning right now?',
-  'Garri with sugar, milk or groundnut?',
-  'Which song is on repeat for you this week?',
-  'What is your best NYSC or school story?',
-  'What is something you changed your mind about?',
-  'What do you do first when you wake up?',
-  'If you opened a restaurant, what would it be called?',
-  'What is a compliment you still remember?',
-  'What is your weakness: small chops, asun or pepper soup?',
-  'What is the longest you have waited for someone?',
-  'What are you like when you really like someone?',
-  'Which holiday did your family do best?',
-  'What is one thing on your list for next year?',
-  'What is your honest texting style?',
-  'What game can nobody beat you at?',
-  'What is the best thing about where you live?',
-  'What would make you say yes to a second date?',
-];
-
 // The day a moment belongs to, and when the next question comes.
 const dayOf = (ms) => Math.floor((ms - CHANGES_AT_MS) / DAY_MS);
-const questionFor = (day) => QUESTIONS[((day % QUESTIONS.length) + QUESTIONS.length) % QUESTIONS.length];
 const endsAt = (day) => (day + 1) * DAY_MS + CHANGES_AT_MS;
 
 const clean = (v) => (typeof v !== 'string' ? '' : v.replace(/[\u0000-\u001f\u007f\u200b-\u200f\u202a-\u202e]/g, ' ').replace(/\s+/g, ' ').trim());
@@ -181,7 +118,7 @@ function install(app, d) {
     cache = { day, at: now(), docs: snap.docs.map(s => s.data() || {}).sort((a, b) => b.atMs - a.atMs) };
     return cache.docs;
   }
-  // The question someone was answering: today's, or the last one for a few minutes after 6 pm.
+  // The day someone was answering: today's, or the last one for a few minutes after 6 pm.
   function openDay(value) {
     const day = dayOf(now()), asked = Number(value);
     if (asked === day) return day;
@@ -216,6 +153,9 @@ function install(app, d) {
   const ageOk = (p) => Number(p.age) >= 18;
   const face = (p) => p.image || p.avatar || (Array.isArray(p.photos) && p.photos[0]) || '';
   const person = (origin, id, p) => ({ id, name: p.displayName || 'User', age: Math.floor(Number(p.age)), image: photoLink(origin, id, face(p)), ...(p.verified === true ? { isVerified: true } : {}) });
+  // The question an answer or a reply was written for. It is kept with them; those saved before
+  // that go by their day.
+  const questionOf = (a) => a.question || questionFor(a.day);
   const said = (a) => (a.audioUrl ? { audioUrl: a.audioUrl, seconds: a.seconds } : { text: a.text });
 
   app.get('/gist', requireAuth, async (req, res) => {
@@ -263,7 +203,7 @@ function install(app, d) {
         success: true, day, question: questionFor(day), endsAt: endsAt(day), now: now(), hidden: incognitoOn(pub),
         mine: mine.exists ? said(mine.data() || {}) : null,
         answers: shown.map(a => ({ ...person(origin, a.uid, people.get(a.uid)), ...said(a), liked: mind.liked.has(a.uid), replied: replied.has(a.uid) })),
-        replies: asks.filter(r => here(r.from)).map(r => ({ ...person(origin, r.from, people.get(r.from)), reply: r.text, question: questionFor(r.day), atMs: r.atMs }))
+        replies: asks.filter(r => here(r.from)).map(r => ({ ...person(origin, r.from, people.get(r.from)), reply: r.text, question: questionOf(r), atMs: r.atMs }))
       });
     } catch (err) {
       console.error('gist error:', err.message);
@@ -282,7 +222,7 @@ function install(app, d) {
       if (p.active !== true || !ageOk(p) || !face(p)) return fail(res, 403, 'Finish your profile and add a photo first, so people know who is talking.', 'profile_needed');
 
       const wants = (await wantsFor([uid]).catch(() => new Map())).get(uid) || '';
-      const entry = { day, uid, atMs: now(), gender: String(p.gender || '').toLowerCase(), age: Math.floor(Number(p.age)), wants };
+      const entry = { day, question: questionFor(day), uid, atMs: now(), gender: String(p.gender || '').toLowerCase(), age: Math.floor(Number(p.age)), wants };
       if (body.audioUrl) {
         const url = String(body.audioUrl), seconds = Math.round(Number(body.seconds));
         // Only a recording this member uploaded to our own media account.
@@ -302,7 +242,7 @@ function install(app, d) {
       // One sent just after 6 pm belongs to the last question: it goes on the card, unless
       // they have already answered the new one.
       const today = dayOf(now()), late = day !== today;
-      if (!late || !(await answers().doc(`${today}_${uid}`).get()).exists) await pubRef.set({ gist: entry.text ? { question: questionFor(day), answer: entry.text, atMs: entry.atMs } : null }, { merge: true });
+      if (!late || !(await answers().doc(`${today}_${uid}`).get()).exists) await pubRef.set({ gist: entry.text ? { question: entry.question, answer: entry.text, atMs: entry.atMs } : null }, { merge: true });
       cache.at = 0;
       return res.json({ success: true, mine: said(entry), late });
     } catch (err) {
@@ -365,7 +305,7 @@ function install(app, d) {
       const wasEnded = !!theyLiked && Math.max(when(theyLiked), ...swipes.docs.map(s => when(s.data() || {}))) < now() - 60 * 1000;
       // A waiting reply blocks a second one only while they can still see it.
       const showing = (w) => w && w.day > today - 3 && !theyPassed && !theyLiked;
-      const r = { day, from: uid, to, text: t.text, about: a.audioUrl ? 'voice answer' : a.text, atMs: now(), rid };
+      const r = { day, question: questionOf(a), from: uid, to, text: t.text, about: a.audioUrl ? 'voice answer' : a.text, atMs: now(), rid };
       const matchId = [uid, to].sort().join('_'), matchRef = db.collection('matches').doc(matchId), waitRef = replies().doc(`${uid}_${to}`);
       // Together, so a match made at this very moment can't leave the reply behind.
       const out = await db.runTransaction(async (tx) => {
@@ -428,13 +368,13 @@ function install(app, d) {
       for (const s of snaps) {
         if (!s.exists) continue;
         const v = s.data() || {};
-        kept.push({ question: questionFor(v.day), ...said(v) });
+        kept.push({ question: questionOf(v), ...said(v) });
         await s.ref.set({ reported: true }, { merge: true });
       }
       const card = onCard((pub.exists && pub.data()) || {}, now());
       if (card && !kept.some(k => k.question === card.question && k.text === card.answer)) kept.push({ question: card.question, text: card.answer });
       if (kept.length) out.gistAnswers = kept;
-      if (sent.docs.length) out.gistReplies = sent.docs.map(s => ({ question: questionFor((s.data() || {}).day), text: (s.data() || {}).text }));
+      if (sent.docs.length) out.gistReplies = sent.docs.map(s => ({ question: questionOf(s.data() || {}), text: (s.data() || {}).text }));
       return Object.keys(out).length ? out : null;
     }
   };
