@@ -22,14 +22,14 @@ async function main() {
     await tap('#editPhotoMenu [data-act="main"]'); is('made the main photo', await order(), ['201', 2, 3]);
     await tap('#editSlotInner0'); await tap('#editPhotoMenu [data-act="later"]'); is('moved later', await order(), ['021', 0, 3]);
     await tap('#editSlot0 .photo-slot-remove'); is('taken off: the next one is the main photo, with no gap', await order(), ['21', 2, 2]);
-    await p.run(() => closeEditProfileModal()); await sleep(200);
+    await p.run(() => { closeEditProfileModal(); }); await sleep(200);
     is('photos are saved, so leaving asks nothing', await p.run(() => [Boolean(document.getElementById('confirmDialog')), document.getElementById('editProfileModal').style.display]), [false, 'none']);
     await p.run(() => openEditProfileModal()); await sleep(300);
     await p.run(() => document.getElementById('editLanguageChips').scrollIntoView({ block: 'end' })); await sleep(300);
     await tap('#editLanguageChips button:nth-child(3)'); await tap('#editLanguageChips button:nth-child(1)'); await p.shot('edit-3-answers');
     is('languages in one line', await p.run(() => [document.getElementById('editLanguages').value, document.getElementById('editHeight').options.length]), ['English, Yoruba', 72]);
     is('nothing is wider than the phone', await p.run(() => document.querySelector('#editProfileModal .edit-body').scrollWidth <= document.querySelector('#editProfileModal .edit-body').clientWidth), true);
-    await p.run(() => closeEditProfileModal()); await sleep(200);
+    await p.run(() => { closeEditProfileModal(); }); await sleep(200);
     is('an answer not saved yet: it asks first', await p.run(() => document.getElementById('confirmMsg')?.textContent), 'What you changed in your answers will be lost. Your photos are already saved.');
     await tap('#confirmDialog [data-r="0"]');
     await p.run(() => { document.getElementById('editHeight').value = '5\'7" (170 cm)'; document.getElementById('editFamilyPlans').value = 'Want children'; saveProfile(); }); await sleep(300);

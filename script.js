@@ -1026,6 +1026,18 @@ function shareAgeRange() {
   fbDb.collection('users').doc(uid).set({ ageWants: usual ? null : { min, max } }, { merge: true })
     .then(() => { try { localStorage.setItem('hmbs_ages_sent', now); } catch (_) {} }).catch(() => {});
 }
+// The account's range on this phone. One changed here and not sent yet is newer, so it stays.
+function takeAgeRange(uid, account) {
+  const D = DISCOVERY_DEFAULTS, a = account?.ageWants, has = Number(a?.min) >= 18 && Number(a?.max) >= Number(a?.min);
+  if (a === undefined || (a && !has)) return;
+  let sent = '';
+  try { sent = localStorage.getItem('hmbs_ages_sent') || ''; } catch (_) { return; }
+  if (sent.startsWith(uid + '|') && sent !== `${uid}|${settings.minAge}-${settings.maxAge}`) return;
+  settings.minAge = has ? a.min : D.minAge;
+  settings.maxAge = has ? a.max : D.maxAge;
+  try { localStorage.setItem('hmbs_ages_sent', `${uid}|${settings.minAge}-${settings.maxAge}`); } catch (_) {}
+}
+window.takeAgeRange = takeAgeRange;
 async function loadProfilesForDiscovery() {
   if (isRealUserLoggedIn()) shareAgeRange();
   if (isRealUserLoggedIn()) {
@@ -1244,6 +1256,12 @@ async function purgeUserScopedData() {
     if (preservedSignup) Object.assign(currentUser, preservedSignup);
   }
   window.currentUser = currentUser || {};
+  // The ages someone asked to meet go with their account, not to whoever signs in next.
+  try {
+    Object.assign(settings, { minAge: DISCOVERY_DEFAULTS.minAge, maxAge: DISCOVERY_DEFAULTS.maxAge });
+    localStorage.setItem('hmbs_settings', JSON.stringify(settings));
+    localStorage.removeItem('hmbs_ages_sent');
+  } catch (_) {}
   try {
     ['hmbs_state', 'hmbs_user', 'hmbs_matches', 'hmbs_convos', 'hmbs_blocked', 'hmbs_cache_owner', 'hmbs_deleted_convos'].forEach(k => localStorage.removeItem(k));
     if (oldUid) {
@@ -17166,10 +17184,12 @@ async function refreshEditAnswersFromAccount() {
     const el = document.getElementById(id);
     if (!el) continue;
     const untouched = String(el.value || '').trim() === (_editAnswersShown[id] || '');
-    if (!untouched || _editAnswersShown[id]) continue;
     const raw = key === 'intent' ? normalizeIntent(account.intent) : String(account[key] || life[key] || '').trim();
-    if (!raw) continue;
-    el.value = raw;
+    // A language picked before the account's list arrived joins it, and doesn't replace it.
+    const picked = key === 'languages' && !untouched ? String(el.value).split(',').map(l => l.trim()).filter(Boolean) : null;
+    if ((!untouched && !picked) || _editAnswersShown[id] || !raw) continue;
+    if (key === 'height') fillHeights(raw);
+    el.value = picked ? [...new Set([...raw.split(',').map(l => l.trim()), ...picked])].slice(0, MAX_LANGUAGES).join(', ') : raw;
     currentUser[key] = raw;
     _editAnswersShown[id] = raw;
     changed = true;
@@ -17198,8 +17218,6 @@ async function refreshEditAnswersFromAccount() {
     currentUser.prompts = kept.concat(added).slice(0, PROMPT_SLOTS.length);
   }
   if (changed) {
-    fillHeights(account.height);
-    if (account.height && _editAnswersShown.editHeight === account.height) document.getElementById('editHeight').value = account.height;
     renderLanguageChips();
     if (nothingPicked) _editStart = _editNow();
     saveToStorage();
@@ -17336,6 +17354,7 @@ async function handleEditProfilePhotoUpload(event) {
   }
 }
 
+let _publishPhotosSoon = null;
 function _syncEditPhotosToCloud(added = false) {
   if (typeof fbDb !== 'undefined' && fbDb && typeof fbAuth !== 'undefined' && fbAuth?.currentUser) {
     fbDb.collection('users').doc(fbAuth.currentUser.uid).set({
@@ -17345,7 +17364,8 @@ function _syncEditPhotosToCloud(added = false) {
       updatedAt: firebase.firestore.FieldValue.serverTimestamp()
     }, { merge: true })
       // The server publishes from the account, so it is asked only once the photos are there.
-      .then(() => (added ? hostProfilePhotos({ publish: true }) : syncPublicProfileToFirestore()))
+      // Several moves in a row are one publish.
+      .then(() => { clearTimeout(_publishPhotosSoon); if (added) return hostProfilePhotos({ publish: true }); _publishPhotosSoon = setTimeout(() => syncPublicProfileToFirestore().catch(() => {}), 1200); })
       .catch(err => console.warn('Could not sync photos:', err && err.message));
   }
 }

@@ -620,6 +620,8 @@ function phoneOnlyProfileAnswers(phone, account) {
   const life = (account.lifestyle && typeof account.lifestyle === 'object') ? account.lifestyle : {};
   const filled = (v) => typeof v === 'string' && v.trim() !== '';
   for (const k of PROFILE_ANSWER_KEYS) {
+    // The newer answers never had that fault: blank in the account means they took it off.
+    if (['height', 'languages', 'children', 'familyPlans'].includes(k) && k in account) continue;
     if (filled(phone[k]) && !filled(account[k]) && !filled(life[k])) keep[k] = phone[k].trim();
   }
   const hasPrompt = (list) => Array.isArray(list) && list.some(p => p && filled(p.answer));
@@ -717,6 +719,7 @@ function listenToAuthChanges() {
                showAccountStanding(docData);
                return;
              }
+             if (typeof takeAgeRange === 'function') takeAgeRange(user.uid, docData);
              const keepFromPhone = phoneOnlyProfileAnswers(targetUser, docData);
              targetUser = Object.assign({}, targetUser, docData, keepFromPhone);
              if (Object.keys(keepFromPhone).length > 0) {

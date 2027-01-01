@@ -1346,9 +1346,13 @@ app.post('/profiles/sync', requireAuth, async (req, res) => {
     const candidatePhotos = [...new Set([finalImage, ...finalPhotos].filter(Boolean))];
     const checks = await getPhotoChecks(candidatePhotos);
     const unchecked = candidatePhotos.filter(u => !checks[u]);
-    const publishPhotos = async (checkMap) => {
-      const ok = passedPhotos(candidatePhotos, checkMap);
-      const image = ok.includes(finalImage) ? finalImage : (ok[0] || '');
+    // After a check, which takes a moment: what the account holds by then, in its order, so a photo
+    // moved or taken off meanwhile never comes back.
+    const publishPhotos = async () => {
+      const now = (await db.collection('users').doc(uid).get()).data() || {};
+      const main = safePhotoUrl(now.image) || safePhotoUrl(now.avatar), listed = [...new Set([main, ...safePhotoList(now.photos)].filter(Boolean))];
+      const ok = passedPhotos(listed, await getPhotoChecks(listed));
+      const image = ok.includes(main) ? main : (ok[0] || '');
       await db.collection('public_profiles').doc(uid).set({ image, photos: ok.length ? ok : (image ? [image] : []) }, { merge: true });
     };
     const okNow = passedPhotos(candidatePhotos, checks);
@@ -1369,7 +1373,7 @@ app.post('/profiles/sync', requireAuth, async (req, res) => {
     if (unchecked.length) {
       // Usually done in a moment: wait up to 4 s so new photos show straight away; otherwise
       // the check finishes in the background and republishes.
-      const done = checkPhotosInBackground(uid, unchecked, async () => publishPhotos(await getPhotoChecks(candidatePhotos)));
+      const done = checkPhotosInBackground(uid, unchecked, publishPhotos);
       const finished = await Promise.race([done.then(() => true), new Promise(r => setTimeout(() => r(false), 4000))]);
       if (!finished) checking = unchecked.length;
     }
@@ -2288,6 +2292,7 @@ app.get('/discovery', requireAuth, async (req, res) => {
     const users = [];
     // Everyone who fits, to be put in order (ranking.js) before the first ones go out.
     const near = [], taken = new Set();
+    let aside = 0; // how many of them asked for other ages: they don't count as plenty to choose from
     // People who fit everything but the distance limit. When everyone nearby has been seen,
     // the nearest of these come after them (marked beyondLimit), so Discover isn't left
     // empty while members are still few and far apart.
@@ -2318,7 +2323,9 @@ app.get('/discovery', requireAuth, async (req, res) => {
         else {
           // Someone who asked for other ages comes last, not never: most wouldn't see them back.
           const asked = ages.get(doc.id);
-          near.push({ doc, dist, outsideAges: Boolean(asked && myAge && (myAge < asked.min || myAge > asked.max)) });
+          const outsideAges = Boolean(asked && myAge && (myAge < asked.min || myAge > asked.max));
+          if (outsideAges) aside++;
+          near.push({ doc, dist, outsideAges });
         }
       }
     };
@@ -2362,7 +2369,7 @@ app.get('/discovery', requireAuth, async (req, res) => {
     const enough = Math.max(limit * 2, 120);
     let cursor = null, wrapped = !startId;
     // (Starting partway costs one page more, for the short one at the end of the list.)
-    for (let page = 0; page < DISCOVERY_MAX_PAGES + (startId ? 1 : 0) && near.length < enough; page++) {
+    for (let page = 0; page < DISCOVERY_MAX_PAGES + (startId ? 1 : 0) && near.length - aside < enough; page++) {
       const snap = page === 0 ? firstPage : await profilesPage(cursor);
       await gather(snap.docs);
       if (snap.size === DISCOVERY_PAGE) { manyProfiles = true; cursor = snap.docs[snap.docs.length - 1]; } else {

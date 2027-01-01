@@ -25,7 +25,7 @@ test('height, languages and children are published, short and plain, and go out 
   const seen = (await h.request('GET', '/discovery?minAge=18&maxAge=80', undefined, as('bola'))).json.users;
   assert.equal(seen.find((u) => u.id === 'ada').languages, 'English, Yoruba');
   for (const key of ['height', 'languages', 'children', 'familyPlans']) {
-    assert.equal(read('firebase-config.js').split(`'${key}'`).length, 4, key + ' reaches chats, matches and a phone that missed it');
+    assert.equal(read('firebase-config.js').split(`'${key}'`).length, 5, key + ' reaches chats, matches and a phone that missed it');
     assert.match(between('function openLikerProfile', '\n}'), new RegExp(`${key}: l\\.${key}`));
   }
 });
@@ -44,7 +44,7 @@ test('someone who asked for other ages comes last, not never; choosing none chan
 
 test('the phone sends the chosen ages once, and never the range everyone starts with', async () => {
   const sent = [], mem = {};
-  const ctx = vm.createContext({ fbAuth: { currentUser: { uid: 'ada' } }, settings: { minAge: 18, maxAge: 50 }, DISCOVERY_DEFAULTS: { minAge: 18, maxAge: 50 }, localStorage: { getItem: (k) => mem[k] ?? null, setItem: (k, v) => { mem[k] = v; } }, fbDb: { collection: () => ({ doc: () => ({ set: async (d) => { sent.push(JSON.parse(JSON.stringify(d.ageWants))); } }) }) } });
+  const ctx = vm.createContext({ window: {}, fbAuth: { currentUser: { uid: 'ada' } }, settings: { minAge: 18, maxAge: 50 }, DISCOVERY_DEFAULTS: { minAge: 18, maxAge: 50 }, localStorage: { getItem: (k) => mem[k] ?? null, setItem: (k, v) => { mem[k] = v; } }, fbDb: { collection: () => ({ doc: () => ({ set: async (d) => { sent.push(JSON.parse(JSON.stringify(d.ageWants))); } }) }) } });
   vm.runInContext(between('function shareAgeRange()', 'async function loadProfilesForDiscovery') + 'this.go = shareAgeRange;', ctx);
   const go = async (min, max) => { ctx.settings = { minAge: min, maxAge: max }; ctx.go(); await new Promise((r) => setTimeout(r, 2)); };
   await go(18, 50); assert.equal(sent.length, 0);
@@ -64,7 +64,7 @@ test('photos move, the first is always the main one, and no gap is left', () => 
   p.moveEditPhoto(0, 1); assert.deepEqual([...p.currentUser.photos], ['a', 'c', 'b']);
   p.moveEditPhoto(0, -1); p.moveEditPhoto(2, 3); p.moveEditPhoto(4, 0); assert.equal(p.saved.length, 2, 'nowhere to go: nothing saved');
   p.setEditPhotos([null, 'c', 'b']); assert.equal(p.currentUser.image, 'c'); assert.deepEqual([...p._editProfilePhotos], ['c', 'b', null, null, null, null]);
-  assert.match(between('function _syncEditPhotosToCloud', '\n}'), /\.set\(\{[\s\S]*\.then\(\(\) => \(added \? hostProfilePhotos/, 'saved before the server is asked to publish');
+  assert.match(between('function _syncEditPhotosToCloud', '\n}'), /\.set\(\{[\s\S]*\.then\(\(\) => \{ clearTimeout\(_publishPhotosSoon\); if \(added\) return hostProfilePhotos/, 'saved before the server is asked to publish');
   assert.match(between('function triggerEditPhotoSlot', '\n}'), /openEditPhotoMenu\(slotIndex\); return;/);
 });
 
@@ -84,4 +84,34 @@ test('the form holds every new answer, and its warning is true', () => {
   const ctx = vm.createContext({}); vm.runInContext(between('function heightLabel', 'function fillHeights') + 'this.h = heightLabel;', ctx);
   assert.equal(ctx.h(170), '5\'7" (170 cm)'); assert.equal(ctx.h(183), '6\'0" (183 cm)'); assert.equal(ctx.h(182), '6\'0" (182 cm)');
   assert.doesNotMatch(between('const _editNow = ', '\n'), /Photos/); assert.match(js, /Your photos are already saved\./);
+});
+
+test('a photo moved while another is being checked keeps its new place for everyone', async () => {
+  const auth = as('ada'), b = PHOTO + '?b', x = PHOTO + '?x';
+  store.set('users/ada', { id: 'ada', name: 'Ada', age: 30, gender: 'Female', accountStatus: 'active', image: PHOTO, photos: [PHOTO, b, x] });
+  const jobs = state.photoJobs.length, run = h.request('POST', '/profiles/sync', {}, auth);
+  for (let i = 0; i < 50 && state.photoJobs.length === jobs; i++) { await new Promise((r) => setTimeout(r, 1)); store.set('users/ada', { ...store.get('users/ada'), image: x, photos: [x, PHOTO] }); }
+  store.set('users/ada', { ...store.get('users/ada'), image: x, photos: [x, PHOTO] });
+  await run; await new Promise((r) => setTimeout(r, 50));
+  await h.request('POST', '/profiles/sync', {}, auth);
+  assert.deepEqual(store.get('public_profiles/ada').photos, [x, PHOTO]); assert.equal(store.get('public_profiles/ada').image, x);
+  const publish = between2(read('webhook-server/index.js'), 'const publishPhotos = async', '};'); assert.match(publish, /collection\('users'\)\.doc\(uid\)\.get\(\)/);
+});
+function between2(s, a, b) { const i = s.indexOf(a); return s.slice(i, s.indexOf(b, i)); }
+
+test('the chosen ages go with the account: back on a new phone, and never to the next person', () => {
+  const phone = (min, max, sent) => { const mem = sent ? { hmbs_ages_sent: sent } : {}; const ctx = vm.createContext({ settings: { minAge: min, maxAge: max }, DISCOVERY_DEFAULTS: { minAge: 18, maxAge: 50 }, window: {}, localStorage: { getItem: (k) => mem[k] ?? null, setItem: (k, v) => { mem[k] = v; } } }); vm.runInContext(between('function takeAgeRange', 'window.takeAgeRange') + 'this.take = takeAgeRange;', ctx); return ctx; };
+  const after = (p, doc) => { p.take('ada', doc); return `${p.settings.minAge}-${p.settings.maxAge}`; };
+  assert.equal(after(phone(18, 50), { ageWants: { min: 25, max: 35 } }), '25-35', 'a new phone');
+  assert.equal(after(phone(20, 30, 'ada|25-35'), { ageWants: { min: 25, max: 35 } }), '20-30', 'changed here and not sent yet');
+  assert.equal(after(phone(25, 35, 'ada|25-35'), { ageWants: null }), '18-50', 'reset on another phone');
+  assert.equal(after(phone(25, 35), {}), '25-35', 'from before this was kept');
+  assert.match(between('async function purgeUserScopedData()', 'window.purgeUserScopedData'), /minAge: DISCOVERY_DEFAULTS\.minAge[\s\S]*removeItem\('hmbs_ages_sent'\)/);
+});
+
+test('an answer taken off on one phone isn’t put back by another', () => {
+  const src = read('firebase-config.js'), ctx = vm.createContext({});
+  vm.runInContext(between2(src, 'const PROFILE_ANSWER_KEYS', 'window.phoneOnlyProfileAnswers') + 'this.go = phoneOnlyProfileAnswers;', ctx);
+  assert.deepEqual({ ...ctx.go({ children: 'Have children', occupation: 'Chef' }, { children: '', occupation: '' }) }, { occupation: 'Chef' });
+  assert.deepEqual({ ...ctx.go({ children: 'Have children' }, {}) }, { children: 'Have children' });
 });
