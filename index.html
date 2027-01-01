@@ -40,24 +40,24 @@
   <link rel="preconnect" href="https://www.gstatic.com" crossorigin>
   <link rel="preconnect" href="https://firestore.googleapis.com" crossorigin>
   <link rel="preconnect" href="https://matchmaker-ohio.onrender.com" crossorigin>
-  <link rel="stylesheet" href="style.css?v=211.0">
-  <link rel="stylesheet" href="premium.css?v=211.0">
+  <link rel="stylesheet" href="style.css?v=212.0">
+  <link rel="stylesheet" href="premium.css?v=212.0">
   <link rel="preload" href="fonts/plus-jakarta-sans-latin-wght-normal.woff2" as="font" type="font/woff2" crossorigin>
-  <link rel="stylesheet" href="css/tokens.css?v=211.0">
-  <link rel="stylesheet" href="css/base.css?v=211.0">
-  <link rel="stylesheet" href="css/components.css?v=211.0">
-  <link rel="stylesheet" href="css/shell.css?v=211.0">
-  <link rel="stylesheet" href="css/auth.css?v=211.0">
-  <link rel="stylesheet" href="css/discovery.css?v=211.0">
-  <link rel="stylesheet" href="css/matches.css?v=211.0">
-  <link rel="stylesheet" href="css/paywall.css?v=211.0">
-  <link rel="stylesheet" href="css/inbox.css?v=211.0">
-  <link rel="stylesheet" href="css/chat.css?v=211.0">
-  <link rel="stylesheet" href="css/call.css?v=211.0">
-  <link rel="stylesheet" href="css/account.css?v=211.0">
-  <link rel="stylesheet" href="css/social.css?v=211.0">
-  <link rel="stylesheet" href="css/theme-bold.css?v=211.0">
-  <link rel="stylesheet" href="css/look.css?v=211.0">
+  <link rel="stylesheet" href="css/tokens.css?v=212.0">
+  <link rel="stylesheet" href="css/base.css?v=212.0">
+  <link rel="stylesheet" href="css/components.css?v=212.0">
+  <link rel="stylesheet" href="css/shell.css?v=212.0">
+  <link rel="stylesheet" href="css/auth.css?v=212.0">
+  <link rel="stylesheet" href="css/discovery.css?v=212.0">
+  <link rel="stylesheet" href="css/matches.css?v=212.0">
+  <link rel="stylesheet" href="css/paywall.css?v=212.0">
+  <link rel="stylesheet" href="css/inbox.css?v=212.0">
+  <link rel="stylesheet" href="css/chat.css?v=212.0">
+  <link rel="stylesheet" href="css/call.css?v=212.0">
+  <link rel="stylesheet" href="css/account.css?v=212.0">
+  <link rel="stylesheet" href="css/social.css?v=212.0">
+  <link rel="stylesheet" href="css/theme-bold.css?v=212.0">
+  <link rel="stylesheet" href="css/look.css?v=212.0">
   <meta name="theme-color" content="#0A0710" id="metaThemeColor">
   <!-- No automatic reload when an app update arrives: the service worker fetches the page,
        scripts and styles from the network first, so the app already opened on the newest code.
@@ -1652,6 +1652,11 @@
                 <span class="row-body"><span class="row-title">Notifications</span><span class="row-sub" id="settingsNotifSub">Checking…</span></span>
                 <svg class="i row-trail" aria-hidden="true"><use href="#i-chevron-right"/></svg>
               </button>
+              <button type="button" class="row" id="notifyKindsRow" onclick="openNotifyKinds()">
+                <span class="row-icon"><svg class="i" aria-hidden="true"><use href="#i-heart"/></svg></span>
+                <span class="row-body"><span class="row-title">What to tell you about</span><span class="row-sub" id="notifyKindsSub">Likes, reminders, gist and news</span></span>
+                <svg class="i row-trail" aria-hidden="true"><use href="#i-chevron-right"/></svg>
+              </button>
               <button type="button" class="row native-only" id="callCheckRow" onclick="openCallCheck()">
                 <span class="row-icon"><svg class="i" aria-hidden="true"><use href="#i-phone"/></svg></span>
                 <span class="row-body"><span class="row-title">Calls on this phone</span><span class="row-sub">Check that calls ring when the app is closed</span></span>
@@ -2353,7 +2358,7 @@
   <!-- Paystack Inline Payment Gateway SDK -->
 
   <!-- Firebase v9 Compat SDKs (Auth, Firestore, Storage) -->
-  <script src="legal-content.js?v=211.0" defer></script>
+  <script src="legal-content.js?v=212.0" defer></script>
   <script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-app-compat.js"></script>
   <script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-auth-compat.js"></script>
   <script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-firestore-compat.js"></script>
@@ -2361,18 +2366,18 @@
   <script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-storage-compat.js"></script>
 
   <!-- Firebase & Paystack Adapter Module -->
-  <script src="firebase-config.js?v=211.0"></script>
+  <script src="firebase-config.js?v=212.0"></script>
 
   <!-- Main Application Logic -->
-  <script src="script.js?v=211.0"></script>
-  <script src="gist-view.js?v=211.0"></script>
-  <script src="padi-view.js?v=211.0"></script>
-  <script src="linkup-view.js?v=211.0"></script>
-  <script src="photo-editor.js?v=211.0"></script>
-  <script src="stickers.js?v=211.0"></script>
-  <script src="profile-view.js?v=211.0"></script>
-  <script src="tab-swipe.js?v=211.0"></script>
-  <script src="swipe-close.js?v=211.0"></script>
+  <script src="script.js?v=212.0"></script>
+  <script src="gist-view.js?v=212.0"></script>
+  <script src="padi-view.js?v=212.0"></script>
+  <script src="linkup-view.js?v=212.0"></script>
+  <script src="photo-editor.js?v=212.0"></script>
+  <script src="stickers.js?v=212.0"></script>
+  <script src="profile-view.js?v=212.0"></script>
+  <script src="tab-swipe.js?v=212.0"></script>
+  <script src="swipe-close.js?v=212.0"></script>
 
     <!-- =====================================================
          MODAL: PREVIEW AS MATCH (Interactive Discovery Card Preview)

@@ -196,7 +196,7 @@ test('the database is asked less: one “still here” write, and matches re-rea
 });
 
 test('signing out leaves nothing personal for the next person on the phone', () => {
-  assert.match(pick('purgeUserScopedData'), /\['hmbs_trusted_friend', 'hmbs_chat_drafts', 'hmbs_privacy'\]/);
+  assert.match(pick('purgeUserScopedData'), /\['hmbs_trusted_friend', 'hmbs_chat_drafts', 'hmbs_privacy', 'hmbs_notify'\]/);
   assert.match(pick('initUserPresenceTracking'), /if \(known\) updateUserPresence\(true\);/, 'someone who hides when they’re online isn’t shown on signing in');
 });
 
