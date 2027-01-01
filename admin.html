@@ -285,6 +285,11 @@
     .mfacts div { overflow-wrap: anywhere; }
     @media (max-width: 960px) { .auto-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
     @media (max-width: 560px) { .auto-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } .stats-3 { grid-template-columns: minmax(0, 1fr); } .act { grid-template-columns: 36px minmax(0, 1fr); } .act > .btn { grid-column: 2; justify-self: start; } }
+  .said-chat { margin-top: 6px; }
+  .said-chat summary { cursor: pointer; font-weight: 600; }
+  .said-chat ol { list-style: none; margin: 8px 0 0; padding: 0; display: grid; gap: 6px; max-height: 360px; overflow-y: auto; }
+  .said-chat li { padding: 6px 10px; border-radius: 8px; border: 1px solid var(--line); overflow-wrap: anywhere; white-space: pre-wrap; }
+  .said-chat li.them { border-left: 3px solid var(--red, #c0392b); }
   .evidence { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 6px; }
 .evidence video { width: 160px; max-height: 120px; border-radius: 8px; background: #000; }
 .evidence .thumb img { filter: blur(6px); }
@@ -730,6 +735,38 @@ function evidenceHtml(r, g) {
     ? `<video src="${esc(e.url)}" controls preload="none" playsinline></video>`
     : `<button type="button" class="thumb" data-group="${esc(eg)}" data-index="${pi++}" aria-label="View evidence photo"><img src="${esc(sized(e.url, 120))}" alt="" loading="lazy"></button>`).join("")}</div>`;
 }
+// The last messages of their chat, saved with the report. Loaded only when opened.
+const CHAT_KIND = { photo: "Photo", video: "Video", voice: "Voice note", sticker: "Sticker", view_once: "View once photo or video", call: "Call", deleted: "Deleted message" };
+function chatHtml(r) {
+  const n = Number(r.chatMessages) || 0;
+  return n ? `<details class="said-chat" data-chat="${esc(r.id)}"><summary>Last ${n === 1 ? "message" : esc(n) + " messages"} of their chat</summary><div></div></details>` : "";
+}
+// Photos open in the in-page viewer (blurred until then); videos and voice notes play in place.
+function chatMediaHtml(m, g) {
+  if (!/^https:\/\//.test(m.url || "")) return "";
+  if (m.kind === "voice") return `<div><audio src="${esc(m.url)}" controls preload="none"></audio></div>`;
+  if (m.kind === "video") return `<div class="evidence"><video src="${esc(m.url)}" controls preload="none" playsinline></video></div>`;
+  if (m.kind !== "photo") return "";
+  (groups[g] = groups[g] || []).push({ url: m.url, label: "Photo from their chat" });
+  return `<div class="evidence"><button type="button" class="thumb" data-group="${esc(g)}" data-index="${groups[g].length - 1}" aria-label="View photo from the chat"><img src="${esc(sized(m.url, 120))}" alt="" loading="lazy"></button></div>`;
+}
+function chatMessageHtml(m, name, g) {
+  const label = CHAT_KIND[m.kind] || "";
+  return `<li class="${m.by === "reported" ? "them" : ""}"><span class="meta"><b>${m.by === "reported" ? esc(name) : "Reporter"}</b>${m.atMs ? " · " + esc(new Date(m.atMs).toLocaleString()) : ""}</span>${label ? `<div>${esc(label)}</div>` : ""}${chatMediaHtml(m, g)}${m.text ? `<div>${esc(m.text)}</div>` : ""}</li>`;
+}
+document.addEventListener("toggle", async (e) => {
+  const d = e.target;
+  if (!(d instanceof HTMLDetailsElement) || !d.dataset.chat || !d.open || d.dataset.loaded) return;
+  d.dataset.loaded = "1";
+  const box = d.querySelector("div"), name = d.closest(".rcard")?.querySelector(".who b")?.textContent || "Reported person";
+  box.textContent = "Loading…";
+  try {
+    const data = await api("/admin/reports/chat?id=" + encodeURIComponent(d.dataset.chat));
+    const g = "chat" + d.dataset.chat;
+    groups[g] = [];
+    box.innerHTML = `<ol>${(data.messages || []).map(m => chatMessageHtml(m, name, g)).join("")}</ol>`;
+  } catch (err) { delete d.dataset.loaded; box.textContent = err.message || "Could not load the chat."; }
+}, true);
 function caseCardHtml(c, i) {
   const g = "r" + i;
   groups[g] = (c.photos && c.photos.length ? c.photos : [c.image]).filter(Boolean).map((u, k) => ({ url: u, label: c.name + " · photo " + (k + 1) }));
@@ -740,16 +777,16 @@ function caseCardHtml(c, i) {
       ${groups[g][0] ? `<button type="button" class="thumb case-thumb" data-group="${esc(g)}" data-index="0" aria-label="View photos"><img src="${esc(sized(groups[g][0].url, 120))}" alt="" loading="lazy"></button>` : '<span class="avatar"></span>'}
       <div class="who"><b>${esc(c.name)}</b>${c.verified ? ' <span class="chip blue">Verified</span>' : ""}
         <div class="meta"><code>${esc(c.uid)}</code><span>${esc(c.reporters)} ${c.reporters === 1 ? "person" : "people"} reported</span><span>${esc(timeAgo(c.lastReportAt))}</span></div></div>
-      ${closed ? (c.decision === "auto_dismissed" ? "" : `<span class="chip ${c.decision === "suspend" ? "red" : "green"}">${c.decision === "suspend" ? "Action taken" : "Restored"}</span>`) : priorityChip(c.score)}
+      ${closed ? (c.decision === "auto_dismissed" ? "" : `<span class="chip ${c.decision === "suspend" ? "red" : "green"}">${c.decision === "suspend" ? "Action taken" : c.decision === "moved" ? "Moved to their new account" : "Restored"}</span>`) : priorityChip(c.score)}
       ${!closed && c.strikes ? `<span class="chip amber">${esc(c.strikes)} earlier ${c.strikes === 1 ? "strike" : "strikes"}</span>` : ""}
-      ${c.suspendedBy === "auto" && !closed ? '<span class="chip red">Suspended automatically for 7 days, waiting for you</span>' : c.hidden && !closed ? '<span class="chip red">Hidden automatically</span>' : ""}
+      ${c.waiting && !closed ? '<span class="chip red">Suspension over, still hidden: waiting for your decision</span>' : c.suspendedBy === "auto" && !closed ? '<span class="chip red">Suspended automatically for 7 days, waiting for you</span>' : c.hidden && !closed ? '<span class="chip red">Hidden automatically</span>' : ""}
       ${closed && c.decision === "auto_dismissed" ? '<span class="chip">Closed automatically</span>' : ""}
     </div>
     <div class="reasons">${reasons}</div>
-    <div class="case-reports">${(c.reports || []).map(r => `<div class="case-report"><b>${esc(REASON_LABEL[r.reason] || r.reason)}</b>${r.details ? ` <span>“${esc(r.details)}”</span>` : ""}${saidHtml(r)}${evidenceHtml(r, g)}
+    <div class="case-reports">${(c.reports || []).map(r => `<div class="case-report"><b>${esc(REASON_LABEL[r.reason] || r.reason)}</b>${r.details ? ` <span>“${esc(r.details)}”</span>` : ""}${saidHtml(r)}${evidenceHtml(r, g)}${chatHtml(r)}
       <div class="meta">${esc(timeAgo(r.createdAt))}${trustLabel(r.trust)}</div></div>`).join("") || '<span class="faint">No details.</span>'}</div>
     ${closed ? "" : `<div class="ractions" style="justify-content:flex-end">
-      <button class="btn btn-ghost btn-sm" data-case="restore">${c.suspendedBy === "auto" ? "Lift suspension" : c.hidden ? "Restore profile" : "Dismiss reports"}</button>
+      <button class="btn btn-ghost btn-sm" data-case="restore">${c.waiting ? "Restore profile" : c.suspendedBy === "auto" ?"Lift suspension" : c.hidden ? "Restore profile" : "Dismiss reports"}</button>
       <button class="btn btn-danger btn-sm" data-case="suspend">Take action${c.recommendStep ? " · " + esc(stepText(c.recommendStep)) : ""}</button></div>`}
   </article>`;
 }
@@ -999,6 +1036,7 @@ $("autoRange").addEventListener("click", (e) => {
 const AUTO_META = {
   verification_approved: { title: "Verified automatically", icon: "ic-badge", tone: "green", undo: "Remove badge" },
   verification_rejected: { title: "Selfie sent back to retry", icon: "ic-refresh", tone: "amber", undo: "Approve instead" },
+  badge_paused: { title: "Verified badge paused after new photos", icon: "ic-badge", tone: "amber", undo: "Give badge back" },
   report_hidden: { title: "Hidden from Discover after reports", icon: "ic-flag", tone: "red", undo: "Restore profile" },
   report_suspended: { title: "Suspended for 7 days after strong reports, waiting for review", icon: "ic-shield", tone: "red", undo: "Lift suspension" },
   report_dismissed: { title: "Single mild report closed", icon: "ic-clock", tone: "blue", undo: "Reopen" }
@@ -1006,6 +1044,7 @@ const AUTO_META = {
 let autoItems = [], autoFilter = "all";
 function autoWhy(a) {
   const d = a.detail || {};
+  if (a.type === "badge_paused") return d.why === "no_match" ? "None of the new photos match the selfie" : "All the photos from when they were verified are gone";
   if (a.type.startsWith("verification")) {
     const parts = [];
     if (d.profileMatch != null) parts.push(Math.round(d.profileMatch * 100) + "% match with profile photos");
@@ -1016,7 +1055,7 @@ function autoWhy(a) {
   return `${d.reporters || 0} ${d.reporters === 1 ? "person" : "people"} reported${reasons ? ": " + reasons : ""}`;
 }
 function renderAutoActions() {
-  const list = autoItems.filter(a => autoFilter === "all" || a.type.startsWith(autoFilter));
+  const list = autoItems.filter(a => autoFilter === "all" || (a.type === "badge_paused" ? "verification" : a.type).startsWith(autoFilter));
   const box = $("autoActions");
   $("autoCount").textContent = autoItems.length ? `${autoItems.length} recent ${autoItems.length === 1 ? "action" : "actions"}` : "Nothing yet";
   box.innerHTML = list.length ? list.map(a => {

@@ -11,6 +11,9 @@ const ranking = require('./ranking');
 const padiFeature = require('./padi');
 const linkupFeature = require('./linkup');
 const commentsFeature = require('./comments');
+const badgeFeature = require('./badge');
+const chatEvidenceFeature = require('./chat-evidence');
+const carriedStandingFeature = require('./carried-standing');
 
 const app = express();
 const PORT = Number(process.env.PORT || 3001);
@@ -1261,6 +1264,10 @@ app.post('/profiles/sync', requireAuth, async (req, res) => {
       await applyEnforcement(uid, { level: 'ban', rule: 'other', reason: 'An earlier account with this email address was permanently banned, and the ban still applies.' }, { by: 'auto', req });
       return res.status(403).json({ success: false, error: 'This account is suspended. Open the app to see why and to appeal.', code: 'account_restricted' });
     }
+    // The same for a suspension or strikes that were running when an earlier account was deleted.
+    if ((snap.exists || Number(body.age) >= 18) && await carriedStanding.carryOver(uid, d, req.userRecord || {}, req).catch(err => { console.error('carried standing failed:', err.message); return false; })) {
+      return res.status(403).json({ success: false, error: 'This account is suspended. Open the app to see why and to appeal.', code: 'account_restricted' });
+    }
 
     // If user document is missing in Firestore, check if client supplied valid profile fields
     if (!snap.exists && (body.age === undefined || body.age === null)) {
@@ -1312,7 +1319,11 @@ app.post('/profiles/sync', requireAuth, async (req, res) => {
 
     const chosenName = String(d.displayName || d.name || body.displayName || body.name || 'User').slice(0,80);
     const publicName = d.role === 'admin' ? chosenName : memberName(chosenName, 'User');
-    const modCase = await db.collection('moderation_cases').doc(uid).get().catch(() => null);
+    const [modCase, shownBefore] = await Promise.all([
+      db.collection('moderation_cases').doc(uid).get().catch(() => null),
+      d.isVerified === true ? db.collection('public_profiles').doc(uid).get().catch(() => null) : null
+    ]);
+    const photosBefore = shownBefore && shownBefore.exists ? profilePhotosOf(shownBefore.data()) : [];
     const hiddenByModeration = Boolean(modCase && modCase.exists && modCase.data().hidden === true);
     // Only photos that passed the nudity check are published; new ones are checked now.
     const candidatePhotos = [...new Set([finalImage, ...finalPhotos].filter(Boolean))];
@@ -1348,6 +1359,8 @@ app.post('/profiles/sync', requireAuth, async (req, res) => {
     const latest = unchecked.length ? await getPhotoChecks(candidatePhotos) : checks;
     const blockedNow = candidatePhotos.filter(u => latest[u] && latest[u].explicit === true).length;
     res.json({success:true, profile: d, photos: { published: passedPhotos(candidatePhotos, latest).length, checking, blocked: blockedNow }});
+    // The Verified badge goes with the photos: checked in the background if they changed.
+    if (d.isVerified === true) badge.photosChanged(uid, photosBefore);
   } catch (err) {
     console.error('profile sync error:', err.message);
     res.status(500).json({success:false,error:'Could not sync profile.'});
@@ -2410,9 +2423,11 @@ async function logAutoAction(type, uid, name, detail = {}) {
  * Every decision is a record in enforcement_actions (server only): that's the strike history.
  */
 const { RULES: ENF_RULES, RULE_IDS: ENF_RULE_IDS, SUSPENSION_DAYS: ENF_SUSPENSION_DAYS, AUTO_SUSPENSION_DAYS, DAY_MS: ENF_DAY_MS, ruleFromReasons,
-  countStrikes, recommendAction, normalizeEnforcement, appealState, validAppealText, describeAction, isExpired } = require('./enforcement');
+  countStrikes, recommendAction, normalizeEnforcement, appealState, validAppealText, describeAction, isExpired,
+  countsAsStrike, STRIKE_WINDOW_MS, needsPersonBeforeShown } = require('./enforcement');
 
 const STANDING_NOTICES = {
+  ended_hidden: { type: 'ended_hidden', title: 'Your suspension has ended', message: 'You can use the app again. Because of what was reported, your profile stays out of Discover and search until a person on our team has finished checking.' },
   ended: { type: 'ended', title: 'Your suspension has ended', message: 'Welcome back. Please keep to the Community Guidelines so it doesn’t happen again.' },
   lifted: { type: 'lifted', title: 'Your account is back', message: 'Our team lifted the suspension on your account. Welcome back.' },
   overturned: { type: 'overturned', title: 'We got this one wrong', message: 'We looked again and removed this decision from your account. Sorry about that.' },
@@ -2456,7 +2471,8 @@ async function setRestrictedClaim(uid, restricted, untilMs = 0) {
 }
 
 // Records a decision and puts it in force. input: { level, rule, days, reason }.
-async function applyEnforcement(uid, input, { by = 'admin', byUid = null, req = null } = {}) {
+// carried: a suspension from an earlier account, which keeps its own start and end.
+async function applyEnforcement(uid, input, { by = 'admin', byUid = null, req = null, carried = null } = {}) {
   const check = normalizeEnforcement(input);
   if (!check.ok) throw httpError(400, check.error);
   const { level, rule, reason, days } = check.value;
@@ -2467,14 +2483,16 @@ async function applyEnforcement(uid, input, { by = 'admin', byUid = null, req = 
   const now = Date.now();
   // The decision in force is closed. An automatic suspension that an admin replaces doesn't
   // count as a second strike.
-  const inForce = (await memberActions(uid)).filter(a => a.status === 'active');
+  const held = u.standing && u.standing.level === 'review' ? u.standing.actionId : null;
+  const inForce = (await memberActions(uid)).filter(a => (a.status === 'active' || (a.id === held && a.by === 'auto')) && a.id !== carried?.id);
   await Promise.all(inForce.map(a => db.collection('enforcement_actions').doc(a.id).set({ status: a.by === 'auto' ? 'replaced' : 'ended', endedAtMs: now, endNote: 'Replaced by a new decision.' }, { merge: true })));
-  const endsAtMs = level === 'suspension' ? now + days * ENF_DAY_MS : null;
-  const ref = db.collection('enforcement_actions').doc();
+  const startedAtMs = carried ? carried.startedAtMs : now;
+  const endsAtMs = carried ? carried.endsAtMs : level === 'suspension' ? now + days * ENF_DAY_MS : null;
+  const ref = carried ? db.collection('enforcement_actions').doc(carried.id) : db.collection('enforcement_actions').doc();
   // A warning is a record only: nothing stays in force, so it never needs lifting.
-  const action = { uid, name: String(u.displayName || u.name || '').slice(0, 120), level, rule, reason, days, startedAtMs: now, endsAtMs, by, byUid, status: level === 'warning' ? 'ended' : 'active', createdAt: admin.firestore.FieldValue.serverTimestamp() };
+  const action = { uid, name: String(u.displayName || u.name || '').slice(0, 120), level, rule, reason, days, startedAtMs, endsAtMs, by, byUid, status: level === 'warning' ? 'ended' : 'active', ...(carried ? { carriedFrom: carried.from } : {}), createdAt: admin.firestore.FieldValue.serverTimestamp() };
   await ref.set(action);
-  const standing = { actionId: ref.id, level, rule, reason, days, startedAtMs: now, endsAtMs, by, ackAtMs: null };
+  const standing = { actionId: ref.id, level, rule, reason, days, startedAtMs, endsAtMs, by, ackAtMs: null };
   if (level === 'warning') {
     const wasRestricted = u.suspended === true;
     if (wasRestricted) await setRestrictedClaim(uid, false);
@@ -2492,23 +2510,32 @@ async function applyEnforcement(uid, input, { by = 'admin', byUid = null, req = 
 
 // Ends whatever is in force: status is 'ended' (time ran out), 'lifted' (an admin let them back
 // early; the strike stays) or 'overturned' (a mistake: the strike is removed).
-async function liftEnforcement(uid, { status = 'lifted', note = '', notice = null, byUid = null } = {}) {
+// stayHidden: the time is up but the reports behind it still wait for a person, so the profile
+// stays out of Discover and search (standing.level 'review' says so, and can be appealed).
+async function liftEnforcement(uid, { status = 'lifted', note = '', notice = null, byUid = null, stayHidden = false } = {}) {
   const now = Date.now();
-  const inForce = (await memberActions(uid)).filter(a => a.status === 'active');
+  const userRef = db.collection('users').doc(uid);
+  const u = (await userRef.get()).data() || {};
+  const held = status !== 'ended' && u.standing && u.standing.level === 'review' ? u.standing.actionId : null;
+  const inForce = (await memberActions(uid)).filter(a => a.status === 'active' || a.id === held);
   await Promise.all(inForce.map(a => db.collection('enforcement_actions').doc(a.id).set({ status, endedAtMs: now, endNote: String(note || '').slice(0, 500), endedBy: byUid || 'auto' }, { merge: true })));
   // Let back in by a person: the email remembered from a deleted, banned account is cleared too,
   // or the ban would come straight back.
   if (status !== 'ended') await forgetBannedIdentity(uid);
   await setRestrictedClaim(uid, false);
-  const userRef = db.collection('users').doc(uid);
-  const u = (await userRef.get()).data() || {};
   const n = notice ? STANDING_NOTICES[notice] || null : null;
-  await userRef.set({ suspended: false, accountStatus: 'active', unsuspendedAt: admin.firestore.FieldValue.serverTimestamp(), standing: null,
+  await userRef.set({ suspended: false, accountStatus: 'active', unsuspendedAt: admin.firestore.FieldValue.serverTimestamp(), standing: stayHidden && u.standing ? { ...u.standing, level: 'review' } : null,
     ...(n ? { standingNotice: { ...n, atMs: now, seen: false } } : {}) }, { merge: true });
-  if (!u.deletedAt && !u.mergedInto) await db.collection('public_profiles').doc(uid).set({ active: true }, { merge: true }).catch(() => {});
   const caseRef = db.collection('moderation_cases').doc(uid);
-  const c = await caseRef.get().catch(() => null);
-  if (c && c.exists && (c.data() || {}).hidden === true) await caseRef.set({ hidden: false }, { merge: true }).catch(() => {});
+  if (stayHidden) {
+    await caseRef.set({ hidden: true, waitingSinceMs: now }, { merge: true });
+  } else {
+    if (!u.deletedAt && !u.mergedInto) await db.collection('public_profiles').doc(uid).set({ active: true }, { merge: true }).catch(() => {});
+    const c = await caseRef.get().catch(() => null);
+    // A person decided: those reports are answered, so one more mild one can't bring it all back.
+    const decided = byUid ? { status: 'closed', closedAtMs: now } : {};
+    if (c && c.exists && (byUid || (c.data() || {}).hidden === true)) await caseRef.set({ hidden: false, waitingSinceMs: null, ...decided }, { merge: true }).catch(() => {});
+  }
   if (n) sendPushToUser(uid, { title: n.title, body: n.message, data: { type: 'account_standing' } }).catch(() => {});
   return { ended: inForce.length };
 }
@@ -2524,8 +2551,38 @@ async function endSuspensionIfOver(uid, now = Date.now()) {
     return true;
   }
   if (!inForce.every(a => isExpired(a, now))) return false;
-  await liftEnforcement(uid, { status: 'ended', notice: 'ended' });
+  // The account was deleted meanwhile: close the record, and don't bring an empty account back.
+  if (!(await db.collection('users').doc(uid).get()).exists) {
+    await Promise.all(inForce.map(a => db.collection('enforcement_actions').doc(a.id).set({ status: 'ended', endedAtMs: now, endedBy: 'auto' }, { merge: true })));
+    return true;
+  }
+  const stayHidden = inForce.some(a => a.by === 'auto') && Boolean(await holdFor(uid));
+  await liftEnforcement(uid, { status: 'ended', notice: stayHidden ? 'ended_hidden' : 'ended', stayHidden });
   return true;
+}
+// Reports about someone under 18, threats or a scam that still wait for a person: what the server
+// did by itself (suspend, then keep hidden) holds until an admin decides. Null when there are none.
+async function holdFor(uid) {
+  const snap = await db.collection('moderation_cases').doc(uid).get();
+  const c = (snap.exists && snap.data()) || {};
+  return c.suspendedBy === 'auto' && needsPersonBeforeShown(c)
+    ? { reasons: c.reasons || {}, score: c.score || 0, reporters: c.reporters || 0, trustedReporters: c.trustedReporters || 0, lastReportAtMs: c.lastReportAtMs || null, waitingSinceMs: c.waitingSinceMs || null, reportsOn: c.carriedFrom ? [...c.carriedFrom, uid] : [uid] }
+    : null;
+}
+// The same case on the account they came back with, so an admin still decides it.
+async function holdProfile(uid, { uid: from, hold }, actionId, suspended) {
+  const { reportsOn, ...reported } = hold, now = Date.now();
+  const u = (await db.collection('users').doc(uid).get()).data() || {};
+  await db.collection('moderation_cases').doc(uid).set({ uid, name: String(u.displayName || u.name || 'User').slice(0, 120), ...reported, status: 'open', hidden: true, hiddenAtMs: now, hiddenBy: 'auto',
+    suspendedBy: 'auto', waitingSinceMs: suspended ? null : (reported.waitingSinceMs || now), carriedFrom: reportsOn }, { merge: true });
+  await db.collection('moderation_cases').doc(from).set({ status: 'closed', closedAtMs: now, hidden: false, waitingSinceMs: null, decision: 'moved', decidedBy: 'auto', note: 'They came back on a new account. The reports moved there.' }, { merge: true });
+  if (suspended) return;
+  await db.collection('public_profiles').doc(uid).set({ active: false }, { merge: true });
+  const action = actionId ? (await db.collection('enforcement_actions').doc(actionId).get()).data() : null;
+  await db.collection('users').doc(uid).set({
+    ...(action ? { standing: { actionId, level: 'review', rule: action.rule, reason: action.reason, days: action.days || null, startedAtMs: action.startedAtMs, endsAtMs: action.endsAtMs || null, by: 'auto', ackAtMs: null } } : {}),
+    standingNotice: { ...STANDING_NOTICES.ended_hidden, atMs: now, seen: false }
+  }, { merge: true });
 }
 async function endExpiredSuspensions(now = Date.now()) {
   const snap = await db.collection('enforcement_actions').where('status', '==', 'active').limit(500).get().catch(() => ({ docs: [] }));
@@ -2553,6 +2610,7 @@ async function forgetBannedIdentity(uid) {
     if (email) await db.collection('banned_identities').doc(banIdentityKey('email', email)).delete().catch(() => {});
     const saved = await db.collection('banned_identities').where('uid', '==', uid).limit(10).get();
     await Promise.all(saved.docs.map(d => d.ref.delete()));
+    await carriedStanding.forget(uid);
   } catch (_) { /* nothing remembered */ }
 }
 function banIdentityKey(kind, value) {
@@ -2597,6 +2655,12 @@ async function reporterTrust(reporterId) {
   return reporterTrustFrom({ accountAgeMs: ageMs, verified: u.isVerified === true, reportsLast24h, flagged, dismissedReports, decidedReports });
 }
 
+// Reports about the account they deleted, when its case moved to this one (see holdProfile).
+async function carriedReports(c = {}, limit = 300) {
+  const snaps = await Promise.all((Array.isArray(c.carriedFrom) ? c.carriedFrom : []).slice(-5).map(old => db.collection('reports').where('reportedUserId', '==', old).limit(limit).get()));
+  return snaps.flatMap(x => x.docs);
+}
+
 async function updateReportCase(targetUid, req) {
   const caseRef = db.collection('moderation_cases').doc(targetUid);
   const [caseSnap, reportsSnap, userSnap, ageMs] = await Promise.all([
@@ -2607,7 +2671,7 @@ async function updateReportCase(targetUid, req) {
   ]);
   const prev = caseSnap.exists ? caseSnap.data() : {};
   const u = userSnap.exists ? userSnap.data() : {};
-  const reports = reportsSnap.docs.map(d => ({ id: d.id, ...d.data() }));
+  const reports = [...reportsSnap.docs, ...await carriedReports(prev)].map(d => ({ id: d.id, ...d.data() }));
   // A case an admin closed starts again from the next report.
   const since = prev.status === 'closed' ? Number(prev.closedAtMs) || 0 : 0;
   const summary = scoreReportCase(reports, { targetVerified: u.isVerified === true, targetAccountAgeMs: ageMs, since });
@@ -2625,7 +2689,7 @@ async function updateReportCase(targetUid, req) {
     updatedAt: admin.firestore.FieldValue.serverTimestamp()
   };
   if (hideNow || suspendNow) Object.assign(update, { hidden: true, hiddenAtMs: prev.hiddenAtMs || Date.now(), hiddenBy: prev.hiddenBy || 'auto' });
-  if (suspendNow) Object.assign(update, { suspendedBy: 'auto', suspendedAtMs: Date.now() });
+  if (suspendNow) Object.assign(update, { suspendedBy: 'auto', suspendedAtMs: Date.now(), waitingSinceMs: null });
   await caseRef.set(update, { merge: true });
   const why = { score: summary.score, reporters: summary.reporters, trustedReporters: summary.trustedReporters, reasons: summary.reasons };
   if (suspendNow) {
@@ -2680,6 +2744,9 @@ app.post('/reports', requireAuth, async (req, res) => {
     if (padiSaid.length) await reportRef.set({ padiNotes: padiSaid }, { merge: true }).catch(() => {});
     const wrote = await comments.evidence(reportedUserId, reporterId).catch(() => []);
     if (wrote.length) await reportRef.set({ likeComments: wrote }, { merge: true }).catch(() => {});
+    // The last messages of their chat, also from a chat ended or cleared in the last 30 days.
+    const kept = await chatEvidence.saveWithReport(reportRef.id, reporterId, reportedUserId).catch(err => { console.error('report chat copy failed:', err.message); return 0; });
+    if (kept) await reportRef.set({ chatMessages: kept }, { merge: true }).catch(() => {});
     await updateReportCase(reportedUserId, req).catch(err => console.error('report case update failed:', err.message));
     res.json({success:true,reportId:reportRef.id,blocked:true});
   } catch(err) {
@@ -2695,6 +2762,8 @@ app.post('/reports', requireAuth, async (req, res) => {
  *   delete  - delete the match and everything in it for both people
  *   unmatch - delete, and record a block (kind 'unmatch') so neither side can message,
  *             call or re-match, and neither appears in the other's Discovery or search
+ * A copy of the last messages is kept for 30 days for the safety team (chat-evidence.js). If it
+ * can't be saved, nothing is deleted and the app says to try again.
  */
 const END_MATCH_ACTIONS = new Set(['clear', 'delete', 'unmatch']);
 
@@ -2712,6 +2781,7 @@ app.post('/matches/end', requireAuth, async (req, res) => {
     const matchRef = db.collection('matches').doc([uid, partnerId].sort().join('_'));
     const now = admin.firestore.FieldValue.serverTimestamp();
     if (action === 'clear') {
+      await chatEvidence.keepCopy(uid, partnerId, { ended: false });
       await deleteQueryDocs(matchRef.collection('messages'));
       const snap = await matchRef.get();
       if (snap.exists) await matchRef.set({ lastMessage: '', lastSender: '', clearedAt: now, lastUpdated: now }, { merge: true });
@@ -2721,6 +2791,7 @@ app.post('/matches/end', requireAuth, async (req, res) => {
       await db.collection('blocks').doc(uid + '_' + partnerId).set({ blockedBy: uid, blockedUserId: partnerId, kind: 'unmatch', createdAt: now }, { merge: true });
       await db.collection('swipes').doc(uid + '_' + partnerId).set({ fromUserId: uid, toUserId: partnerId, action: 'pass', unmatched: true, createdAt: now }, { merge: true }).catch(() => {});
     }
+    await chatEvidence.keepCopy(uid, partnerId, { ended: true });
     await deleteDocumentTree(matchRef);
     return res.json({ success: true });
   } catch (err) {
@@ -2738,7 +2809,14 @@ app.post('/blocks', requireAuth, async (req, res) => {
     if(!target.exists) return res.status(404).json({success:false,error:'User not found.'});
     await db.collection('blocks').doc(uid+'_'+blockedUserId).set({blockedBy:uid,blockedUserId,createdAt:admin.firestore.FieldValue.serverTimestamp()},{merge:true});
     const matchId = [uid, blockedUserId].sort().join('_');
+    // Blocking ends the chat too. It always goes through, copy or not.
+    let copied = false;
+    if ((await db.collection('matches').doc(matchId).get().catch(() => null))?.exists) {
+      copied = await chatEvidence.keepCopy(uid, blockedUserId, { ended: true }).then(() => true).catch(err => { console.error('ended chat copy failed:', err.message); return false; });
+    }
     await db.collection('matches').doc(matchId).delete().catch(() => {});
+    // The messages go too, as when a chat is ended. Without a copy they stay, for a report.
+    if (copied) deleteDocumentTree(db.collection('matches').doc(matchId)).catch(err => console.error('blocked chat clean-up failed:', err.message));
     await db.collection('swipes').doc(uid + '_' + blockedUserId).set({
       fromUserId: uid,
       toUserId: blockedUserId,
@@ -3896,11 +3974,17 @@ function verificationFolder() {
 function profilePhotosOf(pub = {}) {
   return (Array.isArray(pub.photos) && pub.photos.length ? pub.photos : [pub.image].filter(Boolean)).filter(u => typeof u === 'string').slice(0, 6);
 }
-async function approveVerification(uid, extra = {}) {
+async function approveVerification(uid, extra = {}, badgeOptions) {
   const now = admin.firestore.FieldValue.serverTimestamp();
   await db.collection('verifications').doc(uid).set({ status: 'approved', autoApproved: true, decidedAt: now, ...extra }, { merge: true });
   await db.collection('users').doc(uid).set({ isVerified: true, photoVerification: 'approved', photoVerificationNote: '' }, { merge: true });
   await db.collection('public_profiles').doc(uid).set({ verified: true }, { merge: true });
+  await badgeGiven(uid, badgeOptions);
+}
+// Remembers which photos the badge was given for, and looks again if they were already changed.
+async function badgeGiven(uid, options) {
+  try { await badge.given(uid, options); badge.photosChanged(uid); }
+  catch (err) { console.error('badge photos not saved:', err.message); }
 }
 // A check that never finished (server restarted mid-check) is run again once; if that
 // doesn't finish either, a person looks.
@@ -4081,7 +4165,7 @@ app.get('/verification/status', requireAuth, async (req, res) => {
   try {
     const snap = await db.collection('users').doc(req.user.uid).get();
     const u = await settleStaleCheck(req.user.uid, snap.exists ? snap.data() : {});
-    const status = u.isVerified === true ? 'approved' : (['checking', 'pending', 'rejected'].includes(u.photoVerification) ? u.photoVerification : 'none');
+    const status = u.isVerified === true ? 'approved' : (['checking', 'pending', 'rejected', 'paused'].includes(u.photoVerification) ? u.photoVerification : 'none');
     return res.json({ success: true, status, note: String(u.photoVerificationNote || '') });
   } catch (err) {
     return res.status(500).json({ success: false, error: 'Could not check.' });
@@ -4220,6 +4304,7 @@ app.post('/admin/verifications/decide', requireAuth, requireAdmin, async (req, r
     await ref.set({ status: approve ? 'approved' : 'rejected', autoApproved: false, decidedAt: now, decidedBy: req.user.uid, reason: note }, { merge: true });
     await db.collection('users').doc(uid).set({ isVerified: approve, photoVerification: approve ? 'approved' : 'rejected', photoVerificationNote: approve ? '' : (note || 'The selfie did not match your photos or the pose.') }, { merge: true });
     await db.collection('public_profiles').doc(uid).set({ verified: approve }, { merge: true });
+    if (approve) await badgeGiven(uid);
     return res.json({ success: true });
   } catch (err) {
     console.error('admin/verifications/decide error:', err.message);
@@ -4250,7 +4335,7 @@ app.post('/admin/verifications/recheck', requireAuth, requireAdmin, async (req, 
 });
 
 /* Automatic actions: what the server decided by itself, newest first, each with an Undo. */
-const AUTO_ACTION_TYPES = ['verification_approved', 'verification_rejected', 'report_hidden', 'report_suspended', 'report_dismissed'];
+const AUTO_ACTION_TYPES = ['verification_approved', 'verification_rejected', 'badge_paused', 'report_hidden', 'report_suspended', 'report_dismissed'];
 app.get('/admin/auto-actions', requireAuth, requireAdmin, async (req, res) => {
   try {
     const limit = Math.min(Math.max(Number(req.query.limit) || 60, 1), 200);
@@ -4284,13 +4369,19 @@ app.post('/admin/auto-actions/undo', requireAuth, requireAdmin, async (req, res)
       await db.collection('public_profiles').doc(uid).set({ verified: false }, { merge: true });
     } else if (a.type === 'verification_rejected') {
       await approveVerification(uid, { autoApproved: false, autoRejected: false, decidedBy: by });
+    } else if (a.type === 'badge_paused') {
+      // Only if it's still paused: they may have verified again, or deleted the account, since.
+      const u = (await db.collection('users').doc(uid).get()).data() || {};
+      if (u.photoVerification === 'paused' && u.isVerified !== true) {
+        await approveVerification(uid, { autoApproved: false, decidedBy: by }, { judged: false });
+      }
     } else if (a.type === 'report_hidden' || a.type === 'report_suspended') {
       if (a.type === 'report_suspended') await unsuspendAccount(uid, { byUid: by });
       else {
         const u = await db.collection('users').doc(uid).get();
         if (!(u.exists && u.data().suspended === true)) await db.collection('public_profiles').doc(uid).set({ active: true }, { merge: true }).catch(() => {});
       }
-      await db.collection('moderation_cases').doc(uid).set({ status: 'closed', closedAtMs: Date.now(), hidden: false, suspendedBy: null, decision: 'restore', decidedBy: by, note: 'Automatic action undone.' }, { merge: true });
+      await db.collection('moderation_cases').doc(uid).set({ status: 'closed', closedAtMs: Date.now(), hidden: false, waitingSinceMs: null, suspendedBy: null, decision: 'restore', decidedBy: by, note: 'Automatic action undone.' }, { merge: true });
       const rs = await db.collection('reports').where('reportedUserId', '==', uid).limit(300).get();
       await Promise.all(rs.docs.filter(r => ['open', 'reviewing'].includes((r.data() || {}).status)).map(r => r.ref.set({ status: 'dismissed', adminNote: 'No action needed.', reviewedBy: by, reviewedAt: now }, { merge: true })));
     } else if (a.type === 'report_dismissed') {
@@ -4417,6 +4508,7 @@ app.post('/admin/users/verify', requireAuth, requireAdmin, async (req, res) => {
     await db.collection('verifications').doc(uid).set({ status: verified ? 'approved' : 'rejected', autoApproved: false, decidedAt: now, decidedBy: req.user.uid, reason: note }, { merge: true });
     await db.collection('users').doc(uid).set({ isVerified: verified, photoVerification: verified ? 'approved' : 'rejected', photoVerificationNote: note }, { merge: true });
     await db.collection('public_profiles').doc(uid).set({ verified }, { merge: true });
+    if (verified) await badgeGiven(uid, { judged: false });
     securityEvent('admin_action', { req, target: uid, detail: { action: verified ? 'verify_user' : 'unverify_user', targetUid: uid } });
     return res.json({ success: true });
   } catch (err) {
@@ -5549,6 +5641,8 @@ app.post('/account/delete', requireAuth, async (req, res) => {
       const phones = await db.collection('phone_numbers').where('uid', '==', uid).get().catch(() => ({ docs: [] }));
       await Promise.all(phones.docs.map(d => d.ref.set({ banned: true, bannedAtMs: Date.now() }, { merge: true })));
     } else {
+      // A suspension still running, and recent strikes, are remembered the same way.
+      await carriedStanding.remember(uid, deletingUser, req.userRecord || {});
       await deleteQueryDocs(db.collection('phone_numbers').where('uid', '==', uid));
     }
     // View once media they sent or received (files go with their Cloudinary media; records too).
@@ -5567,6 +5661,8 @@ app.post('/account/delete', requireAuth, async (req, res) => {
         await d.ref.delete().catch(() => {});
       }
     }
+    // Copies of ended chats go, and chats saved with reports are treated like the reports.
+    await chatEvidence.accountDeleted(uid, nobody);
     // Reports other members made ABOUT this person are theirs, and are kept (Privacy Policy:
     // records of serious harm), so deleting an account can't erase evidence of abuse.
     await Promise.all((await db.collection('reports').where('reportedUserId', '==', uid).get()).docs
@@ -5720,7 +5816,7 @@ app.get('/admin/report-cases', requireAuth, requireAdmin, async (req, res) => {
     }
     const snap = await db.collection('moderation_cases').where('status', '==', status === 'closed' ? 'closed' : 'open').limit(200).get();
     const cases = snap.docs.map(d => ({ uid: d.id, ...d.data() }))
-      .sort((a, b) => (Number(b.hidden === true) - Number(a.hidden === true)) || (b.score || 0) - (a.score || 0) || (b.lastReportAtMs || 0) - (a.lastReportAtMs || 0))
+      .sort((a, b) => (Number(Boolean(b.waitingSinceMs && b.hidden)) - Number(Boolean(a.waitingSinceMs && a.hidden))) || (Number(b.hidden === true) - Number(a.hidden === true)) || (b.score || 0) - (a.score || 0) || (b.lastReportAtMs || 0) - (a.lastReportAtMs || 0))
       .slice(0, 60);
     // Recent reports and profile for each case, so the admin can decide in one look.
     const out = await Promise.all(cases.map(async c => {
@@ -5729,22 +5825,39 @@ app.get('/admin/report-cases', requireAuth, requireAdmin, async (req, res) => {
         db.collection('public_profiles').doc(c.uid).get()
       ]);
       const since = status === 'closed' ? 0 : Number(c.closedAtMs) || 0;
-      const reports = rs.docs.map(d => ({ id: d.id, ...d.data() }))
+      const reports = [...rs.docs, ...await carriedReports(c, 50)].map(d => ({ id: d.id, ...d.data() }))
         .filter(r => (Number(r.createdAtMs) || Date.now()) > since)
         .sort((a, b) => (b.createdAtMs || 0) - (a.createdAtMs || 0)).slice(0, 8)
         .map(r => ({ id: r.id, reason: r.reason, details: r.details || '', reporterId: r.reporterId || r.reportedBy || '', trust: r.trust ?? null, createdAt: Number(r.createdAtMs) || null, status: r.status, evidence: Array.isArray(r.viewOnceEvidence) ? r.viewOnceEvidence : [],
-          gistAnswers: Array.isArray(r.gistAnswers) ? r.gistAnswers : (r.gistAnswer ? [r.gistAnswer] : []), gistReplies: Array.isArray(r.gistReplies) ? r.gistReplies : [], padiNotes: Array.isArray(r.padiNotes) ? r.padiNotes : [], likeComments: Array.isArray(r.likeComments) ? r.likeComments : [] }));
+          gistAnswers: Array.isArray(r.gistAnswers) ? r.gistAnswers : (r.gistAnswer ? [r.gistAnswer] : []), gistReplies: Array.isArray(r.gistReplies) ? r.gistReplies : [], padiNotes: Array.isArray(r.padiNotes) ? r.padiNotes : [], likeComments: Array.isArray(r.likeComments) ? r.likeComments : [], chatMessages: Number(r.chatMessages) || 0 }));
       const p = pub.exists ? pub.data() : {};
       const strikes = countStrikes(await memberActions(c.uid));
       const suggestedRule = ruleFromReasons(c.reasons || {});
       return { uid: c.uid, strikes, suggestedRule, recommendStep: recommendAction(suggestedRule, strikes), recommend: Object.fromEntries(ENF_RULE_IDS.map(r => [r, recommendAction(r, strikes)])), name: c.name || p.displayName || 'User', image: p.image || '', photos: Array.isArray(p.photos) ? p.photos.slice(0, 3) : [],
         verified: p.verified === true, score: c.score || 0, reporters: c.reporters || 0, reasons: c.reasons || {}, hidden: c.hidden === true,
-        hiddenBy: c.hiddenBy || null, suspendedBy: c.suspendedBy || null, lastReportAt: c.lastReportAtMs || null, status: c.status, decision: c.decision || null, reports };
+        hiddenBy: c.hiddenBy || null, suspendedBy: c.suspendedBy || null, waiting: c.hidden === true && Boolean(c.waitingSinceMs), lastReportAt: c.lastReportAtMs || null, status: c.status, decision: c.decision || null, reports };
     }));
     return res.json({ success: true, cases: out });
   } catch (err) {
     console.error('admin/report-cases error:', err.message);
     return res.status(500).json({ success: false, error: 'Could not load reports.' });
+  }
+});
+
+// The chat saved with a report, only when an admin opens it. Every look is in the event log.
+app.get('/admin/reports/chat', requireAuth, requireAdmin, async (req, res) => {
+  const id = String(req.query?.id || '');
+  if (!id || id.includes('/')) return res.status(400).json({ success: false, error: 'Invalid report.' });
+  if (!rateLimit('admin-report-chat:' + req.user.uid, 120, 10 * 60 * 1000)) return res.status(429).json({ success: false, error: 'Too many requests.' });
+  try {
+    const snap = await db.collection('report_chats').doc(id).get();
+    if (!snap.exists) return res.status(404).json({ success: false, error: 'No chat was saved with this report.' });
+    const c = snap.data() || {};
+    securityEvent('admin_action', { req, target: c.reportedUserId, detail: { action: 'view_report_chat', reportId: id } });
+    return res.json({ success: true, messages: c.messages || [], savedAt: Number(c.savedAtMs) || null });
+  } catch (err) {
+    console.error('admin/reports/chat error:', err.message);
+    return res.status(500).json({ success: false, error: 'Could not load the chat.' });
   }
 });
 
@@ -5773,17 +5886,25 @@ app.post('/admin/report-cases/decide', requireAuth, requireAdmin, async (req, re
     const nowMs = Date.now();
     const prevCase = await caseRef.get();
     const autoSuspended = prevCase.exists && (prevCase.data() || {}).suspendedBy === 'auto';
+    const waiting = prevCase.exists && prevCase.data().hidden === true && Boolean(prevCase.data().waitingSinceMs);
     if (action === 'suspend') {
       await applyEnforcement(uid, enforcementInput, { by: 'admin', byUid: req.user.uid, req });
+      // A warning is the whole decision: a profile kept hidden for it can be seen again.
+      if (waiting && enforcementInput.level === 'warning') await db.collection('public_profiles').doc(uid).set({ active: true }, { merge: true }).catch(() => {});
     } else {
       const u = await db.collection('users').doc(uid).get();
-      // Restoring someone the server suspended by itself also lifts that suspension.
-      if (autoSuspended && u.exists && u.data().suspended === true) await unsuspendAccount(uid, { byUid: req.user.uid });
-      else if (!(u.exists && u.data().suspended === true)) await db.collection('public_profiles').doc(uid).set({ active: true }, { merge: true }).catch(() => {});
+      // Restoring someone the server suspended by itself also lifts that suspension, or what is
+      // left of it once its time is up.
+      if (autoSuspended && u.exists && (u.data().suspended === true || waiting)) await unsuspendAccount(uid, { byUid: req.user.uid });
+      else if (!u.exists) {
+        // They deleted the account meanwhile: what was remembered for their next one goes too.
+        await Promise.all((await memberActions(uid)).filter(a => a.status === 'active').map(a => db.collection('enforcement_actions').doc(a.id).set({ status: 'overturned', endedAtMs: nowMs, endedBy: req.user.uid, endNote: 'An admin reviewed the reports.' }, { merge: true })));
+        await forgetBannedIdentity(uid);
+      } else if (u.data().suspended !== true) await db.collection('public_profiles').doc(uid).set({ active: true }, { merge: true }).catch(() => {});
     }
-    await caseRef.set({ status: 'closed', closedAtMs: nowMs, hidden: false, decision: action, decidedBy: req.user.uid, note, ...(action === 'restore' ? { suspendedBy: null } : {}) }, { merge: true });
+    await caseRef.set({ status: 'closed', closedAtMs: nowMs, hidden: false, waitingSinceMs: null, decision: action, decidedBy: req.user.uid, note, ...(action === 'restore' ? { suspendedBy: null } : {}) }, { merge: true });
     const open = await db.collection('reports').where('reportedUserId', '==', uid).limit(300).get();
-    await Promise.all(open.docs.filter(d => ['open', 'reviewing'].includes((d.data() || {}).status)).map(d => d.ref.set({
+    await Promise.all([...open.docs, ...await carriedReports(prevCase.data() || {})].filter(d => ['open', 'reviewing'].includes((d.data() || {}).status)).map(d => d.ref.set({
       status: action === 'suspend' ? 'resolved' : 'dismissed', adminNote: note || (action === 'suspend' ? 'Account suspended.' : 'No action needed.'),
       reviewedBy: req.user.uid, reviewedAt: admin.firestore.FieldValue.serverTimestamp()
     }, { merge: true })));
@@ -5835,12 +5956,14 @@ async function standingFor(uid) {
   // Same test as the app's (isRestrictedStanding), so the two never disagree.
   const restricted = u.suspended === true || u.accountStatus === 'suspended' || u.accountStatus === 'banned';
   const status = restricted ? (u.accountStatus === 'banned' ? 'banned' : 'suspended') : (st && st.level === 'warning' ? 'warning' : 'active');
+  // The suspension is over but the profile is still hidden: that can be appealed too.
+  const hidden = !restricted && Boolean(st && st.level === 'review');
   const notice = u.standingNotice && u.standingNotice.seen !== true ? { type: u.standingNotice.type, title: u.standingNotice.title, message: u.standingNotice.message, at: u.standingNotice.atMs || null } : null;
   return {
     u, st, current, appeals,
     out: {
       success: true, status, action: describeAction(current), acknowledged: Boolean(st && st.ackAtMs),
-      appeal: appealOut(state.appeal || null), canAppeal: status !== 'active' && state.canAppeal, appealWindowEndsAt: state.windowEndsAtMs || null,
+      appeal: appealOut(state.appeal || null), canAppeal: (status !== 'active' || hidden) && state.canAppeal, hidden, appealWindowEndsAt: state.windowEndsAtMs || null,
       strikes: countStrikes(actions), notice
     }
   };
@@ -5865,7 +5988,7 @@ app.post('/account/appeal', requireAuth, async (req, res) => {
   if (!(await persistentRateLimit('appeal:' + uid, 3, 24 * 3600 * 1000))) return res.status(429).json({ success: false, error: 'Too many tries today. Please try again tomorrow.' });
   try {
     const { u, st, current, appeals, out } = await standingFor(uid);
-    if (!current || out.status === 'active') return res.status(409).json({ success: false, error: 'There’s nothing on your account to appeal.' });
+    if (!current || (out.status === 'active' && !out.hidden)) return res.status(409).json({ success: false, error: 'There’s nothing on your account to appeal.' });
     const state = appealState(current, appeals);
     if (!state.canAppeal) {
       const why = { open: 'You already have an appeal waiting. We’ll let you know the answer here.', decided: 'This decision was already reviewed after an appeal.', too_late: 'The time to appeal this decision has passed.' }[state.why] || 'This decision can’t be appealed.';
@@ -6016,6 +6139,11 @@ app.post('/admin/appeals/decide', requireAuth, requireAdmin, async (req, res) =>
         // A warning, or a suspension that already ended: fix the record and tell them.
         if (actionSnap.exists) await actionRef.set({ status, endedAtMs: action.endedAtMs || now, endNote: note || 'Appeal accepted.' }, { merge: true });
         const n = STANDING_NOTICES[decision === 'accept' ? 'appeal_accepted' : 'appeal_reduced'];
+        // Their profile was still hidden after the suspension: the answer shows it again.
+        if (isCurrent && u.standing && u.standing.level === 'review') {
+          await db.collection('public_profiles').doc(uid).set({ active: true }, { merge: true });
+          await db.collection('moderation_cases').doc(uid).set({ hidden: false, waitingSinceMs: null, status: 'closed', closedAtMs: now }, { merge: true });
+        }
         await userRef.set({ ...(isCurrent ? { standing: null } : {}), standingNotice: { ...n, atMs: now, seen: false } }, { merge: true });
         sendPushToUser(uid, { title: n.title, body: n.message, data: { type: 'account_standing' } }).catch(() => {});
       }
@@ -6106,6 +6234,20 @@ async function commentAbout(req, uid, about) {
   const snap = await db.collection('public_profiles').doc(uid).get(), d = snap.exists ? snap.data() || {} : {};
   return commentsFeature.pickAbout(about, { bio: d.bio, ...profileAnswersForList(d) }, photoLinks(serverOrigin(req), uid, d));
 }
+const badge = badgeFeature.install({
+  db, photoKey: photoCheckId, runFaceCheck, cloud: CLOUDINARY ? CLOUDINARY.cloud : '', logAutoAction, sendPushToUser,
+  // Every photo on the profile except ones held back for nudity (the same ones sync publishes).
+  photosOf: async (u) => {
+    const list = safePhotoList(u.photos), all = [...new Set([safePhotoUrl(u.image) || safePhotoUrl(u.avatar) || list[0], ...list].filter(Boolean))];
+    const checks = await getPhotoChecks(all);
+    return all.filter(p => !(checks[p] && checks[p].explicit === true));
+  }
+});
+const chatEvidence = chatEvidenceFeature.install(app, { db, requireAuth, rateLimit, photoLink, serverOrigin, memberName, keepMediaAsEvidence });
+const carriedStanding = carriedStandingFeature.install({
+  db, memberActions, countsAsStrike, isExpired, strikeWindowMs: STRIKE_WINDOW_MS, applyEnforcement, holdFor, holdProfile,
+  identityKey: banIdentityKey, normalizePhone: normalizeNigerianPhone
+});
 const comments = commentsFeature.install({ db, admin, photoLinks, memberName });
 
 linkupFeature.install(app, {
@@ -6178,6 +6320,8 @@ if (require.main === module) setTimeout(() => backfillPublicCities().catch(err =
 // Automatic moderation in the background: selfies waiting under older rules are checked
 // again, and quiet single mild reports are closed. On start, then every 6 hours.
 function runAutoModeration() {
+  badge.retryDue().then(n => { if (n) console.log('badge checks tried again:', n); }).catch(err => console.error('badge re-check error:', err.message));
+  carriedStanding.sweep().catch(err => console.error('carried standing sweep error:', err.message));
   recheckPendingVerifications(25).then(r => { if (r.queued) console.log('auto verification re-check:', JSON.stringify(r.results)); }).catch(err => console.error('auto re-check error:', err.message));
   autoDismissQuietCases().then(n => { if (n) console.log('auto-closed quiet report cases:', n); }).catch(err => console.error('auto dismiss error:', err.message));
 }

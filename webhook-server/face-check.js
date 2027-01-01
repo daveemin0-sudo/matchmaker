@@ -129,6 +129,24 @@ function decideVerification({ steps, frames, profile, similarity }) {
 }
 function round(n) { return Math.round(Number(n) * 100) / 100; }
 
+// The Verified badge after a change of photos: which profile photos still show the person in the
+// verification photos? Same bar as verifying: a strong match, or a fair one that a second pair
+// (another live photo or another profile photo) agrees with.
+// live: [{ embedding }], photos: [{ url, embedding }]. Returns { matched: [urls that pass on
+// their own], anyMatch }.
+function matchBadgePhotos({ live, photos, similarity }) {
+  const matched = [];
+  let best = 0, fair = 0;
+  for (const p of photos) {
+    if (!p || !Array.isArray(p.embedding)) continue;
+    const scores = live.map(f => Number(similarity(f.embedding, p.embedding)) || 0);
+    const top = Math.max(0, ...scores), agree = scores.filter(s => s >= THRESHOLDS.matchProfileSupported).length;
+    best = Math.max(best, top); fair += agree;
+    if (top >= THRESHOLDS.matchProfile || agree >= 2) matched.push(p.url);
+  }
+  return { matched, anyMatch: best >= THRESHOLDS.matchProfile || (best >= THRESHOLDS.matchProfileSupported && fair >= 2) };
+}
+
 // What the member sees when the check doesn't verify them.
 function reviewMessage(reasons = [], verdict = 'review') {
   const r = reasons.join(' ');
@@ -277,4 +295,45 @@ async function runVerification(job) {
   return decideVerification({ steps: job.steps, frames, profile, similarity });
 }
 
-module.exports = { fetchImageBytes, MIN_TURN_SPREAD, headTurn, decideVerification, reviewMessage, allowedPhotoUrl, smallImageUrl, decodeRgb, runVerification, VERIFY_STEPS, THRESHOLDS, RULES_VERSION };
+const photoIsGone = (e) => /^(HTTP (400|404|410|415)\b|too big)/.test(String(e && e.message));
+// One photo for the badge check. `fault` means "couldn't get it just now" (never held against the
+// member); `unreadable` means the file itself is gone or isn't a photo we can read.
+async function faceForBadge(human, url, cloud) {
+  if (!allowedPhotoUrl(url, cloud)) return { unreadable: true };
+  let buf;
+  try { buf = await fetchImageBytes(url, cloud); }
+  catch (e) { return photoIsGone(e) ? { unreadable: true } : { fault: true }; }
+  // A kind of picture this check can't open (WebP, say) proves nothing either way.
+  try { decodeRgb(buf); } catch (_) { return { unreadable: true, unsure: true }; }
+  return analyzeImage(human, buf);
+}
+// job: { frameUrls, photoUrls, cloud }. Returns { usable, matched, anyMatch, fault }.
+// It stops at the first photo that matches: one is enough to keep the badge. Tests pass their own
+// look (one photo -> its face) and similarity, so the steps run without the models.
+async function runBadgeCheck(job, tools = null) {
+  const human = tools ? null : await loadHuman();
+  const look = tools ? tools.look : (url) => faceForBadge(human, url, job.cloud);
+  const similarity = tools ? tools.similarity : (a, b) => human.match.similarity(a, b);
+  const live = [];
+  let fault = false;
+  for (const url of (job.frameUrls || []).slice(0, 3)) {
+    const a = await look(url);
+    if (a.fault) fault = true;
+    else if (a.faces === 1 && a.score >= THRESHOLDS.faceScore && a.eyeDist >= THRESHOLDS.minEyeDistPx && a.embedding) live.push(a);
+  }
+  if (!live.length) return { usable: false, matched: [], anyMatch: false, fault };
+  const photos = [];
+  let unsure = false;
+  fault = false;
+  for (const url of (job.photoUrls || []).slice(0, 8)) {
+    const a = await look(url);
+    if (a.fault) { fault = true; continue; }
+    if (a.unsure) unsure = true;
+    if (a.faces >= 1 && a.embedding) photos.push({ url, embedding: a.embedding });
+    const so = matchBadgePhotos({ live, photos, similarity });
+    if (so.anyMatch) return { usable: true, ...so, fault: false };
+  }
+  return { usable: true, matched: [], anyMatch: false, fault, ...(unsure ? { unsure: true } : {}) };
+}
+
+module.exports = { matchBadgePhotos, runBadgeCheck, photoIsGone, fetchImageBytes, MIN_TURN_SPREAD, headTurn, decideVerification, reviewMessage, allowedPhotoUrl, smallImageUrl, decodeRgb, runVerification, VERIFY_STEPS, THRESHOLDS, RULES_VERSION };

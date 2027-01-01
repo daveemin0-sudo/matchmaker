@@ -69,8 +69,18 @@ function ruleFromReasons(reasons = {}) {
 }
 
 // How many strikes still count: decisions in the last year that weren't overturned.
+function countsAsStrike(a, now = Date.now()) {
+  return Boolean(a && COUNTED_STATUSES.has(a.status) && (Number(a.startedAtMs) || 0) > now - STRIKE_WINDOW_MS);
+}
 function countStrikes(actions = [], now = Date.now()) {
-  return actions.filter(a => a && COUNTED_STATUSES.has(a.status) && (Number(a.startedAtMs) || 0) > now - STRIKE_WINDOW_MS).length;
+  return actions.filter(a => countsAsStrike(a, now)).length;
+}
+
+// Reports so serious that a profile hidden by them isn't shown again until a person has decided,
+// even when the automatic suspension has run its time.
+const PERSON_DECIDES = new Set(['underage', 'violence', 'scam']);
+function needsPersonBeforeShown(c = {}) {
+  return Boolean(c && c.status === 'open' && c.hidden === true && PERSON_DECIDES.has(ruleFromReasons(c.reasons || {})));
 }
 
 // The step this rule and history point to. The admin can still choose another.
@@ -140,5 +150,5 @@ function isExpired(a, now = Date.now()) {
 
 module.exports = {
   DAY_MS, RULES, RULE_IDS, LADDER, LEVELS, SUSPENSION_DAYS, STRIKE_WINDOW_MS, COUNTED_STATUSES, AUTO_SUSPENSION_DAYS, APPEAL,
-  REPORT_REASON_RULE, ruleOf, ruleFromReasons, countStrikes, recommendAction, normalizeEnforcement, appealState, validAppealText, describeAction, isExpired
+  REPORT_REASON_RULE, ruleOf, ruleFromReasons, countStrikes, countsAsStrike, needsPersonBeforeShown, recommendAction, normalizeEnforcement, appealState, validAppealText, describeAction, isExpired
 };
