@@ -7329,6 +7329,7 @@ function initUserPresenceTracking() {
           if (d && d.exists && typeof applyAccountMutes === 'function') {
             applyAccountMutes((d.data() || {}).mutedChats);
             saveNotifyKinds((d.data() || {}).notify);
+            setMetAnswers(user.uid, (d.data() || {}).met);
             Object.entries((d.data() || {}).clearedChats || {}).forEach(([pid, at]) => noteChatCleared(pid, Number(at)));
           }
           const pv = d && d.exists ? (d.data() || {}).privacy : null;
@@ -10845,6 +10846,7 @@ function renderChatThread() {
     _chatNewBelow = 0;
   }
   updateScrollDownButton();
+  askIfMet();
 }
 
 // The ↓ button over a chat: back to the newest message, with how many arrived meanwhile.
@@ -18086,7 +18088,7 @@ function renderNotifRow() {
 // (users/{uid}.notify), where the server reads it before it sends one. On unless switched off.
 const NOTIFY_KINDS = [
   { key: 'likes', title: 'Likes', sub: 'When someone likes you, at most twice a day' },
-  { key: 'reminders', title: 'Reminders', sub: 'A chat that is waiting for you, and a link-up in 3 hours' },
+  { key: 'reminders', title: 'Reminders', sub: 'A chat that is waiting for you, a link-up in 3 hours, and if you met' },
   { key: 'gist', title: 'Today’s gist', sub: 'The new question at 6 pm, if you’ve been answering' },
   { key: 'news', title: 'News from Hook Me', sub: 'New things in the app' }
 ];
@@ -21211,11 +21213,13 @@ async function sendMyLocation(btn) {
 
 // ==========================================================
 // SHARE MY DATE: tell a trusted friend who you're meeting, where and when,
-// then check in afterwards. Everything stays on this phone; the details go
-// only to the friend you pick, through WhatsApp or your phone's share sheet.
+// then check in afterwards. The details stay on this phone and go only to the
+// friend you pick, through WhatsApp or your phone's share sheet. Our server is
+// told one thing, when to ask (webhook-server/date-check.js), so it can send
+// "Are you safe?" with the app closed.
 // ==========================================================
 var DATE_PLAN_KEY = 'hmbs_date_plan';
-var _datePlanTimer = null;
+var _datePlanTimer = null, _dateIdTried = false;
 
 function _datePlanStoreKey() {
   const uid = (typeof fbAuth !== 'undefined' && fbAuth?.currentUser?.uid) || currentUser?.id || currentUser?.uid || 'me';
@@ -21228,11 +21232,63 @@ function getDatePlan() {
   } catch (_) { return null; }
 }
 function _saveDatePlan(plan) {
+  const before = getDatePlan(), now = Date.now();
+  if (plan && !plan.id) plan.id = newLinkupId();
+  _tellDateServer(plan ? plan.id : before ? before.id || '' : '', plan ? plan.checkInAt : 0, now);
   try {
     if (plan) localStorage.setItem(_datePlanStoreKey(), JSON.stringify(plan));
     else localStorage.removeItem(_datePlanStoreKey());
   } catch (_) {}
   scheduleDateCheckIn();
+}
+// What the server still has to hear: { id, atMs, seq }, atMs 0 when they're home or it is off. Kept
+// until it has answered, through a closed app or no network. Only the newest counts.
+function _dateSyncKey() { return 'hmbs_date_sync:' + _datePlanStoreKey().slice(DATE_PLAN_KEY.length + 1); }
+function _readDateSync(key) { try { return JSON.parse(localStorage.getItem(key) || 'null'); } catch (_) { return null; } }
+function _tellDateServer(id, atMs, now) {
+  const key = _dateSyncKey();
+  let seq = now;
+  try { seq = Math.max(seq, Number(localStorage.getItem(key + ':seq') || 0) + 1); localStorage.setItem(key + ':seq', String(seq)); localStorage.setItem(key, JSON.stringify({ id, atMs, seq })); } catch (_) {}
+}
+var _dateSync = null, _dateSyncTimer = null, _dateSyncWait = 0;
+// Answers { ok, devices }, or null when there was nothing to say.
+function syncDateCheck() {
+  if (_dateSync) return _dateSync;
+  const key = _dateSyncKey(), uid = (typeof fbAuth !== 'undefined' && fbAuth?.currentUser?.uid) || '';
+  if (!uid || !_readDateSync(key)) return Promise.resolve(null);
+  clearTimeout(_dateSyncTimer);
+  _dateSync = (async () => {
+    for (;;) {
+      const say = _readDateSync(key);
+      if (!say || fbAuth?.currentUser?.uid !== uid) return null;
+      const r = await Promise.race([gistRequest('POST', '/date-check', say).catch(() => ({})), new Promise(no => setTimeout(() => no({}), 15000))]);
+      if (_readDateSync(key)?.seq !== say.seq) continue; // changed while it was on its way
+      if (r.ok || r.status === 400) { // 400: a time too long ago to ask about
+        localStorage.removeItem(key);
+        _dateSyncWait = 0;
+        const plan = getDatePlan();
+        if (r.ok && say.atMs && plan && plan.id === say.id) { plan.serverAt = r.atMs; plan.devices = r.devices; localStorage.setItem(_datePlanStoreKey(), JSON.stringify(plan)); }
+        return { ok: r.ok === true, devices: Number(r.devices) || 0 };
+      }
+      _dateSyncWait = Math.min(Math.max(_dateSyncWait * 2, 20000), 300000);
+      _dateSyncTimer = setTimeout(syncDateCheck, _dateSyncWait);
+      return { ok: false, devices: 0 };
+    }
+  })().catch(() => ({ ok: false, devices: 0 })).finally(() => { _dateSync = null; });
+  return _dateSync;
+}
+// Can "Are you safe?" reach this phone with the app closed? 'yes', 'off' (notifications), or 'waiting'
+// (the server hasn't got the time yet). The app only promises what this says.
+function dateCheckReach(plan) {
+  if (!(typeof fbAuth !== 'undefined' && fbAuth?.currentUser) || notifPermission() !== 'granted') return 'off';
+  if (!plan || plan.serverAt !== plan.checkInAt) return 'waiting';
+  return plan.devices > 0 ? 'yes' : 'off';
+}
+function dateCheckWords(plan) {
+  const at = _fmtDateTime(plan.checkInAt), reach = dateCheckReach(plan);
+  if (reach === 'yes') return `We’ll ask if you’re safe on ${at}, even if the app is closed.`;
+  if (reach === 'off') return `Notifications aren’t on, so we can only ask on ${at} if the app is open.`;
+  return `We couldn’t reach our server, so for now we can only ask on ${at} if the app is open. We’ll keep trying.`;
 }
 function _getTrustedFriend() {
   try { return JSON.parse(localStorage.getItem('hmbs_trusted_friend') || 'null') || {}; } catch (_) { return {}; }
@@ -21339,7 +21395,9 @@ function openShareMyDate(targetProfileId, from = null) { // from: { place, start
       <select class="select" id="dateHours">
         ${[1, 2, 3, 4, 6].map(h => `<option value="${h}"${h === hours ? ' selected' : ''}>${h} hour${h > 1 ? 's' : ''}</option>`).join('')}
       </select>
-      <p class="field-hint">We’ll ask if you’re safe at that time, whenever you open the app.</p>
+      <p class="field-hint">We’ll send a notification asking if you’re safe, and two more in the next half hour if you don’t answer. Your phone has to be on and online to get them.</p>
+      <p class="field-hint"><b>We don’t tell your friend or call for help.</b> Agree with your friend what to do if they don’t hear from you.</p>
+      <p class="field-hint" id="dateReach" role="status"></p>
     </div>
     <div class="field">
       <label class="field-label" for="dateFriendName">Trusted friend</label>
@@ -21352,7 +21410,7 @@ function openShareMyDate(targetProfileId, from = null) { // from: { place, start
 
   const foot = `
     <button type="button" class="btn btn-primary btn-block" id="dateShareSend"><svg class="i" aria-hidden="true"><use href="#i-share-2"/></svg>Share with my friend</button>
-    ${same ? '<button type="button" class="btn btn-secondary btn-block" id="dateShareSafe"><svg class="i" aria-hidden="true"><use href="#i-circle-check"/></svg>I’m home safe</button>' : ''}`;
+    ${same ? `<button type="button" class="btn btn-secondary btn-block" id="dateShareSafe"><svg class="i" aria-hidden="true"><use href="#i-circle-check"/></svg>${Date.now() < same.startAt ? 'Cancel my check-in' : 'I’m home safe'}</button>` : ''}`;
 
   const { overlay, close } = openSheetDialog({
     id: 'dateShareModal',
@@ -21360,6 +21418,27 @@ function openShareMyDate(targetProfileId, from = null) { // from: { place, start
     sub: 'Tell a friend who you’re meeting, where and when.',
     body, foot,
     focus: '#datePlace'
+  });
+
+  // How things stand now: a check-in already running, one this would replace, or notifications off.
+  const showReach = () => {
+    const el = overlay.querySelector('#dateReach');
+    if (!el) return;
+    if (same) el.textContent = dateCheckWords(same);
+    else if (existing) el.textContent = `This replaces your check-in for ${existing.partnerName || 'your other date'} on ${_fmtDateTime(existing.checkInAt)}.`;
+    if (notifPermission() === 'granted' || notifPermission() === 'unsupported') return;
+    if (!same) el.textContent = `Notifications are off, so we can only ask if the app is open. ${el.textContent}`.trim();
+    const on = document.createElement('button');
+    on.type = 'button'; on.className = 'btn btn-secondary btn-sm'; on.textContent = 'Turn on notifications';
+    on.addEventListener('click', async () => {
+      if (await requestNotifPermission() === 'granted') { if (typeof initPushNotifications === 'function') await Promise.resolve(initPushNotifications()).catch(() => {}); el.textContent = 'Notifications are on.'; } else if (!openAppNotificationSettings()) showToast('Your browser is blocking notifications. Allow them for this site in its settings.', 'info', 6000);
+    });
+    el.append(document.createElement('br'), on);
+  };
+  showReach();
+  if (same && same.serverAt !== same.checkInAt) syncDateCheck().then(() => {
+    const p = getDatePlan();
+    if (p && p.id === same.id) { Object.assign(same, { serverAt: p.serverAt, devices: p.devices }); showReach(); }
   });
 
   overlay.querySelector('#dateShareSend').addEventListener('click', async () => {
@@ -21385,13 +21464,21 @@ function openShareMyDate(targetProfileId, from = null) { // from: { place, start
       createdAt: Date.now()
     };
     _saveTrustedFriend({ name: friendName, phone: friendPhone });
-    const sent = await sendToTrustedFriend(buildDateShareMessage(next), friendPhone);
-    if (!sent) return;
+    // Set before WhatsApp opens: this app may be closed from there. Put back if nothing was shared.
+    const before = getDatePlan();
     _saveDatePlan(next);
+    const sent = await sendToTrustedFriend(buildDateShareMessage(next), friendPhone);
+    if (!sent) { _saveDatePlan(before); return; }
     close();
-    showToast(`Shared. We’ll check on you at ${_fmtTime(next.checkInAt)}.`, 'success');
+    await syncDateCheck();
+    const now = getDatePlan();
+    if (now && now.id === next.id) showToast(dateCheckWords(now), dateCheckReach(now) === 'yes' ? 'success' : 'info', 7000);
+    else if (!now) showToast('This phone couldn’t save your check-in, so we can’t ask if you’re safe. Free up some space and try again.', 'error', 7000);
   });
-  overlay.querySelector('#dateShareSafe')?.addEventListener('click', () => { close(); markDateSafe(); });
+  overlay.querySelector('#dateShareSafe')?.addEventListener('click', () => {
+    close();
+    if (Date.now() < same.startAt) { _saveDatePlan(null); showToast('Your check-in is off. Tell your friend too, if they’re expecting your message.', 'info', 6000); } else markDateSafe();
+  });
 }
 window.openShareMyDate = openShareMyDate;
 
@@ -21412,12 +21499,14 @@ function markDateSafe() {
 window.markDateSafe = markDateSafe;
 
 function extendDateCheckIn(hours) {
-  const plan = getDatePlan();
-  if (!plan) return;
-  plan.checkInAt = Date.now() + (hours || 1) * 3600000;
-  _saveDatePlan(plan);
+  const plan = getDatePlan(), at = Date.now() + (hours || 1) * 3600000;
   closeSheetDialog('dateCheckInModal');
-  showToast(`We’ll check again at ${_fmtTime(plan.checkInAt)}.`, 'info');
+  // No plan on this phone: it was made on another one, and only the time is moved.
+  if (plan) { plan.checkInAt = at; _saveDatePlan(plan); } else { _tellDateServer('', at, Date.now()); }
+  syncDateCheck().then(r => {
+    const p = plan ? getDatePlan() : { checkInAt: at, serverAt: r && r.ok ? at : 0, devices: r ? r.devices : 0 };
+    if (p) showToast(dateCheckWords(p), 'info', 6000);
+  });
 }
 window.extendDateCheckIn = extendDateCheckIn;
 
@@ -21443,8 +21532,8 @@ async function sendDateHelp() {
 }
 window.sendDateHelp = sendDateHelp;
 
-function showDateCheckIn() {
-  const plan = getDatePlan();
+function showDateCheckIn(fromPush = false) { // fromPush: the plan may be on their other phone
+  const plan = getDatePlan() || (fromPush ? {} : null);
   if (!plan || document.getElementById('dateCheckInModal')) return;
   const who = plan.partnerName || 'your date';
   openSheetDialog({
@@ -21454,7 +21543,7 @@ function showDateCheckIn() {
     narrow: true,
     alert: true,
     onEscape: () => extendDateCheckIn(1),
-    body: '<p class="dlg-text">Let us know you’re okay. If something’s wrong, we’ll send your friend your location.</p>',
+    body: '<p class="dlg-text">“I need help” opens a message to your friend with where you are, for you to send. We don’t call anyone for you. In danger, call 112 in Nigeria.</p>',
     foot: `<button type="button" class="btn btn-primary btn-block" onclick="markDateSafe()"><svg class="i" aria-hidden="true"><use href="#i-circle-check"/></svg>I’m safe</button>
       <button type="button" class="btn btn-secondary btn-block" onclick="extendDateCheckIn(1)"><svg class="i" aria-hidden="true"><use href="#i-clock"/></svg>Still out, ask in an hour</button>
       <button type="button" class="btn btn-danger btn-block" onclick="sendDateHelp()"><svg class="i" aria-hidden="true"><use href="#i-triangle-alert"/></svg>I need help</button>`
@@ -21466,6 +21555,9 @@ window.showDateCheckIn = showDateCheckIn;
 function scheduleDateCheckIn() {
   if (_datePlanTimer) { clearTimeout(_datePlanTimer); _datePlanTimer = null; }
   const plan = getDatePlan();
+  // A plan from before the server asked too: tell it now.
+  if (plan && !plan.id && !_dateIdTried) { _dateIdTried = true; _saveDatePlan(plan); return; }
+  syncDateCheck();
   if (!plan) return;
   // A plan left untouched for a day is stale: drop it rather than nag.
   if (Date.now() > plan.checkInAt + 24 * 3600000) { try { localStorage.removeItem(_datePlanStoreKey()); } catch (_) {} return; }
@@ -21476,6 +21568,7 @@ function scheduleDateCheckIn() {
 window.scheduleDateCheckIn = scheduleDateCheckIn;
 if (typeof document !== 'undefined') {
   document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') scheduleDateCheckIn(); });
+  window.addEventListener('online', () => setTimeout(syncDateCheck, 1500));
 }
 
 // ==========================================================

@@ -11,6 +11,7 @@ const nudgesFeature = require('./nudges');
 const ranking = require('./ranking');
 const padiFeature = require('./padi');
 const linkupFeature = require('./linkup');
+const dateCheckFeature = require('./date-check');
 const commentsFeature = require('./comments');
 const badgeFeature = require('./badge');
 const chatEvidenceFeature = require('./chat-evidence');
@@ -4687,7 +4688,8 @@ async function assertActiveMatchAccess(uid, partnerId, matchId) {
   return matchSnap;
 }
 
-async function sendPushToUser(userId, { title, body, data = {} }) {
+// urgent: wakes a sleeping phone at once. ttlSeconds: how long a phone that is off may still get it.
+async function sendPushToUser(userId, { title, body, data = {}, urgent = false, ttlSeconds = 0 }) {
   const snap = await db.collection('fcm_tokens').doc(userId).collection('tokens').get();
   const tokenEntries = snap.docs
     .map(d => ({ docId: d.id, token: d.data().token, platform: d.data().platform === 'android' ? 'android' : 'web' }))
@@ -4711,7 +4713,8 @@ async function sendPushToUser(userId, { title, body, data = {} }) {
     data: Object.fromEntries(Object.entries(data || {}).map(([k, v]) => [String(k), String(v)])),
     webpush: {
       headers: {
-        Urgency: isIncomingCall ? 'high' : 'normal',
+        Urgency: isIncomingCall || urgent ? 'high' : 'normal',
+        ...(ttlSeconds > 0 ? { TTL: String(ttlSeconds) } : {}),
         // A call push that can't be delivered within a minute is useless (the caller has
         // given up), so it is dropped instead of ringing much later.
         ...(isIncomingCall ? { TTL: '60' } : {})
@@ -4767,7 +4770,7 @@ async function sendPushToUser(userId, { title, body, data = {} }) {
     },
     android: {
       priority: 'high',
-      ...(isIncomingCall ? { ttl: 60 * 1000 } : {}),
+      ...(isIncomingCall ? { ttl: 60 * 1000 } : ttlSeconds > 0 ? { ttl: ttlSeconds * 1000 } : {}),
       ...(isIncomingCall || isCallEnded ? {} : { collapseKey: String(data?.matchId || data?.type || 'hmbs') })
     }
   };
@@ -5741,6 +5744,7 @@ app.post('/account/delete', requireAuth, async (req, res) => {
       db.collection('public_profiles').doc(uid).delete().catch(err => { if (err.code !== 5) throw err; }),
       db.collection('memberships').doc(uid).delete().catch(err => { if (err.code !== 5) throw err; }),
       db.collection('nudges').doc(uid).delete().catch(err => { if (err.code !== 5) throw err; }),
+      dateChecks.forget(uid).catch(err => { if (err.code !== 5) throw err; }),
       birthdays.forget(uid).catch(err => { if (err.code !== 5) throw err; }),
       db.collection('user_geo').doc(uid).delete().catch(err => { if (err.code !== 5) throw err; }),
       db.collection('presence').doc(uid).delete().catch(err => { if (err.code !== 5) throw err; }),
@@ -6301,6 +6305,8 @@ const comments = commentsFeature.install({ db, admin, photoLinks, memberName });
 
 const nudges = nudgesFeature.install({ db, sendPushToUser, memberName, hasVipLevel, whenText: linkupFeature.whenText, gist: gistFeature });
 
+const dateChecks = dateCheckFeature.install(app, { db, requireAuth, limited: persistentRateLimit, sendPushToUser });
+
 linkupFeature.install(app, {
   onPlan: nudges.plan,
   db, admin, requireAuth, limited: persistentRateLimit, assertActiveMatchAccess,
@@ -6386,7 +6392,11 @@ if (require.main === module) {
   setInterval(runAutoModeration, 6 * 3600 * 1000).unref();
   setTimeout(runSuspensionSweep, 60 * 1000).unref();
   setInterval(runSuspensionSweep, 3600 * 1000).unref();
-  // Like alerts held for the morning, chats that are waiting, today's gist, link-ups in 3 hours.
+  // Like alerts held for the morning, chats that are waiting, today's gist, link-ups in 3 hours,
+  // and "Did you meet?" the day after one.
   setTimeout(nudges.sweep, 45 * 1000).unref();
   setInterval(nudges.sweep, 10 * 60 * 1000).unref();
+  // "Are you safe?" goes out within a minute of its time, and soon after a restart.
+  setTimeout(dateChecks.sweep, 10 * 1000).unref();
+  setInterval(dateChecks.sweep, 60 * 1000).unref();
 }

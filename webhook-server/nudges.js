@@ -1,5 +1,5 @@
 /* Notifications the app sends by itself: someone likes you, a chat that is waiting, today's gist and
-   a link-up in three hours. The rules for all of them:
+   a link-up in three hours, or how yesterday's went. The rules for all of them:
 
    - each kind has its own switch in Settings (users/{uid}.notify: { likes, reminders, gist, news },
      on unless it says false);
@@ -13,6 +13,7 @@
                          chats: { partnerId: ms }, later: [chat], laterDay }
    nudges/_server      { chatsToMs, gistDay }: how far the sweep has got
    linkup_due/{id}     { users, matchId, messageId, remindAtMs }: plans both people said yes to
+   met_due/{id}        { users, matchId, messageId, askAtMs }: the same plans, for "Did you meet?"
    All written only here. Each one is claimed in a transaction before it is sent, so a second server
    running the same code never sends it again. */
 const HOUR = 3600 * 1000, DAY = 24 * HOUR;
@@ -22,6 +23,10 @@ const LIKE_GAP_MS = 8 * HOUR;
 const CHAT_WAITS_MS = 20 * HOUR;
 const SAME_CHAT_MS = 7 * DAY;
 const LINKUP_BEFORE_MS = 3 * HOUR;
+// "Did you meet?" comes at 11 the next morning. A plan for 2 am still belongs to the night before.
+const MET_HOUR = 11, NIGHT_ENDS = 5;
+const metAskAt = (atMs) => (lagosDay(atMs - NIGHT_ENDS * HOUR) + 1) * DAY - LAGOS + MET_HOUR * HOUR;
+const MET_LATE_MS = 2 * DAY;
 const GIST_FROM = 18, GIST_TO = 21;
 
 const lagosHour = (ms) => new Date(ms + LAGOS).getUTCHours();
@@ -225,6 +230,7 @@ function install(d) {
   function plan(tx, { matchId, messageId, users, atMs }) {
     const remindAtMs = atMs - LINKUP_BEFORE_MS;
     if (remindAtMs > now()) tx.set(db.collection('linkup_due').doc(`${matchId}_${messageId}`), { users, matchId, messageId, remindAtMs });
+    tx.set(db.collection('met_due').doc(`${matchId}_${messageId}`), { users, matchId, messageId, askAtMs: metAskAt(atMs) });
   }
   async function linkupsSoon() {
     const due = await db.collection('linkup_due').where('remindAtMs', '<=', now()).limit(200).get();
@@ -251,8 +257,35 @@ function install(d) {
     });
   }
 
+  // ── The day after: did they meet? Each is asked apart, and neither sees the other's answer ──
+  async function didTheyMeet() {
+    const due = await db.collection('met_due').where('askAtMs', '<=', now()).limit(200).get();
+    for (const doc of due.docs) await each('did you meet', async () => {
+      const p = await db.runTransaction(async tx => {
+        const snap = await tx.get(doc.ref);
+        if (!snap.exists) return null;
+        tx.delete(doc.ref);
+        return snap.data() || {};
+      });
+      if (!p || !Array.isArray(p.users) || Number(p.askAtMs) < now() - MET_LATE_MS) return;
+      const match = db.collection('matches').doc(p.matchId);
+      const [chat, said, ...blocks] = await Promise.all([match.get(), match.collection('messages').doc(p.messageId).get(),
+        ...[p.users, [...p.users].reverse()].map(([a, b]) => db.collection('blocks').doc(`${a}_${b}`).get())]);
+      const m = said.exists ? said.data() || {} : {}, l = m.linkup;
+      // Called off, replaced, deleted, unmatched or blocked.
+      if (!chat.exists || (chat.data() || {}).blocked === true || blocks.some(b => b.exists) || !l || m.deleted === true || l.state !== 'open' || (l.in || []).length < 2) return;
+      const people = await Promise.all(p.users.map(userOf));
+      if (!people.every(canReach)) return;
+      for (let i = 0; i < 2; i++) {
+        if (!wants(people[i], 'reminders') || ((people[i].met || {})[p.messageId] || {}).met) continue;
+        const name = nameOf(people[1 - i]);
+        await send(p.users[i], { title: `Did you and ${name} meet?`, body: `Tell us in the chat. ${name} won’t see your answer.`, data: { type: 'reminder', fromUserId: p.users[1 - i] } });
+      }
+    });
+  }
+
   async function sweep() {
-    const steps = [linkupsSoon, ...(isQuiet(now()) ? [] : [dueLikes, waitingChats, gistIsUp])];
+    const steps = [linkupsSoon, ...(isQuiet(now()) ? [] : [didTheyMeet, dueLikes, waitingChats, gistIsUp])];
     for (const step of steps) {
       try { await step(); } catch (err) { console.error(`nudges ${step.name} error:`, err.message); }
     }
@@ -260,4 +293,4 @@ function install(d) {
   return { liked, plan, sweep };
 }
 
-module.exports = { install, awake, isQuiet, wants };
+module.exports = { install, awake, isQuiet, wants, metAskAt };
