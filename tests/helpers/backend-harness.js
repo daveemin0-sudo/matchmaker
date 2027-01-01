@@ -86,7 +86,11 @@ function createHarness({ port, env = {} }) {
         });
         if (ok) { const id = parts.at(-1); docs.push({ id, data: () => data, ref: docRef(parts.slice(0, -1).join('/'), id) }); }
       }
-      if (opts.ordered || opts.after !== undefined) docs.sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+      // orderBy a field: like Firestore, documents without it are left out.
+      if (opts.by) {
+        const [field, dir] = opts.by, v = (d) => { const x = d.data()[field]; return x && typeof x.toMillis === 'function' ? x.toMillis() : x; };
+        docs = docs.filter(d => d.data()[field] !== undefined).sort((a, b) => (v(a) < v(b) ? -1 : v(a) > v(b) ? 1 : 0) * (dir === 'desc' ? -1 : 1));
+      } else if (opts.ordered || opts.after !== undefined) docs.sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
       if (opts.after !== undefined) docs = docs.filter(d => d.id > opts.after);
       if (opts.max !== undefined) docs = docs.slice(0, opts.max);
       return docs;
@@ -95,7 +99,7 @@ function createHarness({ port, env = {} }) {
       doc: (id) => docRef(col, id === undefined ? 'auto_' + Math.random().toString(36).slice(2, 12) : id),
       add: async (data) => { const r = docRef(col, 'auto_' + Math.random().toString(36).slice(2, 12)); await r.set(data); return r; },
       where: (f, o, v) => query(col, [...filters, [f, o, v]], opts),
-      orderBy: () => query(col, filters, { ...opts, ordered: true }),
+      orderBy: (f, dir) => query(col, filters, f === '__name__' ? { ...opts, ordered: true } : { ...opts, by: [f, dir] }),
       startAfter: (cursor) => query(col, filters, { ...opts, after: typeof cursor === 'string' ? cursor : cursor.id }),
       limit: (n) => query(col, filters, { ...opts, max: n }),
       get: async () => { state.queryReads = (state.queryReads || 0) + 1; const docs = run(); return { docs, empty: docs.length === 0, size: docs.length, forEach: (fn) => docs.forEach(fn) }; },
@@ -108,7 +112,7 @@ function createHarness({ port, env = {} }) {
     collection: (col) => ({
       doc: (id) => docRef(col, id === undefined ? 'auto_' + Math.random().toString(36).slice(2, 12) : id),
       where: (f, o, v) => query(col, [[f, o, v]]),
-      orderBy: () => query(col, [], { ordered: true }),
+      orderBy: (f, dir) => query(col, []).orderBy(f, dir),
       limit: (n) => query(col, [], { max: n }),
       get: () => query(col, []).get(),
     }),
@@ -282,7 +286,7 @@ function createHarness({ port, env = {} }) {
   const reset = () => { state.slowReads = 0; state.faceJobs = []; state.faceCheck = null; state.photoJobs = []; state.explicitUrls = null; store.clear(); state.paystackVerifyResponse = null; state.fetchUrls = []; state.fetchBodies = []; state.termiiEmail = null; state.playSubscription = null; state.playStatus = 200; state.playAcks = []; state.playSubscriptions = null; state.playVoided = null; state.oidcTokens = {}; state.authUsers = {}; state.idTokens = {}; state.authCalls = []; state.storageSaves = []; state.pushes = []; state.pushFail = null; state.defaultBucketConfigured = false; state.bucketMissing = false; };
   const stop = () => setTimeout(() => process.exit(0), 50).unref();
 
-  return { store, state, start, request, reset, stop };
+  return { store, state, db, start, request, reset, stop };
 }
 
 module.exports = { createHarness };

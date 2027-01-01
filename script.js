@@ -9611,16 +9611,40 @@ function _loadHumanLive() {
 
 function verificationState() {
   if (currentUser?.isVerified === true) return 'approved';
-  return ['checking', 'pending', 'rejected'].includes(currentUser?.photoVerification) ? currentUser.photoVerification : 'none';
+  return ['checking', 'pending', 'rejected', 'paused'].includes(currentUser?.photoVerification) ? currentUser.photoVerification : 'none';
 }
 function renderVerificationStatus() {
   const st = verificationState();
   const badge = document.getElementById('profileVerifiedBadge');
   if (badge) badge.hidden = st !== 'approved';
   const sub = document.getElementById('settingsVerifySub');
-  if (sub) sub.textContent = st === 'approved' ? 'Verified ✓' : st === 'checking' ? 'Checking your photos…' : st === 'pending' ? 'Under review, usually within a day' : st === 'rejected' ? 'Not approved. Tap to try again' : 'Get the blue Verified badge';
+  if (sub) sub.textContent = st === 'approved' ? 'Verified ✓' : st === 'checking' ? 'Checking your photos…' : st === 'pending' ? 'Under review, usually within a day' : st === 'rejected' ? 'Not approved. Tap to try again' : st === 'paused' ? 'Badge paused. Tap to verify again' : 'Get the blue Verified badge';
 }
 window.renderVerificationStatus = renderVerificationStatus;
+
+// The member's own record changed: the badge was given, paused or given back. Shown straight away,
+// and a pause is explained once, with a way to verify again.
+function verificationChanged(d) {
+  if (!d || typeof currentUser === 'undefined' || !currentUser) return;
+  const was = verificationState();
+  currentUser.isVerified = d.isVerified === true;
+  currentUser.photoVerification = d.photoVerification || '';
+  currentUser.photoVerificationNote = d.photoVerificationNote || '';
+  const st = verificationState();
+  if (st !== was) renderVerificationStatus();
+  const seenKey = 'hmbs_badge_paused_seen_' + (fbAuth?.currentUser?.uid || '');
+  try {
+    if (st !== 'paused') { localStorage.removeItem(seenKey); return; }
+    if (localStorage.getItem(seenKey)) return;
+    localStorage.setItem(seenKey, '1');
+  } catch (_) { if (st !== 'paused' || was === 'paused') return; }
+  confirmDialog({
+    title: 'Your Verified badge is paused',
+    message: currentUser.photoVerificationNote || 'Your profile photos changed since you were verified. Verify again to get your badge back.',
+    confirmLabel: 'Verify again', cancelLabel: 'Later'
+  }).then(ok => { if (ok) openPhotoVerification(); });
+}
+window.verificationChanged = verificationChanged;
 
 function openPhotoVerification() {
   const st = verificationState();
@@ -9636,11 +9660,12 @@ function openPhotoVerification() {
   ov.innerHTML = `
     <div class="verify-top">
       <button type="button" class="btn btn-icon btn-ghost" data-act="close" aria-label="Close"><svg class="i" aria-hidden="true"><use href="#i-x"/></svg></button>
-      <h2 id="verifyTitle">Get verified</h2><span class="verify-top-gap"></span>
+      <h2 id="verifyTitle">${st === 'paused' ? 'Verify again' : 'Get verified'}</h2><span class="verify-top-gap"></span>
     </div>
     <div class="verify-stage" data-stage="intro">
       <div class="verify-hero" aria-hidden="true"><svg class="i"><use href="#i-badge-check"/></svg></div>
       <h3>Show it’s really you</h3>
+      ${st === 'paused' ? `<p class="verify-rejected">${escHtml(currentUser.photoVerificationNote || 'Your profile photos changed since you were verified.')}</p>` : ''}
       ${st === 'rejected' && currentUser?.photoVerificationNote ? `<p class="verify-rejected">Last time: ${escHtml(currentUser.photoVerificationNote)}</p>` : ''}
       <ol class="verify-how">
         <li><b>Look at the camera</b> with your face inside the oval.</li>
@@ -20293,16 +20318,19 @@ function removeTypingIndicator() {
 
 // Values must all be accepted by POST /reports (checked in tests/security.test.js).
 const REPORT_REASON_OPTIONS = [
-  ['inappropriate', 'Inappropriate messages or photos'],
-  ['spam', 'Spam, advertising or a scam'],
-  ['fake', 'Fake profile or impersonation'],
+  ['scam', 'Asked for money, or a scam'],
+  ['fake', 'Fake profile or someone else’s photos'],
+  ['violence', 'Threats or violence'],
+  ['sexual', 'Sexual messages or photos'],
   ['harassment', 'Harassment, hate speech or abuse'],
   ['underage', 'Someone under 18, or harm to a child'],
+  ['spam', 'Spam or advertising'],
   ['other', 'Something else']
 ];
 
 // Who the report is about: the person given, or else the chat that is open, or the top card.
-function reportUser(target) {
+// draft: a report that couldn't be sent, so nothing they wrote is lost.
+function reportUser(target, draft = null) {
   let partner = target && target.id ? target : null;
   if (!partner && appState.currentScreen === 'chat' && appState.currentChatId) {
     partner = matchedUsers.find(u => u.id === appState.currentChatId) || PROFILES_DATA.find(u => u.id === appState.currentChatId);
@@ -20325,7 +20353,7 @@ function reportUser(target) {
   body.className = 'dlg-stack';
   const intro = document.createElement('p');
   intro.className = 'dlg-text';
-  intro.textContent = `Blocking ${name} removes your match and stops them from messaging or calling you. They are not told. Reporting also sends your reason to our moderators.`;
+  intro.textContent = `Blocking ${name} removes your match and stops them from messaging or calling you. They are not told. Reporting also sends your reason, and the last messages of your chat if you had one, to our safety team.`;
   const group = document.createElement('div');
   group.className = 'choice-list';
   group.setAttribute('role', 'radiogroup');
@@ -20340,7 +20368,11 @@ function reportUser(target) {
     row.append(input, text);
     group.appendChild(row);
   });
-  body.append(intro, group);
+  // Optional: what happened, in their own words. The server keeps up to 2,000 characters.
+  const more = document.createElement('div');
+  more.className = 'field';
+  more.innerHTML = '<label class="field-label" for="reportDetails">Tell us more (optional)</label><textarea class="textarea" id="reportDetails" rows="3" maxlength="2000" placeholder="What happened? Anything that helps us check"></textarea>';
+  body.append(intro, group, more);
 
   const { close } = openSheetDialog({
     id: 'reportModalOverlay',
@@ -20354,6 +20386,11 @@ function reportUser(target) {
   // A report needs a reason, picked by the person and not by us.
   reportBtn.disabled = true;
   group.addEventListener('change', () => { reportBtn.disabled = false; });
+  if (draft) {
+    const picked = [...group.querySelectorAll('input')].find(i => i.value === draft.reason);
+    if (picked) { picked.checked = true; reportBtn.disabled = false; }
+    more.querySelector('textarea').value = draft.details || '';
+  }
   setupHoldToConfirm(ov.querySelector('[data-hold="block"]'), () => blockUser(userId, name));
   ov.querySelector('.sheet-foot').addEventListener('click', (e) => {
     const act = e.target.closest('[data-act]')?.dataset.act;
@@ -20459,6 +20496,7 @@ async function blockUser(userId, name) {
 
 async function executeReportAndBlock(userId, name) {
   const reason = document.querySelector('input[name="reportReason"]:checked')?.value || 'other';
+  const details = (document.getElementById('reportDetails')?.value || '').trim();
   closeReportModal();
   if (typeof closeMatchPopup === 'function') closeMatchPopup();
   if (!userId || !fbDb || !fbAuth?.currentUser) {
@@ -20467,6 +20505,7 @@ async function executeReportAndBlock(userId, name) {
   }
 
   if (!window.__blockedUserIds) window.__blockedUserIds = new Set();
+  const wasBlocked = window.__blockedUserIds.has(userId);
   window.__blockedUserIds.add(userId);
 
   if (appState.currentChatId === userId) {
@@ -20481,14 +20520,15 @@ async function executeReportAndBlock(userId, name) {
         'Content-Type': 'application/json',
         Authorization: 'Bearer ' + token
       },
-      body: JSON.stringify({ reportedUserId: userId, reason })
+      body: JSON.stringify({ reportedUserId: userId, reason, ...(details ? { details } : {}) })
     });
     const reportData = await reportRes.json().catch(() => ({}));
     if (!reportRes.ok || !reportData.success) {
       throw new Error(reportData.error || 'Could not submit the report.');
     }
 
-    await persistBlockToFirestore(userId);
+    // The report blocked them already; this also takes the match away.
+    await persistBlockToFirestore(userId).catch(err => console.warn('Block after report failed:', err));
 
     if (!blockedUsers.some(b => b.id === userId)) {
       const existing = matchedUsers.find(u => u.id === userId);
@@ -20511,12 +20551,31 @@ async function executeReportAndBlock(userId, name) {
     renderMatchesView();
     renderSettingsScreen();
     updateMatchesNotificationBadge();
-    showToast(`${name || 'This person'} was reported and blocked.`, 'success');
     showScreen('matches');
+    showReportSent(name);
   } catch (err) {
     console.warn('Report/block failed:', err);
+    if (!wasBlocked) window.__blockedUserIds.delete(userId);
+    reportUser({ id: userId, name }, { reason, details });
     showToast('Could not submit the report. Please try again.', 'error');
   }
+}
+
+// What happens after a report. Keep every line true to POST /reports in webhook-server/index.js.
+function showReportSent(name) {
+  const who = name && name !== 'this person' ? name : 'This person';
+  openSheetDialog({
+    id: 'reportSentSheet',
+    title: 'Thanks for telling us',
+    sub: `${who} is reported and blocked.`,
+    body: `<div class="dlg-stack"><h3 class="section-label">What happens next</h3><ul class="tips" style="padding:0">
+      <li><svg class="i" aria-hidden="true"><use href="#i-ban"/></svg><span>They can’t message or call you any more. They aren’t told who reported them.</span></li>
+      <li><svg class="i" aria-hidden="true"><use href="#i-shield-check"/></svg><span>Our safety team looks at your report, the most serious first. If you two had a chat, they can read its last messages.</span></li>
+      <li><svg class="i" aria-hidden="true"><use href="#i-users"/></svg><span>If several people report the same person, they can be hidden from Discover while we check.</span></li>
+      <li><svg class="i" aria-hidden="true"><use href="#i-clock"/></svg><span>We don’t send a message about what we decide.</span></li>
+    </ul><p class="dlg-text">If you’re in danger now, get somewhere safe and <a href="tel:112">call 112</a>.</p></div>`,
+    foot: '<button type="button" class="btn btn-primary btn-block" data-sheet-close>Done</button>'
+  });
 }
 
 // ==========================================================
@@ -20956,6 +21015,62 @@ function scheduleDateCheckIn() {
 window.scheduleDateCheckIn = scheduleDateCheckIn;
 if (typeof document !== 'undefined') {
   document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') scheduleDateCheckIn(); });
+}
+
+// ==========================================================
+// RECENTLY ENDED CHATS
+// Chats that ended in the last 30 days, whoever ended them, so someone who was unmatched can
+// still report. The server sends only a first name, a photo and the date.
+// ==========================================================
+
+async function openEndedChats() {
+  openSheetDialog({
+    id: 'endedChatsSheet',
+    title: 'Recently ended chats',
+    sub: 'From the last 30 days. You can still report someone here.',
+    body: '<div id="endedChatsList" class="list"><p class="dlg-text" role="status">Loading…</p></div>',
+    foot: '<button type="button" class="btn btn-secondary btn-block" data-sheet-close>Done</button>'
+  });
+  const list = document.getElementById('endedChatsList');
+  let chats = [];
+  try {
+    const res = await fetch(BACKEND_URL + '/chats/ended', { headers: await getBackendAuthHeaders() });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok || !data.success) throw new Error(data.error || 'HTTP ' + res.status);
+    chats = data.chats || [];
+  } catch (err) {
+    console.warn('Ended chats failed:', err);
+    list.innerHTML = '<div class="empty"><div class="empty-title">Couldn’t load your ended chats</div><p class="empty-text">Check your connection and open this again.</p></div>';
+    return;
+  }
+  renderEndedChats(list, chats);
+}
+window.openEndedChats = openEndedChats;
+
+function renderEndedChats(list, chats) {
+  if (!chats.length) {
+    list.innerHTML = '<div class="empty"><svg class="i" aria-hidden="true"><use href="#i-shield-check"/></svg><div class="empty-title">No ended chats</div><p class="empty-text">When a chat ends, it stays here for 30 days in case you need to report it.</p></div>';
+    return;
+  }
+  list.innerHTML = chats.map(c => {
+    const when = c.endedAt ? new Date(c.endedAt).toLocaleDateString(undefined, { month: 'short', day: 'numeric' }) : '';
+    return `
+      <div class="row">
+        <span class="avatar">${c.photo ? `<img src="${escHtml(mediaUrl(c.photo, 'thumb'))}" alt="" loading="lazy">` : `<span class="avatar-initial" aria-hidden="true">${escHtml((c.name || '?').charAt(0).toUpperCase())}</span>`}</span>
+        <span class="row-body">
+          <span class="row-title">${escHtml(c.name || 'Member')}</span>
+          ${when ? `<span class="row-sub">Ended ${escHtml(when)}</span>` : ''}
+        </span>
+        ${c.reported ? '<span class="row-sub">Reported</span>' : `<button type="button" class="btn btn-secondary btn-sm" data-report="${escHtml(String(c.id))}" aria-label="Report ${escHtml(c.name || 'this person')}">Report</button>`}
+      </div>`;
+  }).join('');
+  list.onclick = (e) => {
+    const btn = e.target.closest('[data-report]');
+    const c = btn && chats.find(x => String(x.id) === btn.dataset.report);
+    if (!c) return;
+    closeSheetDialog('endedChatsSheet');
+    reportUser({ id: c.id, name: c.name, image: c.photo });
+  };
 }
 
 // ==========================================================

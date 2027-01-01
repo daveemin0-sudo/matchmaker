@@ -120,7 +120,39 @@ function _standingAppealHtml(s) {
     </form>`;
 }
 
+// The suspension is over, but the reports behind it still wait for a person: the app works, and the
+// profile stays out of Discover and search until then.
+function _renderHiddenProfile(s) {
+  const a = s.action || {};
+  return `
+    <div class="standing-card" role="document">
+      <div class="standing-icon standing-icon--suspended">${STANDING_ICONS.suspended}</div>
+      <h2 id="standingTitle">Your profile is hidden for now</h2>
+      <p class="standing-when">You can use the app and your chats as normal. New people won’t see you in Discover or search until a person on our team has finished checking the reports about your account.</p>
+      <div class="standing-box"><span class="standing-label">What was reported</span><b>${_standingEsc(a.ruleTitle || 'Community Guidelines')}</b><p>${_standingEsc(a.ruleSummary || '')}</p></div>
+      ${_standingAppealHtml(s)}
+      <div class="standing-actions"><button type="button" class="btn btn-secondary btn-block standing-btn" data-standing="close">Close</button></div>
+      <nav class="standing-links" aria-label="More"><a href="/guidelines" target="_blank" rel="noopener">Community Guidelines</a></nav>
+    </div>`;
+}
+async function openAccountReview() {
+  try { _standingData = await _standingApi('/account/standing'); }
+  catch (err) { if (typeof showToast === 'function') showToast(err.message, 'error'); return; }
+  if (_standingData.status === 'active' && !_standingData.hidden) {
+    _showHiddenRow(false);
+    if (typeof showToast === 'function') showToast('Your profile isn’t hidden any more.', 'success');
+    return;
+  }
+  _standingMount(_standingData);
+}
+window.openAccountReview = openAccountReview;
+function _showHiddenRow(on) {
+  const row = document.getElementById('settingsHiddenRow');
+  if (row) row.hidden = !on;
+}
+
 function _renderStanding(s) {
+  if (s.status === 'active' && s.hidden) return _renderHiddenProfile(s);
   const level = s.status === 'banned' ? 'ban' : s.status === 'warning' ? 'warning' : 'suspended';
   const a = s.action || {};
   const title = level === 'ban' ? 'Your account has been banned' : level === 'warning' ? 'You have a warning' : 'Your account is suspended';
@@ -172,9 +204,10 @@ function _standingMount(s) {
       if (e.target.id === 'standingAppealText') { const c = document.getElementById('standingAppealCount'); if (c) c.textContent = e.target.value.length + ' / 1000'; }
     });
   }
-  el.className = 'standing-screen' + (s.status === 'warning' ? ' standing-screen--sheet' : '');
+  const sheet = s.status === 'warning' || s.status === 'active';
+  el.className = 'standing-screen' + (sheet ? ' standing-screen--sheet' : '');
   el.innerHTML = _renderStanding(s);
-  document.documentElement.classList.toggle('standing-open', s.status !== 'warning');
+  document.documentElement.classList.toggle('standing-open', !sheet);
   // A timed suspension: check again right after it ends, so they're let back in without doing anything.
   clearTimeout(_standingTimer);
   const ends = s.action && s.action.endsAt;
@@ -186,6 +219,7 @@ async function _standingClick(e) {
   if (!b || _standingBusy) return;
   const what = b.dataset.standing;
   if (what === 'show-appeal') { const f = document.getElementById('standingAppealForm'); if (f) { f.hidden = false; f.querySelector('textarea')?.focus(); } b.remove(); return; }
+  if (what === 'close') { _standingClose(); return; }
   if (what === 'ack') {
     _standingBusy = true;
     try { await _standingApi('/account/standing/ack', { what: 'warning' }); } catch (_) {}
@@ -242,9 +276,10 @@ function _standingNotice(n) {
   el.setAttribute('aria-labelledby', 'standingTitle');
   el.innerHTML = `<div class="standing-card"><div class="standing-icon standing-icon--ok">${STANDING_ICONS.ok}</div>
     <h2 id="standingTitle">${_standingEsc(n.title || 'Your account is back')}</h2><p class="standing-when">${_standingEsc(n.message || '')}</p>
-    <div class="standing-actions"><button type="button" class="btn btn-primary btn-block standing-btn" data-notice-ok>OK</button></div></div>`;
+    <div class="standing-actions"><button type="button" class="btn btn-primary btn-block standing-btn" data-notice-ok>OK</button>${n.type === 'ended_hidden' ? '<button type="button" class="standing-link" data-notice-why>See why, or tell us your side</button>' : ''}</div></div>`;
   document.body.appendChild(el);
   el.querySelector('[data-notice-ok]').addEventListener('click', () => { el.remove(); _standingApi('/account/standing/ack', { what: 'notice' }).catch(() => {}); });
+  el.querySelector('[data-notice-why]')?.addEventListener('click', () => { el.remove(); _standingApi('/account/standing/ack', { what: 'notice' }).catch(() => {}); openAccountReview(); });
 }
 
 // Asks the server and shows what it says. Returns the status ('active', 'warning', 'suspended', 'banned').
@@ -297,6 +332,7 @@ window.refreshAccountStanding = refreshAccountStanding;
 // Live account record changes for a member who is using the app.
 function handleStandingChange(d) {
   if (!d) return;
+  _showHiddenRow(Boolean(d.standing && d.standing.level === 'review' && !isRestrictedStanding(d)));
   if (isRestrictedStanding(d)) { showAccountStanding(d); return; }
   if (d.standing && d.standing.level === 'warning' && !d.standing.ackAtMs) { refreshAccountStanding(); return; }
   if (d.standingNotice && d.standingNotice.seen !== true) _standingNotice(d.standingNotice);
@@ -765,6 +801,8 @@ function listenToAuthChanges() {
                  const d = s.data();
                  // Suspended, banned, warned, or an appeal answered: shown straight away.
                  handleStandingChange(d);
+                 // The Verified badge given, or paused after new photos.
+                 if (typeof verificationChanged === 'function') verificationChanged(d);
                }
              }, err => console.warn('Suspension listener error:', err.message));
            }
