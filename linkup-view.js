@@ -39,6 +39,11 @@ function metRowHtml(p, msgId, her, btn) {
   if (!a.again) return `<p class="lu-note">Would you meet ${her} again?</p><div class="lu-row">${btn('again-yes', 'Yes', 'lu-yes')}${btn('again-no', 'No', 'lu-no')}</div><p class="lu-quiet">${her} won’t see your answer.</p>${btn('report', 'Report a problem', 'lu-link')}`;
   return `<p class="lu-note">${a.again === 'yes' ? 'You met, and you’d meet again.' : 'You met, and you wouldn’t meet again.'}</p>${a.again === 'yes' ? btn('change', 'Plan the next one', 'lu-link') : btn('unmatch', `Unmatch ${her}`, 'lu-link')}${btn('report', 'Report a problem', 'lu-link')}`;
 }
+// The chat's messages, with any open plan that is further up than what is loaded.
+function linkupMessages(to) {
+  const here = (conversations[to] && conversations[to].messages) || [], ids = new Set(here.map(m => String(m.firestoreId || m.id)));
+  return ((typeof _olderPlans !== 'undefined' && _olderPlans[to]) || []).filter(m => !ids.has(String(m.firestoreId || m.id))).concat(here);
+}
 /* Asked once in front of them too, the next time the chat is opened (the notification opens it): the
    card itself may be far up by then. Closing it leaves the question on the card. */
 const MET_ASKED_KEY = 'hmbs_met_asked';
@@ -47,7 +52,7 @@ function askIfMet() {
   if (appState.currentScreen !== 'chat' || !to || _metAnswers.uid !== me || document.hidden) return;
   // Never over another sheet or a call, or while they are writing.
   if (appState.isRecording || document.querySelector('.sheet-overlay.open, .modal-overlay.active') || [...document.querySelectorAll('.call-overlay, #mediaSendPreview')].some(o => o.style.display !== 'none') || /^(INPUT|TEXTAREA)$/.test(document.activeElement?.tagName || '') || document.activeElement?.isContentEditable) return;
-  const msg = ((conversations[to] && conversations[to].messages) || []).filter(m => m.linkup && m.linkup.state === 'open' && m.linkup.in.length > 1 && !m.deleted
+  const msg = linkupMessages(to).filter(m => m.linkup && m.linkup.state === 'open' && m.linkup.in.length > 1 && !m.deleted
     && Date.now() >= metAskAt(m.linkup.atMs) && Date.now() < metAskAt(m.linkup.atMs) + MET_DAYS * 86400000 && !metAnswer(String(m.firestoreId || m.id))).pop();
   if (!msg) return;
   const id = String(msg.firestoreId || msg.id), key = `${MET_ASKED_KEY}:${me}`;
@@ -61,7 +66,7 @@ function askIfMet() {
 }
 function drawMetSheet() {
   const sheet = document.getElementById('metSheet'), box = sheet && sheet.querySelector('.met-ask'), to = sheet && sheet.dataset.to;
-  const msg = box && ((conversations[to] && conversations[to].messages) || []).find(m => String(m.firestoreId || m.id) === box.dataset.id);
+  const msg = box && linkupMessages(to).find(m => String(m.firestoreId || m.id) === box.dataset.id);
   if (!msg || !msg.linkup || to !== appState.currentChatId) { if (sheet) closeSheetDialog('metSheet'); return; }
   box.innerHTML = metRowHtml(msg.linkup, box.dataset.id, escHtml(linkupFirst((linkupPartner(to) || {}).name)), linkupBtn);
 }

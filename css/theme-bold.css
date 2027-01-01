@@ -1357,6 +1357,10 @@ html[data-scene] :is(.btn-ghost, .btn-secondary) { background: var(--surface-rai
 html[data-scene] .filter-age-val { color: var(--text) !important; }
 html[data-scene]:not([data-theme="light"]) .call-card-title.missed { color: #FFB8B8 !important; }
 html[data-scene] .stack-empty { background: color-mix(in srgb, var(--bg) 72%, transparent); border-radius: 28px; padding: 24px 16px; }
+.chat-load-earlier.is-loading { border-color: transparent; background: none; }
+.chat-quiet { align-self: center; display: flex; flex-direction: column; gap: 8px; width: 100%; max-width: 340px; margin: 16px auto 8px; padding: 14px; border-radius: var(--r-lg); background: var(--surface); }
+.chat-quiet-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 8px; color: var(--text-2); font-size: var(--fs-sm); font-weight: 600; }
+.chat-quiet-x { display: inline-flex; align-items: center; justify-content: center; flex: none; width: 44px; height: 44px; margin: -12px -12px -12px 0; border: 0; background: none; color: var(--text-2); }
 .chat-load-earlier { display: block; margin: 8px auto 12px; padding: 6px 14px; border: 1px solid var(--border); border-radius: 999px; background: var(--surface-raised); color: var(--text-2); font: inherit; font-size: var(--fs-sm); font-weight: 700; }
 .ctl.filter-verified-row { display: flex; flex-direction: row; align-items: center; gap: 12px; margin-top: 4px; cursor: pointer; }
 .filter-verified-row .row-body { flex: 1; display: flex; flex-direction: column; gap: 2px; }

@@ -8301,6 +8301,26 @@ function filterChatsInbox(query) {
 // ==========================================================
 
 let activeRealtimeListener = null;
+// How much of each chat is loaded: { more: older ones are on the server, oldest: when the first one
+// here was sent, partial: from this phone only }. _chatLoading: the chat whose older part is coming.
+var _chatPast = {};
+var _chatLoading = '';
+// Plans to meet from further up than the part of a chat that is loaded.
+var _olderPlans = {};
+function hasOlderMessages(pid) { const p = _chatPast[pid]; return Boolean(p && p.more && p.oldest > chatClearedAt(pid)); }
+// The live chat's own loader ("older", "whole", "backTo"), if this chat is the live one.
+function loadChatPart(pid, what, arg) {
+  const live = activeRealtimeListener;
+  if (!live || live.chatId !== pid || typeof live[what] !== 'function') return Promise.resolve(false);
+  _chatLoading = pid;
+  const asked = live[what](arg);
+  const done = (ok) => {
+    if (_chatLoading === pid) _chatLoading = '';
+    if (appState.currentChatId === pid) renderChatThread();
+    return ok;
+  };
+  return Promise.resolve(asked).then(done, () => done(false));
+}
 
 // ==========================================================
 // FULL UNICODE EMOJIS (Categorized WhatsApp/iOS Style)
@@ -9260,10 +9280,22 @@ function openChat(profileId, { fromHistory = false } = {}) {
   const menu = document.getElementById('chatDropdownMenu');
   if (menu) menu.style.display = 'none';
 
+  // Back in the chat that is still live: what is loaded stays, and nothing is downloaded again.
+  const stillLive = typeof activeRealtimeListener === 'function' && activeRealtimeListener.chatId === profileId && !activeRealtimeListener.dead;
+  // Otherwise it starts from its newest messages, and older ones load as you scroll up.
+  if (!stillLive) {
+    const saved = conversations[profileId]?.messages;
+    if (Array.isArray(saved) && saved.length > CHAT_PAGE) conversations[profileId].messages = saved.slice(-CHAT_PAGE);
+    _chatWindow[profileId] = CHAT_PAGE;
+    delete _chatPast[profileId];
+    delete _olderPlans[profileId];
+    _chatLoading = '';
+  }
+
   renderChatThread();
 
   // Unsubscribe from any previous Firestore chat listener
-  if (typeof activeRealtimeListener === 'function') {
+  if (!stillLive && typeof activeRealtimeListener === 'function') {
     activeRealtimeListener();
     activeRealtimeListener = null;
   }
@@ -9274,18 +9306,30 @@ function openChat(profileId, { fromHistory = false } = {}) {
     const matchId = [uid, profileId].sort().join('_');
     if (appState.isTypingVisible && !isTypingNow(profileId)) removeTypingIndicator(); // the last chat's
     syncTypingWatch();
+    if (stillLive && activeRealtimeListener && activeRealtimeListener.chatId === profileId) { activeRealtimeListener.again(); return; }
     if (typeof activeRealtimeListener === 'function') {
       try { activeRealtimeListener(); } catch (_) {}
       activeRealtimeListener = null;
     }
     if (typeof listenToRealtimeMessages === 'function') {
-      activeRealtimeListener = listenToRealtimeMessages(matchId, (msgs) => {
+      let plansAsked = false;
+      const live = listenToRealtimeMessages(matchId, (msgs, info = {}) => {
         const remoteMsgs = (msgs || []).map(m => mapRemoteChatMessage(m, uid, profileId));
 
         // Filter out any messages older than user's last chat clear timestamp,
         // and messages this person deleted "for me".
         const clearedAt = parseInt(localStorage.getItem('hmbs_cleared_' + profileId) || '0', 10);
         const validRemoteMsgs = remoteMsgs.filter(m => ((m.pending && m.sender === 'me') || (m.timestamp || 0) > clearedAt) && !m.hiddenForMe && !isMessageHiddenForMe(m));
+
+        // The server's times, before anything is left out: is there more further up?
+        _chatPast[profileId] = { more: info.more === true, partial: info.partial === true, oldest: remoteMsgs.reduce((min, m) => m.pending ? min : Math.min(min, m.timestamp || Infinity), Infinity) };
+        if (info.more && !info.partial && !plansAsked && typeof openPlansIn === 'function') {
+          plansAsked = true;
+          openPlansIn(matchId).then(plans => {
+            _olderPlans[profileId] = plans.map(p => mapRemoteChatMessage(p, uid, profileId)).filter(p => p.linkup && !p.hiddenForMe && !isMessageHiddenForMe(p) && (p.timestamp || 0) > chatClearedAt(profileId));
+            if (isChatOnScreen(profileId)) askIfMet();
+          }).catch(err => console.warn('open plans:', err.message));
+        }
 
         // Current cached conversation messages
         const currentMsgs = conversations[profileId]?.messages || [];
@@ -9342,6 +9386,14 @@ function openChat(profileId, { fromHistory = false } = {}) {
             }
           });
 
+          // 4. Not the server's answer yet, only what this phone's database holds: a message shown
+          // from the saved chat stays until the server has spoken.
+          if (info.partial) currentMsgs.forEach(lm => {
+            const key = lm && (lm.firestoreId || lm.id);
+            if (!key || /^(local|remote)_/.test(String(lm.id || key)) || lm.pending || msgMap.has(key) || isMessageHiddenForMe(lm) || messageTimeMs(lm) <= clearedAt) return;
+            msgMap.set(key, lm);
+          });
+
           finalMsgs = Array.from(msgMap.values()).sort((a, b) => (a.timestamp || 0) - (b.timestamp || 0));
         }
 
@@ -9373,6 +9425,8 @@ function openChat(profileId, { fromHistory = false } = {}) {
         updateMatchesNotificationBadge();
         saveToStorage();
       }, chatClearedAt(profileId));
+      if (live) live.chatId = profileId;
+      activeRealtimeListener = live;
     }
   };
 
@@ -9447,17 +9501,18 @@ window.toggleMuteMatch = toggleMuteMatch;
 
 // Three first-message ideas for a chat with no messages yet, built from the other person's profile:
 // what they wrote themselves comes first, as that is what people answer.
-function chatEmptyStarters(partner) {
+function chatEmptyStarters(partner, most = 3) {
   const wrote = (Array.isArray(partner?.prompts) ? partner.prompts : [])
     .filter(p => p && p.question && String(p.answer || '').trim()).slice(0, 2).map(p => promptIcebreaker(p.question));
   const compat = typeof calculateCompatibility === 'function' ? calculateCompatibility(currentUser, partner) : null;
   const ideas = [...new Set([...wrote, ...(compat && Array.isArray(compat.icebreakers) ? compat.icebreakers : [])]
     .map(t => String(t || '').replace(/^["“']+|["”']+$/g, '').trim()).filter(Boolean))];
-  for (const t of ['How is your day going?', 'What is your favourite way to spend a weekend?', 'What made you smile today?']) {
-    if (ideas.length >= 3) break;
+  for (const t of ['How is your day going?', 'What is your favourite way to spend a weekend?', 'What made you smile today?',
+    'What have you been watching or listening to lately?', 'What are you looking forward to this month?', 'What is the best thing you ate this week?']) {
+    if (ideas.length >= most) break;
     if (!ideas.includes(t)) ideas.push(t);
   }
-  return ideas.slice(0, 3);
+  return ideas.slice(0, most);
 }
 window.chatEmptyStarters = chatEmptyStarters;
 
@@ -10213,7 +10268,7 @@ function scamShieldHtml(msg, msgId, isSent, partnerId, partnerName) {
   if (!msg || !msg.text || msg.isCall || msg.deleted || msg.deletedForEveryone) return '';
   // "Move off the app" only matters in the first days of a chat.
   const hist = conversations[partnerId]?.messages || [];
-  const first = hist.find(m => m && m.timestamp)?.timestamp || msg.timestamp || Date.now();
+  const first = (matchedUsers.find(u => u && u.id === partnerId) || {}).matchedAt || hist.find(m => m && m.timestamp)?.timestamp || msg.timestamp || Date.now();
   const early = (Number(msg.timestamp) || Date.now()) - Number(first) < 3 * 24 * 3600 * 1000;
   const hit = scamCheck(msg.text, { sent: isSent, early });
   if (!hit || _scamDismissed().has(String(msgId))) return '';
@@ -10469,14 +10524,16 @@ function isJumboEmoji(text) {
 }
 window.isJumboEmoji = isJumboEmoji;
 
-// A long chat draws only its latest messages (like WhatsApp); older ones are added as you scroll up.
+// A long chat draws only its latest messages (like WhatsApp); older ones are added as you scroll up,
+// and downloaded then too, if they aren't on the phone yet.
 // Drawing every message on each send made sending and opening a chat slow (2 s at 1,500 messages).
 const CHAT_PAGE = 60;
 const _chatWindow = {};
 function loadEarlierMessages() {
   const pid = appState.currentChatId;
-  if (!pid) return;
+  if (!pid || _chatLoading === pid) return;
   _chatWindow[pid] = (_chatWindow[pid] || CHAT_PAGE) + CHAT_PAGE;
+  if ((conversations[pid]?.messages || []).length < _chatWindow[pid] && hasOlderMessages(pid)) loadChatPart(pid, 'older');
   renderChatThread();
 }
 function showWholeChat() {
@@ -10534,6 +10591,8 @@ function renderChatThread() {
   // and count the new ones on the ↓ button instead of yanking you to the bottom.
   const _sameChat = container.dataset.chatFor === String(partnerId);
   const _fromBottom = _sameChat ? container.scrollHeight - container.scrollTop - container.clientHeight : 0;
+  // Older messages that load above aren't new: only what came after the first one here counts.
+  const _firstBefore = _sameChat ? Number(container._firstAt) || 0 : 0;
   const _theirsBefore = _sameChat ? Number(container.dataset.theirs || 0) : -1;
   const _mineBefore = _sameChat ? Number(container.dataset.mine || 0) : -1;
   if (!_sameChat) _chatWindow[partnerId] = CHAT_PAGE;
@@ -10572,7 +10631,8 @@ function renderChatThread() {
   // One piece of HTML per message (or date line), so only the ones that changed are redrawn.
   const parts = [];
   const _start = Math.max(0, hist.length - (_chatWindow[partnerId] || CHAT_PAGE));
-  if (_start > 0) parts.push(`<button type="button" class="chat-load-earlier" onclick="loadEarlierMessages()">Earlier messages</button>`);
+  if (_chatLoading === partnerId) parts.push('<div class="chat-load-earlier is-loading" role="status">Loading earlier messages…</div>');
+  else if (_start > 0 || hasOlderMessages(partnerId)) parts.push(`<button type="button" class="chat-load-earlier" onclick="loadEarlierMessages()">Earlier messages</button>`);
 
   hist.forEach((msg, idx) => {
     if (idx < _start) return;
@@ -10832,17 +10892,21 @@ function renderChatThread() {
       </div>`);
   });
 
+  parts.push(quietChatHtml(partnerId, hist, partner));
   patchChatRows(container, parts, _sameChat);
   groupMessageRows(container);
   hydrateLinkPreviews(container);
   if (_selectMode) _applySelection();
-  const _theirsNow = hist.filter(m => m.sender === 'them').length;
-  const _mineNow = hist.length - _theirsNow;
+  const _here = hist.filter(m => (Number(m.timestamp) || 0) >= _firstBefore);
+  const _theirsNow = _here.filter(m => m.sender === 'them').length;
+  const _mineNow = _here.length - _theirsNow;
   // Only a message you just sent takes you down to the bottom; a redraw for anything else
   // (a reaction, a read tick, a message from them) leaves you where you were reading.
   const _sentNow = _mineBefore >= 0 && _mineNow > _mineBefore;
-  container.dataset.theirs = String(_theirsNow);
-  container.dataset.mine = String(_mineNow);
+  const _theirsAll = hist.filter(m => m.sender === 'them').length;
+  container.dataset.theirs = String(_theirsAll);
+  container.dataset.mine = String(hist.length - _theirsAll);
+  container._firstAt = Number(hist[0].timestamp) || 0;
   if (_sameChat && _fromBottom > CHAT_AT_BOTTOM_PX && !_sentNow) {
     container.scrollTop = container.scrollHeight - container.clientHeight - _fromBottom;
     if (_theirsBefore >= 0 && _theirsNow > _theirsBefore) _chatNewBelow += _theirsNow - _theirsBefore;
@@ -10853,7 +10917,36 @@ function renderChatThread() {
   updateScrollDownButton();
   if (isTypingNow(partnerId) && isChatOnScreen(partnerId)) showTypingIndicator(); // seen in the list before the chat was opened
   askIfMet();
+  // So few are left to show (the rest deleted for me, or cleared) that there is nothing to scroll.
+  if (container.clientHeight > 0 && container.scrollHeight <= container.clientHeight && !_chatLoading && hasOlderMessages(partnerId) && isChatOnScreen(partnerId)) setTimeout(() => { if (appState.currentChatId === partnerId) loadEarlierMessages(); }, 0);
 }
+
+// Two people who were talking, and nothing for four days: three ideas for what to ask next, under
+// the last message. Gone once anyone writes, or when it is closed. Not for someone who already has
+// two messages waiting for an answer, and not with Reminders switched off.
+const QUIET_AFTER_MS = 4 * 24 * 3600 * 1000;
+const QUIET_CLOSED_KEY = 'hmbs_quiet_closed';
+function quietClosed() { try { const l = JSON.parse(localStorage.getItem(QUIET_CLOSED_KEY) || '[]'); return Array.isArray(l) ? l : []; } catch (_) { return []; } }
+function quietChatHtml(partnerId, hist, partner) {
+  const last = hist[hist.length - 1], at = last ? Number(last.timestamp) || 0 : 0;
+  if (!at || Date.now() - at < QUIET_AFTER_MS || notifyKinds().reminders === false || isSampleProfileId(partnerId)) return '';
+  const said = hist.filter(m => !m.isCall && !m.deleted && !m.pending), wrote = (who) => said.filter(m => m.sender === who).length;
+  const key = safeMessageId(last.firestoreId || last.id);
+  if (!key || wrote('me') < 2 || wrote('them') < 2 || !said.slice(-2).some(m => m.sender === 'them') || quietClosed().includes(key)) return '';
+  const asked = new Set(said.map(m => String(m.text || '').trim().toLowerCase()));
+  const ideas = chatEmptyStarters(partner, 8).filter(t => !asked.has(t.toLowerCase())).slice(0, 3);
+  if (!ideas.length) return '';
+  const days = Math.floor((Date.now() - at) / 86400000), pid = escHtml(JSON.stringify(String(partnerId)));
+  return `<div class="chat-quiet" role="note">
+      <div class="chat-quiet-head"><span>${days < 14 ? `It’s been quiet for ${days} days. Ask something new?` : 'It’s been quiet for a while. Ask something new?'}</span><button type="button" class="chat-quiet-x" aria-label="Close" onclick="closeQuietChat('${key}')"><svg class="i" aria-hidden="true"><use href="#i-x"/></svg></button></div>
+      ${ideas.map(t => `<button type="button" class="chat-empty-ib-btn" onclick="sendChatEmptyStarter(${pid}, ${escHtml(JSON.stringify(t))})">${escHtml(t)}</button>`).join('')}
+    </div>`;
+}
+function closeQuietChat(key) {
+  try { localStorage.setItem(QUIET_CLOSED_KEY, JSON.stringify([...quietClosed().filter(k => k !== key), key].slice(-100))); } catch (_) {}
+  renderChatThread();
+}
+window.closeQuietChat = closeQuietChat;
 
 // The ↓ button over a chat: back to the newest message, with how many arrived meanwhile.
 // Within this distance of the newest message counts as "at the bottom".
@@ -11391,12 +11484,28 @@ function cancelReplyMessage() {
   }
 }
 
-function scrollToQuotedMessage(msgId) {
-  if (!msgId) return;
+async function scrollToQuotedMessage(msgId) {
+  const pid = appState.currentChatId;
+  if (!safeMessageId(msgId) || !pid) return;
+  // A reply made before the message got its id from the server names it by the phone's own id.
+  const known = (conversations[pid]?.messages || []).find(m => m && m.localId === msgId);
+  if (known) msgId = safeMessageId(known.firestoreId || known.id) || msgId;
   // An older message that isn't drawn yet: draw the whole chat first.
   if (!document.querySelector(`.msg-row[data-msg-id="${msgId}"]`)) showWholeChat();
+  // Further up than what is on the phone: load the chat back to it.
+  if (!document.querySelector(`.msg-row[data-msg-id="${msgId}"]`)) {
+    if (_chatLoading === pid) return;
+    if (hasOlderMessages(pid)) await loadChatPart(pid, 'backTo', msgId);
+    if (appState.currentChatId !== pid) return;
+    const late = (conversations[pid]?.messages || []).find(m => m && m.localId === msgId);
+    if (late) msgId = safeMessageId(late.firestoreId || late.id) || msgId;
+  }
   const targetRow = document.querySelector(`.msg-row[data-msg-id="${msgId}"]`);
-  if (targetRow) {
+  if (!targetRow) {
+    showToast(navigator.onLine === false ? 'You’re offline, and that message isn’t on this phone.' : 'That message isn’t in your chat any more.', 'info');
+    return;
+  }
+  {
     targetRow.scrollIntoView({ behavior: 'smooth', block: 'center' });
     targetRow.classList.add('chat-highlight-pulse');
     setTimeout(() => targetRow.classList.remove('chat-highlight-pulse'), 2200);
@@ -11408,6 +11517,7 @@ function scrollToQuotedMessage(msgId) {
 // ==========================================================
 let _chatSearchResults = [];
 let _chatSearchIndex = -1;
+let _chatSearchLoading = false; // the older part of the chat is on its way
 
 function openChatSearch() {
   showWholeChat(); // search covers the whole chat, not only the messages drawn
@@ -11422,6 +11532,16 @@ function openChatSearch() {
   input.focus();
   _chatSearchResults = [];
   _chatSearchIndex = -1;
+  const pid = appState.currentChatId;
+  if (hasOlderMessages(pid) || _chatPast[pid]?.partial) {
+    _chatSearchLoading = true;
+    loadChatPart(pid, 'whole').then((ok) => {
+      _chatSearchLoading = false;
+      if (appState.currentChatId !== pid || !bar.classList.contains('active')) return;
+      refreshChatSearch();
+      if (!ok || _chatPast[pid]?.partial) showToast('Bad connection, so this searches only the messages on your phone.', 'info');
+    });
+  }
   updateChatSearchCount();
 }
 
@@ -11436,6 +11556,22 @@ function closeChatSearch() {
   _chatSearchIndex = -1;
 }
 
+function findInChat(query) {
+  return Array.from(document.getElementById('chatMessages')?.querySelectorAll('.msg-row, .chat-date-separator') || []).filter(item =>
+    item.textContent.toLowerCase().includes(query) || (item.getAttribute('data-date') || '').toLowerCase().includes(query));
+}
+// Older messages have loaded since the words were typed: count them in, and stay on the same one.
+function refreshChatSearch() {
+  const query = (document.getElementById('chatSearchInput')?.value || '').trim().toLowerCase();
+  if (query) {
+    const was = _chatSearchResults[_chatSearchIndex];
+    _chatSearchResults = findInChat(query);
+    _chatSearchIndex = was ? _chatSearchResults.indexOf(was) : -1;
+    if (_chatSearchIndex < 0 && _chatSearchResults.length) { _chatSearchIndex = _chatSearchResults.length - 1; highlightAndScrollToMatch(_chatSearchIndex); }
+  }
+  updateChatSearchCount();
+}
+
 function onChatSearchInput(e) {
   const query = (e.target.value || '').trim().toLowerCase();
   clearChatSearchHighlights();
@@ -11447,17 +11583,7 @@ function onChatSearchInput(e) {
     return;
   }
 
-  const container = document.getElementById('chatMessages');
-  if (!container) return;
-
-  const items = container.querySelectorAll('.msg-row, .chat-date-separator');
-  items.forEach(item => {
-    const text = item.textContent.toLowerCase();
-    const dateAttr = (item.getAttribute('data-date') || '').toLowerCase();
-    if (text.includes(query) || dateAttr.includes(query)) {
-      _chatSearchResults.push(item);
-    }
-  });
+  _chatSearchResults = findInChat(query);
 
   if (_chatSearchResults.length > 0) {
     _chatSearchIndex = _chatSearchResults.length - 1;
@@ -11507,11 +11633,7 @@ function clearChatSearchHighlights() {
 function updateChatSearchCount() {
   const countEl = document.getElementById('chatSearchCount');
   if (!countEl) return;
-  if (_chatSearchResults.length === 0) {
-    countEl.textContent = '0/0';
-  } else {
-    countEl.textContent = `${_chatSearchIndex + 1}/${_chatSearchResults.length}`;
-  }
+  countEl.textContent = (_chatSearchResults.length === 0 ? (_chatSearchLoading ? '' : '0/0') : `${_chatSearchIndex + 1}/${_chatSearchResults.length}`) + (_chatSearchLoading ? '…' : '');
 }
 
 // ---------- Drafts: unsent text stays with its chat ----------

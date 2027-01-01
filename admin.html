@@ -751,7 +751,7 @@ function chatMediaHtml(m, g) {
   return `<div class="evidence"><button type="button" class="thumb" data-group="${esc(g)}" data-index="${groups[g].length - 1}" aria-label="View photo from the chat"><img src="${esc(sized(m.url, 120))}" alt="" loading="lazy"></button></div>`;
 }
 function chatMessageHtml(m, name, g) {
-  const label = CHAT_KIND[m.kind] || "";
+  const label = [CHAT_KIND[m.kind] || "", m.removed ? "Deleted for everyone by the sender" : ""].filter(Boolean).join(" · ");
   return `<li class="${m.by === "reported" ? "them" : ""}"><span class="meta"><b>${m.by === "reported" ? esc(name) : "Reporter"}</b>${m.atMs ? " · " + esc(new Date(m.atMs).toLocaleString()) : ""}</span>${label ? `<div>${esc(label)}</div>` : ""}${chatMediaHtml(m, g)}${m.text ? `<div>${esc(m.text)}</div>` : ""}</li>`;
 }
 document.addEventListener("toggle", async (e) => {
