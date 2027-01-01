@@ -675,7 +675,6 @@ function applyMatchesUpdate(realMatches) {
       if (!conversations[m.id]) {
         conversations[m.id] = { messages: [] };
       }
-      noteChatCleared(m.id, m.clearedAt);
       // If match doc has latest message from partner, check if it's genuinely a new incoming message
       if (m.lastMessage && m.lastSender && fbAuth?.currentUser && m.lastSender !== fbAuth.currentUser.uid) {
         const msgs = conversations[m.id].messages;
@@ -7113,7 +7112,10 @@ function initUserPresenceTracking() {
       // Privacy chosen on another phone wins over this phone's copy.
       if (typeof fbDb !== 'undefined' && fbDb) {
         fbDb.collection('users').doc(user.uid).get().then(d => {
-          if (d && d.exists && typeof applyAccountMutes === 'function') applyAccountMutes((d.data() || {}).mutedChats);
+          if (d && d.exists && typeof applyAccountMutes === 'function') {
+            applyAccountMutes((d.data() || {}).mutedChats);
+            Object.entries((d.data() || {}).clearedChats || {}).forEach(([pid, at]) => noteChatCleared(pid, Number(at)));
+          }
           const pv = d && d.exists ? (d.data() || {}).privacy : null;
           if (pv && typeof pv === 'object') {
             try { localStorage.setItem(PRIVACY_KEY, JSON.stringify(pv)); } catch (_) {}
@@ -8880,6 +8882,7 @@ function mapRemoteChatMessage(m, uid, profileId) {
               callDirection: isMe ? 'outgoing' : 'incoming',
               callStatus: m.callStatus || 'completed',
               replyTo: m.replyTo || null,
+              forwarded: m.forwarded === true,
               audioUrl: m.audioUrl || '',
               imageUrl: m.imageUrl || '',
               sticker: m.sticker === true,
@@ -8965,6 +8968,7 @@ function openChat(profileId, { fromHistory = false } = {}) {
     showScreen('matches');
     return;
   }
+  if (_replyingToState && _replyingToState.chatId !== profileId) cancelReplyMessage(); // started in another chat
   appState.currentChatId = profileId;
   showScreen('chat', { fromHistory });
   clearChatNotifications(profileId);
@@ -9052,7 +9056,7 @@ function openChat(profileId, { fromHistory = false } = {}) {
         // Filter out any messages older than user's last chat clear timestamp,
         // and messages this person deleted "for me".
         const clearedAt = parseInt(localStorage.getItem('hmbs_cleared_' + profileId) || '0', 10);
-        const validRemoteMsgs = remoteMsgs.filter(m => (m.timestamp || 0) > clearedAt && !m.hiddenForMe && !isMessageHiddenForMe(m));
+        const validRemoteMsgs = remoteMsgs.filter(m => ((m.pending && m.sender === 'me') || (m.timestamp || 0) > clearedAt) && !m.hiddenForMe && !isMessageHiddenForMe(m));
 
         // Current cached conversation messages
         const currentMsgs = conversations[profileId]?.messages || [];
@@ -9101,7 +9105,6 @@ function openChat(profileId, { fromHistory = false } = {}) {
           currentMsgs.forEach(lm => {
             if (!lm || !lm.id || !String(lm.id).startsWith('local_')) return;
             if (matchedLocalIds.has(lm.id)) return;
-            if ((lm.timestamp || 0) <= clearedAt) return;
             // One that didn't send stays, with "Tap to retry", instead of quietly disappearing.
             const failedLately = Boolean(lm._uploadFailed || lm._failed) && Date.now() - (lm.timestamp || 0) < 7 * 24 * 60 * 60 * 1000;
             const isFresh = Boolean(lm._uploading) || failedLately || (Date.now() - (lm.timestamp || 0) < 60 * 1000);
@@ -9131,16 +9134,16 @@ function openChat(profileId, { fromHistory = false } = {}) {
         const newLastTime = newMsgs.length > 0 ? (newMsgs[newMsgs.length - 1].timestamp || 0) : 0;
         if (prevLastTime > 0 && newLastTime > prevLastTime) {
           sortMatchedUsersByLatest();
-          // What they were typing is here.
-          if (appState.isTypingVisible && newMsgs[newMsgs.length - 1].sender === 'them') removeTypingIndicator();
         }
+        // What they were typing is here.
+        if (appState.isTypingVisible && newLastTime > prevLastTime && newMsgs[newMsgs.length - 1].sender === 'them') removeTypingIndicator();
 
         renderChatThread();
         renderConversationList();
         renderChatsInbox();
         updateMatchesNotificationBadge();
         saveToStorage();
-      });
+      }, chatClearedAt(profileId));
     }
   };
 
@@ -9273,7 +9276,8 @@ function noteChatCleared(partnerId, atMs) {
   try { localStorage.setItem('hmbs_cleared_' + partnerId, String(atMs)); } catch (_) {}
   const c = conversations[partnerId];
   if (!c || !Array.isArray(c.messages)) return;
-  const kept = c.messages.filter(x => messageTimeMs(x) > atMs);
+  // One still waiting to be sent carries this phone's time, so it isn't compared.
+  const kept = c.messages.filter(x => String(x.id || '').startsWith('local_') || messageTimeMs(x) > atMs);
   if (kept.length === c.messages.length) return;
   c.messages = kept;
   if (isChatOnScreen(partnerId)) renderChatThread();
@@ -9293,16 +9297,11 @@ async function clearCurrentChatHistory() {
   if (okClear) {
     // Up to the newest message there is, not this phone's clock: a fast clock would hide new ones.
     const msgs = conversations[chatId]?.messages || [];
-    const newest = Math.max(0, ...msgs.map(messageTimeMs), Number((matchedUsers.find(u => u.id === chatId) || {}).lastUpdated) || 0);
+    const newest = Math.max(0, ...msgs.filter(x => !String(x.id || '').startsWith('local_')).map(messageTimeMs), Number((matchedUsers.find(u => u.id === chatId) || {}).lastUpdated) || 0);
     try { localStorage.setItem('hmbs_cleared_' + chatId, String(Math.max(chatClearedAt(chatId), newest || Date.now()))); } catch (_) {}
     if (conversations[chatId]) conversations[chatId].messages = [];
 
-    const uid = (typeof fbAuth !== 'undefined' && fbAuth?.currentUser?.uid) || '';
-    if (uid && typeof clearChatOnServer === 'function') {
-      clearChatOnServer(chatId, chatClearedAt(chatId)).then(ok => {
-        if (!ok) showToast('Cleared on this phone only. Try again when you’re online to clear it on your other devices.', 'error', 6000);
-      });
-    }
+    if (typeof saveChatCleared === 'function') saveChatCleared(chatId, chatClearedAt(chatId));
 
     renderChatThread();
     renderConversationList();
@@ -11106,6 +11105,7 @@ function startReplyToMessage(msgId) {
   const previewText = msg.viewOnce ? (msg.viewOnceKind === 'video' ? 'Video (view once)' : 'Photo (view once)') : msg.sticker ? 'Sticker' : msg.imageUrl ? 'Photo' : (msg.isVoice ? 'Voice note' : (msg.isCall ? (msg.callType === 'video' ? 'Video call' : 'Voice call') : (msg.text || '')));
 
   _replyingToState = {
+    chatId: appState.currentChatId,
     id: msgId,
     senderName,
     text: previewText,
@@ -11140,11 +11140,12 @@ function startReplyToMessage(msgId) {
 }
 
 // What the message being sent answers, ready to send with it (and the reply bar put away).
-// Text, voice notes and photos all use it.
-function takeReply() {
+// Text, voice notes and photos all use it. Words from one chat never go along to another.
+function takeReply(chatId) {
   if (!_replyingToState) return null;
-  const { id, senderName, text, imageUrl } = _replyingToState;
+  const { id, senderName, text, imageUrl, chatId: from } = _replyingToState;
   cancelReplyMessage();
+  if (from !== chatId) return null;
   return { id, senderName, text, imageUrl: imageUrl || '' };
 }
 
@@ -12551,7 +12552,7 @@ async function confirmMediaSend() {
   const partnerId = appState.currentChatId;
   if (viewOnce) { await sendViewOnceItems(queueSnapshot, partnerId); return; }
 
-  let replyTo = takeReply(); // the first one sent carries what it answers
+  let replyTo; // the first one sent carries what it answers
   for (const item of queueSnapshot) {
     const { file, isVideo } = item;
 
@@ -12561,6 +12562,7 @@ async function confirmMediaSend() {
     }
 
     if (!conversations[partnerId]) conversations[partnerId] = { messages: [] };
+    if (replyTo === undefined) replyTo = takeReply(partnerId);
 
     const localMsgId = (isVideo ? 'local_vid_' : 'local_img_') + Date.now() + Math.random();
     const localPreviewUrl = URL.createObjectURL(file);
@@ -15510,7 +15512,7 @@ function sendMessage() {
     conversations[appState.currentChatId] = { messages: [] };
   }
 
-  const replyPayload = takeReply();
+  const replyPayload = takeReply(appState.currentChatId);
 
   const localMsgId = 'local_' + Date.now() + '_' + Math.random().toString(36).substring(2, 8);
   const newMsgObj = {
@@ -16395,7 +16397,7 @@ async function sendVoiceNote() {
   const partnerId = _voiceRecChatId;
   if (!partnerId || appState.currentChatId !== partnerId) { cancelVoiceRecording(); return; }
   _voiceRecChatId = null;   // sent: it goes to partnerId even if they leave the chat right after
-  const replyTo = takeReply();
+  const replyTo = takeReply(partnerId);
   clearInterval(voiceRecTimerInterval);
   _stopLiveAudioVisualizer();
 
@@ -20240,7 +20242,7 @@ function likeStoryProfile() {
   const story = list[currentStoryIndex];
   if (!story || likeStoryProfile._busy) return;
 
-  sendStoryDirectMessage(story, '❤️');
+  if (sendStoryDirectMessage(story, '❤️') === false) return;
   if (!motionAllowed()) { closeStoryViewer(); return; }
   // Let the heart fill before the status closes.
   likeStoryProfile._busy = true;
@@ -20317,14 +20319,16 @@ function watchTyping(partnerId) {
   stopWatchingTyping();
   if (!uid || !partnerId || typeof listenToTyping !== 'function' || isSampleProfileId(partnerId) || lastSeenHidden()) return;
   const mine = _typingWatch = { partnerId, stop: null, last: undefined, timer: null };
-  mine.stop = listenToTyping([uid, partnerId].sort().join('_'), partnerId, (atMs) => {
-    if (_typingWatch !== mine) return;
+  mine.stop = listenToTyping([uid, partnerId].sort().join('_'), partnerId, (atMs, saved) => {
+    if (_typingWatch !== mine || saved) return;
     const first = mine.last === undefined;
     if (!first && atMs === mine.last) return; // our own typing changed, not theirs
     mine.last = atMs;
     // What was there before the chat opened may be old; what comes in while it's open is now.
     if (!atMs || Math.abs(Date.now() - atMs) > (first ? TYPING_SHOWN_MS : 60000)) return;
     if (!isChatOnScreen(partnerId)) return;
+    // Already sent: their newest message came after it (both are the server's times).
+    if ((conversations[partnerId]?.messages || []).some(x => x.sender === 'them' && messageTimeMs(x) >= atMs)) return;
     showTypingIndicator();
     clearTimeout(mine.timer);
     mine.timer = setTimeout(removeTypingIndicator, TYPING_SHOWN_MS);

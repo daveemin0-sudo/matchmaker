@@ -18,7 +18,7 @@ function typing() {
   const box = { appendChild: (el) => { dots = el; }, scrollHeight: 0, scrollTop: 0, clientHeight: 0 };
   const ctx = vm.createContext({ appState: { currentChatId: 'ben' }, _editingState: null, fbAuth: { currentUser: { uid: 'ada' } },
     Date: { now: () => t.now }, window: {}, isSampleProfileId: () => false, lastSeenHidden: () => Boolean(t.hidden), isChatOnScreen: () => t.onScreen,
-    getUserOnlineStatus: () => ({ isOnline: t.online, label: 'Last seen 5m ago' }), sendTyping: (id) => t.sent.push(id),
+    getUserOnlineStatus: () => ({ isOnline: t.online, label: 'Last seen 5m ago' }), sendTyping: (id) => t.sent.push(id), conversations: { ben: { messages: [] } }, messageTimeMs: (m) => m.timestamp,
     listenToTyping: (id, who, cb) => { t.watching = [id, who]; t.listener = cb; return () => { t.stopped++; }; },
     setTimeout: (f) => { t.timers.push(f); return t.timers.length; }, clearTimeout: (i) => { if (i) t.timers[i - 1] = null; },
     document: { createElement: () => ({ remove: () => { dots = null; } }), getElementById: (id) => ({ chatInput: t.input, chatMessages: box, chatPartnerStatus: status, typingIndicator: dots }[id] || null) } });
@@ -41,12 +41,16 @@ test('typing is told to them at most once in 6 seconds, only while they are here
 test('their dots show when they type, go by themselves, and an old note shows nothing', () => {
   const t = typing();
   t.ctx.watchTyping('ben'); assert.deepEqual(t.watching, ['ada_ben', 'ben']);
+  t.listener(t.now - 86400e3, true); t.listener(t.now - 45e3); assert.equal(t.dots(), false, 'this phone’s old copy, then one from 45 seconds ago');
   t.listener(t.now - 3600e3); assert.equal(t.dots(), false, 'typed an hour ago');
   t.listener(t.now - 3600e3); assert.equal(t.dots(), false);
   t.listener(t.now); assert.equal(t.dots(), true); assert.equal(t.status.textContent, 'typing…');
   t.ctx.paintChatPartnerStatus('ben'); assert.equal(t.status.textContent, 'typing…', 'an "Active now" update doesn’t wipe it');
   t.timers.at(-1)(); assert.equal(t.dots(), false); assert.equal(t.status.textContent, 'Active now');
   t.listener(t.now); assert.equal(t.dots(), false, 'the same note again (our own typing changed it)');
+  t.now += 7000; t.listener(t.now); assert.equal(t.dots(), true);
+  t.timers.at(-1)(); t.now += 7000; t.ctx.conversations.ben.messages.push({ sender: 'them', timestamp: t.now + 1 });
+  t.listener(t.now); assert.equal(t.dots(), false, 'what they typed has already arrived');
   t.now += 7000; t.listener(t.now); assert.equal(t.dots(), true);
   t.ctx.stopWatchingTyping(); assert.equal(t.dots(), false); assert.equal(t.stopped, 1);
   t.hidden = true; t.listener = null; t.ctx.watchTyping('ben'); assert.equal(t.listener, null, 'someone who hides when they’re active doesn’t see it either');
@@ -57,14 +61,13 @@ test('a match keeps the answers on their profile, so the first-message ideas are
   const ctx = vm.createContext({ noPhotoPlaceholder: () => 'none', window: {}, currentUser: {}, calculateCompatibility: () => ({ icebreakers: ['What do you like most about food?', 'Hi Ben, what made you smile today?'] }) });
   vm.runInContext(cfn('matchEntry') + fn('promptIcebreaker') + fn('chatEmptyStarters'), ctx);
   const prompts = [{ question: 'My simple pleasures', answer: 'Suya and rain' }];
-  const m = ctx.matchEntry('ben', { name: 'Ben', interests: ['Food'], prompts, intent: 'Dating' }, { lastUpdated: 5, clearedFor: { ada: 77, ben: 99 } }, 'ada');
-  assert.deepEqual(m.prompts, prompts); assert.equal(m.intent, 'Dating'); assert.equal(m.clearedAt, 77, 'only my own clearing');
+  const m = ctx.matchEntry('ben', { name: 'Ben', interests: ['Food'], prompts, intent: 'Dating' }, { lastUpdated: 5 });
+  assert.deepEqual(m.prompts, prompts); assert.equal(m.intent, 'Dating');
   const ideas = ctx.chatEmptyStarters(m);
   assert.equal(ideas[0], 'What is next on your list of simple pleasures?'); assert.equal(ideas.length, 3); assert.equal(new Set(ideas).size, 3);
   // A match already on this phone calls its interests "tags": they must not be wiped.
-  assert.deepEqual(ctx.matchEntry('ben', { name: 'Ben', tags: ['Food'] }, {}, 'ada').tags, ['Food']);
-  assert.equal(ctx.matchEntry('ben', { name: 'Ben' }, {}, 'ada').clearedAt, 0);
-  assert.equal(cfg.split('matchEntry(partnerId, data, matchData, currentUserId)').length, 3, 'both ways of loading matches use it');
+  assert.deepEqual(ctx.matchEntry('ben', { name: 'Ben', tags: ['Food'] }, {}).tags, ['Food']);
+  assert.equal(cfg.split('matchEntry(partnerId, data, matchData)').length, 4, 'both ways of loading matches use it');
 });
 
 test('a muted chat makes no pop-up in the app either', () => {
@@ -78,26 +81,30 @@ test('a muted chat makes no pop-up in the app either', () => {
 test('clear chat: kept on all my devices, never by this phone’s clock, and newer messages stay', async () => {
   const asked = []; let shown = 0, words = '';
   const ctx = vm.createContext({ localStorage: store(), window: {}, document: { getElementById: () => null }, appState: { currentChatId: 'ben' }, fbAuth: { currentUser: { uid: 'ada' } },
-    matchedUsers: [{ id: 'ben', name: 'Ben', lastUpdated: 2000 }], conversations: { ben: { messages: [{ timestamp: 1000 }, { timestamp: 2000 }] } },
-    confirmDialog: async (o) => { words = o.message; return true; }, clearChatOnServer: async (...a) => { asked.push(a); return true; }, showToast() {}, isChatOnScreen: () => true,
+    matchedUsers: [{ id: 'ben', name: 'Ben', lastUpdated: 2000 }], conversations: { ben: { messages: [{ id: 'a', timestamp: 1000 }, { id: 'b', timestamp: 2000 }, { id: 'local_1', timestamp: 9000 }] } },
+    confirmDialog: async (o) => { words = o.message; return true; }, saveChatCleared: (...a) => asked.push(a), showToast() {}, isChatOnScreen: () => true,
     renderChatThread: () => { shown++; }, renderConversationList() {}, renderChatsInbox() {}, saveToStorage() {} });
   vm.runInContext(['messageTimeMs', 'chatClearedAt', 'noteChatCleared', 'clearCurrentChatHistory'].map(fn).join(''), ctx);
   await ctx.clearCurrentChatHistory();
   assert.deepEqual(asked, [['ben', 2000]]); assert.equal(ctx.conversations.ben.messages.length, 0);
   assert.match(words, /Ben still has their copy, and the match stays\./);
-  // My other phone hears of it from the match.
-  ctx.localStorage.removeItem('hmbs_cleared_ben'); ctx.conversations.ben.messages = [{ timestamp: 1000 }, { timestamp: 2000 }, { timestamp: 2001 }];
-  ctx.noteChatCleared('ben', 2000); assert.deepEqual(ctx.conversations.ben.messages.map(m => m.timestamp), [2001]); assert.equal(ctx.chatClearedAt('ben'), 2000);
+  // My other phone hears of it from my account; the other person can't write there.
+  ctx.localStorage.removeItem('hmbs_cleared_ben'); ctx.conversations.ben.messages = [{ timestamp: 1000 }, { id: 'local_2', timestamp: 1500 }, { timestamp: 2000 }, { timestamp: 2001 }];
+  ctx.noteChatCleared('ben', 2000); assert.deepEqual(ctx.conversations.ben.messages.map(m => m.timestamp), [1500, 2001], 'one still waiting to be sent stays'); assert.equal(ctx.chatClearedAt('ben'), 2000);
   const before = shown; ctx.noteChatCleared('ben', 1500); ctx.noteChatCleared('ben', 0); assert.equal(ctx.chatClearedAt('ben'), 2000); assert.equal(shown, before);
+  assert.match(cfn('saveChatCleared'), /collection\('users'\)\.doc\(uid\)\.set\(\{ clearedChats: /);
+  assert.match(app, /\.clearedChats \|\| \{\}\)\.forEach/); assert.match(cfn('listenToRealtimeMessages'), /startAfter\(firebase\.firestore\.Timestamp\.fromMillis\(sinceMs\)\)/);
   assert.match(app, /\|\| \(msgTime <= chatClearedAt\(m\.id\)\);/, 'the chat’s last line doesn’t come back as a new message');
 });
 
 test('a reply quotes the message once, whether it is a text, a voice note or a photo; forwards say so on both phones', () => {
   const ctx = vm.createContext({ document: { getElementById: () => null } });
-  vm.runInContext('let _replyingToState = { id: "m1", senderName: "Ben", text: "Hey" };' + fn('takeReply') + fn('cancelReplyMessage'), ctx);
-  assert.deepEqual({ ...ctx.takeReply() }, { id: 'm1', senderName: 'Ben', text: 'Hey', imageUrl: '' });
-  assert.equal(ctx.takeReply(), null, 'the next message quotes nothing');
-  for (const f of ['sendMessage', 'sendVoiceNote', 'confirmMediaSend']) assert.match(fn(f), /takeReply\(\)/, f);
+  vm.runInContext('let _replyingToState = { chatId: "ben", id: "m1", senderName: "Ben", text: "Hey" };' + fn('takeReply') + fn('cancelReplyMessage') + 'function other() { _replyingToState = { chatId: "ben", id: "m1", text: "Private" }; return takeReply("cy"); }', ctx);
+  assert.deepEqual({ ...ctx.takeReply('ben') }, { id: 'm1', senderName: 'Ben', text: 'Hey', imageUrl: '' });
+  assert.equal(ctx.takeReply('ben'), null, 'the next message quotes nothing');
+  assert.equal(ctx.other(), null, 'words from one chat never go to another');
+  assert.match(fn('mapRemoteChatMessage'), /forwarded: m\.forwarded === true/);
+  for (const f of ['sendMessage', 'sendVoiceNote', 'confirmMediaSend']) assert.match(fn(f), /takeReply\(/, f);
   assert.match(fn('sendVoiceNote'), /finalRemoteUrl, '', replyTo,/);
   assert.match(fn('confirmMediaSend'), /newMsg\.replyTo \|\| null/);
   assert.match(fn('_forwardOneMessage'), /\{ forwarded: true/);

@@ -1155,7 +1155,7 @@ async function resolvePartnerProfile(partnerId, { fresh = false } = {}) {
 }
 
 // One match as the chat list and the chat use it: their profile, with the chat's latest line.
-function matchEntry(partnerId, data, matchData, myUid) {
+function matchEntry(partnerId, data, matchData) {
   const answers = {};
   for (const k of ['intent', 'occupation', 'education', 'workout', 'drinking', 'smoking', 'prompts', 'padi', 'profileAt']) {
     if (data[k]) answers[k] = data[k];
@@ -1173,8 +1173,6 @@ function matchEntry(partnerId, data, matchData, myUid) {
     lastMessage: matchData.lastMessage || '',
     lastSender: matchData.lastSender || '',
     lastUpdated: matchData.lastUpdated?.toMillis ? matchData.lastUpdated.toMillis() : (matchData.createdAt?.toMillis ? matchData.createdAt.toMillis() : Date.now()),
-    // "Clear chat" on any of my devices: what came before it stays away here too.
-    clearedAt: Number((matchData.clearedFor || {})[myUid]) || 0,
     isRealUser: true
   };
 }
@@ -1209,7 +1207,7 @@ function listenToUserMatches(callback) {
           const presCached = typeof _presenceCache !== 'undefined' ? _presenceCache[partnerId] : null;
 
           return {
-            ...matchEntry(partnerId, data, matchData, currentUserId),
+            ...matchEntry(partnerId, data, matchData),
             isOnline: Boolean(presCached?.isOnline),
             lastSeen: presCached?.lastSeen || 0
           };
@@ -1281,7 +1279,7 @@ async function fetchUserMatchesDirectly() {
       const partnerId = matchData.users?.find(id => id !== currentUserId);
       const data = await resolvePartnerProfile(partnerId);
       if (!data) return null;
-      return matchEntry(partnerId, data, matchData, currentUserId);
+      return matchEntry(partnerId, data, matchData);
     });
 
     const results = await Promise.all(profilePromises);
@@ -1298,11 +1296,14 @@ async function fetchUserMatchesDirectly() {
 // REALTIME MESSAGING
 // ----------------------------------------------------------
 
-function listenToRealtimeMessages(matchId, callback) {
+// sinceMs: this person cleared the chat then, so what came before isn't downloaded.
+function listenToRealtimeMessages(matchId, callback, sinceMs = 0) {
   if (!fbDb) return null;
   try {
-    return fbDb.collection('matches').doc(matchId).collection('messages')
-      .orderBy('timestamp', 'asc')
+    let messages = fbDb.collection('matches').doc(matchId).collection('messages')
+      .orderBy('timestamp', 'asc');
+    if (sinceMs > 0) messages = messages.startAfter(firebase.firestore.Timestamp.fromMillis(sinceMs));
+    return messages
       .onSnapshot({ includeMetadataChanges: true }, snapshot => {
         // _pending: still only on this phone (offline or sending), shown with a clock.
         const msgs = snapshot.docs
@@ -1456,11 +1457,11 @@ window.deleteRealtimeMessage = deleteRealtimeMessage;
 
 // Clear / delete / unmatch run on the backend: the rules don't let a client delete the match
 // or the other person's messages, so doing it here silently failed and the chat came back.
-async function endMatchOnServer(partnerId, action, more = {}) {
+async function endMatchOnServer(partnerId, action) {
   if (!fbAuth?.currentUser || !partnerId) return false;
   try {
     const headers = await getBackendAuthHeaders();
-    const res = await fetch(BACKEND_URL + '/matches/end', { method: 'POST', headers, body: JSON.stringify({ partnerId, action, ...more }) });
+    const res = await fetch(BACKEND_URL + '/matches/end', { method: 'POST', headers, body: JSON.stringify({ partnerId, action }) });
     return res.ok;
   } catch (err) {
     console.warn('endMatchOnServer failed:', err.message);
@@ -1469,11 +1470,15 @@ async function endMatchOnServer(partnerId, action, more = {}) {
 }
 window.endMatchOnServer = endMatchOnServer;
 
-// "Clear chat", for me only: upTo is the time of the newest message I was looking at.
-function clearChatOnServer(partnerId, upTo) {
-  return endMatchOnServer(partnerId, 'clear', { upTo });
+// "Clear chat", for me only. Kept on my own account, which only I can write, so the other person
+// can't clear or hide anything in my copy. Saved on the phone first and sent when there is network.
+function saveChatCleared(partnerId, upTo) {
+  const uid = fbAuth?.currentUser?.uid;
+  if (!fbDb || !uid || !partnerId || !(upTo > 0)) return;
+  fbDb.collection('users').doc(uid).set({ clearedChats: { [partnerId]: upTo } }, { merge: true })
+    .catch(err => console.warn('Could not save "clear chat":', err.message));
 }
-window.clearChatOnServer = clearChatOnServer;
+window.saveChatCleared = saveChatCleared;
 
 // "Delete for everyone", like WhatsApp: the message stays for both people as
 // "This message was deleted", with its words, media, quote and reactions wiped.
@@ -3099,13 +3104,14 @@ function sendTyping(matchId) {
 }
 window.sendTyping = sendTyping;
 
-// callback(ms): when the other person last typed, 0 if never. Returns the way to stop.
+// callback(ms, saved): when the other person last typed, 0 if never; saved: this phone's own copy,
+// before the server has answered. Returns the way to stop.
 function listenToTyping(matchId, partnerUid, callback) {
   if (!fbDb || !matchId || !partnerUid) return null;
   return fbDb.collection('matches').doc(matchId).collection('meta').doc('typing')
     .onSnapshot((snap) => {
       const at = snap.exists ? (snap.data() || {})[partnerUid] : null;
-      callback(at && typeof at.toMillis === 'function' ? at.toMillis() : 0);
+      callback(at && typeof at.toMillis === 'function' ? at.toMillis() : 0, snap.metadata?.fromCache === true);
     }, () => {});
 }
 window.listenToTyping = listenToTyping;
