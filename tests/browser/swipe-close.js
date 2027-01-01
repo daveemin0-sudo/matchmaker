@@ -125,6 +125,16 @@ async function main() {
       await p.run((s) => { const e = document.querySelector(s); if (s === '#incomingCallPrompt') e.remove(); else if (e._close) e._close(); else if (e.id === 'confirmDialog' || e.id === 'viewOnceViewer') { dialogClosed(e); e.remove(); } else { e.style.display = 'none'; dialogClosed(e); } }, sel); await sleep(100);
     }
 
+    // The page zooms in a browser and not as an app; a profile photo zooms under two fingers either way
+    const scale = () => p.run(() => Math.round(window.visualViewport.scale * 100) / 100);
+    const spread = async (y = 420) => { await p.touch('touchStart', [150, y], [210, y]); for (let i = 1; i <= 10; i++) { await p.touch('touchMove', [150 - i * 9, y], [210 + i * 9, y]); await sleep(16); } };
+    await p.run(() => { document.documentElement.classList.add('is-app'); switchTab('profile'); }); await sleep(500);
+    await spread(); await p.touch('touchEnd'); await sleep(300); is('opened as an app, two fingers don’t zoom the page', await scale(), 1);
+    await open('openProfilePhotos(PROFILES_DATA[0].id, 0)'); await sleep(600);
+    await spread(); const big = await p.run(() => { const i = document.querySelector('#photoViewer .pv-slide img'); return i.getBoundingClientRect().width / i.offsetWidth > 2; });
+    await p.touch('touchEnd'); await sleep(400); is('a profile photo does, and goes back', [big, await p.run(() => document.querySelector('#photoViewer .pv-slide img').style.transform), await scale()], [true, '', 1]);
+    await p.run(() => { closePhotoViewer(); document.documentElement.classList.remove('is-app'); }); await sleep(200);
+
     // Lists, sliders and typing inside
     await p.tab('discovery');
     await open('openProfileDetailSheet(PROFILES_DATA[1].id)'); await sleep(500);

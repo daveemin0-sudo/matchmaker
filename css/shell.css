@@ -60,7 +60,7 @@ body { height: 100dvh; }
 .screen.tab-coming, .screen.tab-leaving { will-change: transform; }
 @media (max-width: 899px) {
   .app-header, .bottom-nav, #discoveryScreen, #gistScreen > .gist, .inbox, .matches-workspace,
-  #profileScreen, #profileScreen > .acct { touch-action: pan-y pinch-zoom; }
+  #profileScreen, #profileScreen > .acct { touch-action: pan-y pinch-zoom; } html.is-app #profileScreen, html.is-app #profileScreen > .acct { touch-action: pan-y; }
 }
 
 .is-hidden { display: none !important; }

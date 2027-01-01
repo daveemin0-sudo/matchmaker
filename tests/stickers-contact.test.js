@@ -185,6 +185,21 @@ test('the website lets people pinch to zoom; double-tap zoom stays off', () => {
   assert.match(read('android/app/src/main/java/com/hookmebysam/app/MainActivity.java'), /ws\.setSupportZoom\(false\);/);
 });
 
+test('opened as an app the page doesn’t zoom; in a browser it does; photos zoom either way', () => {
+  const code = html.match(/<script>\s*(\/\/ Opened as an app[\s\S]*?)<\/script>/)[1];
+  const opened = ({ native = false, mode = 'browser', ios } = {}) => {
+    const tag = { content: 'width=device-width', getAttribute() { return this.content; }, setAttribute(_, v) { this.content = v; } }, cls = new Set(), heard = [];
+    new Function('window', 'navigator', 'document', code)({ Capacitor: native ? { isNativePlatform: () => true } : undefined, matchMedia: q => ({ matches: q === `(display-mode: ${mode})` }) }, { standalone: ios },
+      { documentElement: { classList: cls }, querySelector: () => tag, addEventListener: (t) => heard.push(t) });
+    return [cls.has('is-app'), /user-scalable=no/.test(tag.content), heard.includes('gesturestart')];
+  };
+  assert.deepEqual(opened(), [false, false, false], 'an ordinary browser');
+  for (const as of [{ native: true }, { mode: 'standalone' }, { mode: 'fullscreen' }, { ios: true }]) assert.deepEqual(opened(as), [true, true, true], JSON.stringify(as));
+  assert.match(read('css/base.css'), /html \{ touch-action: manipulation;[^\n]*\nhtml\.is-app, html\.is-app body \{ touch-action: pan-x pan-y; \}/);
+  for (const f of fs.readdirSync(path.join(__dirname, '../css'))) for (const l of read('css/' + f).split('\n')) if (/touch-action:[^;]*pinch-zoom/.test(l)) assert.match(l, /html\.is-app/, f);
+  assert.match(read('profile-view.js'), /track\.addEventListener\('touchmove'[\s\S]{0,200}apart\(e\.touches\) \/ pinch\.d/); assert.match(src, /pinch\.s \* dist\(e\.touches\) \/ pinch\.d/);
+});
+
 test('Back closes the top-most open dialog, and every built dialog registers for it', () => {
   assert.match(src, /function closeAnyOpenModal\(\) \{\n  \/\/ Back closes the top-most open dialog first/);
   assert.match(src, /if \(!shown \|\| typeof top\.close !== 'function'\) \{ _dialogStack\.pop\(\); continue; \}/, 'a dialog hidden without telling us is skipped');
