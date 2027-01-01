@@ -776,7 +776,7 @@ function listenToAuthChanges() {
              // Keep local cache updated
              try {
                const cache = JSON.parse(localStorage.getItem('hmbs_profile_cache') || '{}');
-               cache[targetUser.email.toLowerCase()] = { ...targetUser, birthDate: undefined };
+               cache[targetUser.email.toLowerCase()] = { ...targetUser, birthDate: undefined, met: undefined };
                localStorage.setItem('hmbs_profile_cache', JSON.stringify(cache));
              } catch (_) {}
 

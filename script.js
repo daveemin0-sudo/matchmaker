@@ -1558,7 +1558,7 @@ function saveToStorage() {
     if (currentUser && currentUser.email && currentUser.name && !currentUser.name.includes('@')) {
       try {
         const pCache = JSON.parse(localStorage.getItem('hmbs_profile_cache') || '{}');
-        pCache[currentUser.email.toLowerCase()] = { ...currentUser, birthDate: undefined }; // kept after signing out, so without it
+        pCache[currentUser.email.toLowerCase()] = { ...currentUser, birthDate: undefined, met: undefined }; // kept after signing out, so without these
         localStorage.setItem('hmbs_profile_cache', JSON.stringify(pCache));
       } catch (_) {}
     }
@@ -3524,7 +3524,7 @@ async function handleGoogleLoginSuccess(user, credential) {
     // Cache profile
     try {
       const cache = JSON.parse(localStorage.getItem('hmbs_profile_cache') || '{}');
-      cache[userEmail] = { ...currentUser, birthDate: undefined };
+      cache[userEmail] = { ...currentUser, birthDate: undefined, met: undefined };
       localStorage.setItem('hmbs_profile_cache', JSON.stringify(cache));
     } catch (_) {}
 
@@ -18974,13 +18974,13 @@ function openReportFromDetailSheet(profileId) {
 window.openReportFromDetailSheet = openReportFromDetailSheet;
 
 async function handleLogout(skipConfirm) {
-  if (skipConfirm !== true && !(await confirmDialog({ title: 'Sign out?', message: 'You’ll need to sign in again to use your account.', confirmLabel: 'Sign out' }))) return;
+  if (skipConfirm !== true && !(await confirmDialog({ title: 'Sign out?', message: `You’ll need to sign in again to use your account.${getDatePlan() ? ' While you’re signed out, we can’t ask if you’re safe after your date.' : ''}`, confirmLabel: 'Sign out' }))) return;
 
   // Back up profile data before clearing session so returning sign-ins are instant
   if (currentUser && currentUser.email && currentUser.name && !currentUser.name.includes('@')) {
     try {
       const pCache = JSON.parse(localStorage.getItem('hmbs_profile_cache') || '{}');
-      pCache[currentUser.email.toLowerCase()] = { ...currentUser, birthDate: undefined }; // kept after signing out, so without it
+      pCache[currentUser.email.toLowerCase()] = { ...currentUser, birthDate: undefined, met: undefined }; // kept after signing out, so without these
       localStorage.setItem('hmbs_profile_cache', JSON.stringify(pCache));
     } catch (_) {}
   }
@@ -21232,14 +21232,21 @@ function getDatePlan() {
   } catch (_) { return null; }
 }
 function _saveDatePlan(plan) {
-  const before = getDatePlan(), now = Date.now();
-  if (plan && !plan.id) plan.id = newLinkupId();
-  _tellDateServer(plan ? plan.id : before ? before.id || '' : '', plan ? plan.checkInAt : 0, now);
+  const before = getDatePlan();
+  if (plan) plan.id = _datePhoneId();
+  if (plan || before) _tellDateServer(_datePhoneId(), plan ? plan.checkInAt : 0, Date.now());
   try {
     if (plan) localStorage.setItem(_datePlanStoreKey(), JSON.stringify(plan));
     else localStorage.removeItem(_datePlanStoreKey());
   } catch (_) {}
   scheduleDateCheckIn();
+}
+// This phone, to the server: one plan at a time is on it, and its newest word counts.
+function _datePhoneId() {
+  const key = _dateSyncKey() + ':phone';
+  let id = '';
+  try { id = localStorage.getItem(key) || ''; if (!id) { id = newLinkupId(); localStorage.setItem(key, id); } } catch (_) {}
+  return id || 'phone';
 }
 // What the server still has to hear: { id, atMs, seq }, atMs 0 when they're home or it is off. Kept
 // until it has answered, through a closed app or no network. Only the newest counts.
@@ -21268,7 +21275,7 @@ function syncDateCheck() {
         _dateSyncWait = 0;
         const plan = getDatePlan();
         if (r.ok && say.atMs && plan && plan.id === say.id) { plan.serverAt = r.atMs; plan.devices = r.devices; localStorage.setItem(_datePlanStoreKey(), JSON.stringify(plan)); }
-        return { ok: r.ok === true, devices: Number(r.devices) || 0 };
+        return { ok: r.ok === true, atMs: Number(r.atMs) || 0, devices: Number(r.devices) || 0 };
       }
       _dateSyncWait = Math.min(Math.max(_dateSyncWait * 2, 20000), 300000);
       _dateSyncTimer = setTimeout(syncDateCheck, _dateSyncWait);
@@ -21289,6 +21296,16 @@ function dateCheckWords(plan) {
   if (reach === 'yes') return `We’ll ask if you’re safe on ${at}, even if the app is closed.`;
   if (reach === 'off') return `Notifications aren’t on, so we can only ask on ${at} if the app is open.`;
   return `We couldn’t reach our server, so for now we can only ask on ${at} if the app is open. We’ll keep trying.`;
+}
+// Said when they can see it: WhatsApp may be on top. Anything but a plain yes waits for an OK.
+function sayDateCheck(plan) {
+  if (!plan) return;
+  if (document.visibilityState === 'hidden') { document.addEventListener('visibilitychange', () => setTimeout(() => sayDateCheck(getDatePlan() || plan), 600), { once: true }); return; }
+  if (dateCheckReach(plan) === 'yes') showToast(dateCheckWords(plan), 'success', 6000);
+  else confirmDialog({ title: 'About your check-in', message: dateCheckWords(plan), confirmLabel: 'OK', cancelLabel: null });
+}
+function _clearDateNotices() {
+  if ('serviceWorker' in navigator) navigator.serviceWorker.ready.then(reg => reg.getNotifications({ tag: 'date_check' })).then(all => all.forEach(n => n.close())).catch(() => {});
 }
 function _getTrustedFriend() {
   try { return JSON.parse(localStorage.getItem('hmbs_trusted_friend') || 'null') || {}; } catch (_) { return {}; }
@@ -21395,7 +21412,7 @@ function openShareMyDate(targetProfileId, from = null) { // from: { place, start
       <select class="select" id="dateHours">
         ${[1, 2, 3, 4, 6].map(h => `<option value="${h}"${h === hours ? ' selected' : ''}>${h} hour${h > 1 ? 's' : ''}</option>`).join('')}
       </select>
-      <p class="field-hint">We’ll send a notification asking if you’re safe, and two more in the next half hour if you don’t answer. Your phone has to be on and online to get them.</p>
+      <p class="field-hint">We’ll send a notification asking if you’re safe, and two more in the next half hour if you don’t answer. Your phone has to be on and online to get them.${isNativeApp() ? ' They come with “Matches and likes” notifications, so keep those on.' : ''}</p>
       <p class="field-hint"><b>We don’t tell your friend or call for help.</b> Agree with your friend what to do if they don’t hear from you.</p>
       <p class="field-hint" id="dateReach" role="status"></p>
     </div>
@@ -21431,14 +21448,19 @@ function openShareMyDate(targetProfileId, from = null) { // from: { place, start
     const on = document.createElement('button');
     on.type = 'button'; on.className = 'btn btn-secondary btn-sm'; on.textContent = 'Turn on notifications';
     on.addEventListener('click', async () => {
-      if (await requestNotifPermission() === 'granted') { if (typeof initPushNotifications === 'function') await Promise.resolve(initPushNotifications()).catch(() => {}); el.textContent = 'Notifications are on.'; } else if (!openAppNotificationSettings()) showToast('Your browser is blocking notifications. Allow them for this site in its settings.', 'info', 6000);
+      if (await requestNotifPermission() === 'granted') { 
+        if (typeof initPushNotifications === 'function') await Promise.resolve(initPushNotifications()).catch(() => {});
+        el.textContent = 'Notifications are on.';
+        const p = getDatePlan(); // the check-in already running: how many phones it can reach has changed
+        if (same && p) { _saveDatePlan(p); await syncDateCheck(); Object.assign(same, getDatePlan() || {}); showReach(); }
+      } else if (!openAppNotificationSettings()) showToast('Your browser is blocking notifications. Allow them for this site in its settings.', 'info', 6000);
     });
     el.append(document.createElement('br'), on);
   };
   showReach();
   if (same && same.serverAt !== same.checkInAt) syncDateCheck().then(() => {
     const p = getDatePlan();
-    if (p && p.id === same.id) { Object.assign(same, { serverAt: p.serverAt, devices: p.devices }); showReach(); }
+    if (p && p.createdAt === same.createdAt) { Object.assign(same, { serverAt: p.serverAt, devices: p.devices }); showReach(); }
   });
 
   overlay.querySelector('#dateShareSend').addEventListener('click', async () => {
@@ -21451,6 +21473,7 @@ function openShareMyDate(targetProfileId, from = null) { // from: { place, start
     err.textContent = '';
     if (!place) { err.textContent = 'Add where you’re meeting.'; return; }
     if (!Number.isFinite(startAt)) { err.textContent = 'Pick a date and time.'; return; }
+    if (startAt > Date.now() + 60 * 86400000) { err.textContent = 'Pick a day in the next two months.'; return; }
     if (startAt < Date.now() - 6 * 3600000) { err.textContent = 'That time has already passed.'; return; }
     if (friendPhone && !normalizeFriendPhone(friendPhone)) { err.textContent = 'Check your friend’s number, e.g. 803 123 4567.'; return; }
     const next = {
@@ -21472,8 +21495,8 @@ function openShareMyDate(targetProfileId, from = null) { // from: { place, start
     close();
     await syncDateCheck();
     const now = getDatePlan();
-    if (now && now.id === next.id) showToast(dateCheckWords(now), dateCheckReach(now) === 'yes' ? 'success' : 'info', 7000);
-    else if (!now) showToast('This phone couldn’t save your check-in, so we can’t ask if you’re safe. Free up some space and try again.', 'error', 7000);
+    if (now && now.createdAt === next.createdAt) sayDateCheck(now);
+    else if (!now) showToast('This phone couldn’t save your check-in, so we can’t ask if you’re safe. Free up some space and try again.', 'error', 6000);
   });
   overlay.querySelector('#dateShareSafe')?.addEventListener('click', () => {
     close();
@@ -21484,7 +21507,8 @@ window.openShareMyDate = openShareMyDate;
 
 function markDateSafe() {
   const plan = getDatePlan();
-  _saveDatePlan(null);
+  if (plan) _saveDatePlan(null); else { _tellDateServer('', 0, Date.now()); syncDateCheck(); } // made on another phone
+  _clearDateNotices();
   closeSheetDialog('dateCheckInModal');
   if (plan && (plan.friendPhone || plan.friendName)) {
     confirmDialog({
@@ -21501,11 +21525,13 @@ window.markDateSafe = markDateSafe;
 function extendDateCheckIn(hours) {
   const plan = getDatePlan(), at = Date.now() + (hours || 1) * 3600000;
   closeSheetDialog('dateCheckInModal');
+  _clearDateNotices();
   // No plan on this phone: it was made on another one, and only the time is moved.
-  if (plan) { plan.checkInAt = at; _saveDatePlan(plan); } else { _tellDateServer('', at, Date.now()); }
+  if (plan) { plan.checkInAt = at; _saveDatePlan(plan); } else _tellDateServer('', at, Date.now());
   syncDateCheck().then(r => {
-    const p = plan ? getDatePlan() : { checkInAt: at, serverAt: r && r.ok ? at : 0, devices: r ? r.devices : 0 };
-    if (p) showToast(dateCheckWords(p), 'info', 6000);
+    if (plan) sayDateCheck(getDatePlan());
+    else if (r && r.atMs) sayDateCheck({ checkInAt: at, serverAt: r.atMs, devices: r.devices });
+    else showToast(r && r.ok ? 'No check-in is running.' : 'That didn’t reach our server yet. We’ll send it when you’re online.', 'info', 6000);
   });
 }
 window.extendDateCheckIn = extendDateCheckIn;
@@ -21534,6 +21560,8 @@ window.sendDateHelp = sendDateHelp;
 
 function showDateCheckIn(fromPush = false) { // fromPush: the plan may be on their other phone
   const plan = getDatePlan() || (fromPush ? {} : null);
+  // A notification left over from the last date, with the next one planned: nothing to answer yet.
+  if (fromPush && plan && plan.startAt > Date.now()) { _clearDateNotices(); sayDateCheck(plan); return; }
   if (!plan || document.getElementById('dateCheckInModal')) return;
   const who = plan.partnerName || 'your date';
   openSheetDialog({

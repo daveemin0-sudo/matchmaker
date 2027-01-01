@@ -46,7 +46,7 @@ function askIfMet() {
   const to = appState.currentChatId, me = myMemberId();
   if (appState.currentScreen !== 'chat' || !to || _metAnswers.uid !== me || document.hidden) return;
   // Never over another sheet or a call, or while they are writing.
-  if (document.querySelector('.sheet-overlay.open') || [...document.querySelectorAll('.call-overlay')].some(o => o.style.display !== 'none') || /^(INPUT|TEXTAREA)$/.test(document.activeElement?.tagName || '') || document.activeElement?.isContentEditable) return;
+  if (appState.isRecording || document.querySelector('.sheet-overlay.open, .modal-overlay.active') || [...document.querySelectorAll('.call-overlay, #mediaSendPreview')].some(o => o.style.display !== 'none') || /^(INPUT|TEXTAREA)$/.test(document.activeElement?.tagName || '') || document.activeElement?.isContentEditable) return;
   const msg = ((conversations[to] && conversations[to].messages) || []).filter(m => m.linkup && m.linkup.state === 'open' && m.linkup.in.length > 1 && !m.deleted
     && Date.now() >= metAskAt(m.linkup.atMs) && Date.now() < metAskAt(m.linkup.atMs) + MET_DAYS * 86400000 && !metAnswer(String(m.firestoreId || m.id))).pop();
   if (!msg) return;

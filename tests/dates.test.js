@@ -25,7 +25,7 @@ function server() { // another one each time it "restarts": nothing but the data
   return s;
 }
 const ok = async () => ({ devices: 1, sent: 1 });
-const check = (uid = 'ada') => store.get('date_checks/' + uid);
+const check = (uid = 'ada', id = uid === 'ada' ? 'a1' : 'b1') => store.get(`date_checks/${uid}_${id}`);
 test.beforeEach(() => { h.reset(); clock = Date.UTC(2027, 0, 2, 21); sent = []; push = ok; });
 
 test('asked at its time and twice more in half an hour, then never again', async () => {
@@ -44,7 +44,7 @@ test('asked at its time and twice more in half an hour, then never again', async
 
 test('only the time is kept: no place, name or friend', async () => {
   await server().say('ada', { id: 'a1', atMs: clock + HOUR, seq: 1, place: 'Cafe Neo', partnerName: 'Tolu', friendPhone: '0803' });
-  assert.deepEqual(Object.keys(check()).sort(), ['asks', 'atMs', 'dueAtMs', 'fails', 'id', 'seq']);
+  assert.deepEqual(Object.keys(check()).sort(), ['asks', 'atMs', 'dueAtMs', 'fails', 'id', 'seq', 'uid']);
 });
 
 test('"I’m safe" stops it, and a late copy of the plan can’t start it again', async () => {
@@ -57,15 +57,28 @@ test('"I’m safe" stops it, and a late copy of the plan can’t start it again'
   clock = T + 2 * DAY; await s.sweep(); assert.equal(check(), undefined);
 });
 
-test('a newer time wins over an older one; an answer about another plan changes nothing', async () => {
+test('a phone’s newest word wins, and two phones with a plan each are both asked', async () => {
   const s = server(), T = clock + HOUR;
   await s.say('ada', { id: 'a1', atMs: T + HOUR, seq: 2 });
   assert.equal((await s.say('ada', { id: 'a1', atMs: T, seq: 1 })).atMs, T + HOUR);
-  await s.say('ada', { id: 'old', atMs: 0, seq: 9 }); assert.equal(check().atMs, T + HOUR);
-  await s.say('ada', { id: 'b2', atMs: T, seq: 3 }); assert.equal(check().atMs, T, 'a new plan replaces it');
-  await s.say('ada', { id: '', atMs: T + 3 * HOUR, seq: 4 }); assert.equal(check().id, 'b2'); assert.equal(check().atMs, T + 3 * HOUR, 'moved from another phone');
-  await s.say('ada', { id: '', atMs: 0, seq: 5 }); assert.ok(check().doneAtMs);
-  await s.say('ben', { id: '', atMs: 0, seq: 5 }); assert.equal(check('ben'), undefined);
+  await s.say('ada', { id: 'a2', atMs: T, seq: 9 }); await s.say('ada', { id: 'a3', atMs: 0, seq: 9 });
+  clock = T; await s.sweep(); assert.equal(sent.length, 1); await s.say('ada', { id: 'a2', atMs: 0, seq: 10 });
+  clock = T + HOUR; await s.sweep(); assert.equal(sent.length, 2, 'the other phone’s plan is still on');
+});
+
+test('answered on a phone without the plan: it is about what was asked then, never a later plan', async () => {
+  const s = server(), T = clock + HOUR;
+  await s.say('ada', { id: 'a1', atMs: T, seq: clock }); await s.say('ada', { id: 'a2', atMs: T + DAY, seq: clock }); clock = T; await s.sweep();
+  assert.equal((await s.say('ada', { id: '', atMs: T + HOUR, seq: T + MIN })).atMs, T + HOUR); assert.equal(check().atMs, T + HOUR); assert.equal(check('ada', 'a2').atMs, T + DAY);
+  clock = T + HOUR; await s.sweep(); await s.say('ada', { id: '', atMs: 0, seq: clock }); assert.ok(check().doneAtMs); assert.equal(check('ada', 'a2').doneAtMs, undefined);
+  // Said with no network after that date, and heard only when the next one is planned.
+  await s.say('ada', { id: 'a1', atMs: T + 2 * DAY, seq: clock + 5 }); await s.say('ada', { id: '', atMs: 0, seq: clock + MIN }); assert.equal(check().doneAtMs, undefined); assert.equal(check().atMs, T + 2 * DAY);
+  assert.equal((await s.say('ben', { id: '', atMs: clock + HOUR, seq: clock })).atMs, 0);
+});
+
+test('a phone moves its own plan after another one did, whatever the other phone’s clock says', async () => {
+  const s = server(), T = clock + HOUR; await s.say('ada', { id: 'a1', atMs: T, seq: clock }); clock = T; await s.sweep();
+  await s.say('ada', { id: '', atMs: T + HOUR, seq: clock + 9 * MIN }); assert.equal((await s.say('ada', { id: 'a1', atMs: T + 2 * HOUR, seq: clock + MIN })).atMs, T + 2 * HOUR);
 });
 
 test('"still out" starts the asking over at the new time', async () => {
@@ -190,11 +203,12 @@ function phone({ perm = 'granted', answer } = {}) {
   const kept = new Map(), said = [], toasts = [], box = {
     localStorage: { getItem: k => (kept.has(k) ? kept.get(k) : null), setItem: (k, v) => kept.set(k, String(v)), removeItem: k => kept.delete(k) },
     fbAuth: { currentUser: { uid: 'ada' } }, currentUser: {}, notifPermission: () => perm, newLinkupId: (() => { let i = 0; return () => 'id' + ++i; })(),
-    gistRequest: async (m, p, b) => { said.push(b); return answer(b); }, showToast: t => toasts.push(t), closeSheetDialog() {}, showDateCheckIn() { box.shown = (box.shown || 0) + 1; }, confirmDialog: async () => false,
-    setTimeout: (f, ms) => { if (ms === 15000) return 0; box.timer = f; return 1; }, clearTimeout() {}, Date, Math, Number, JSON, Promise, String, console
+    document: { visibilityState: 'visible', addEventListener: (t, f) => { box.back = f; } }, navigator: {}, asked: [],
+    gistRequest: async (m, p, b) => { said.push(b); return answer(b); }, showToast: t => toasts.push(t), closeSheetDialog() {}, showDateCheckIn() { box.shown = (box.shown || 0) + 1; }, confirmDialog: async (o) => { box.asked.push(o.message); return false; },
+    setTimeout: (f, ms) => { if (ms === 15000) return 0; if (ms === 600) { f(); return 0; } box.timer = f; return 1; }, clearTimeout() {}, Date, Math, Number, JSON, Promise, String, console
   };
   vm.createContext(box);
-  vm.runInContext([line(/var DATE_PLAN_KEY = .*/), line(/var _datePlanTimer = .*/), line(/var _dateSync = .*/), ...['_datePlanStoreKey', 'getDatePlan', '_saveDatePlan', '_dateSyncKey', '_readDateSync', '_tellDateServer', 'syncDateCheck', 'dateCheckReach', 'dateCheckWords', '_fmtDateTime', 'markDateSafe', 'extendDateCheckIn', 'scheduleDateCheckIn'].map(fn)].join('\n'), box);
+  vm.runInContext([line(/var DATE_PLAN_KEY = .*/), line(/var _datePlanTimer = .*/), line(/var _dateSync = .*/), ...['_datePlanStoreKey', 'getDatePlan', '_saveDatePlan', '_dateSyncKey', '_datePhoneId', '_readDateSync', 'sayDateCheck', '_clearDateNotices', '_tellDateServer', 'syncDateCheck', 'dateCheckReach', 'dateCheckWords', '_fmtDateTime', 'markDateSafe', 'extendDateCheckIn', 'scheduleDateCheckIn'].map(fn)].join('\n'), box);
   return { box, kept, said, toasts, run: (c) => vm.runInContext(c, box), rest: () => new Promise(r => setTimeout(r, 10)) };
 }
 const yes = async (b) => ({ ok: true, status: 200, atMs: b.atMs, devices: 1 });
@@ -217,6 +231,18 @@ test('no network: it says so, keeps the newest word, and says it when it can', a
   up = true; p.said.length = 0; await p.run('syncDateCheck()'); await p.rest();
   assert.equal(p.said.length, 1); assert.equal(p.said[0].atMs, 0, 'only "safe" is left to say'); assert.equal(p.said[0].id, 'id1');
   assert.equal(p.kept.has('hmbs_date_sync:ada'), false);
+});
+
+test('the result is said when they are back from WhatsApp, and a bad one waits for an OK', async () => {
+  const p = phone({ answer: async () => { throw new Error('offline'); } }); p.run(PLAN(HOUR)); await p.rest();
+  p.box.document.visibilityState = 'hidden'; p.run('sayDateCheck(getDatePlan())'); assert.equal(p.box.asked.length, 0);
+  p.box.document.visibilityState = 'visible'; p.box.back(); assert.match(p.box.asked[0], /couldn’t reach our server/);
+});
+
+test('a notification left from the last date never answers for the next one', async () => {
+  const p = phone({ answer: yes }); delete p.box.showDateCheckIn; p.box.openSheetDialog = () => { p.box.sheets = (p.box.sheets || 0) + 1; }; p.box.document.getElementById = () => null;
+  p.run(fn('showDateCheckIn')); p.run(PLAN(6 * HOUR)); await p.rest(); p.run('showDateCheckIn(true)'); assert.equal(p.box.sheets, undefined); assert.match(p.toasts[0], /We’ll ask if you’re safe on/);
+  p.run(`_saveDatePlan({ place: 'Yaba', startAt: ${Date.now() - HOUR}, checkInAt: ${Date.now() + HOUR} })`); p.run('showDateCheckIn(true)'); assert.equal(p.box.sheets, 1, 'during the date they can answer early');
 });
 
 test('changed while the first was on its way: the newer one is said last', async () => {

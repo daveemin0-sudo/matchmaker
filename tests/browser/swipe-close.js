@@ -25,7 +25,7 @@ const CLOSES = {
   'report or block': ["openChat(PROFILES_DATA[0].id); reportUser()", '#reportModalOverlay'],
   'safety centre': ['openSafetyToolkit()', '#safetyToolkitModal'],
   'share my date': ['openShareMyDate(PROFILES_DATA[0].id)', '#dateShareModal'],
-  'did you meet?': ["document.activeElement?.blur(); const id = PROFILES_DATA[0].id, at = Date.now() - 2 * 86400000; openChat(id); conversations[id].messages = [{ id: 'linkup_' + Date.now(), sender: 'me', text: 'x', timestamp: at, linkup: { what: 'Suya', place: 'Yaba', atMs: at, in: [myMemberId(), id], state: 'open', by: id, offBy: '' } }]; setMetAnswers(myMemberId(), {})", '#metSheet'],
+  'did you meet?': ["document.activeElement?.blur(); const id = PROFILES_DATA[0].id, at = Date.now() - 2 * 86400000; openChat(id); conversations[id] = conversations[id] || { messages: [] }; conversations[id].messages = [{ id: 'linkup_' + Date.now(), sender: 'me', text: 'x', timestamp: at, linkup: { what: 'Suya', place: 'Yaba', atMs: at, in: [myMemberId(), id], state: 'open', by: id, offBy: '' } }]; setMetAnswers(myMemberId(), {})", '#metSheet'],
   'blocked people': ['openBlockedUsersModal()', '#blockedUsersModalOverlay'],
   'filters': ['openDiscoveryFilterModal()', '#discoveryFilterModal'],
   'a full profile': ['openProfileDetailSheet(PROFILES_DATA[1].id)', '#profileDetailModal'],
