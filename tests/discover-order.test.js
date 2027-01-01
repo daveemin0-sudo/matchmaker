@@ -118,7 +118,7 @@ const pick = (name) => { const at = js.search(new RegExp(`(?:async )?function ${
 test('a load that fails keeps the people already on Discover; a real empty answer clears them', async () => {
   let why = {}, fresh = [], applied = 0;
   const ctx = vm.createContext({ window: { _masterDiscoveryPool: [{ id: 'a' }, { id: 'b' }] }, profileStack: [{ id: 'a' }, { id: 'b' }], fbAuth: { currentUser: {} }, _discoveryLoading: null, _discoveryAgain: false,
-    isRealUserLoggedIn: () => true, keepKnownDistances: (x) => x, applyDiscoveryFilters: () => { applied++; }, Date });
+    isRealUserLoggedIn: () => true, shareAgeRange() {}, keepKnownDistances: (x) => x, applyDiscoveryFilters: () => { applied++; }, Date });
   ctx.fetchRealUsersFromFirestore = async () => { ctx.window._discoveryWhy = why; return fresh; };
   vm.runInContext(pick('loadProfilesForDiscovery') + '\nthis.load = loadProfilesForDiscovery;', ctx);
   why = { failed: 'offline' }; await ctx.load();

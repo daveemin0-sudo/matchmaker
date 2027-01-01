@@ -984,7 +984,7 @@ function saveDiscoveryCache() {
       const web = (u) => typeof u === 'string' && /^https:\/\//.test(u);
       const keep = (profileStack || []).filter(p => p && p.id && !DUMMY_USER_IDS.includes(p.id)).slice(0, DISCOVERY_CACHE_MAX).map(p => {
         const out = {};
-        ['id', 'name', 'displayName', 'age', 'gender', 'city', 'bio', 'intent', 'isVerified', 'isRealUser', 'distance', 'distanceKm', 'distanceApprox', 'beyondLimit', 'job', 'education', 'height', 'zodiac', 'lastActive'].forEach(k => { if (p[k] !== undefined && typeof p[k] !== 'object') out[k] = typeof p[k] === 'string' ? p[k].slice(0, 600) : p[k]; });
+        ['id', 'name', 'displayName', 'age', 'gender', 'city', 'bio', 'intent', 'isVerified', 'isRealUser', 'distance', 'distanceKm', 'distanceApprox', 'beyondLimit', 'job', 'occupation', 'education', 'workout', 'drinking', 'smoking', 'height', 'languages', 'children', 'familyPlans', 'zodiac', 'lastActive'].forEach(k => { if (p[k] !== undefined && typeof p[k] !== 'object') out[k] = typeof p[k] === 'string' ? p[k].slice(0, 600) : p[k]; });
         if (Array.isArray(p.tags)) out.tags = p.tags.slice(0, 12);
         if (Array.isArray(p.interests)) out.interests = p.interests.slice(0, 12);
         out.image = web(p.image) ? p.image : '';
@@ -1013,7 +1013,33 @@ window.restoreDiscoveryCache = restoreDiscoveryCache;
 
 let _discoveryLoading = null;
 let _discoveryAgain = false;
+// The ages they asked to meet, kept with the account so Discover can put them lower for people
+// outside that range. Sent once when it changes; the range everyone starts with isn't a choice.
+function shareAgeRange() {
+  const uid = (typeof fbAuth !== 'undefined' && fbAuth?.currentUser?.uid) || '';
+  const min = Number(settings.minAge) || DISCOVERY_DEFAULTS.minAge, max = Number(settings.maxAge) || DISCOVERY_DEFAULTS.maxAge;
+  if (!uid || typeof fbDb === 'undefined' || !fbDb) return;
+  const now = `${uid}|${min}-${max}`, usual = min === DISCOVERY_DEFAULTS.minAge && max === DISCOVERY_DEFAULTS.maxAge;
+  let sent = null;
+  try { sent = localStorage.getItem('hmbs_ages_sent'); } catch (_) { return; }
+  if (sent === now || (usual && !String(sent || '').startsWith(uid + '|'))) return;
+  fbDb.collection('users').doc(uid).set({ ageWants: usual ? null : { min, max } }, { merge: true })
+    .then(() => { try { localStorage.setItem('hmbs_ages_sent', now); } catch (_) {} }).catch(() => {});
+}
+// The account's range on this phone. One changed here and not sent yet is newer, so it stays.
+function takeAgeRange(uid, account) {
+  const D = DISCOVERY_DEFAULTS, a = account?.ageWants, has = Number(a?.min) >= 18 && Number(a?.max) >= Number(a?.min);
+  if (a === undefined || (a && !has)) return;
+  let sent = '';
+  try { sent = localStorage.getItem('hmbs_ages_sent') || ''; } catch (_) { return; }
+  if (sent.startsWith(uid + '|') && sent !== `${uid}|${settings.minAge}-${settings.maxAge}`) return;
+  settings.minAge = has ? a.min : D.minAge;
+  settings.maxAge = has ? a.max : D.maxAge;
+  try { localStorage.setItem('hmbs_ages_sent', `${uid}|${settings.minAge}-${settings.maxAge}`); } catch (_) {}
+}
+window.takeAgeRange = takeAgeRange;
 async function loadProfilesForDiscovery() {
+  if (isRealUserLoggedIn()) shareAgeRange();
   if (isRealUserLoggedIn()) {
     // REAL LOGGED IN USER: ONLY fetch from Firestore, never fall back to dummy AI users
     if (typeof fetchRealUsersFromFirestore !== 'function' || typeof fbAuth === 'undefined' || !fbAuth?.currentUser) {
@@ -1230,6 +1256,12 @@ async function purgeUserScopedData() {
     if (preservedSignup) Object.assign(currentUser, preservedSignup);
   }
   window.currentUser = currentUser || {};
+  // The ages someone asked to meet go with their account, not to whoever signs in next.
+  try {
+    Object.assign(settings, { minAge: DISCOVERY_DEFAULTS.minAge, maxAge: DISCOVERY_DEFAULTS.maxAge });
+    localStorage.setItem('hmbs_settings', JSON.stringify(settings));
+    localStorage.removeItem('hmbs_ages_sent');
+  } catch (_) {}
   try {
     ['hmbs_state', 'hmbs_user', 'hmbs_matches', 'hmbs_convos', 'hmbs_blocked', 'hmbs_cache_owner', 'hmbs_deleted_convos'].forEach(k => localStorage.removeItem(k));
     if (oldUid) {
@@ -1336,7 +1368,7 @@ function refreshPartnerProfile(partnerId, { fresh = false } = {}) {
       if (profile.age) entry.age = profile.age;
       if (profile.bio) entry.bio = profile.bio;
       if (Array.isArray(profile.interests)) entry.tags = profile.interests;
-      for (const k of ['intent', 'occupation', 'education', 'workout', 'drinking', 'smoking', 'prompts', 'padi', 'profileAt']) {
+      for (const k of ['intent', 'occupation', 'education', 'workout', 'drinking', 'smoking', 'height', 'languages', 'children', 'familyPlans', 'prompts', 'padi', 'profileAt']) {
         if (profile[k]) entry[k] = profile[k];
         else if (fresh) delete entry[k]; // taken off their profile
       }
@@ -5103,6 +5135,11 @@ function calculateCompatibility(me, partner) {
   const reasons = [];
   if (shared.length) reasons.push(`You both like ${joinList(shared.slice(0, 3).map(stripEmoji))}`);
   if (sameIntent) reasons.push(`You are both looking for ${INTENT_LABELS[theirIntent]}`);
+  // English is everyone's here, so it is never what two people have in common.
+  const tongues = (who) => String(who?.languages || '').split(',').map(x => x.trim()).filter(x => x && x.toLowerCase() !== 'english');
+  const mine = tongues(me).map(x => x.toLowerCase()), both = tongues(partner).filter(x => mine.includes(x.toLowerCase())).slice(0, 2);
+  if (both.length) reasons.push(`You both speak ${joinList(both)}`);
+  if (me?.familyPlans === 'Want children' && partner.familyPlans === me.familyPlans) reasons.push('You both want children');
   if (verified) reasons.push('Photo verified');
 
   const headline = shared.length
@@ -16977,13 +17014,14 @@ function profileStrength(u = {}) {
   const interests = Array.isArray(u.interests) ? u.interests.filter(Boolean) : [];
   const steps = [
     [photos.length >= 1, 25, 'Add a photo so people can see who you are.'],
-    [Boolean(u.name && u.age), 10, 'Add your name and age.'],
+    [Boolean(u.name && u.age), 5, 'Add your name and age.'],
     [bio.length >= 16, 15, 'Write a short bio, at least 16 characters.'],
     [photos.length >= 2, 15, 'Add a second photo.'],
     [interests.length >= 2, 10, 'Pick at least two interests.'],
     [Boolean(u.voiceIntro), 5, 'Record a short voice intro.'],
     [photos.length >= 3, 10, 'Add a third photo so people see more of you.'],
     [Boolean(u.intent), 5, 'Say what you are looking for.'],
+    [(Array.isArray(u.prompts) ? u.prompts : []).some(p => p && String(p.answer || '').trim()), 5, 'Answer a prompt, so people have something to write to you about.'],
     [Boolean(u.occupation || u.education), 5, 'Add your work or education.']
   ];
   const pct = steps.reduce((n, [done, pts]) => n + (done ? pts : 0), 0);
@@ -17021,6 +17059,12 @@ function fillEditProfileForm(u = currentUser || {}) {
   set('editWorkout', u.workout || life.workout || '');
   set('editDrinking', u.drinking || life.drinking || '');
   set('editSmoking', u.smoking || life.smoking || '');
+  fillHeights(u.height);
+  set('editHeight', u.height || '');
+  set('editLanguages', u.languages || '');
+  set('editChildren', u.children || '');
+  set('editFamilyPlans', u.familyPlans || '');
+  renderLanguageChips();
   // Up to three prompts, each in its own slot. A slot with no answer shows its own suggestion.
   const prompts = (Array.isArray(u.prompts) ? u.prompts : []).filter(p => p && String(p.answer || '').trim()).slice(0, PROMPT_SLOTS.length);
   PROMPT_SLOTS.forEach((n, i) => {
@@ -17042,8 +17086,34 @@ window.fillEditProfileForm = fillEditProfileForm;
 // The optional answers and the form field each one is edited in.
 const EDIT_ANSWER_FIELDS = {
   intent: 'editIntent', occupation: 'editOccupation', education: 'editEducation',
-  workout: 'editWorkout', drinking: 'editDrinking', smoking: 'editSmoking', prompts: 'editPromptA1'
+  workout: 'editWorkout', drinking: 'editDrinking', smoking: 'editSmoking',
+  height: 'editHeight', languages: 'editLanguages', children: 'editChildren', familyPlans: 'editFamilyPlans', prompts: 'editPromptA1'
 };
+// Heights from 140 to 210 cm, in feet too: 5'7" (170 cm).
+function heightLabel(cm) { const inches = Math.round(cm / 2.54); return `${Math.floor(inches / 12)}'${inches % 12}" (${cm} cm)`; }
+function fillHeights(saved) {
+  const el = document.getElementById('editHeight');
+  if (!el || !el.options) return;
+  const add = (v) => { const o = document.createElement('option'); o.value = o.textContent = v; el.appendChild(o); };
+  if (el.options.length < 2) for (let cm = 140; cm <= 210; cm++) add(heightLabel(cm));
+  if (saved && ![...el.options].some(o => o.value === saved)) add(saved);
+}
+const LANGUAGES = ['English', 'Pidgin', 'Yoruba', 'Igbo', 'Hausa', 'Edo', 'Efik', 'Ibibio', 'Ijaw', 'Urhobo', 'Tiv', 'Igala', 'Nupe', 'Fulfulde', 'Kanuri', 'French', 'Arabic'];
+const MAX_LANGUAGES = 5;
+function renderLanguageChips() {
+  const wrap = document.getElementById('editLanguageChips'), hidden = document.getElementById('editLanguages');
+  if (!wrap || !hidden) return;
+  const chosen = () => hidden.value.split(',').map(t => t.trim()).filter(Boolean);
+  const all = [...LANGUAGES, ...chosen().filter(l => !LANGUAGES.includes(l))];
+  wrap.innerHTML = all.map(l => `<button type="button" class="chip chip-choice${chosen().includes(l) ? ' selected' : ''}" aria-pressed="${chosen().includes(l)}">${escHtml(l)}</button>`).join('');
+  wrap.querySelectorAll('button').forEach((b, i) => b.addEventListener('click', () => {
+    const now = chosen(), on = !now.includes(all[i]);
+    if (on && now.length >= MAX_LANGUAGES) { showToast(`You can pick up to ${MAX_LANGUAGES} languages.`, 'info'); return; }
+    hidden.value = all.filter(l => (l === all[i] ? on : now.includes(l))).join(', ');
+    b.classList.toggle('selected', on);
+    b.setAttribute('aria-pressed', String(on));
+  }));
+}
 let _editAnswersShown = {};
 
 // Profile prompts: three slots (editPromptQ1..3 / editPromptA1..3). The server publishes up to 3.
@@ -17108,15 +17178,18 @@ async function refreshEditAnswersFromAccount() {
   } catch (_) { return; }
   const life = (account.lifestyle && typeof account.lifestyle === 'object') ? account.lifestyle : {};
   let changed = false;
+  const nothingPicked = _editNow() === _editStart;
   for (const [key, id] of Object.entries(EDIT_ANSWER_FIELDS)) {
     if (key === 'prompts') continue;
     const el = document.getElementById(id);
     if (!el) continue;
     const untouched = String(el.value || '').trim() === (_editAnswersShown[id] || '');
-    if (!untouched || _editAnswersShown[id]) continue;
     const raw = key === 'intent' ? normalizeIntent(account.intent) : String(account[key] || life[key] || '').trim();
-    if (!raw) continue;
-    el.value = raw;
+    // A language picked before the account's list arrived joins it, and doesn't replace it.
+    const picked = key === 'languages' && !untouched ? String(el.value).split(',').map(l => l.trim()).filter(Boolean) : null;
+    if ((!untouched && !picked) || _editAnswersShown[id] || !raw) continue;
+    if (key === 'height') fillHeights(raw);
+    el.value = picked ? [...new Set([...raw.split(',').map(l => l.trim()), ...picked])].slice(0, MAX_LANGUAGES).join(', ') : raw;
     currentUser[key] = raw;
     _editAnswersShown[id] = raw;
     changed = true;
@@ -17145,6 +17218,8 @@ async function refreshEditAnswersFromAccount() {
     currentUser.prompts = kept.concat(added).slice(0, PROMPT_SLOTS.length);
   }
   if (changed) {
+    renderLanguageChips();
+    if (nothingPicked) _editStart = _editNow();
     saveToStorage();
     renderProfileScreen();
   }
@@ -17181,9 +17256,9 @@ function openEditProfileModal() {
   }
 }
 
-// Changes that aren't saved yet: anything typed or picked, an interest, or a photo.
+// Changes that aren't saved yet: anything typed or picked. Photos are saved as they change.
 let _editTouched = false, _editStart = '';
-const _editNow = () => JSON.stringify([_editProfilePhotos, document.getElementById('editInterests')?.value || '']);
+const _editNow = () => JSON.stringify(['editInterests', 'editLanguages'].map(id => document.getElementById(id)?.value || ''));
 function watchEditProfile(modal) {
   _editTouched = false;
   _editStart = _editNow();
@@ -17196,7 +17271,7 @@ function watchEditProfile(modal) {
 async function closeEditProfileModal(saved) {
   const modal = document.getElementById('editProfileModal');
   if (modal && saved !== true && modal.style.display === 'flex' && (_editTouched || _editNow() !== _editStart)) {
-    if (!(await confirmDialog({ title: 'Leave without saving?', message: 'Your changes to your profile will be lost.', confirmLabel: 'Discard changes', cancelLabel: 'Keep editing', danger: true }))) return;
+    if (!(await confirmDialog({ title: 'Leave without saving?', message: 'What you changed in your answers will be lost. Your photos are already saved.', confirmLabel: 'Discard changes', cancelLabel: 'Keep editing', danger: true }))) return;
   }
   if (modal) {
     modal.style.display = 'none';
@@ -17207,7 +17282,48 @@ async function closeEditProfileModal(saved) {
   }
 }
 
-function triggerEditPhotoSlot(slotIndex) {
+// The photos in a new order, with no gaps: on the page, on this phone and in the account.
+function setEditPhotos(list, added = false) {
+  const photos = list.filter(Boolean).slice(0, 6);
+  _editProfilePhotos = [0, 1, 2, 3, 4, 5].map(i => photos[i] || null);
+  _editProfilePhotos.forEach((src, i) => _renderEditPhotoSlot(i, src));
+  currentUser.photos = photos;
+  currentUser.image = currentUser.avatar = photos[0] || null;
+  saveToStorage();
+  renderProfileScreen();
+  _syncEditPhotosToCloud(added);
+}
+function moveEditPhoto(from, to) {
+  const list = _editProfilePhotos.filter(Boolean);
+  if (!list[from] || to < 0 || to >= list.length || from === to) return;
+  list.splice(to, 0, ...list.splice(from, 1));
+  setEditPhotos(list);
+  haptic('light');
+}
+// A photo that's there: move it, change it or take it off.
+function openEditPhotoMenu(slot) {
+  const count = _editProfilePhotos.filter(Boolean).length, row = (act, icon, label, cls = '') => `<button type="button" class="sheet-action${cls}" data-act="${act}"><svg class="i" aria-hidden="true"><use href="#i-${icon}"/></svg>${label}</button>`;
+  const { overlay, close } = openSheetDialog({ id: 'editPhotoMenu', title: slot ? `Photo ${slot + 1}` : 'Main photo', body: `<div class="sheet-actions">
+    ${slot ? row('main', 'star', 'Make it my main photo') : ''}
+    ${slot > 1 ? row('earlier', 'arrow-up', 'Move it earlier') : ''}
+    ${slot < count - 1 ? row('later', 'arrow-down', 'Move it later') : ''}
+    ${row('change', 'image-plus', 'Change photo')}
+    ${row('remove', 'trash-2', 'Remove photo', ' is-danger')}</div>` });
+  overlay.addEventListener('click', (e) => {
+    const act = e.target.closest('[data-act]')?.dataset.act;
+    if (!act) return;
+    close();
+    if (act === 'main') moveEditPhoto(slot, 0);
+    else if (act === 'earlier') moveEditPhoto(slot, slot - 1);
+    else if (act === 'later') moveEditPhoto(slot, slot + 1);
+    else if (act === 'remove') setEditPhotos(_editProfilePhotos.filter((_, i) => i !== slot));
+    else triggerEditPhotoSlot(slot, true);
+    if (act !== 'change') document.getElementById('editSlotInner' + Math.max(0, act === 'main' ? 0 : act === 'earlier' ? slot - 1 : act === 'later' ? slot + 1 : slot))?.focus();
+  });
+}
+
+function triggerEditPhotoSlot(slotIndex, change = false) {
+  if (_editProfilePhotos[slotIndex] && !change) { openEditPhotoMenu(slotIndex); return; }
   _activeEditPhotoSlot = slotIndex;
   const fileInput = document.getElementById('editProfilePhotoFile');
   if (fileInput) {
@@ -17229,48 +17345,28 @@ async function handleEditProfilePhotoUpload(event) {
   try {
     const dataUrl = await profilePhotoFrom(file, currentUser);
     if (!dataUrl) return; // they closed the framing step
-    _editProfilePhotos[_activeEditPhotoSlot] = dataUrl;
-
-    if (_activeEditPhotoSlot === 0) {
-      currentUser.image = dataUrl;
-      currentUser.avatar = dataUrl;
-    }
-
-    currentUser.photos = _editProfilePhotos.filter(Boolean);
-    if (!currentUser.image && currentUser.photos.length > 0) {
-      currentUser.image = currentUser.photos[0];
-      currentUser.avatar = currentUser.photos[0];
-    }
-
-    _renderEditPhotoSlot(_activeEditPhotoSlot, dataUrl);
-    saveToStorage();
-    renderProfileScreen();
-
-    // Immediately sync real photo and photos array to Firestore
-    if (typeof fbDb !== 'undefined' && fbDb && typeof fbAuth !== 'undefined' && fbAuth?.currentUser) {
-      fbDb.collection('users').doc(fbAuth.currentUser.uid).set({
-        image: currentUser.image || '',
-        avatar: currentUser.avatar || '',
-        photos: currentUser.photos || [],
-        updatedAt: firebase.firestore.FieldValue.serverTimestamp()
-      }, { merge: true }).then(() => hostProfilePhotos({ publish: true })).catch(err => console.warn('Could not sync photo to Firestore:', err));
-    }
-
+    const list = _editProfilePhotos.slice();
+    list[_activeEditPhotoSlot] = dataUrl;
+    setEditPhotos(list, true); // saved straight away; the sharp copy goes up behind it
   } catch (err) {
     console.error('Edit photo upload error:', err);
     showToast('Could not process this image. Try another photo.', 'error');
   }
 }
 
-function _syncEditPhotosToCloud() {
+let _publishPhotosSoon = null;
+function _syncEditPhotosToCloud(added = false) {
   if (typeof fbDb !== 'undefined' && fbDb && typeof fbAuth !== 'undefined' && fbAuth?.currentUser) {
     fbDb.collection('users').doc(fbAuth.currentUser.uid).set({
       image: currentUser.image || '',
       avatar: currentUser.avatar || '',
       photos: currentUser.photos || [],
       updatedAt: firebase.firestore.FieldValue.serverTimestamp()
-    }, { merge: true }).catch(() => {});
-    syncPublicProfileToFirestore().catch(() => {});
+    }, { merge: true })
+      // The server publishes from the account, so it is asked only once the photos are there.
+      // Several moves in a row are one publish.
+      .then(() => { clearTimeout(_publishPhotosSoon); if (added) return hostProfilePhotos({ publish: true }); _publishPhotosSoon = setTimeout(() => syncPublicProfileToFirestore().catch(() => {}), 1200); })
+      .catch(err => console.warn('Could not sync photos:', err && err.message));
   }
 }
 
@@ -17287,7 +17383,7 @@ function _renderEditPhotoSlot(slotIndex, dataUrl) {
     slotEl.classList.add('filled');
     innerEl.style.backgroundImage = `url('${safeCssUrl(dataUrl)}')`;
     innerEl.innerHTML = '';
-    innerEl.setAttribute('aria-label', `Replace ${label}`);
+    innerEl.setAttribute('aria-label', `Move, change or remove ${label}`);
 
     if (!slotEl.querySelector('.photo-slot-remove')) {
       const removeBtn = document.createElement('button');
@@ -17297,16 +17393,7 @@ function _renderEditPhotoSlot(slotIndex, dataUrl) {
       removeBtn.setAttribute('aria-label', `Remove ${label}`);
       removeBtn.onclick = (e) => {
         e.stopPropagation();
-        _editProfilePhotos[slotIndex] = null;
-        _renderEditPhotoSlot(slotIndex, null);
-        currentUser.photos = _editProfilePhotos.filter(Boolean);
-        if (slotIndex === 0) {
-          currentUser.image = currentUser.photos[0] || null;
-          currentUser.avatar = currentUser.photos[0] || null;
-        }
-        saveToStorage();
-        renderProfileScreen();
-        _syncEditPhotosToCloud();
+        setEditPhotos(_editProfilePhotos.filter((_, i) => i !== slotIndex));
       };
       slotEl.appendChild(removeBtn);
     }
@@ -17457,11 +17544,7 @@ async function _hostProfilePhotosNow() {
     currentUser.photos = (currentUser.photos || []).map(swap);
     currentUser.image = swap(currentUser.image);
     currentUser.avatar = swap(currentUser.avatar);
-    if (typeof _editProfilePhotos !== 'undefined' && Array.isArray(_editProfilePhotos)) {
-      const untouched = typeof _editNow === 'function' && _editNow() === _editStart;
-      _editProfilePhotos = _editProfilePhotos.map(swap);
-      if (untouched) _editStart = _editNow();
-    }
+    if (typeof _editProfilePhotos !== 'undefined' && Array.isArray(_editProfilePhotos)) _editProfilePhotos = _editProfilePhotos.map(swap);
     changed = true;
   }
   if (!changed || fbAuth.currentUser?.uid !== uid) return false;
@@ -18630,6 +18713,8 @@ function openProfileDetailSheet(profileId, event, opts = {}) {
     ['briefcase', 'Work', profile.occupation || profile.job],
     ['graduation-cap', 'Education', profile.education || profile.school],
     ['ruler', 'Height', profile.height],
+    ['languages', 'Speaks', profile.languages],
+    ['baby', 'Children', [profile.children, profile.familyPlans].filter(Boolean).join(', ')],
     ['dumbbell', 'Exercise', profile.workout],
     ['wine', 'Drinking', profile.drinking],
     ['cigarette', 'Smoking', profile.smoking]
@@ -19257,7 +19342,7 @@ function renderLikesYou() {
 function openLikerProfile(uid) {
   const l = (_likesYou.likes || []).find(x => x.id === uid);
   if (!l) return;
-  const profile = { id: l.id, name: l.name, age: l.age, image: l.image, photos: l.photos, bio: l.bio, tags: l.tags, city: l.city, prompts: l.prompts, gist: l.gist, padi: l.padi, occupation: l.occupation, education: l.education, height: l.height, workout: l.workout, drinking: l.drinking, smoking: l.smoking, intent: l.intent, isVerified: l.isVerified, isRealUser: true, likedYou: true };
+  const profile = { id: l.id, name: l.name, age: l.age, image: l.image, photos: l.photos, bio: l.bio, tags: l.tags, city: l.city, prompts: l.prompts, gist: l.gist, padi: l.padi, occupation: l.occupation, education: l.education, height: l.height, languages: l.languages, children: l.children, familyPlans: l.familyPlans, workout: l.workout, drinking: l.drinking, smoking: l.smoking, intent: l.intent, isVerified: l.isVerified, isRealUser: true, likedYou: true };
   if (typeof openProfileDetailSheet === 'function') openProfileDetailSheet(uid, null, { likerId: uid, profile, note: l.note, about: l.about });
 }
 

@@ -18,7 +18,7 @@ function fnSource(name) {
 }
 
 const FORM_IDS = ['editName', 'editBirthday', 'editGender', 'editLocation', 'editBio', 'editInterests',
-  'editIntent', 'editOccupation', 'editEducation', 'editWorkout', 'editDrinking', 'editSmoking',
+  'editIntent', 'editOccupation', 'editEducation', 'editWorkout', 'editDrinking', 'editSmoking', 'editHeight', 'editLanguages', 'editChildren', 'editFamilyPlans',
   'editPromptQ1', 'editPromptA1', 'editPromptQ2', 'editPromptA2', 'editPromptQ3', 'editPromptA3'];
 
 function makePage(user) {
@@ -42,7 +42,7 @@ function makePage(user) {
     },
     window: {},
     localStorage: { getItem: () => null, setItem() {} },
-    renderEditInterestChips() {},
+    renderEditInterestChips() {}, _editNow: () => '', _editStart: '',
     renderVerificationStatus() {},
     saveToStorage() {},
     showToast: (msg, type) => toasts.push({ msg, type }),

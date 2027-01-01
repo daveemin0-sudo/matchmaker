@@ -88,7 +88,7 @@ function steady(text) {
 }
 
 /* viewer: { id, interests, intent, taste }
-   person: { id, profile, distanceKm, activeMs, joinedMs, likedYou, passedYou, seenBefore } */
+   person: { id, profile, distanceKm, activeMs, joinedMs, likedYou, passedYou, seenBefore, outsideAges } */
 function score(viewer, person, now = Date.now()) {
   const p = person.profile || {}, mine = new Set(words(viewer.interests));
   return activityPoints(person.activeMs, now)
@@ -101,6 +101,7 @@ function score(viewer, person, now = Date.now()) {
     + (person.likedYou ? 14 : 0)       // both would say yes
     + (person.passedYou ? -20 : 0)     // they said no this week
     + (person.seenBefore ? -12 : 0)    // you passed them before; new faces come first
+    + (person.outsideAges && !person.likedYou ? -200 : 0) // they asked for other ages: after everyone else
     + 10 * steady(`${viewer.id}|${person.id}|${Math.floor(now / DAY_MS)}`);
 }
 function rank(viewer, people, now = Date.now()) {
