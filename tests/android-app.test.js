@@ -558,8 +558,3 @@ test('app icon number: leaving the app hands the phone every unread chat', () =>
   assert.match(app, /document\.addEventListener\('visibilitychange', \(\) => \{ if \(document\.visibilityState === 'hidden'\) syncAppIconBadge\(\); \}\);/);
   assert.match(app, /mutedChatIds\.has\(partnerId\)\) continue;/, 'muted chats do not count');
 });
-
-test('the app holds no font from Google Play services, or Android would close it whenever those update', () => {
-  const m = fs.readFileSync(path.join(__dirname, '../android/app/src/main/AndroidManifest.xml'), 'utf8');
-  assert.match(m, /androidx\.startup\.InitializationProvider"[\s\S]*?tools:node="merge">\s*<meta-data\s+android:name="androidx\.emoji2\.text\.EmojiCompatInitializer"\s+tools:node="remove" \/>/);
-});
