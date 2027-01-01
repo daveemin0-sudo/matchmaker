@@ -22,6 +22,7 @@ function makeEnv({ putBehaviour, backendReply, stored = {}, healthStorage = true
     localStorage: { getItem: (k) => (k in storage ? storage[k] : null), setItem: (k, v) => { storage[k] = String(v); } },
     FileReader: class { readAsDataURL(f) { this.result = `data:${f.type || 'application/octet-stream'};base64,${Buffer.from(f.bytes || 'x').toString('base64')}`; setImmediate(() => this.onloadend()); } },
     fbStorage: { ref: () => ({ put: () => { calls.put++; return putBehaviour(); } }) },
+    fbApp: {},
     fbAuth: { currentUser: { uid: 'u1', getIdToken: async () => 'tok' } },
     BACKEND_URL: 'https://backend.test',
     fetch: async (url) => {

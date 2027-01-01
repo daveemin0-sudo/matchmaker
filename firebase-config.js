@@ -356,6 +356,20 @@ let fbApp = null;
 let fbAuth = null;
 let fbDb = null;
 let fbStorage = null;
+// Parts of Firebase that few visits need: fetched the first time one is used, not before the app
+// opens. Resolves to false when it couldn't be fetched, and the next call tries again.
+const _firebaseParts = {};
+function loadFirebasePart(name) {
+  if (typeof firebase === 'undefined') return Promise.resolve(false);
+  if (typeof firebase[name] === 'function') return Promise.resolve(true);
+  return _firebaseParts[name] || (_firebaseParts[name] = new Promise((done) => {
+    const s = document.createElement('script');
+    s.src = `https://www.gstatic.com/firebasejs/${firebase.SDK_VERSION || '9.23.0'}/firebase-${name}-compat.js`;
+    s.onload = () => done(typeof firebase[name] === 'function');
+    s.onerror = () => { s.remove(); delete _firebaseParts[name]; done(false); };
+    document.head.appendChild(s);
+  }));
+}
 
 // Initialize Firebase if keys are configured
 function initBackend() {
@@ -384,7 +398,6 @@ function initBackend() {
           }
         });
       }
-      fbStorage = firebase.storage();
       console.log("🔥 Firebase initialized — project:", firebaseConfig.projectId);
       listenToAuthChanges();
 
@@ -1154,6 +1167,7 @@ async function resolvePartnerProfile(partnerId, { fresh = false } = {}) {
   return null;
 }
 
+const _presenceReadAt = {};
 // One match as the chat list and the chat use it: their profile, with the chat's latest line.
 function matchEntry(partnerId, data, matchData) {
   const answers = {};
@@ -1225,7 +1239,11 @@ function listenToUserMatches(callback) {
         // Non-blocking background presence refresh (does not stall conversation list)
         (async () => {
           try {
-            const presChecks = matchedProfiles.slice(0, 10).map(async (p) => {
+            // Not the ones the chat list follows live already: reading them again with every
+            // message cost ten reads each time.
+            const followed = typeof _matchesPresenceListeners !== 'undefined' ? _matchesPresenceListeners : {};
+            const presChecks = matchedProfiles.slice(0, 10).filter(p => !followed[p.id] && Date.now() - (_presenceReadAt[p.id] || 0) > 60000).map(async (p) => {
+              _presenceReadAt[p.id] = Date.now();
               const presDoc = await fbDb.collection('presence').doc(p.id).get().catch(() => null);
               if (presDoc && presDoc.exists) {
                 const pd = presDoc.data();
@@ -1623,7 +1641,7 @@ try { window._backendMediaUpload = localStorage.getItem(BACKEND_MEDIA_KEY) === '
 const BACKEND_MEDIA_MAX_BYTES = 10 * 1024 * 1024;
 function canUploadMedia() {
   if (!fbAuth?.currentUser) return false;
-  return Boolean(window._backendMediaUpload || (fbStorage && !window._firebaseStorageDisabled));
+  return Boolean(window._backendMediaUpload || (fbApp && !window._firebaseStorageDisabled));
 }
 window.canUploadMedia = canUploadMedia;
 
@@ -1726,8 +1744,8 @@ function readFileAsDataUrl(file) {
 
 async function uploadFileToBackend(file, path, returnMetadata = false, customContentType = '') {
   window._lastMediaUploadError = null;
-  if ((!fbStorage && !window._backendMediaUpload) || !fbAuth?.currentUser) {
-    window._lastMediaUploadError = !fbStorage ? 'Firebase Storage is not initialized.' : 'Sign in before uploading.';
+  if ((!fbApp && !window._backendMediaUpload) || !fbAuth?.currentUser) {
+    window._lastMediaUploadError = !fbApp ? 'Firebase Storage is not initialized.' : 'Sign in before uploading.';
     return null;
   }
   if (window._firebaseStorageDisabled || !window._cloudStorageConfirmed) {
@@ -1796,6 +1814,8 @@ async function uploadFileToBackend(file, path, returnMetadata = false, customCon
     const storagePath = (root === 'chat_images' || root === 'chat_videos' || (root === 'chat_media' && matchId))
       ? `chat_media/${matchId}`
       : root;
+    if (!fbStorage && await loadFirebasePart('storage')) fbStorage = firebase.storage();
+    if (!fbStorage) throw new Error('Firebase Storage could not be loaded.');
     const storageRef = fbStorage.ref(`${storagePath}/${uid}/${Date.now()}_${safeName}`);
     const metadata = {
       contentType: customContentType || file.type || (isAud ? 'audio/webm' : (isVid ? 'video/mp4' : 'image/jpeg'))
@@ -1938,12 +1958,13 @@ async function verifyPaymentOnBackend(reference, tier) {
     });
     const data = await res.json();
     if (data.success) return { success: true, level: data.level || '' };
-    showToast(data.error || 'Could not confirm payment.', 'error');
-    return { success: false };
+    // Our server or Paystack busy isn't a no: the payment is asked about again.
+    // Nor is a sign-in that couldn't be checked just now.
+    if (res.status >= 500 || res.status === 429 || res.status === 401) return { success: false, later: true };
+    return { success: false, error: data.error || 'Could not confirm payment.' };
   } catch (err) {
     console.error('Backend payment verification failed:', err);
-    showToast('Payment could not be confirmed. Please try again.', 'error');
-    return { success: false };
+    return { success: false, later: true };
   }
 }
 
@@ -2306,6 +2327,18 @@ window.addEventListener("load", () => {
    service instead of the browser's (WebView has no web push), so calls ring full screen and
    messages arrive with the app closed. The bridge is the HookPush plugin in android/.
    ========================================================== */
+
+// The app opened from the phone without a network, and the phone no longer had Firebase's own files:
+// nothing live can work, so the page loads again, once, when the network is back.
+function reloadForFirebase() {
+  if (typeof firebase !== 'undefined' || !navigator.onLine || document.visibilityState === 'hidden') return;
+  try { if (sessionStorage.getItem('hmbs_firebase_reload')) return; sessionStorage.setItem('hmbs_firebase_reload', '1'); } catch (_) { return; }
+  location.reload();
+}
+if (typeof firebase === 'undefined' && typeof window !== 'undefined' && window.addEventListener) {
+  window.addEventListener('online', () => setTimeout(reloadForFirebase, 2000));
+  document.addEventListener('visibilitychange', reloadForFirebase);
+}
 
 function isNativeApp() {
   try { return !!(window.Capacitor && window.Capacitor.isNativePlatform && window.Capacitor.isNativePlatform()); } catch (_) { return false; }
@@ -2910,7 +2943,7 @@ let _fcmMessaging = null;
 // Returns { ok, reason } so Settings can say exactly why this phone isn't getting pushes.
 async function initPushNotifications() {
   if (nativePushPlugin()) return initNativePush();
-  if (!fbApp || typeof firebase === 'undefined' || !firebase.messaging || typeof Notification === 'undefined') {
+  if (!fbApp || typeof firebase === 'undefined' || typeof Notification === 'undefined' || !(await loadFirebasePart('messaging'))) {
     return (window._pushStatus = { ok: false, reason: 'unsupported' });
   }
 

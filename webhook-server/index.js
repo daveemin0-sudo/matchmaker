@@ -486,7 +486,7 @@ function incognitoOn(publicData) { return Number(publicData && publicData.incogn
 
 function expiryForTier(tier) {
   const plan = VIP_PLANS[Number(tier)];
-  if (!plan) throw new Error('Invalid VIP tier.');
+  if (!plan) throw paymentRefused('Invalid VIP tier.');
   if (plan.lifetime) return new Date('2099-12-31T23:59:59.999Z');
   const date = new Date();
   if (plan.days) date.setUTCDate(date.getUTCDate() + plan.days);
@@ -494,14 +494,23 @@ function expiryForTier(tier) {
   return date;
 }
 
+// A clear no about a payment. Anything else that goes wrong (the database, Paystack, the network) is
+// "ask again", so nobody who has paid is told it failed.
+const paymentRefused = (message) => Object.assign(new Error(message), { refused: true });
 async function verifyPaystackReference(reference) {
   const secretKey = (PAYSTACK_SECRET_KEY || '').trim().replace(/[\r\n\t]/g, '');
-  const response = await fetch(`https://api.paystack.co/transaction/verify/${encodeURIComponent(reference)}`, {
-    headers: { Authorization: `Bearer ${secretKey}` }
-  });
-  const data = await response.json();
+  // No answer yet isn't a no: Paystack busy or out of reach, or the payment still going through.
+  const later = () => Object.assign(new Error('Your payment is still being confirmed.'), { later: true });
+  let response, data;
+  try {
+    response = await fetch(`https://api.paystack.co/transaction/verify/${encodeURIComponent(reference)}`, {
+      headers: { Authorization: `Bearer ${secretKey}` }
+    });
+    data = await response.json();
+  } catch (_) { throw later(); }
+  if (response.status >= 500 || response.status === 429 || ['ongoing', 'pending', 'processing', 'queued'].includes(data.data?.status)) throw later();
   if (!response.ok || !data.status || data.data?.status !== 'success') {
-    throw new Error(data.message || 'Payment not verified.');
+    throw paymentRefused((!response.ok || !data.status) && data.message ? data.message : 'This payment didn’t go through.');
   }
   return data.data;
 }
@@ -611,9 +620,9 @@ if (require.main === module) {
 
 async function grantVip({ reference, uid, tier, payment }) {
   const plan = VIP_PLANS[Number(tier)];
-  if (!plan) throw new Error('Invalid VIP tier.');
+  if (!plan) throw paymentRefused('Invalid VIP tier.');
   if (Number(payment.amount) !== plan.amount * 100 || String(payment.currency || '').toUpperCase() !== 'NGN') {
-    throw new Error('Payment amount or currency does not match the selected VIP plan.');
+    throw paymentRefused('Payment amount or currency does not match the selected VIP plan.');
   }
 
   const ref = db.collection('paystack_transactions').doc(String(reference));
@@ -2876,6 +2885,7 @@ app.post('/payment/verify', requireAuth, async (req, res) => {
     return res.json({ success: true, alreadyProcessed: !granted, level: vipLevelOf(now) });
   } catch (err) {
     console.error('Payment verification error:', err.message);
+    if (!err.refused) return res.status(503).json({ success: false, error: 'Your payment is still being confirmed.' });
     if (/amount or currency/i.test(err.message || '')) {
       securityEvent('payment_mismatch', { req, detail: { reason: 'amount', reference: String(reference).slice(0, 60), tier: Number(tier) } });
     }
