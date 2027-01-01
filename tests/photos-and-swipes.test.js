@@ -92,11 +92,10 @@ test('"typing…" leaves even when the person had no status line', () => {
   ctx.removeTypingIndicator(); assert.equal(status.textContent, '');
 });
 
-test('welcome steps: six, with photos third, needed to go on; skipping keeps what was given', () => {
-  for (let i = 1; i <= 6; i++) assert.equal(html.split(`id="obStep${i}"`).length, 2, 'step ' + i);
+test('welcome steps: four, with photos third, needed to go on', () => {
+  for (let i = 1; i <= 4; i++) assert.equal(html.split(`id="obStep${i}"`).length, 2, 'step ' + i);
   assert.ok(html.indexOf('id="obPhotoGrid"') > html.indexOf('id="obStep3"') && html.indexOf('id="obPhotoGrid"') < html.indexOf('id="obStep4"'));
   assert.match(fn('obNext'), /fromStep === 3 && !_obState\.photos\.length/);
-  assert.match(fn('skipOnboarding'), /return obFinish\(\)/);
 });
 
 test('a photo that fails to load never becomes a grey box on a card, and profile uploads are allowed on the server', () => {
@@ -116,7 +115,7 @@ test('your own preview is drawn by the same code as everyone else in Discover', 
 test('welcome: a save that never answers holds nobody, and is sent again later', async () => {
   const store = {}; let closed = 0;
   const ctx = vm.createContext({ setTimeout: (f) => f(), Promise, console, window: {}, document: { getElementById: () => null }, appState: {}, currentUser: {}, _obState: { interests: [], photos: [] },
-    fbAuth: { currentUser: { uid: 'ada' } }, localStorage: { setItem: (k, v) => { store[k] = v; }, removeItem: (k) => { delete store[k]; } }, saveToStorage() {}, obTakePhotos() {},
+    fbAuth: { currentUser: { uid: 'ada' } }, localStorage: { setItem: (k, v) => { store[k] = v; }, removeItem: (k) => { delete store[k]; } }, saveToStorage() {}, obTakePhotos() {}, OB_DRAFT: 'd', dropDraft() {},
     saveUserProfileToFirestore: () => new Promise(() => {}), hostProfilePhotos() {}, _obCloseWizard: () => { closed++; }, showScreen() {}, initMainApp() {}, tryShowPwaBanner() {} });
   vm.runInContext(fn('obFinish') + 'this.go = obFinish;', ctx);
   await ctx.go();

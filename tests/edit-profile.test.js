@@ -17,7 +17,7 @@ function fnSource(name) {
   return js.slice(start, start + 1 + next);
 }
 
-const FORM_IDS = ['editName', 'editAge', 'editGender', 'editLocation', 'editBio', 'editInterests',
+const FORM_IDS = ['editName', 'editBirthday', 'editGender', 'editLocation', 'editBio', 'editInterests',
   'editIntent', 'editOccupation', 'editEducation', 'editWorkout', 'editDrinking', 'editSmoking',
   'editPromptQ1', 'editPromptA1', 'editPromptQ2', 'editPromptA2', 'editPromptQ3', 'editPromptA3'];
 
@@ -62,6 +62,7 @@ function makePage(user) {
   vm.runInContext([
     "const DEFAULT_PROFILE_PROMPT = 'My ideal Sunday looks like...';",
     js.slice(js.indexOf('const INTENT_LABELS = {'), js.indexOf('const EMOJI_RE')),
+    js.slice(js.indexOf('const lagosToday = '), js.indexOf('// Puts the slashes in as they type')),
     fnSource('profileStrength'), fnSource('fillEditProfileForm'), fnSource('renderProfileScreen'), fnSource('nameLooksLikeTheApp'), fnSource('saveProfile'),
     js.slice(js.indexOf('const EDIT_ANSWER_FIELDS'), js.indexOf('async function refreshEditAnswersFromAccount')),
     'async ' + fnSource('refreshEditAnswersFromAccount'),

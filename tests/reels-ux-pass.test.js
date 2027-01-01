@@ -71,8 +71,8 @@ test('sign-in and sign-up errors point at the field to fix', () => {
   assert.match(app, /loginFieldError\('loginPassword', 'Enter your password\.'\)/);
   assert.match(app, /tap Forgot password\? to reset it/);
   assert.match(app, /function _formFieldError\(errorEl, message, target\)/);
-  for (const id of ['signupName', 'signupAge', 'signupBio', 'signupPhotoGrid', 'signupEmail', 'signupPhone', 'signupPassword', 'signupConfirmPassword']) {
-    assert.ok(app.includes(`, '${id}');`), id + ' error points at its field');
+  for (const id of ['signupName', 'signupBirthday', 'signupIntentGrid', 'signupPhotoGrid', 'signupEmail', 'signupPhone', 'signupPassword']) {
+    assert.ok(app.includes(`, '${id}')`), id + ' error points at its field');
   }
   // The error box goes back home before the next check, so server messages still show in place.
   const next = app.slice(app.indexOf('function nextSignupStep'), app.indexOf('function prevSignupStep'));

@@ -53,20 +53,26 @@ async function signUp(chrome, native, codes) {
   const next = async (ms = 250) => { await p.run(() => document.getElementById('signupCompleteBtn').click()); await sleep(ms); };
   const tap = (sel) => p.run((s) => document.querySelector(s).click(), sel);
   const until = async (f) => { for (let i = 0; i < 60 && !(await p.run(`async () => Boolean(await (${f})())`)); i++) await sleep(100); await sleep(150); };
-  const step = async (what, n, error = '') => { const [at, count, err] = await seen(); is(tag + what, [at, count, err], [n, n === 8 ? 'Confirm email' : `Step ${n} of 7`, error]); };
+  const step = async (what, n, error = '') => { const [at, count, err] = await seen(); is(tag + what, [at, count, err], [n, n === 6 ? 'Confirm email' : `Step ${n} of 5`, error]); };
   const shot = (n) => p.shot(`sign-up-${native ? 'app' : 'web'}-${n}`);
 
   await step('starts on the name', 1); await shot(1);
-  await type('signupName', 'Ade'); await type('signupUsername', 'ade_lagos'); await type('signupAge', '17'); await next();
-  await step('17 is refused', 1, 'Enter an age from 18 to 99.');
-  await type('signupAge', '24'); await type('signupUsername', 'taken_one'); await next(900);
+  await type('signupName', 'Ade'); await sleep(500);
+  is(tag + 'a free username is picked for them', await p.run(() => document.getElementById('signupUsername').value), 'ade_lagos');
+  await type('signupBirthday', '31022001'); await next(); await step('a day that doesn’t exist is refused', 1, 'Enter your birthday as day, month and year, like 24/08/2001.');
+  await type('signupBirthday', `0101${new Date().getFullYear() - 15}`); await next(); await tap('#confirmDialog [data-r="0"]'); await sleep(200);
+  await step('15: asked if the date is right, and it can be a slip', 1, 'Change your birthday, then carry on.');
+  await type('signupBirthday', '1/2/2001');
+  is(tag + 'the date is written out', await p.run(() => [document.getElementById('signupBirthday').value, document.getElementById('signupBirthdayHint').textContent.split('.')[0]]), ['01/02/2001', '1 February 2001']);
+  await type('signupUsername', 'taken_one'); await next(900);
   await step('a taken username is refused', 1, 'That username is taken. Tap a free one below, or try another.');
   await type('signupUsername', 'ade_lagos'); await next(900);
   await step('then who they are', 2);
   await next(); await step('nothing is chosen for them', 2, 'Please choose how you identify.');
   await tap('.gender-option'); is(tag + 'choosing clears the red line', (await seen())[2], '');
   await next(); await step('who they want to meet is asked', 2, 'Choose who you want to meet.');
-  await tap('.meet-option[data-val="women"]'); await shot(2); await next();
+  await tap('.meet-option[data-val="women"]'); await next(); await step('and what they are looking for', 2, 'Choose what you’re looking for.');
+  await tap('.signup-intent-pill[data-intent="relationship"]'); await shot(2); await next();
   await step('photos', 3); await next(); await step('a photo is needed', 3, 'Add your main photo to continue. Every profile needs a real photo.');
   await p.run(async () => {
     const c = document.createElement('canvas'); c.width = 900; c.height = 1200; const x = c.getContext('2d'); x.fillStyle = '#7a4a2b'; x.fillRect(0, 0, 900, 1200);
@@ -77,29 +83,30 @@ async function signUp(chrome, native, codes) {
   await until(() => document.querySelector('#signupSlot0.filled'));
   is(tag + 'the photo is in its place', await p.run(() => [document.getElementById('signupSlot0').classList.contains('filled'), /^data:image/.test(currentUser.image || '')]), [true, true]);
   await step('and the red line is gone', 3); await shot(3); await next();
-  await step('what they are looking for', 4); await next(); await step('has to be chosen', 4, 'Choose what you’re looking for.');
-  await tap('.signup-intent-pill[data-intent="relationship"]'); await next();
-  await step('interests', 5); await tap('#signupScreen .interest-tags-grid button'); await next();
-  await step('bio', 6); await type('signupBio', 'Hi'); await next(); await step('a bio has 10 letters or more', 6, 'Write a short bio of at least 10 characters.');
-  await type('signupBio', 'Good food and gist'); await type('signupLocation', 'Yaba, Lagos'); await sleep(200);
+  await step('interests and a line, all optional', 4);
+  await tap('#signupScreen .interest-tags-grid button'); await type('signupBio', 'Good food and gist'); await type('signupLocation', 'Yaba, Lagos'); await sleep(200);
   is(tag + 'their card shows what they wrote', await p.run(() => ['.mc-name', '.card-meta', '.card-bio'].map((s) => document.querySelector('#signupCard ' + s).textContent)), ['Ade', 'Yaba · Serious relationship', 'Good food and gist']);
-  await shot(6); await next(); await step('the login comes last', 7);
+  await shot(4); await next(); await step('the login comes last', 5);
+  await type('signupEmail', 'ade@example.com'); await type('signupPassword', 'Left-behind-1');
+  await p.reopen(); await p.run((c) => { window.__codes = c; }, codes); await p.run(standIn, native); await sleep(300);
+  await step('the app was closed: back at the same step', 5);
+  is(tag + 'with every answer, and never the password', await p.run(() => [...['signupName', 'signupBirthday', 'signupBio', 'signupEmail', 'signupPassword'].map((id) => document.getElementById(id).value), document.querySelectorAll('#signupScreen .filled').length, /Left-behind/.test(JSON.stringify(localStorage))]),
+    ['Ade', '01/02/2001', 'Good food and gist', 'ade@example.com', '', 1, false]);
   is(tag + 'the button says what it does', await p.run(() => document.getElementById('signupCompleteBtn').textContent), codes ? 'Send code' : 'Create account');
-  await p.run(() => { prevSignupStep(); prevSignupStep(); }); is(tag + 'going back keeps the answers', await p.run(() => [appState.signupStep, document.getElementById('signupBio').value, appState.signupInterests.length]), [5, 'Good food and gist', 1]);
-  await next(); await next(); await step('and forward again', 7);
+  await p.run(() => { prevSignupStep(); prevSignupStep(); }); is(tag + 'going back keeps the answers', await p.run(() => [appState.signupStep, document.getElementById('signupBio').value, appState.signupInterests.length]), [3, 'Good food and gist', 1]);
+  await next(); await next(); await step('and forward again', 5);
   is(tag + 'typing is never interrupted when the server answers', await p.run((c) => { document.getElementById('signupEmail').focus(); _setEmailCodesOn(c); return document.activeElement.id; }, codes), 'signupEmail');
   await type('signupEmail', 'ade@example.com'); await type('signupPassword', 'weak'); await next();
-  await step('a weak password is refused', 7, 'Use 8+ characters with a capital letter, a number and a symbol.');
-  await type('signupPassword', 'Good-Pass-1'); await type('signupConfirmPassword', 'Good-Pass-2'); await next();
-  await step('two different passwords are refused', 7, 'The two passwords don’t match. Type the same password in both boxes.');
-  await type('signupConfirmPassword', 'Good-Pass-1'); await type('signupPhone', '8010000000'); await next(500);
-  await step('a phone number on another account is refused', 7, 'This phone number is already used.');
+  await step('a weak password is refused', 5, 'Use 8 or more characters.');
+  await type('signupPassword', 'password123'); await next(); await step('so is an easy one', 5, 'That password is easy to guess. Try another.');
+  await type('signupPassword', 'suya at 9pm'); await type('signupPhone', '8010000000'); await next(500);
+  await step('a phone number on another account is refused', 5, 'This phone number is already used.');
   is(tag + 'no account yet', await p.run(() => window.__calls.filter(([c]) => c === 'account').length), 0);
-  await type('signupPhone', '8012345678'); await shot(7); await next(600);
+  await type('signupPhone', '8012345678'); await shot(5); await next(600);
   if (codes) {
-    await step('the code goes out', 8); await shot(8);
+    await step('the code goes out', 6); await shot(6);
     await type('signupCodeInput', '111111'); await sleep(500);
-    await step('a wrong code is refused', 8, 'That code isn’t right.');
+    await step('a wrong code is refused', 6, 'That code isn’t right.');
     is(tag + 'still no account', await p.run(() => window.__calls.filter(([c]) => c === 'account').length), 0);
     await sleep(1200); // the box waits a moment before it sends another code by itself
     await type('signupCodeInput', '482913');
@@ -108,11 +115,11 @@ async function signUp(chrome, native, codes) {
   const done = await p.run(() => {
     const c = window.__calls, one = (n) => (c.find(([k]) => k === n) || [])[1], saved = one('set users/new-1') || {};
     return { screen: appState.currentScreen, account: one('account'), proof: (one('/auth/email-code/claim') || {}).proof || '', link: Boolean(one('link')), username: (one('/usernames/claim') || {}).username, phone: (one('/phone/claim') || {}).phone,
-      saved: { name: saved.name, age: saved.age, gender: saved.gender, interestedIn: saved.interestedIn, intent: saved.intent, interests: saved.interests, bio: saved.bio, location: saved.location, photos: (saved.photos || []).length } };
+      kept: localStorage.getItem('hmbs_signup_draft'), saved: { name: saved.name, birthDate: saved.birthDate, grown: saved.age >= 25, gender: saved.gender, interestedIn: saved.interestedIn, intent: saved.intent, interests: saved.interests, bio: saved.bio, location: saved.location, photos: (saved.photos || []).length } };
   });
   is(tag + 'the account is made with every answer', done, {
-    screen: 'signupSuccess', account: { email: 'ade@example.com', strong: true }, proof: codes ? 'proof-1' : '', link: !codes, username: 'ade_lagos', phone: '+2348012345678',
-    saved: { name: 'Ade', age: 24, gender: 'Male', interestedIn: 'women', intent: 'relationship', interests: ['Music 🎵'], bio: 'Good food and gist', location: 'Yaba, Lagos', photos: 1 },
+    screen: 'signupSuccess', account: { email: 'ade@example.com', strong: true }, proof: codes ? 'proof-1' : '', link: !codes, username: 'ade_lagos', phone: '+2348012345678', kept: null,
+    saved: { name: 'Ade', birthDate: '2001-02-01', grown: true, gender: 'Male', interestedIn: 'women', intent: 'relationship', interests: ['Music 🎵'], bio: 'Good food and gist', location: 'Yaba, Lagos', photos: 1 },
   });
   is(tag + 'no errors on the page', p.errors, []);
 }

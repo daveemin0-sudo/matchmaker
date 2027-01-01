@@ -8,10 +8,10 @@ const between = (s, a, b) => s.slice(s.indexOf(a), s.indexOf(b, s.indexOf(a)));
 
 test('email sign-up asks the same questions, in the same order, as the welcome steps', () => {
   const screen = between(html, 'id="signupScreen"', 'id="signupSuccessScreen"'), wizard = html.slice(html.indexOf('id="onboardingWizard"'));
-  const at = ['signupName', 'signupUsername', 'signupAge', 'genderLabel', 'signupMeetLabel', 'signupPhotoGrid', 'signupIntentGrid', 'signupInterestCount', 'signupBio', 'signupCard', 'signupEmail', 'signupPassword', 'signupCodeInput'].map((id) => screen.indexOf(`id="${id}"`));
+  const at = ['signupName', 'signupUsername', 'signupBirthday', 'genderLabel', 'signupMeetLabel', 'signupIntentGrid', 'signupPhotoGrid', 'signupInterestCount', 'signupBio', 'signupCard', 'signupEmail', 'signupPassword', 'signupCodeInput'].map((id) => screen.indexOf(`id="${id}"`));
   assert.ok(at.every((n, i) => n > 0 && (!i || n > at[i - 1])), String(at));
   for (const title of ['Who are you hoping to meet?', 'Let them see your face', 'What are you looking for?', 'What are you into?']) assert.ok(screen.includes(title) && wizard.includes(title), title);
-  for (let n = 1; n <= 8; n++) for (const id of ['signupStep', 'signupError', 'signupTitle']) assert.equal(html.split(`id="${id}${n}"`).length, 2, id + n);
+  for (let n = 1; n <= 6; n++) for (const id of ['signupStep', 'signupError', 'signupTitle']) assert.equal(html.split(`id="${id}${n}"`).length, 2, id + n);
 });
 
 const card = () => {

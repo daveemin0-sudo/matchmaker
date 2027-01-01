@@ -17,11 +17,11 @@ test('in-chat conversation starters and tap-to-retry message failure states exis
   assert.ok(js.includes('function toggleChatAiAssistant'), 'Missing toggleChatAiAssistant');
 });
 
-test('5-step conversational onboarding and relationship intent exist', () => {
+test('4-step conversational onboarding and relationship intent exist', () => {
   assert.ok(html.includes('id="obStep3"'), 'Missing obStep3');
   assert.ok(html.includes('id="obIntentGrid"'), 'Missing obIntentGrid');
   assert.ok(html.includes('id="signupIntentGrid"'), 'Missing signupIntentGrid');
-  assert.ok(html.includes('id="obStep5"'), 'Missing obStep5');
+  assert.ok(html.includes('id="obStep4"'), 'Missing obStep4');
   assert.ok(css.includes('.wiz-title'), 'Missing wizard CSS');
   assert.ok(js.includes('selectObIntent'), 'Missing selectObIntent');
   assert.ok(js.includes('selectSignupIntent'), 'Missing selectSignupIntent');
