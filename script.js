@@ -1686,7 +1686,8 @@ function showScreen(screenId, { fromHistory = false } = {}) {
   // Show/hide nav and header appropriately
   const isAuth = AUTH_SCREENS.includes(screenId);
   const isChat = screenId === 'chat';
-  if (!isChat) stopWatchingTyping(); // openChat starts it again
+  if (!isChat && appState.isTypingVisible) removeTypingIndicator();
+  syncTypingSoon(); // the open chat, or the rows of the list
 
   if (isChat) {
     document.body.classList.add('in-chat');
@@ -7085,7 +7086,7 @@ function setPrivacy(patch) {
   applyPrivacyUI();
   // Show the change straight away in an open chat (header and ticks).
   if (appState.currentChatId) {
-    if (lastSeenHidden()) stopWatchingTyping(); else watchTyping(appState.currentChatId);
+    syncTypingWatch();
     paintChatPartnerStatus();
     if (typeof renderChatThread === 'function') renderChatThread();
   }
@@ -7262,6 +7263,7 @@ function syncMatchesPresenceListeners() {
       const unsub = fbDb.collection('presence').doc(id).onSnapshot(doc => {
         if (doc && doc.exists && doc.data() && doc.data().hidden === true) {
           _presenceCache[id] = { hidden: true };
+          syncTypingSoon();
           paintChatPartnerStatus(id);
           document.querySelector(`.convo-item[data-partner-id="${id}"] .convo-online-dot`)?.remove();
         } else if (doc && doc.exists) {
@@ -7281,6 +7283,7 @@ function syncMatchesPresenceListeners() {
 
           // Update chat header if active
           paintChatPartnerStatus(id);
+          syncTypingSoon();
 
           // Live update dot in conversation list
           const convoWrapper = document.querySelector(`.convo-item[data-partner-id="${id}"] .convo-avatar-wrap`);
@@ -7556,7 +7559,7 @@ function _buildConvoItemHtml(u, filterQuery) {
           </span>
           <span class="convo-body">
             <span class="convo-name ${isUnread ? 'convo-name-unread' : ''}">${escHtml(u.name)}</span>
-            ${draftText && !isUnread
+            ${isTypingNow(u.id) ? '<span class="convo-preview convo-typing"><span class="convo-preview-text">typing…</span></span>' : draftText && !isUnread
               ? `<span class="convo-preview"><span class="convo-preview-text"><b class="convo-draft">Draft:</b> ${escHtml(draftText.slice(0, 120))}</span></span>`
               : `<span class="convo-preview ${isUnread ? 'convo-preview-unread' : ''}">${previewIcon ? `<svg class="i" aria-hidden="true"><use href="#i-${previewIcon}"/></svg>` : ''}<span class="convo-preview-text">${escHtml(String(lastText).slice(0, 120))}</span></span>`}
           </span>
@@ -8001,6 +8004,7 @@ function renderChatsInbox(filterQuery) {
   } else {
     col.innerHTML = archivedBannerHtml + rows.join('');
   }
+  syncTypingSoon();
 }
 
 // ==========================================================
@@ -9268,7 +9272,8 @@ function openChat(profileId, { fromHistory = false } = {}) {
   const setupRealtimeChat = (uid) => {
     if (!uid || appState.currentChatId !== profileId) return;
     const matchId = [uid, profileId].sort().join('_');
-    watchTyping(profileId);
+    if (appState.isTypingVisible && !isTypingNow(profileId)) removeTypingIndicator(); // the last chat's
+    syncTypingWatch();
     if (typeof activeRealtimeListener === 'function') {
       try { activeRealtimeListener(); } catch (_) {}
       activeRealtimeListener = null;
@@ -9360,7 +9365,7 @@ function openChat(profileId, { fromHistory = false } = {}) {
           sortMatchedUsersByLatest();
         }
         // What they were typing is here.
-        if (appState.isTypingVisible && newLastTime > prevLastTime && newMsgs[newMsgs.length - 1].sender === 'them') removeTypingIndicator();
+        if (appState.isTypingVisible && newLastTime > prevLastTime && newMsgs[newMsgs.length - 1].sender === 'them') { removeTypingIndicator(); typingOver(profileId); }
 
         renderChatThread();
         renderConversationList();
@@ -10846,6 +10851,7 @@ function renderChatThread() {
     _chatNewBelow = 0;
   }
   updateScrollDownButton();
+  if (isTypingNow(partnerId) && isChatOnScreen(partnerId)) showTypingIndicator(); // seen in the list before the chat was opened
   askIfMet();
 }
 
@@ -20689,11 +20695,14 @@ function paintChatPartnerStatus(partnerId = appState.currentChatId) {
 }
 
 // Telling them you're typing. Written only while they are in the app (so it costs nothing the rest
-// of the time), at most once every 6 seconds, and never by someone who hides when they're active.
-// Nothing is written to say it stopped: the dots go by themselves, or when the message arrives.
-const TYPING_AGAIN_MS = 6000, TYPING_SHOWN_MS = 8000;
+// of the time), at most once every 5 seconds, and never by someone who hides when they're active.
+// Nothing is written to say it stopped: it goes by itself, or when the message arrives.
+const TYPING_AGAIN_MS = 5000, TYPING_SHOWN_MS = 8000;
 let _typingSent = { matchId: '', at: 0 };
-let _typingWatch = { partnerId: '', stop: null, last: undefined, timer: null };
+// Who is being watched, and who is typing: one state for the open chat and for the chat list, so the
+// two start and stop together. { stop, last, on, timer } for each person; `on` is when they typed.
+var _typing = new Map(); // var: the list can be drawn before this line has run
+var _typingSoon = null;
 
 function noteTyping() {
   const pid = appState.currentChatId;
@@ -20708,34 +20717,83 @@ function noteTyping() {
 }
 window.noteTyping = noteTyping;
 
-function stopWatchingTyping() {
-  clearTimeout(_typingWatch.timer);
-  if (_typingWatch.stop) { try { _typingWatch.stop(); } catch (_) {} }
-  _typingWatch = { partnerId: '', stop: null, last: undefined, timer: null };
-  if (appState.isTypingVisible) removeTypingIndicator();
+// When their newest message here was sent (the server's time): what they typed has arrived by then.
+function theirNewestAt(id) {
+  const u = matchedUsers.find(x => x && x.id === id), m = u && u.lastSender === id ? matchLastMessagePreview(u) : null;
+  return Math.max(m ? m.at : 0, ...((conversations[id] && conversations[id].messages) || []).slice(-30).filter(x => x.sender === 'them').map(x => messageTimeMs(x) || 0));
 }
-
-// Shows their dots while this chat is open.
-function watchTyping(partnerId) {
-  const uid = (typeof fbAuth !== 'undefined' && fbAuth?.currentUser?.uid) || '';
-  if (_typingWatch.partnerId === partnerId && _typingWatch.stop) return;
-  stopWatchingTyping();
-  if (!uid || !partnerId || typeof listenToTyping !== 'function' || isSampleProfileId(partnerId) || lastSeenHidden()) return;
-  const mine = _typingWatch = { partnerId, stop: null, last: undefined, timer: null };
-  mine.stop = listenToTyping([uid, partnerId].sort().join('_'), partnerId, (atMs, saved) => {
-    if (_typingWatch !== mine || saved) return;
-    const first = mine.last === undefined;
-    if (!first && atMs === mine.last) return; // our own typing changed, not theirs
-    mine.last = atMs;
-    // What was there before the chat opened may be old; what comes in while it's open is now.
-    if (!atMs || Math.abs(Date.now() - atMs) > (first ? TYPING_SHOWN_MS : 60000)) return;
-    if (!isChatOnScreen(partnerId)) return;
-    // Already sent: their newest message came after it (both are the server's times).
-    if ((conversations[partnerId]?.messages || []).some(x => x.sender === 'them' && messageTimeMs(x) >= atMs)) return;
-    showTypingIndicator();
-    clearTimeout(mine.timer);
-    mine.timer = setTimeout(removeTypingIndicator, TYPING_SHOWN_MS);
+function isTypingNow(id) {
+  const s = _typing && _typing.get(id);
+  return Boolean(s && s.on && theirNewestAt(id) < s.on);
+}
+function typingOver(id) {
+  const s = _typing.get(id);
+  if (!s || !s.on) return;
+  clearTimeout(s.timer);
+  s.on = 0;
+  paintTyping(id);
+}
+function paintTyping(id) {
+  const now = isTypingNow(id);
+  if (isChatOnScreen(id)) { if (now) showTypingIndicator(); else if (appState.isTypingVisible) removeTypingIndicator(true); }
+  // In the list, only that line of that row changes.
+  const u = matchedUsers.find(x => x && x.id === id);
+  if (u) document.querySelectorAll('.convo-item').forEach(row => {
+    const line = row.dataset.partnerId === id && row.querySelector('.convo-preview');
+    if (!line || line.classList.contains('convo-typing') === now) return;
+    const made = document.createElement('div');
+    made.innerHTML = _buildConvoItemHtml(u, '');
+    line.replaceWith(made.querySelector('.convo-preview'));
   });
+}
+/* Whose typing is worth knowing about: the open chat, or the rows of the chat list on the screen of
+   people who are here now (nobody else can be typing). Everybody else isn't watched, and nobody is
+   while the app is in the background or by someone who hides when they're active. */
+function typingWanted() {
+  const uid = (typeof fbAuth !== 'undefined' && fbAuth?.currentUser?.uid) || '';
+  if (!uid || typeof listenToTyping !== 'function' || document.visibilityState === 'hidden' || lastSeenHidden()) return [];
+  let ids = [];
+  if (appState.currentScreen === 'chat') ids = [appState.currentChatId];
+  else if (appState.currentScreen === 'chatsList') ids = [...document.querySelectorAll('.convo-swipe-wrapper')].filter(row => {
+    const r = row.getBoundingClientRect();
+    return r.height > 0 && r.bottom > 0 && r.top < window.innerHeight && getUserOnlineStatus(row.dataset.partnerId).isOnline;
+  }).map(row => row.dataset.partnerId);
+  return ids.filter(id => id && !isSampleProfileId(id));
+}
+function syncTypingWatch() {
+  clearTimeout(_typingSoon); _typingSoon = null;
+  const want = new Set(typingWanted()), uid = (typeof fbAuth !== 'undefined' && fbAuth?.currentUser?.uid) || '';
+  for (const [id, s] of [..._typing]) {
+    if (want.has(id) && s.uid === uid) continue;
+    try { if (s.stop) s.stop(); } catch (_) {}
+    typingOver(id);
+    _typing.delete(id);
+  }
+  want.forEach(id => {
+    if (_typing.has(id)) return;
+    const s = { uid, stop: null, last: undefined, on: 0, timer: null };
+    _typing.set(id, s);
+    s.stop = listenToTyping([uid, id].sort().join('_'), id, (atMs, saved) => {
+      if (_typing.get(id) !== s || saved) return;
+      const first = s.last === undefined;
+      if (!first && atMs === s.last) return; // our own typing changed, not theirs
+      s.last = atMs;
+      // What was there before we looked may be old; what comes in while we look is now.
+      const now = typeof gistNow === 'function' ? gistNow() : Date.now(); // the server's clock, once known
+      if (!atMs || Math.abs(now - atMs) > (first ? TYPING_SHOWN_MS : 60000)) return;
+      if (theirNewestAt(id) >= atMs) return; // already sent
+      s.on = atMs;
+      clearTimeout(s.timer);
+      s.timer = setTimeout(() => typingOver(id), TYPING_SHOWN_MS);
+      paintTyping(id);
+    });
+  });
+}
+// Once the screen, the scrolling or the list has settled.
+function syncTypingSoon() { if (!_typingSoon) _typingSoon = setTimeout(syncTypingWatch, 250); }
+if (typeof document !== 'undefined') {
+  document.addEventListener('visibilitychange', syncTypingSoon);
+  document.addEventListener('scroll', () => { if (appState.currentScreen === 'chatsList') syncTypingSoon(); }, { capture: true, passive: true });
 }
 
 function showTypingIndicator() {
@@ -20760,10 +20818,16 @@ function showTypingIndicator() {
   if (nearBottom) container.scrollTop = container.scrollHeight;
 }
 
-function removeTypingIndicator() {
+// gently: they stopped without sending, so the dots fold away instead of the chat jumping down.
+function removeTypingIndicator(gently = false) {
   const el = document.getElementById('typingIndicator');
-  if (el) el.remove();
   appState.isTypingVisible = false;
+  if (el && gently) {
+    el.removeAttribute('id');
+    el.style.marginBottom = `-${el.offsetHeight}px`;
+    el.classList.add('is-leaving');
+    setTimeout(() => el.remove(), 180);
+  } else if (el) el.remove();
   paintChatPartnerStatus();
 }
 

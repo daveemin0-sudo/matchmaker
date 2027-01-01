@@ -12,49 +12,76 @@ const fn = fnOf(app), cfn = fnOf(cfg);
 const store = () => { const m = new Map(); return { getItem: (k) => (m.has(k) ? m.get(k) : null), setItem: (k, v) => m.set(k, String(v)), removeItem: (k) => m.delete(k) }; };
 
 function typing() {
-  const t = { now: 1_000_000, sent: [], online: true, timers: [], input: { value: '' }, listener: null, stopped: 0, onScreen: true };
+  const t = { now: 1_000_000, sent: [], online: new Set(['ben', 'cy', 'eve']), timers: [], input: { value: '' }, watched: {}, stopped: [], screen: 'chat', rows: [], events: {} };
   const status = { className: '', textContent: '', set innerHTML(v) { this.textContent = v.replace(/<[^>]+>/g, ''); } };
   let dots = null;
   const box = { appendChild: (el) => { dots = el; }, scrollHeight: 0, scrollTop: 0, clientHeight: 0 };
-  const ctx = vm.createContext({ appState: { currentChatId: 'ben' }, _editingState: null, fbAuth: { currentUser: { uid: 'ada' } },
-    Date: { now: () => t.now }, window: {}, isSampleProfileId: () => false, lastSeenHidden: () => Boolean(t.hidden), isChatOnScreen: () => t.onScreen,
-    getUserOnlineStatus: () => ({ isOnline: t.online, label: 'Last seen 5m ago' }), sendTyping: (id) => t.sent.push(id), conversations: { ben: { messages: [] } }, messageTimeMs: (m) => m.timestamp,
-    listenToTyping: (id, who, cb) => { t.watching = [id, who]; t.listener = cb; return () => { t.stopped++; }; },
+  const line = (html) => { const l = { html, classList: { contains: (c) => l.html.includes(c) }, replaceWith(n) { l.row.line = n; n.row = l.row; t.swaps = (t.swaps || 0) + 1; } }; return l; };
+  t.row = (id, top = 0) => { const r = { dataset: { partnerId: id }, getBoundingClientRect: () => ({ height: 72, top, bottom: top + 72 }), querySelector: () => r.line }; r.line = line(ctx._buildConvoItemHtml({ id })); r.line.row = r; t.rows.push(r); return r; };
+  const ctx = vm.createContext({ _editingState: null, fbAuth: { currentUser: { uid: 'ada' } }, matchedUsers: ['ben', 'cy', 'dan', 'eve'].map(id => ({ id })), matchLastMessagePreview: (u) => (u.at ? { at: u.at } : null),
+    appState: { get currentScreen() { return t.screen; }, get currentChatId() { return t.screen === 'chat' ? t.chat || 'ben' : null; } },
+    Date: { now: () => t.now }, window: { innerHeight: 800 }, isSampleProfileId: () => false, lastSeenHidden: () => Boolean(t.hidden), isChatOnScreen: (id) => t.screen === 'chat' && (t.chat || 'ben') === id,
+    getUserOnlineStatus: (id) => ({ isOnline: t.online.has(id), label: 'Last seen 5m ago' }), sendTyping: (id) => t.sent.push(id), conversations: { ben: { messages: [] } }, messageTimeMs: (m) => m.timestamp,
+    _buildConvoItemHtml: (u) => (ctx.isTypingNow(u.id) ? 'convo-typing typing…' : 'Draft or last message'),
+    listenToTyping: (id, who, cb) => { assert.equal(id, ['ada', who].sort().join('_')); t.watched[who] = cb; return () => { delete t.watched[who]; t.stopped.push(who); }; },
     setTimeout: (f) => { t.timers.push(f); return t.timers.length; }, clearTimeout: (i) => { if (i) t.timers[i - 1] = null; },
-    document: { createElement: () => ({ remove: () => { dots = null; } }), getElementById: (id) => ({ chatInput: t.input, chatMessages: box, chatPartnerStatus: status, typingIndicator: dots }[id] || null) } });
+    document: { visibilityState: 'visible', addEventListener: (k, f) => { t.events[k] = f; },
+      createElement: () => { let l; return { remove: () => { dots = null; }, removeAttribute() {}, style: {}, classList: { add() {} }, set innerHTML(v) { l = line(v); }, querySelector: () => l }; },
+      querySelectorAll: () => t.rows, getElementById: (id) => ({ chatInput: t.input, chatMessages: box, chatPartnerStatus: status, typingIndicator: dots }[id] || null) } });
   const at = app.indexOf('const TYPING_AGAIN_MS');
-  vm.runInContext(app.slice(at, app.indexOf('function noteTyping', at)) + ['paintChatPartnerStatus', 'noteTyping', 'stopWatchingTyping', 'watchTyping', 'showTypingIndicator', 'removeTypingIndicator'].map(fn).join(''), ctx);
-  return Object.assign(t, { ctx, status, dots: () => Boolean(dots) });
+  vm.runInContext(app.slice(at, app.indexOf('\nfunction showTypingIndicator', at)) + ['paintChatPartnerStatus', 'showTypingIndicator', 'removeTypingIndicator'].map(fn).join(''), ctx);
+  const fire = () => { const all = t.timers.splice(0); all.forEach(f => f && f()); };
+  return Object.assign(t, { ctx, status, fire, dots: () => ctx.appState.isTypingVisible === true, sync: () => ctx.syncTypingWatch(), says: (r) => r.line.html.includes('typing…') });
 }
 
-test('typing is told to them at most once in 6 seconds, only while they are here, and not for an empty box', () => {
+test('typing is told to them at most once in 5 seconds, only while they are here, and not for an empty box', () => {
   const t = typing();
   t.ctx.noteTyping(); assert.equal(t.sent.length, 0, 'nothing typed');
-  t.input.value = 'h'; t.ctx.noteTyping(); t.input.value = 'he'; t.ctx.noteTyping(); t.now += 5000; t.ctx.noteTyping();
+  t.input.value = 'h'; t.ctx.noteTyping(); t.input.value = 'he'; t.ctx.noteTyping(); t.now += 4000; t.ctx.noteTyping();
   assert.deepEqual(t.sent, ['ada_ben']);
   t.now += 1500; t.ctx.noteTyping(); assert.equal(t.sent.length, 2);
-  t.online = false; t.now += 60000; t.ctx.noteTyping(); assert.equal(t.sent.length, 2, 'they are away (or hide it): nothing is written');
+  t.online.clear(); t.now += 60000; t.ctx.noteTyping(); assert.equal(t.sent.length, 2, 'they are away (or hide it): nothing is written');
   assert.match(read('index.html'), /id="chatInput"[^>]*oninput="onChatInputChange\(\); noteTyping\(\)"/);
   assert.match(cfn('sendTyping'), /serverTimestamp\(\)/);
 });
 
-test('their dots show when they type, go by themselves, and an old note shows nothing', () => {
-  const t = typing();
-  t.ctx.watchTyping('ben'); assert.deepEqual(t.watching, ['ada_ben', 'ben']);
-  t.listener(t.now - 86400e3, true); t.listener(t.now - 45e3); assert.equal(t.dots(), false, 'this phone’s old copy, then one from 45 seconds ago');
-  t.listener(t.now - 3600e3); assert.equal(t.dots(), false, 'typed an hour ago');
-  t.listener(t.now - 3600e3); assert.equal(t.dots(), false);
-  t.listener(t.now); assert.equal(t.dots(), true); assert.equal(t.status.textContent, 'typing…');
+test('in the chat: their dots show when they type, go by themselves, and an old note shows nothing', () => {
+  const t = typing(), hear = (...a) => t.watched.ben(...a);
+  t.sync(); assert.deepEqual(Object.keys(t.watched), ['ben']);
+  hear(t.now - 86400e3, true); hear(t.now - 45e3); assert.equal(t.dots(), false, 'this phone’s old copy, then one from 45 seconds ago');
+  hear(t.now - 3600e3); assert.equal(t.dots(), false, 'typed an hour ago');
+  hear(t.now); assert.equal(t.dots(), true); assert.equal(t.status.textContent, 'typing…');
   t.ctx.paintChatPartnerStatus('ben'); assert.equal(t.status.textContent, 'typing…', 'an "Active now" update doesn’t wipe it');
-  t.timers.at(-1)(); assert.equal(t.dots(), false); assert.equal(t.status.textContent, 'Active now');
-  t.listener(t.now); assert.equal(t.dots(), false, 'the same note again (our own typing changed it)');
-  t.now += 7000; t.listener(t.now); assert.equal(t.dots(), true);
-  t.timers.at(-1)(); t.now += 7000; t.ctx.conversations.ben.messages.push({ sender: 'them', timestamp: t.now + 1 });
-  t.listener(t.now); assert.equal(t.dots(), false, 'what they typed has already arrived');
-  t.now += 7000; t.listener(t.now); assert.equal(t.dots(), true);
-  t.ctx.stopWatchingTyping(); assert.equal(t.dots(), false); assert.equal(t.stopped, 1);
-  t.hidden = true; t.listener = null; t.ctx.watchTyping('ben'); assert.equal(t.listener, null, 'someone who hides when they’re active doesn’t see it either');
-  assert.match(fn('showScreen'), /if \(!isChat\) stopWatchingTyping\(\)/);
+  t.fire(); assert.equal(t.dots(), false); assert.equal(t.status.textContent, 'Active now');
+  hear(t.now); assert.equal(t.dots(), false, 'the same note again (our own typing changed it)');
+  t.now += 7000; hear(t.now); assert.equal(t.dots(), true);
+  t.fire(); t.now += 7000; t.ctx.conversations.ben.messages.push({ sender: 'them', timestamp: t.now + 1 });
+  hear(t.now); assert.equal(t.dots(), false, 'what they typed has already arrived');
+  t.now += 7000; hear(t.now); assert.equal(t.dots(), true);
+  t.hidden = true; t.sync(); assert.equal(t.dots(), false); assert.deepEqual(t.stopped, ['ben'], 'someone who hides when they’re active doesn’t see it either'); assert.deepEqual(Object.keys(t.watched), []);
+});
+
+test('in the chat list: only the rows on the screen of people who are here, and only that line changes', () => {
+  const t = typing(); t.screen = 'chatsList'; const ben = t.row('ben'), dan = t.row('dan', 72), cy = t.row('cy', 144), eve = t.row('eve', 2000);
+  t.sync(); assert.deepEqual(Object.keys(t.watched).sort(), ['ben', 'cy'], 'dan is away, eve’s row is further down');
+  t.watched.ben(t.now); assert.deepEqual([ben, dan, cy, eve].map(t.says), [true, false, false, false]); assert.equal(t.swaps, 1); assert.equal(t.dots(), false);
+  t.now += 5000; t.watched.ben(t.now); assert.equal(t.swaps, 1, 'still typing: nothing is drawn again');
+  t.fire(); assert.equal(t.says(ben), false, 'the last message is back'); assert.equal(t.swaps, 2);
+  t.now += 5000; t.watched.ben(t.now); t.ctx.matchedUsers[0].lastSender = 'ben'; t.ctx.matchedUsers[0].at = t.now + 1;
+  assert.equal(t.ctx.isTypingNow('ben'), false, 'their message takes its place the moment it is here');
+  t.screen = 'discovery'; t.sync(); assert.deepEqual(Object.keys(t.watched), [], 'nobody is watched away from the list');
+  t.screen = 'chatsList'; t.ctx.document.visibilityState = 'hidden'; t.sync(); assert.deepEqual(Object.keys(t.watched), [], 'nor in the background');
+  t.ctx.document.visibilityState = 'visible'; t.hidden = true; t.sync(); assert.deepEqual(Object.keys(t.watched), []);
+});
+
+test('the list and the chat are one state: opening the chat carries it over, and they stop together', () => {
+  const t = typing(); t.screen = 'chatsList'; const ben = t.row('ben'); t.row('cy', 72);
+  t.sync(); t.watched.ben(t.now); t.watched.cy(t.now); assert.equal(t.says(ben), true);
+  t.screen = 'chat'; t.sync(); assert.deepEqual(Object.keys(t.watched), ['ben']); assert.equal(t.stopped.includes('ben'), false, 'the same watch goes on');
+  assert.equal(t.ctx.isTypingNow('ben'), true); t.ctx.showTypingIndicator(); t.ctx.paintTyping('ben'); assert.equal(t.says(ben), true);
+  t.fire(); assert.equal(t.dots(), false); assert.equal(t.says(ben), false);
+  assert.match(fn('renderChatThread'), /if \(isTypingNow\(partnerId\) && isChatOnScreen\(partnerId\)\) showTypingIndicator\(\)/);
+  assert.match(fn('showScreen'), /syncTypingSoon\(\)/); assert.match(fn('renderChatsInbox'), /syncTypingSoon\(\)/); assert.match(fn('_buildConvoItemHtml'), /isTypingNow\(u\.id\) \? '<span class="convo-preview convo-typing">/);
 });
 
 test('a match keeps the answers on their profile, so the first-message ideas are about them', () => {

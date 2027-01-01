@@ -125,6 +125,15 @@ async function main() {
       await p.run((s) => { const e = document.querySelector(s); if (s === '#incomingCallPrompt') e.remove(); else if (e._close) e._close(); else if (e.id === 'confirmDialog' || e.id === 'viewOnceViewer') { dialogClosed(e); e.remove(); } else { e.style.display = 'none'; dialogClosed(e); } }, sel); await sleep(100);
     }
 
+    // "typing…" on the chat list: one line changes, and nothing moves
+    await p.tab('chatsList');
+    is('someone typing shows in their row, and the row keeps its size and place', await p.run(() => {
+      const row = document.querySelector('.convo-swipe-wrapper'), id = row.dataset.partnerId, line = () => row.querySelector('.convo-preview').textContent.trim(), size = () => JSON.stringify(row.getBoundingClientRect()), was = line(), at = size();
+      _typing.set(id, { on: Date.now() + 1e9, timer: null }); paintTyping(id);
+      const said = line(), same = size() === at && document.querySelector('.convo-swipe-wrapper') === row; typingOver(id);
+      return [said, same, line() === was && size() === at];
+    }), ['typing…', true, true]);
+
     // The page zooms in a browser and not as an app; a profile photo zooms under two fingers either way
     const scale = () => p.run(() => Math.round(window.visualViewport.scale * 100) / 100);
     const spread = async (y = 420) => { await p.touch('touchStart', [150, y], [210, y]); for (let i = 1; i <= 10; i++) { await p.touch('touchMove', [150 - i * 9, y], [210 + i * 9, y]); await sleep(16); } };
