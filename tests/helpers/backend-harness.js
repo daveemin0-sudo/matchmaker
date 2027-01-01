@@ -137,6 +137,11 @@ function createHarness({ port, env = {} }) {
           const prev = opts && opts.merge ? (store.get(ref._key) || {}) : {};
           store.set(ref._key, { ...prev, ...data });
         },
+        update: (ref, data) => {
+          wrote = true;
+          if (!store.has(ref._key)) { const e = new Error('not found'); e.code = 5; throw e; }
+          store.set(ref._key, { ...store.get(ref._key), ...data });
+        },
         delete: (ref) => { wrote = true; store.delete(ref._key); },
       }));
       txQueue = run.catch(() => {});

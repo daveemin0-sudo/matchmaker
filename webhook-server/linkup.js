@@ -6,7 +6,11 @@
    state: 'open', 'off' (someone can't, or called it off) or 'moved' (a newer plan took its place;
    one whose time has passed stays as it was: they may well have met).
    Only this server writes linkup (the Firestore rules refuse it from phones), so nobody can say
-   "I'm in" for the other person. */
+   "I'm in" for the other person.
+
+   Afterwards each can say whether they met, and whether they'd meet again. That is kept on their own
+   account, which only they can read, and never in the chat:
+   users/{uid}.met.{messageId}   { met: 'yes' | 'no', again?: 'yes' | 'no', with, atMs } */
 const SOON_MS = 5 * 60 * 1000;
 const FAR_MS = 60 * 24 * 60 * 60 * 1000;
 const MAX_WHAT = 60, MAX_PLACE = 80;
@@ -71,6 +75,30 @@ function install(app, d) {
       if (err.code === 'MATCH_ACCESS_DENIED') return fail(res, 403, goneText);
       console.error('link-up error:', err.message);
       return fail(res, 500, 'Could not send your plan. Please try again.');
+    }
+  });
+
+  app.post('/linkup/met', requireAuth, async (req, res) => {
+    try {
+      const body = req.body || {}, id = String(body.id || ''), met = body.met, again = body.again;
+      if (!/^linkup_[A-Za-z0-9]{16,40}$/.test(id) || !['yes', 'no'].includes(met) || !(again === undefined || (met === 'yes' && ['yes', 'no'].includes(again)))) return fail(res, 400, 'Invalid answer.');
+      if (!(await limited('linkup-answer:' + req.user.uid, 60, 60 * 60 * 1000))) return fail(res, 429, 'Please slow down.');
+      const c = await chatWith(req, res);
+      if (!c) return;
+      const snap = await c.messages.doc(id).get(), m = (snap.exists && snap.data()) || {}, plan = m.linkup;
+      if (!plan || m.deleted === true) return fail(res, 404, 'That plan was deleted.', 'gone');
+      if (plan.state !== 'open' || plan.in.length < 2 || plan.atMs > now()) return fail(res, 409, 'That link-up hasn’t happened.', 'not_yet');
+      const answer = { met, ...(again ? { again } : {}), with: c.to, atMs: plan.atMs };
+      // Written whole, so changing "yes" to "no" leaves no old "again" behind.
+      await db.runTransaction(async (tx) => {
+        const ref = db.collection('users').doc(c.uid), me = await tx.get(ref);
+        if (me.exists) tx.update(ref, { met: { ...((me.data() || {}).met || {}), [id]: answer } });
+      });
+      return res.json({ success: true, met: answer });
+    } catch (err) {
+      if (err.code === 'MATCH_ACCESS_DENIED') return fail(res, 403, goneText);
+      console.error('did you meet error:', err.message);
+      return fail(res, 500, 'Could not save your answer. Please try again.');
     }
   });
 

@@ -407,12 +407,13 @@ button.msg-bubble.msg-deleted.sent { border: 0; }
 }
 
 /* ---------- Typing indicator (demo conversations only) ---------- */
-.msg-typing { align-self: flex-start; display: inline-flex; gap: 4px; padding: var(--s-3) var(--s-4); border-radius: var(--r-md); background: var(--surface-raised); border: 1px solid var(--border); }
+.msg-typing { align-self: flex-start; display: inline-flex; gap: 4px; padding: var(--s-3) var(--s-4); border-radius: var(--r-md); background: var(--surface-raised); border: 1px solid var(--border); animation: hm-fade-in 160ms ease-out; transition: opacity 160ms ease-out, margin-bottom 160ms ease-out; }
+.msg-typing.is-leaving { opacity: 0; }
 .typing-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--text-3); animation: hm-typing 1.2s ease-in-out infinite; }
 .typing-dot:nth-child(2) { animation-delay: 0.15s; }
 .typing-dot:nth-child(3) { animation-delay: 0.3s; }
 @keyframes hm-typing { 0%, 60%, 100% { transform: none; opacity: 0.5; } 30% { transform: translateY(-4px); opacity: 1; } }
-@media (prefers-reduced-motion: reduce) { .typing-dot, .voice-wave-anim span, .voice-rec-dot { animation: none; } }
+@media (prefers-reduced-motion: reduce) { .msg-typing, .convo-typing { animation: none; transition: none; } .typing-dot, .voice-wave-anim span, .voice-rec-dot { animation: none; } }
 /* Slide left to cancel: the bar follows the finger; the hint turns red when it will discard */
 .voice-record-bar { touch-action: none; user-select: none; -webkit-user-select: none; }
 .voice-slide-hint { transition: transform var(--dur-1) var(--ease-out), color var(--dur-1); }

@@ -78,6 +78,27 @@
       if (now - lastTap < 300) img.classList.toggle('zoom');
       lastTap = now;
     });
+    // Two fingers look closer, from where they are; letting go puts the photo back.
+    var pinch = null, apart = function (t) { return Math.hypot(t[1].clientX - t[0].clientX, t[1].clientY - t[0].clientY); };
+    var mid = function (t) { return [(t[0].clientX + t[1].clientX) / 2, (t[0].clientY + t[1].clientY) / 2]; };
+    var letGo = function () { if (!pinch) return; var img = pinch.img; pinch = null; img.style.transition = img.style.transform = img.style.transformOrigin = ''; track.style.overflowX = ''; };
+    track.addEventListener('touchstart', function (e) {
+      var img = e.touches.length === 2 && e.target.closest('.pv-slide') && e.target.closest('.pv-slide').querySelector('img');
+      if (!img) { letGo(); return; }
+      e.preventDefault();
+      img.classList.remove('zoom');
+      var r = img.getBoundingClientRect(), m = mid(e.touches);
+      pinch = { img: img, d: Math.max(1, apart(e.touches)), m: m };
+      img.style.transition = 'none'; img.style.transformOrigin = (m[0] - r.left) + 'px ' + (m[1] - r.top) + 'px'; track.style.overflowX = 'hidden';
+    }, { passive: false });
+    track.addEventListener('touchmove', function (e) {
+      if (!pinch || e.touches.length !== 2) return;
+      e.preventDefault();
+      var m = mid(e.touches), s = Math.min(5, Math.max(1, apart(e.touches) / pinch.d));
+      pinch.img.style.transform = 'translate3d(' + (m[0] - pinch.m[0]) + 'px,' + (m[1] - pinch.m[1]) + 'px,0) scale(' + s + ')';
+    }, { passive: false });
+    track.addEventListener('touchend', function (e) { if (e.touches.length < 2) letGo(); });
+    track.addEventListener('touchcancel', letGo);
     el.addEventListener('keydown', function (e) {
       if (e.key === 'ArrowRight') track.scrollBy({ left: track.clientWidth, behavior: 'smooth' });
       if (e.key === 'ArrowLeft') track.scrollBy({ left: -track.clientWidth, behavior: 'smooth' });

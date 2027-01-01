@@ -95,9 +95,11 @@ button:disabled, [aria-disabled="true"] { cursor: not-allowed; }
   input, select, textarea { font-size: max(16px, 1em); }
 }
 
-/* An app, not a web page: no double-tap zoom (and no 300 ms tap delay). Pinch zoom is off in the
-   viewport tag; photo viewers, the photo editor and the sticker maker zoom on their own. */
+/* No double-tap zoom (and no 300 ms tap delay). Opened as an app, no pinch zoom either (html.is-app is
+   set at the top of index.html); photo viewers, the photo editor and the sticker maker zoom on their
+   own. In a browser the page can be pinched, for people who need larger text. */
 html { touch-action: manipulation; -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
+html.is-app, html.is-app body { touch-action: pan-x pan-y; }
 
 /* A dialog that took focus when it opened: no ring round the whole dialog. */
 [data-dialog-focus]:focus, [data-dialog-focus]:focus-visible { outline: none !important; box-shadow: none; }

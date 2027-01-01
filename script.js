@@ -1558,7 +1558,7 @@ function saveToStorage() {
     if (currentUser && currentUser.email && currentUser.name && !currentUser.name.includes('@')) {
       try {
         const pCache = JSON.parse(localStorage.getItem('hmbs_profile_cache') || '{}');
-        pCache[currentUser.email.toLowerCase()] = { ...currentUser, birthDate: undefined }; // kept after signing out, so without it
+        pCache[currentUser.email.toLowerCase()] = { ...currentUser, birthDate: undefined, met: undefined }; // kept after signing out, so without these
         localStorage.setItem('hmbs_profile_cache', JSON.stringify(pCache));
       } catch (_) {}
     }
@@ -1686,7 +1686,8 @@ function showScreen(screenId, { fromHistory = false } = {}) {
   // Show/hide nav and header appropriately
   const isAuth = AUTH_SCREENS.includes(screenId);
   const isChat = screenId === 'chat';
-  if (!isChat) stopWatchingTyping(); // openChat starts it again
+  if (!isChat && appState.isTypingVisible) removeTypingIndicator();
+  syncTypingSoon(); // the open chat, or the rows of the list
 
   if (isChat) {
     document.body.classList.add('in-chat');
@@ -3524,7 +3525,7 @@ async function handleGoogleLoginSuccess(user, credential) {
     // Cache profile
     try {
       const cache = JSON.parse(localStorage.getItem('hmbs_profile_cache') || '{}');
-      cache[userEmail] = { ...currentUser, birthDate: undefined };
+      cache[userEmail] = { ...currentUser, birthDate: undefined, met: undefined };
       localStorage.setItem('hmbs_profile_cache', JSON.stringify(cache));
     } catch (_) {}
 
@@ -7085,7 +7086,7 @@ function setPrivacy(patch) {
   applyPrivacyUI();
   // Show the change straight away in an open chat (header and ticks).
   if (appState.currentChatId) {
-    if (lastSeenHidden()) stopWatchingTyping(); else watchTyping(appState.currentChatId);
+    syncTypingWatch();
     paintChatPartnerStatus();
     if (typeof renderChatThread === 'function') renderChatThread();
   }
@@ -7262,6 +7263,7 @@ function syncMatchesPresenceListeners() {
       const unsub = fbDb.collection('presence').doc(id).onSnapshot(doc => {
         if (doc && doc.exists && doc.data() && doc.data().hidden === true) {
           _presenceCache[id] = { hidden: true };
+          syncTypingSoon();
           paintChatPartnerStatus(id);
           document.querySelector(`.convo-item[data-partner-id="${id}"] .convo-online-dot`)?.remove();
         } else if (doc && doc.exists) {
@@ -7281,6 +7283,7 @@ function syncMatchesPresenceListeners() {
 
           // Update chat header if active
           paintChatPartnerStatus(id);
+          syncTypingSoon();
 
           // Live update dot in conversation list
           const convoWrapper = document.querySelector(`.convo-item[data-partner-id="${id}"] .convo-avatar-wrap`);
@@ -7329,6 +7332,7 @@ function initUserPresenceTracking() {
           if (d && d.exists && typeof applyAccountMutes === 'function') {
             applyAccountMutes((d.data() || {}).mutedChats);
             saveNotifyKinds((d.data() || {}).notify);
+            setMetAnswers(user.uid, (d.data() || {}).met);
             Object.entries((d.data() || {}).clearedChats || {}).forEach(([pid, at]) => noteChatCleared(pid, Number(at)));
           }
           const pv = d && d.exists ? (d.data() || {}).privacy : null;
@@ -7555,7 +7559,7 @@ function _buildConvoItemHtml(u, filterQuery) {
           </span>
           <span class="convo-body">
             <span class="convo-name ${isUnread ? 'convo-name-unread' : ''}">${escHtml(u.name)}</span>
-            ${draftText && !isUnread
+            ${isTypingNow(u.id) ? '<span class="convo-preview convo-typing"><span class="convo-preview-text">typing…</span></span>' : draftText && !isUnread
               ? `<span class="convo-preview"><span class="convo-preview-text"><b class="convo-draft">Draft:</b> ${escHtml(draftText.slice(0, 120))}</span></span>`
               : `<span class="convo-preview ${isUnread ? 'convo-preview-unread' : ''}">${previewIcon ? `<svg class="i" aria-hidden="true"><use href="#i-${previewIcon}"/></svg>` : ''}<span class="convo-preview-text">${escHtml(String(lastText).slice(0, 120))}</span></span>`}
           </span>
@@ -8000,6 +8004,7 @@ function renderChatsInbox(filterQuery) {
   } else {
     col.innerHTML = archivedBannerHtml + rows.join('');
   }
+  syncTypingSoon();
 }
 
 // ==========================================================
@@ -9267,7 +9272,8 @@ function openChat(profileId, { fromHistory = false } = {}) {
   const setupRealtimeChat = (uid) => {
     if (!uid || appState.currentChatId !== profileId) return;
     const matchId = [uid, profileId].sort().join('_');
-    watchTyping(profileId);
+    if (appState.isTypingVisible && !isTypingNow(profileId)) removeTypingIndicator(); // the last chat's
+    syncTypingWatch();
     if (typeof activeRealtimeListener === 'function') {
       try { activeRealtimeListener(); } catch (_) {}
       activeRealtimeListener = null;
@@ -9359,7 +9365,7 @@ function openChat(profileId, { fromHistory = false } = {}) {
           sortMatchedUsersByLatest();
         }
         // What they were typing is here.
-        if (appState.isTypingVisible && newLastTime > prevLastTime && newMsgs[newMsgs.length - 1].sender === 'them') removeTypingIndicator();
+        if (appState.isTypingVisible && newLastTime > prevLastTime && newMsgs[newMsgs.length - 1].sender === 'them') { removeTypingIndicator(); typingOver(profileId); }
 
         renderChatThread();
         renderConversationList();
@@ -10845,6 +10851,8 @@ function renderChatThread() {
     _chatNewBelow = 0;
   }
   updateScrollDownButton();
+  if (isTypingNow(partnerId) && isChatOnScreen(partnerId)) showTypingIndicator(); // seen in the list before the chat was opened
+  askIfMet();
 }
 
 // The ↓ button over a chat: back to the newest message, with how many arrived meanwhile.
@@ -18086,7 +18094,7 @@ function renderNotifRow() {
 // (users/{uid}.notify), where the server reads it before it sends one. On unless switched off.
 const NOTIFY_KINDS = [
   { key: 'likes', title: 'Likes', sub: 'When someone likes you, at most twice a day' },
-  { key: 'reminders', title: 'Reminders', sub: 'A chat that is waiting for you, and a link-up in 3 hours' },
+  { key: 'reminders', title: 'Reminders', sub: 'A chat that is waiting for you, a link-up in 3 hours, and if you met' },
   { key: 'gist', title: 'Today’s gist', sub: 'The new question at 6 pm, if you’ve been answering' },
   { key: 'news', title: 'News from Hook Me', sub: 'New things in the app' }
 ];
@@ -18972,13 +18980,13 @@ function openReportFromDetailSheet(profileId) {
 window.openReportFromDetailSheet = openReportFromDetailSheet;
 
 async function handleLogout(skipConfirm) {
-  if (skipConfirm !== true && !(await confirmDialog({ title: 'Sign out?', message: 'You’ll need to sign in again to use your account.', confirmLabel: 'Sign out' }))) return;
+  if (skipConfirm !== true && !(await confirmDialog({ title: 'Sign out?', message: `You’ll need to sign in again to use your account.${getDatePlan() ? ' While you’re signed out, we can’t ask if you’re safe after your date.' : ''}`, confirmLabel: 'Sign out' }))) return;
 
   // Back up profile data before clearing session so returning sign-ins are instant
   if (currentUser && currentUser.email && currentUser.name && !currentUser.name.includes('@')) {
     try {
       const pCache = JSON.parse(localStorage.getItem('hmbs_profile_cache') || '{}');
-      pCache[currentUser.email.toLowerCase()] = { ...currentUser, birthDate: undefined }; // kept after signing out, so without it
+      pCache[currentUser.email.toLowerCase()] = { ...currentUser, birthDate: undefined, met: undefined }; // kept after signing out, so without these
       localStorage.setItem('hmbs_profile_cache', JSON.stringify(pCache));
     } catch (_) {}
   }
@@ -20687,11 +20695,14 @@ function paintChatPartnerStatus(partnerId = appState.currentChatId) {
 }
 
 // Telling them you're typing. Written only while they are in the app (so it costs nothing the rest
-// of the time), at most once every 6 seconds, and never by someone who hides when they're active.
-// Nothing is written to say it stopped: the dots go by themselves, or when the message arrives.
-const TYPING_AGAIN_MS = 6000, TYPING_SHOWN_MS = 8000;
+// of the time), at most once every 5 seconds, and never by someone who hides when they're active.
+// Nothing is written to say it stopped: it goes by itself, or when the message arrives.
+const TYPING_AGAIN_MS = 5000, TYPING_SHOWN_MS = 8000;
 let _typingSent = { matchId: '', at: 0 };
-let _typingWatch = { partnerId: '', stop: null, last: undefined, timer: null };
+// Who is being watched, and who is typing: one state for the open chat and for the chat list, so the
+// two start and stop together. { stop, last, on, timer } for each person; `on` is when they typed.
+var _typing = new Map(); // var: the list can be drawn before this line has run
+var _typingSoon = null;
 
 function noteTyping() {
   const pid = appState.currentChatId;
@@ -20706,34 +20717,83 @@ function noteTyping() {
 }
 window.noteTyping = noteTyping;
 
-function stopWatchingTyping() {
-  clearTimeout(_typingWatch.timer);
-  if (_typingWatch.stop) { try { _typingWatch.stop(); } catch (_) {} }
-  _typingWatch = { partnerId: '', stop: null, last: undefined, timer: null };
-  if (appState.isTypingVisible) removeTypingIndicator();
+// When their newest message here was sent (the server's time): what they typed has arrived by then.
+function theirNewestAt(id) {
+  const u = matchedUsers.find(x => x && x.id === id), m = u && u.lastSender === id ? matchLastMessagePreview(u) : null;
+  return Math.max(m ? m.at : 0, ...((conversations[id] && conversations[id].messages) || []).slice(-30).filter(x => x.sender === 'them').map(x => messageTimeMs(x) || 0));
 }
-
-// Shows their dots while this chat is open.
-function watchTyping(partnerId) {
-  const uid = (typeof fbAuth !== 'undefined' && fbAuth?.currentUser?.uid) || '';
-  if (_typingWatch.partnerId === partnerId && _typingWatch.stop) return;
-  stopWatchingTyping();
-  if (!uid || !partnerId || typeof listenToTyping !== 'function' || isSampleProfileId(partnerId) || lastSeenHidden()) return;
-  const mine = _typingWatch = { partnerId, stop: null, last: undefined, timer: null };
-  mine.stop = listenToTyping([uid, partnerId].sort().join('_'), partnerId, (atMs, saved) => {
-    if (_typingWatch !== mine || saved) return;
-    const first = mine.last === undefined;
-    if (!first && atMs === mine.last) return; // our own typing changed, not theirs
-    mine.last = atMs;
-    // What was there before the chat opened may be old; what comes in while it's open is now.
-    if (!atMs || Math.abs(Date.now() - atMs) > (first ? TYPING_SHOWN_MS : 60000)) return;
-    if (!isChatOnScreen(partnerId)) return;
-    // Already sent: their newest message came after it (both are the server's times).
-    if ((conversations[partnerId]?.messages || []).some(x => x.sender === 'them' && messageTimeMs(x) >= atMs)) return;
-    showTypingIndicator();
-    clearTimeout(mine.timer);
-    mine.timer = setTimeout(removeTypingIndicator, TYPING_SHOWN_MS);
+function isTypingNow(id) {
+  const s = _typing && _typing.get(id);
+  return Boolean(s && s.on && theirNewestAt(id) < s.on);
+}
+function typingOver(id) {
+  const s = _typing.get(id);
+  if (!s || !s.on) return;
+  clearTimeout(s.timer);
+  s.on = 0;
+  paintTyping(id);
+}
+function paintTyping(id) {
+  const now = isTypingNow(id);
+  if (isChatOnScreen(id)) { if (now) showTypingIndicator(); else if (appState.isTypingVisible) removeTypingIndicator(true); }
+  // In the list, only that line of that row changes.
+  const u = matchedUsers.find(x => x && x.id === id);
+  if (u) document.querySelectorAll('.convo-item').forEach(row => {
+    const line = row.dataset.partnerId === id && row.querySelector('.convo-preview');
+    if (!line || line.classList.contains('convo-typing') === now) return;
+    const made = document.createElement('div');
+    made.innerHTML = _buildConvoItemHtml(u, '');
+    line.replaceWith(made.querySelector('.convo-preview'));
   });
+}
+/* Whose typing is worth knowing about: the open chat, or the rows of the chat list on the screen of
+   people who are here now (nobody else can be typing). Everybody else isn't watched, and nobody is
+   while the app is in the background or by someone who hides when they're active. */
+function typingWanted() {
+  const uid = (typeof fbAuth !== 'undefined' && fbAuth?.currentUser?.uid) || '';
+  if (!uid || typeof listenToTyping !== 'function' || document.visibilityState === 'hidden' || lastSeenHidden()) return [];
+  let ids = [];
+  if (appState.currentScreen === 'chat') ids = [appState.currentChatId];
+  else if (appState.currentScreen === 'chatsList') ids = [...document.querySelectorAll('.convo-swipe-wrapper')].filter(row => {
+    const r = row.getBoundingClientRect();
+    return r.height > 0 && r.bottom > 0 && r.top < window.innerHeight && getUserOnlineStatus(row.dataset.partnerId).isOnline;
+  }).map(row => row.dataset.partnerId);
+  return ids.filter(id => id && !isSampleProfileId(id));
+}
+function syncTypingWatch() {
+  clearTimeout(_typingSoon); _typingSoon = null;
+  const want = new Set(typingWanted()), uid = (typeof fbAuth !== 'undefined' && fbAuth?.currentUser?.uid) || '';
+  for (const [id, s] of [..._typing]) {
+    if (want.has(id) && s.uid === uid) continue;
+    try { if (s.stop) s.stop(); } catch (_) {}
+    typingOver(id);
+    _typing.delete(id);
+  }
+  want.forEach(id => {
+    if (_typing.has(id)) return;
+    const s = { uid, stop: null, last: undefined, on: 0, timer: null };
+    _typing.set(id, s);
+    s.stop = listenToTyping([uid, id].sort().join('_'), id, (atMs, saved) => {
+      if (_typing.get(id) !== s || saved) return;
+      const first = s.last === undefined;
+      if (!first && atMs === s.last) return; // our own typing changed, not theirs
+      s.last = atMs;
+      // What was there before we looked may be old; what comes in while we look is now.
+      const now = typeof gistNow === 'function' ? gistNow() : Date.now(); // the server's clock, once known
+      if (!atMs || Math.abs(now - atMs) > (first ? TYPING_SHOWN_MS : 60000)) return;
+      if (theirNewestAt(id) >= atMs) return; // already sent
+      s.on = atMs;
+      clearTimeout(s.timer);
+      s.timer = setTimeout(() => typingOver(id), TYPING_SHOWN_MS);
+      paintTyping(id);
+    });
+  });
+}
+// Once the screen, the scrolling or the list has settled.
+function syncTypingSoon() { if (!_typingSoon) _typingSoon = setTimeout(syncTypingWatch, 250); }
+if (typeof document !== 'undefined') {
+  document.addEventListener('visibilitychange', syncTypingSoon);
+  document.addEventListener('scroll', () => { if (appState.currentScreen === 'chatsList') syncTypingSoon(); }, { capture: true, passive: true });
 }
 
 function showTypingIndicator() {
@@ -20758,10 +20818,16 @@ function showTypingIndicator() {
   if (nearBottom) container.scrollTop = container.scrollHeight;
 }
 
-function removeTypingIndicator() {
+// gently: they stopped without sending, so the dots fold away instead of the chat jumping down.
+function removeTypingIndicator(gently = false) {
   const el = document.getElementById('typingIndicator');
-  if (el) el.remove();
   appState.isTypingVisible = false;
+  if (el && gently) {
+    el.removeAttribute('id');
+    el.style.marginBottom = `-${el.offsetHeight}px`;
+    el.classList.add('is-leaving');
+    setTimeout(() => el.remove(), 180);
+  } else if (el) el.remove();
   paintChatPartnerStatus();
 }
 
@@ -21211,11 +21277,13 @@ async function sendMyLocation(btn) {
 
 // ==========================================================
 // SHARE MY DATE: tell a trusted friend who you're meeting, where and when,
-// then check in afterwards. Everything stays on this phone; the details go
-// only to the friend you pick, through WhatsApp or your phone's share sheet.
+// then check in afterwards. The details stay on this phone and go only to the
+// friend you pick, through WhatsApp or your phone's share sheet. Our server is
+// told one thing, when to ask (webhook-server/date-check.js), so it can send
+// "Are you safe?" with the app closed.
 // ==========================================================
 var DATE_PLAN_KEY = 'hmbs_date_plan';
-var _datePlanTimer = null;
+var _datePlanTimer = null, _dateIdTried = false;
 
 function _datePlanStoreKey() {
   const uid = (typeof fbAuth !== 'undefined' && fbAuth?.currentUser?.uid) || currentUser?.id || currentUser?.uid || 'me';
@@ -21228,11 +21296,80 @@ function getDatePlan() {
   } catch (_) { return null; }
 }
 function _saveDatePlan(plan) {
+  const before = getDatePlan();
+  if (plan) plan.id = _datePhoneId();
+  if (plan || before) _tellDateServer(_datePhoneId(), plan ? plan.checkInAt : 0, Date.now());
   try {
     if (plan) localStorage.setItem(_datePlanStoreKey(), JSON.stringify(plan));
     else localStorage.removeItem(_datePlanStoreKey());
   } catch (_) {}
   scheduleDateCheckIn();
+}
+// This phone, to the server: one plan at a time is on it, and its newest word counts.
+function _datePhoneId() {
+  const key = _dateSyncKey() + ':phone';
+  let id = '';
+  try { id = localStorage.getItem(key) || ''; if (!id) { id = newLinkupId(); localStorage.setItem(key, id); } } catch (_) {}
+  return id || 'phone';
+}
+// What the server still has to hear: { id, atMs, seq }, atMs 0 when they're home or it is off. Kept
+// until it has answered, through a closed app or no network. Only the newest counts.
+function _dateSyncKey() { return 'hmbs_date_sync:' + _datePlanStoreKey().slice(DATE_PLAN_KEY.length + 1); }
+function _readDateSync(key) { try { return JSON.parse(localStorage.getItem(key) || 'null'); } catch (_) { return null; } }
+function _tellDateServer(id, atMs, now) {
+  const key = _dateSyncKey();
+  let seq = now;
+  try { seq = Math.max(seq, Number(localStorage.getItem(key + ':seq') || 0) + 1); localStorage.setItem(key + ':seq', String(seq)); localStorage.setItem(key, JSON.stringify({ id, atMs, seq })); } catch (_) {}
+}
+var _dateSync = null, _dateSyncTimer = null, _dateSyncWait = 0;
+// Answers { ok, devices }, or null when there was nothing to say.
+function syncDateCheck() {
+  if (_dateSync) return _dateSync;
+  const key = _dateSyncKey(), uid = (typeof fbAuth !== 'undefined' && fbAuth?.currentUser?.uid) || '';
+  if (!uid || !_readDateSync(key)) return Promise.resolve(null);
+  clearTimeout(_dateSyncTimer);
+  _dateSync = (async () => {
+    for (;;) {
+      const say = _readDateSync(key);
+      if (!say || fbAuth?.currentUser?.uid !== uid) return null;
+      const r = await Promise.race([gistRequest('POST', '/date-check', say).catch(() => ({})), new Promise(no => setTimeout(() => no({}), 15000))]);
+      if (_readDateSync(key)?.seq !== say.seq) continue; // changed while it was on its way
+      if (r.ok || r.status === 400) { // 400: a time too long ago to ask about
+        localStorage.removeItem(key);
+        _dateSyncWait = 0;
+        const plan = getDatePlan();
+        if (r.ok && say.atMs && plan && plan.id === say.id) { plan.serverAt = r.atMs; plan.devices = r.devices; localStorage.setItem(_datePlanStoreKey(), JSON.stringify(plan)); }
+        return { ok: r.ok === true, atMs: Number(r.atMs) || 0, devices: Number(r.devices) || 0 };
+      }
+      _dateSyncWait = Math.min(Math.max(_dateSyncWait * 2, 20000), 300000);
+      _dateSyncTimer = setTimeout(syncDateCheck, _dateSyncWait);
+      return { ok: false, devices: 0 };
+    }
+  })().catch(() => ({ ok: false, devices: 0 })).finally(() => { _dateSync = null; });
+  return _dateSync;
+}
+// Can "Are you safe?" reach this phone with the app closed? 'yes', 'off' (notifications), or 'waiting'
+// (the server hasn't got the time yet). The app only promises what this says.
+function dateCheckReach(plan) {
+  if (!(typeof fbAuth !== 'undefined' && fbAuth?.currentUser) || notifPermission() !== 'granted') return 'off';
+  if (!plan || plan.serverAt !== plan.checkInAt) return 'waiting';
+  return plan.devices > 0 ? 'yes' : 'off';
+}
+function dateCheckWords(plan) {
+  const at = _fmtDateTime(plan.checkInAt), reach = dateCheckReach(plan);
+  if (reach === 'yes') return `We’ll ask if you’re safe on ${at}, even if the app is closed.`;
+  if (reach === 'off') return `Notifications aren’t on, so we can only ask on ${at} if the app is open.`;
+  return `We couldn’t reach our server, so for now we can only ask on ${at} if the app is open. We’ll keep trying.`;
+}
+// Said when they can see it: WhatsApp may be on top. Anything but a plain yes waits for an OK.
+function sayDateCheck(plan) {
+  if (!plan) return;
+  if (document.visibilityState === 'hidden') { document.addEventListener('visibilitychange', () => setTimeout(() => sayDateCheck(getDatePlan() || plan), 600), { once: true }); return; }
+  if (dateCheckReach(plan) === 'yes') showToast(dateCheckWords(plan), 'success', 6000);
+  else confirmDialog({ title: 'About your check-in', message: dateCheckWords(plan), confirmLabel: 'OK', cancelLabel: null });
+}
+function _clearDateNotices() {
+  if ('serviceWorker' in navigator) navigator.serviceWorker.ready.then(reg => reg.getNotifications({ tag: 'date_check' })).then(all => all.forEach(n => n.close())).catch(() => {});
 }
 function _getTrustedFriend() {
   try { return JSON.parse(localStorage.getItem('hmbs_trusted_friend') || 'null') || {}; } catch (_) { return {}; }
@@ -21339,7 +21476,9 @@ function openShareMyDate(targetProfileId, from = null) { // from: { place, start
       <select class="select" id="dateHours">
         ${[1, 2, 3, 4, 6].map(h => `<option value="${h}"${h === hours ? ' selected' : ''}>${h} hour${h > 1 ? 's' : ''}</option>`).join('')}
       </select>
-      <p class="field-hint">We’ll ask if you’re safe at that time, whenever you open the app.</p>
+      <p class="field-hint">We’ll send a notification asking if you’re safe, and two more in the next half hour if you don’t answer. Your phone has to be on and online to get them.${isNativeApp() ? ' They come with “Matches and likes” notifications, so keep those on.' : ''}</p>
+      <p class="field-hint"><b>We don’t tell your friend or call for help.</b> Agree with your friend what to do if they don’t hear from you.</p>
+      <p class="field-hint" id="dateReach" role="status"></p>
     </div>
     <div class="field">
       <label class="field-label" for="dateFriendName">Trusted friend</label>
@@ -21352,7 +21491,7 @@ function openShareMyDate(targetProfileId, from = null) { // from: { place, start
 
   const foot = `
     <button type="button" class="btn btn-primary btn-block" id="dateShareSend"><svg class="i" aria-hidden="true"><use href="#i-share-2"/></svg>Share with my friend</button>
-    ${same ? '<button type="button" class="btn btn-secondary btn-block" id="dateShareSafe"><svg class="i" aria-hidden="true"><use href="#i-circle-check"/></svg>I’m home safe</button>' : ''}`;
+    ${same ? `<button type="button" class="btn btn-secondary btn-block" id="dateShareSafe"><svg class="i" aria-hidden="true"><use href="#i-circle-check"/></svg>${Date.now() < same.startAt ? 'Cancel my check-in' : 'I’m home safe'}</button>` : ''}`;
 
   const { overlay, close } = openSheetDialog({
     id: 'dateShareModal',
@@ -21360,6 +21499,32 @@ function openShareMyDate(targetProfileId, from = null) { // from: { place, start
     sub: 'Tell a friend who you’re meeting, where and when.',
     body, foot,
     focus: '#datePlace'
+  });
+
+  // How things stand now: a check-in already running, one this would replace, or notifications off.
+  const showReach = () => {
+    const el = overlay.querySelector('#dateReach');
+    if (!el) return;
+    if (same) el.textContent = dateCheckWords(same);
+    else if (existing) el.textContent = `This replaces your check-in for ${existing.partnerName || 'your other date'} on ${_fmtDateTime(existing.checkInAt)}.`;
+    if (notifPermission() === 'granted' || notifPermission() === 'unsupported') return;
+    if (!same) el.textContent = `Notifications are off, so we can only ask if the app is open. ${el.textContent}`.trim();
+    const on = document.createElement('button');
+    on.type = 'button'; on.className = 'btn btn-secondary btn-sm'; on.textContent = 'Turn on notifications';
+    on.addEventListener('click', async () => {
+      if (await requestNotifPermission() === 'granted') { 
+        if (typeof initPushNotifications === 'function') await Promise.resolve(initPushNotifications()).catch(() => {});
+        el.textContent = 'Notifications are on.';
+        const p = getDatePlan(); // the check-in already running: how many phones it can reach has changed
+        if (same && p) { _saveDatePlan(p); await syncDateCheck(); Object.assign(same, getDatePlan() || {}); showReach(); }
+      } else if (!openAppNotificationSettings()) showToast('Your browser is blocking notifications. Allow them for this site in its settings.', 'info', 6000);
+    });
+    el.append(document.createElement('br'), on);
+  };
+  showReach();
+  if (same && same.serverAt !== same.checkInAt) syncDateCheck().then(() => {
+    const p = getDatePlan();
+    if (p && p.createdAt === same.createdAt) { Object.assign(same, { serverAt: p.serverAt, devices: p.devices }); showReach(); }
   });
 
   overlay.querySelector('#dateShareSend').addEventListener('click', async () => {
@@ -21372,6 +21537,7 @@ function openShareMyDate(targetProfileId, from = null) { // from: { place, start
     err.textContent = '';
     if (!place) { err.textContent = 'Add where you’re meeting.'; return; }
     if (!Number.isFinite(startAt)) { err.textContent = 'Pick a date and time.'; return; }
+    if (startAt > Date.now() + 60 * 86400000) { err.textContent = 'Pick a day in the next two months.'; return; }
     if (startAt < Date.now() - 6 * 3600000) { err.textContent = 'That time has already passed.'; return; }
     if (friendPhone && !normalizeFriendPhone(friendPhone)) { err.textContent = 'Check your friend’s number, e.g. 803 123 4567.'; return; }
     const next = {
@@ -21385,19 +21551,28 @@ function openShareMyDate(targetProfileId, from = null) { // from: { place, start
       createdAt: Date.now()
     };
     _saveTrustedFriend({ name: friendName, phone: friendPhone });
-    const sent = await sendToTrustedFriend(buildDateShareMessage(next), friendPhone);
-    if (!sent) return;
+    // Set before WhatsApp opens: this app may be closed from there. Put back if nothing was shared.
+    const before = getDatePlan();
     _saveDatePlan(next);
+    const sent = await sendToTrustedFriend(buildDateShareMessage(next), friendPhone);
+    if (!sent) { _saveDatePlan(before); return; }
     close();
-    showToast(`Shared. We’ll check on you at ${_fmtTime(next.checkInAt)}.`, 'success');
+    await syncDateCheck();
+    const now = getDatePlan();
+    if (now && now.createdAt === next.createdAt) sayDateCheck(now);
+    else if (!now) showToast('This phone couldn’t save your check-in, so we can’t ask if you’re safe. Free up some space and try again.', 'error', 6000);
   });
-  overlay.querySelector('#dateShareSafe')?.addEventListener('click', () => { close(); markDateSafe(); });
+  overlay.querySelector('#dateShareSafe')?.addEventListener('click', () => {
+    close();
+    if (Date.now() < same.startAt) { _saveDatePlan(null); showToast('Your check-in is off. Tell your friend too, if they’re expecting your message.', 'info', 6000); } else markDateSafe();
+  });
 }
 window.openShareMyDate = openShareMyDate;
 
 function markDateSafe() {
   const plan = getDatePlan();
-  _saveDatePlan(null);
+  if (plan) _saveDatePlan(null); else { _tellDateServer('', 0, Date.now()); syncDateCheck(); } // made on another phone
+  _clearDateNotices();
   closeSheetDialog('dateCheckInModal');
   if (plan && (plan.friendPhone || plan.friendName)) {
     confirmDialog({
@@ -21412,12 +21587,16 @@ function markDateSafe() {
 window.markDateSafe = markDateSafe;
 
 function extendDateCheckIn(hours) {
-  const plan = getDatePlan();
-  if (!plan) return;
-  plan.checkInAt = Date.now() + (hours || 1) * 3600000;
-  _saveDatePlan(plan);
+  const plan = getDatePlan(), at = Date.now() + (hours || 1) * 3600000;
   closeSheetDialog('dateCheckInModal');
-  showToast(`We’ll check again at ${_fmtTime(plan.checkInAt)}.`, 'info');
+  _clearDateNotices();
+  // No plan on this phone: it was made on another one, and only the time is moved.
+  if (plan) { plan.checkInAt = at; _saveDatePlan(plan); } else _tellDateServer('', at, Date.now());
+  syncDateCheck().then(r => {
+    if (plan) sayDateCheck(getDatePlan());
+    else if (r && r.atMs) sayDateCheck({ checkInAt: at, serverAt: r.atMs, devices: r.devices });
+    else showToast(r && r.ok ? 'No check-in is running.' : 'That didn’t reach our server yet. We’ll send it when you’re online.', 'info', 6000);
+  });
 }
 window.extendDateCheckIn = extendDateCheckIn;
 
@@ -21443,8 +21622,10 @@ async function sendDateHelp() {
 }
 window.sendDateHelp = sendDateHelp;
 
-function showDateCheckIn() {
-  const plan = getDatePlan();
+function showDateCheckIn(fromPush = false) { // fromPush: the plan may be on their other phone
+  const plan = getDatePlan() || (fromPush ? {} : null);
+  // A notification left over from the last date, with the next one planned: nothing to answer yet.
+  if (fromPush && plan && plan.startAt > Date.now()) { _clearDateNotices(); sayDateCheck(plan); return; }
   if (!plan || document.getElementById('dateCheckInModal')) return;
   const who = plan.partnerName || 'your date';
   openSheetDialog({
@@ -21454,7 +21635,7 @@ function showDateCheckIn() {
     narrow: true,
     alert: true,
     onEscape: () => extendDateCheckIn(1),
-    body: '<p class="dlg-text">Let us know you’re okay. If something’s wrong, we’ll send your friend your location.</p>',
+    body: '<p class="dlg-text">“I need help” opens a message to your friend with where you are, for you to send. We don’t call anyone for you. In danger, call 112 in Nigeria.</p>',
     foot: `<button type="button" class="btn btn-primary btn-block" onclick="markDateSafe()"><svg class="i" aria-hidden="true"><use href="#i-circle-check"/></svg>I’m safe</button>
       <button type="button" class="btn btn-secondary btn-block" onclick="extendDateCheckIn(1)"><svg class="i" aria-hidden="true"><use href="#i-clock"/></svg>Still out, ask in an hour</button>
       <button type="button" class="btn btn-danger btn-block" onclick="sendDateHelp()"><svg class="i" aria-hidden="true"><use href="#i-triangle-alert"/></svg>I need help</button>`
@@ -21466,6 +21647,9 @@ window.showDateCheckIn = showDateCheckIn;
 function scheduleDateCheckIn() {
   if (_datePlanTimer) { clearTimeout(_datePlanTimer); _datePlanTimer = null; }
   const plan = getDatePlan();
+  // A plan from before the server asked too: tell it now.
+  if (plan && !plan.id && !_dateIdTried) { _dateIdTried = true; _saveDatePlan(plan); return; }
+  syncDateCheck();
   if (!plan) return;
   // A plan left untouched for a day is stale: drop it rather than nag.
   if (Date.now() > plan.checkInAt + 24 * 3600000) { try { localStorage.removeItem(_datePlanStoreKey()); } catch (_) {} return; }
@@ -21476,6 +21660,7 @@ function scheduleDateCheckIn() {
 window.scheduleDateCheckIn = scheduleDateCheckIn;
 if (typeof document !== 'undefined') {
   document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') scheduleDateCheckIn(); });
+  window.addEventListener('online', () => setTimeout(syncDateCheck, 1500));
 }
 
 // ==========================================================
