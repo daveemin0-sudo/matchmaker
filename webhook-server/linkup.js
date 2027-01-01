@@ -21,7 +21,7 @@ function whenText(atMs) {
 }
 
 function install(app, d) {
-  const { db, admin, requireAuth, limited, assertActiveMatchAccess, tellChat, now = () => Date.now() } = d;
+  const { db, admin, requireAuth, limited, assertActiveMatchAccess, tellChat, onPlan = () => {}, now = () => Date.now() } = d;
   const fail = (res, status, error, code) => res.status(status).json({ success: false, error, ...(code ? { code } : {}) });
   const stamp = () => admin.firestore.FieldValue.serverTimestamp();
   const message = (from, text) => ({ sender: from, text, isVoice: false, audioUrl: '', imageUrl: '', videoUrl: '', isVideo: false, duration: '', read: false, timestamp: stamp(), sentFrom: 'linkup' });
@@ -94,6 +94,7 @@ function install(app, d) {
         const when = whenText(plan.atMs);
         const text = yes ? `I’m in. See you ${when}.` : isIn ? `I’ve called off our link-up on ${when}.` : `I can’t make ${when}.`;
         tx.set(ref, { linkupOpen: yes, linkup: next }, { merge: true });
+        if (yes) onPlan(tx, { matchId: c.matchId, messageId: id, users: [c.uid, c.to], atMs: plan.atMs }); // both are in
         // Said in the chat too, so it is seen however far up the plan is. Tapping it goes to the plan.
         tx.set(c.messages.doc(`${id}_${yes ? 'in' : 'off'}`), { ...message(c.uid, text), replyTo: { id, text: m.text || 'Link-up', senderName: 'Your link-up' } });
         tx.set(c.ref, { lastMessage: text, lastSender: c.uid, lastUpdated: stamp() }, { merge: true });

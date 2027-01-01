@@ -7,6 +7,7 @@ const fetch = require('node-fetch');
 const linkPreview = require('./link-preview');
 const membership = require('./membership');
 const gistFeature = require('./gist');
+const nudgesFeature = require('./nudges');
 const ranking = require('./ranking');
 const padiFeature = require('./padi');
 const linkupFeature = require('./linkup');
@@ -3710,6 +3711,7 @@ app.post('/swipes/record', requireAuth, async (req, res) => {
 
       return {
         limited: false,
+        isNew: isLike && !had.has('like') && !had.has('superlike'), // a like sent again, or one with a comment added, alerts nobody twice
         swipesRemaining: vipActive ? null : Math.max(0, DAILY_FREE_SWIPES - currentCount - (isLike ? 1 : 0)),
         superLikesLeft: Math.max(0, superAllowance - superUsed - (action === 'superlike' ? 1 : 0))
       };
@@ -3758,6 +3760,7 @@ app.post('/swipes/record', requireAuth, async (req, res) => {
         await comments.onMatch(req.user.uid, targetUserId, serverOrigin(req)).catch(err => console.warn('like comments to chat failed:', err.message));
         matched = true;
       }
+      if (!matched && result.isNew) nudges.liked(targetUserId, action === 'superlike').catch(err => console.warn('like alert failed:', err.message));
     }
 
     return res.json({
@@ -3853,6 +3856,38 @@ app.post('/incognito', requireAuth, async (req, res) => {
   }
 });
 
+// Who likes this person and hasn't had an answer: Map(their id → { at, superlike, note, about }).
+async function unansweredLikes(uid) {
+  const [incoming, mine, blockedByMe, blockedMe] = await Promise.all([
+    db.collection('swipes').where('toUserId', '==', uid).get(),
+    db.collection('swipes').where('fromUserId', '==', uid).get(),
+    db.collection('blocks').where('blockedBy', '==', uid).get(),
+    db.collection('blocks').where('blockedUserId', '==', uid).get()
+  ]);
+  // A like that came after you passed them is a new one. Discover can bring them back to you, or
+  // you to them, after a week, so an old pass doesn't hide it.
+  const answered = new Set(), passedAt = new Map();
+  mine.forEach(s => {
+    const d = s.data() || {}, to = String(d.toUserId || ''), at = swipeMillis(d.timestamp || d.createdAt);
+    if (!to) return;
+    if (d.action === 'pass' && !d.unmatched && !d.blocked && at > 0) passedAt.set(to, Math.max(at, passedAt.get(to) || 0));
+    else answered.add(to);
+  });
+  blockedByMe.forEach(s => { const d = s.data() || {}; if (d.blockedUserId) answered.add(String(d.blockedUserId)); });
+  blockedMe.forEach(s => { const d = s.data() || {}; if (d.blockedBy) answered.add(String(d.blockedBy)); });
+  const latest = new Map();
+  incoming.forEach(s => {
+    const d = s.data() || {};
+    const from = String(d.fromUserId || '');
+    if (!from || d.unmatched || answered.has(from) || !['like', 'superlike'].includes(d.action)) return;
+    const at = swipeMillis(d.timestamp || d.createdAt);
+    if (passedAt.has(from) && !(at > passedAt.get(from))) return;
+    const prev = latest.get(from);
+    if (!prev || at > prev.at) latest.set(from, { at, superlike: d.action === 'superlike', note: d.note ? String(d.note) : '', about: d.noteAbout || null });
+  });
+  return latest;
+}
+
 /*
  * "Likes you": people who liked me and whom I haven't answered yet (no swipe back, not matched,
  * not blocked either way). Everyone gets the count; Gold and Platinum get who they are.
@@ -3861,34 +3896,7 @@ app.get('/likes/received', requireAuth, async (req, res) => {
   try {
     const uid = req.user.uid;
     if (!(await persistentRateLimit('likes-received:' + uid, 60, 60 * 1000))) return res.status(429).json({ success: false, error: 'Please slow down.' });
-    const [me, incoming, mine, blockedByMe, blockedMe] = await Promise.all([
-      db.collection('users').doc(uid).get(),
-      db.collection('swipes').where('toUserId', '==', uid).get(),
-      db.collection('swipes').where('fromUserId', '==', uid).get(),
-      db.collection('blocks').where('blockedBy', '==', uid).get(),
-      db.collection('blocks').where('blockedUserId', '==', uid).get()
-    ]);
-    // A like that came after you passed them is a new one. Discover can bring them back to you, or
-    // you to them, after a week, so an old pass doesn't hide it.
-    const answered = new Set(), passedAt = new Map();
-    mine.forEach(s => {
-      const d = s.data() || {}, to = String(d.toUserId || ''), at = swipeMillis(d.timestamp || d.createdAt);
-      if (!to) return;
-      if (d.action === 'pass' && !d.unmatched && !d.blocked && at > 0) passedAt.set(to, Math.max(at, passedAt.get(to) || 0));
-      else answered.add(to);
-    });
-    blockedByMe.forEach(s => { const d = s.data() || {}; if (d.blockedUserId) answered.add(String(d.blockedUserId)); });
-    blockedMe.forEach(s => { const d = s.data() || {}; if (d.blockedBy) answered.add(String(d.blockedBy)); });
-    const latest = new Map();
-    incoming.forEach(s => {
-      const d = s.data() || {};
-      const from = String(d.fromUserId || '');
-      if (!from || d.unmatched || answered.has(from) || !['like', 'superlike'].includes(d.action)) return;
-      const at = swipeMillis(d.timestamp || d.createdAt);
-      if (passedAt.has(from) && !(at > passedAt.get(from))) return;
-      const prev = latest.get(from);
-      if (!prev || at > prev.at) latest.set(from, { at, superlike: d.action === 'superlike', note: d.note ? String(d.note) : '', about: d.noteAbout || null });
-    });
+    const [me, latest] = await Promise.all([db.collection('users').doc(uid).get(), unansweredLikes(uid)]);
     const ids = [...latest.keys()].sort((a, b) => latest.get(b).at - latest.get(a).at);
     const canSee = hasVipLevel(me.exists ? me.data() : {}, 'gold');
     if (!ids.length) return res.json({ success: true, count: 0, locked: !canSee, likes: [] });
@@ -4256,7 +4264,12 @@ app.post('/admin/announcements', requireAuth, requireAdmin, async (req, res) => 
       const ids = users.map(u => u.id).slice(0, 20000);
       for (let i = 0; i < ids.length; i += 20) {
         const chunk = ids.slice(i, i + 20);
-        const results = await Promise.all(chunk.map(uid => sendPushToUser(uid, { title: a.title || 'Hook Me by Sam', body: a.body.slice(0, 180), data: { type: 'announcement', announcementId: ref.id } }).catch(() => null)));
+        const results = await Promise.all(chunk.map(async uid => {
+          // "News from Hook Me" switched off in Settings: it waits in the app, without a notification.
+          const who = await db.collection('users').doc(uid).get().catch(() => null);
+          if (who && who.exists && !nudgesFeature.wants(who.data(), 'news')) return null;
+          return sendPushToUser(uid, { title: a.title || 'Hook Me by Sam', body: a.body.slice(0, 180), data: { type: 'announcement', announcementId: ref.id } }).catch(() => null);
+        }));
         sent += results.filter(r => r && r.sent > 0).length;
       }
       await ref.set({ notified: sent }, { merge: true });
@@ -5693,6 +5706,7 @@ app.post('/account/delete', requireAuth, async (req, res) => {
       db.collection('users').doc(uid).delete().catch(err => { if (err.code !== 5) throw err; }),
       db.collection('public_profiles').doc(uid).delete().catch(err => { if (err.code !== 5) throw err; }),
       db.collection('memberships').doc(uid).delete().catch(err => { if (err.code !== 5) throw err; }),
+      db.collection('nudges').doc(uid).delete().catch(err => { if (err.code !== 5) throw err; }),
       db.collection('user_geo').doc(uid).delete().catch(err => { if (err.code !== 5) throw err; }),
       db.collection('presence').doc(uid).delete().catch(err => { if (err.code !== 5) throw err; }),
       db.collection('voice_intros').doc(uid).delete().catch(err => { if (err.code !== 5) throw err; }),
@@ -6249,7 +6263,10 @@ const carriedStanding = carriedStandingFeature.install({
 });
 const comments = commentsFeature.install({ db, admin, photoLinks, memberName });
 
+const nudges = nudgesFeature.install({ db, sendPushToUser, memberName, hasVipLevel, unansweredLikes, whenText: linkupFeature.whenText, gist: gistFeature });
+
 linkupFeature.install(app, {
+  onPlan: nudges.plan,
   db, admin, requireAuth, limited: persistentRateLimit, assertActiveMatchAccess,
   tellChat: async (from, to, matchId, body) => {
     const me = (await db.collection('users').doc(from).get()).data() || {};
@@ -6333,4 +6350,7 @@ if (require.main === module) {
   setInterval(runAutoModeration, 6 * 3600 * 1000).unref();
   setTimeout(runSuspensionSweep, 60 * 1000).unref();
   setInterval(runSuspensionSweep, 3600 * 1000).unref();
+  // Like alerts held for the morning, chats that are waiting, today's gist, link-ups in 3 hours.
+  setTimeout(nudges.sweep, 45 * 1000).unref();
+  setInterval(nudges.sweep, 10 * 60 * 1000).unref();
 }

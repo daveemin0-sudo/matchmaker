@@ -1218,7 +1218,7 @@ async function purgeUserScopedData() {
     Object.keys(localStorage).filter(k => k.startsWith('hmbs_cleared_') || k.startsWith('hmbs_guest_')).forEach(k => localStorage.removeItem(k));
     // Someone else may sign in on this phone next: the friend you share dates with, unsent
     // messages and your privacy choices (your account keeps its own copy of those) are yours.
-    ['hmbs_trusted_friend', 'hmbs_chat_drafts', 'hmbs_privacy'].forEach(k => localStorage.removeItem(k));
+    ['hmbs_trusted_friend', 'hmbs_chat_drafts', 'hmbs_privacy', 'hmbs_notify'].forEach(k => localStorage.removeItem(k));
   } catch (_) {}
   await clearOfflineIdbUserData();
 
@@ -7114,6 +7114,7 @@ function initUserPresenceTracking() {
         fbDb.collection('users').doc(user.uid).get().then(d => {
           if (d && d.exists && typeof applyAccountMutes === 'function') {
             applyAccountMutes((d.data() || {}).mutedChats);
+            saveNotifyKinds((d.data() || {}).notify);
             Object.entries((d.data() || {}).clearedChats || {}).forEach(([pid, at]) => noteChatCleared(pid, Number(at)));
           }
           const pv = d && d.exists ? (d.data() || {}).privacy : null;
@@ -7348,7 +7349,7 @@ function _buildConvoItemHtml(u, filterQuery) {
             <span class="convo-time ${isUnread ? 'convo-time-unread' : ''}">${isMuted ? '<svg class="i" role="img" aria-label="Muted"><use href="#i-bell-off"/></svg>' : ''}${timeDisplay}</span>
             <span class="convo-badges">
               ${isPinned ? '<svg class="i convo-pin" role="img" aria-label="Pinned" viewBox="0 0 24 24"><path d="M12 17v5M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>' : ''}
-              ${unreadCount > 0 ? `<span class="count-badge" aria-label="${unreadLabel} unread">${unreadLabel}</span>` : (markedUnread ? '<span class="count-badge count-badge-dot" aria-label="Marked unread"></span>' : '')}
+              ${unreadCount > 0 ? `<span class="count-badge" aria-label="${unreadLabel} unread">${unreadLabel}</span>` : (markedUnread ? '<span class="count-badge count-badge-dot" aria-label="Marked unread"></span>' : !draftText && isMyTurn(u, last, matchPreview) ? '<span class="convo-turn">Your turn</span>' : '')}
             </span>
           </span>
         </button>
@@ -7615,6 +7616,14 @@ function toggleMuteConversation(partnerId) {
   syncChatMuteToAccount(partnerId, mutedChatIds.has(partnerId));
   renderConversationList();
   renderChatsInbox();
+}
+
+// "Your turn": they wrote last, you've read it, and it has been waiting for more than an hour.
+function isMyTurn(u, last, preview) {
+  if (mutedChatIds.has(u.id) || archivedChatIds.has(u.id)) return false;
+  const theirs = preview ? !preview.mine && !preview.deletedNote && preview.icon !== 'phone' && preview.icon !== 'video' : Boolean(last && last.sender === 'them' && !last.isCall && !last.deleted);
+  const age = Date.now() - (preview ? preview.at : messageTimeMs(last));
+  return theirs && age > 60 * 60 * 1000 && age < 14 * 24 * 60 * 60 * 1000;
 }
 
 // The server only skips notifications for chats muted on the account, so the phone's choice is
@@ -17679,6 +17688,7 @@ function renderSettingsScreen() {
   const settingsPhoto = currentUser.image || currentUser.avatar || '';
   if (avatar) avatar.style.backgroundImage = settingsPhoto ? `url('${safeCssUrl(settingsPhoto)}')` : 'none';
   if (nameEl) nameEl.textContent = currentUser.name || currentUser.displayName || 'Your profile';
+  saveNotifyKinds(notifyKinds()); // draws the row
 
   applyThemePreference();
   applyFontPreference();
@@ -17799,6 +17809,49 @@ function renderNotifRow() {
     sub.textContent = 'Off. Tap to turn on.';
   }
 }
+
+// Which notifications this person wants besides messages, matches and calls. Kept on the account
+// (users/{uid}.notify), where the server reads it before it sends one. On unless switched off.
+const NOTIFY_KINDS = [
+  { key: 'likes', title: 'Likes', sub: 'When someone likes you, at most twice a day' },
+  { key: 'reminders', title: 'Reminders', sub: 'A chat that is waiting for you, and a link-up in 3 hours' },
+  { key: 'gist', title: 'Today’s gist', sub: 'The new question at 6 pm, if you’ve been answering' },
+  { key: 'news', title: 'News from Hook Me', sub: 'New things in the app' }
+];
+function notifyKinds() { try { return JSON.parse(localStorage.getItem('hmbs_notify') || '{}') || {}; } catch (_) { return {}; } }
+function saveNotifyKinds(map) {
+  const clean = Object.fromEntries(NOTIFY_KINDS.filter(k => map && map[k.key] === false).map(k => [k.key, false]));
+  try { localStorage.setItem('hmbs_notify', JSON.stringify(clean)); } catch (_) {}
+  const sub = document.getElementById('notifyKindsSub');
+  const off = Object.keys(clean).length;
+  if (sub) sub.textContent = !off ? 'Likes, reminders, gist and news' : off === NOTIFY_KINDS.length ? 'Only messages, matches and calls' : `${off} switched off`;
+}
+function setNotifyKind(key, on) {
+  const next = { ...notifyKinds() };
+  if (on) delete next[key]; else next[key] = false;
+  saveNotifyKinds(next);
+  const uid = (typeof fbAuth !== 'undefined' && fbAuth?.currentUser?.uid) || '';
+  if (uid && typeof fbDb !== 'undefined' && fbDb) {
+    fbDb.collection('users').doc(uid).set({ notify: { [key]: on } }, { merge: true })
+      .catch(() => showToast('Couldn’t save that. Check your connection and try again.', 'error'));
+  }
+}
+function openNotifyKinds() {
+  const now = notifyKinds();
+  const { overlay } = openSheetDialog({
+    id: 'notifyKindsSheet',
+    title: 'What to tell you about',
+    sub: 'Messages, matches and calls always come through. Nothing here is sent between 9 pm and 9 am, except a link-up reminder.',
+    body: `<div class="list">${NOTIFY_KINDS.map(k => `
+      <label class="row">
+        <span class="row-body"><span class="row-title">${k.title}</span><span class="row-sub">${k.sub}</span></span>
+        <span class="switch"><input type="checkbox" data-notify="${k.key}" ${now[k.key] === false ? '' : 'checked'} aria-label="${k.title}"><span class="track"></span></span>
+      </label>`).join('')}</div>`,
+    foot: '<button type="button" class="btn btn-secondary btn-block" data-sheet-close>Done</button>'
+  });
+  overlay.addEventListener('change', (e) => { if (e.target.dataset.notify) setNotifyKind(e.target.dataset.notify, e.target.checked); });
+}
+window.openNotifyKinds = openNotifyKinds;
 
 function handleNotifRowClick() {
   const current = notifPermission();

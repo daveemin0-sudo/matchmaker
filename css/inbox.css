@@ -108,5 +108,7 @@
 
 /* Pinned chats and "marked unread" */
 .convo-badges { display: inline-flex; align-items: center; gap: 6px; min-height: 20px; }
+/* They wrote last: the same colour as the unread count, but only an outline, as nothing is new. */
+.convo-turn { padding: 2px 8px; border-radius: var(--r-pill); border: 1px solid var(--primary-text); color: var(--primary-text); font-size: var(--fs-xs); font-weight: 600; white-space: nowrap; }
 .convo-pin { width: 16px; height: 16px; color: var(--text-3); transform: rotate(35deg); }
 .count-badge.count-badge-dot { min-width: 12px; width: 12px; height: 12px; padding: 0; }

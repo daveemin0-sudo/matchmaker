@@ -383,9 +383,10 @@ async function openGistProfile(person) {
   openProfileDetailSheet(person.id, null, { profile: { ...person, ...(full || {}), id: person.id, photos: (full && full.photos) || [person.image].filter(Boolean) }, hideActions: true });
 }
 
-// A notification about Gist or a friend's note opens the right place.
+// A notification about Gist, a like or a friend's note opens the right place.
 function openFromPush(type) {
-  if (type === 'gist_reply') { _gistAt = 0; switchTab('gist'); return true; }
+  if (type === 'gist_reply' || type === 'gist_today') { _gistAt = 0; switchTab('gist'); return true; }
+  if (type === 'new_like') { if (typeof refreshLikesYou === 'function') refreshLikesYou(); switchTab('matches'); return true; }
   if (type === 'padi_note') { switchTab('profile'); loadPadi(true); setTimeout(() => document.getElementById('padiTitle')?.scrollIntoView({ block: 'start' }), 400); return true; }
   return false;
 }
