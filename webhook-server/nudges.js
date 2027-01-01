@@ -10,8 +10,8 @@
    - a like says nothing about who it is, as the app itself doesn't on the free plan.
 
    nudges/{uid}        { likeAtMs, likeDueAtMs, likers: { id: { atMs, super } }, remindDay,
-                         chats: { partnerId: ms }, later: [chat], laterDay }
-   nudges/_server      { chatsToMs, gistDay }: how far the sweep has got
+                         chats: { partnerId: ms }, quietChats: { partnerId: ms }, later: [chat], laterDay }
+   nudges/_server      { chatsToMs, quietToMs, gistDay }: how far the sweep has got
    linkup_due/{id}     { users, matchId, messageId, remindAtMs }: plans both people said yes to
    met_due/{id}        { users, matchId, messageId, askAtMs }: the same plans, for "Did you meet?"
    All written only here. Each one is claimed in a transaction before it is sent, so a second server
@@ -23,6 +23,7 @@ const LIKE_GAP_MS = 8 * HOUR;
 const CHAT_WAITS_MS = 20 * HOUR;
 const SAME_CHAT_MS = 7 * DAY;
 const CHAT_QUIET_MS = 5 * DAY;
+const QUIET_CHATS_FROM = 17; // at the end of the day, so that someone waiting for a reply comes first
 const LINKUP_BEFORE_MS = 3 * HOUR;
 // "Did you meet?" comes at 11 the next morning. A plan for 2 am still belongs to the night before.
 const MET_HOUR = 11, NIGHT_ENDS = 5;
@@ -117,7 +118,8 @@ function install(d) {
   }
 
   // ── Chats that are waiting: their message has had no answer for 20 hours, or nobody has written ──
-  // ── And chats that went quiet: two people who were talking, and nothing for five days ──
+  const between = (field, from, to) => db.collection('matches').where(field, '>', new Date(from)).where(field, '<=', new Date(to)).limit(1000).get();
+  const read = (doc) => { const m = doc.data() || {}; return Array.isArray(m.users) && m.users.length === 2 && m.blocked !== true ? m : null; };
   async function waitingChats() {
     const to = now() - CHAT_WAITS_MS;
     const from = await db.runTransaction(async tx => {
@@ -127,11 +129,9 @@ function install(d) {
       return Math.max(last, to - DAY);
     });
     if (!from) return;
-    const between = (field, back = 0) => db.collection('matches').where(field, '>', new Date(from - back)).where(field, '<=', new Date(to - back)).limit(1000).get();
-    const [quiet, fresh, silent] = await Promise.all([between('lastUpdated'), between('createdAt'), between('lastUpdated', CHAT_QUIET_MS - CHAT_WAITS_MS)]);
+    const [quiet, fresh] = await Promise.all([between('lastUpdated', from, to), between('createdAt', from, to)]);
     const people = new Map();
-    const add = (uid, kind, chat) => { if (!people.has(uid)) people.set(uid, { reply: [], hello: [], quiet: [] }); people.get(uid)[kind].push(chat); };
-    const read = (doc) => { const m = doc.data() || {}; return Array.isArray(m.users) && m.users.length === 2 && m.blocked !== true ? m : null; };
+    const add = (uid, kind, chat) => { if (!people.has(uid)) people.set(uid, { reply: [], hello: [] }); people.get(uid)[kind].push(chat); };
     quiet.docs.forEach(doc => {
       const m = read(doc), said = String((m || {}).lastMessage || '');
       // A call or a deleted message isn't something to answer.
@@ -143,17 +143,32 @@ function install(d) {
       const m = read(doc);
       if (m && !m.lastSender) m.users.forEach(u => add(u, 'hello', { id: doc.id, partner: m.users.find(x => x !== u) }));
     });
-    silent.docs.forEach(doc => {
-      const m = read(doc);
-      if (m && m.lastSender) m.users.forEach(u => add(u, 'quiet', { id: doc.id, partner: m.users.find(x => x !== u), atMs: millis(m.lastUpdated) }));
-    });
     // Ones that came up after that day's reminder had gone out: today is their turn.
     const held = await db.collection('nudges').where('laterDay', '>', 0).where('laterDay', '<', lagosDay(now())).limit(300).get();
     held.docs.forEach(doc => ((doc.data() || {}).later || []).forEach(c => {
       const has = people.get(doc.id);
-      if (c && c.id && !(has && [...has.reply, ...has.hello, ...has.quiet].some(x => x.id === c.id))) add(doc.id, ['hello', 'quiet'].includes(c.kind) ? c.kind : 'reply', c);
+      if (c && c.id && !(has && [...has.reply, ...has.hello].some(x => x.id === c.id))) add(doc.id, c.kind === 'hello' ? 'hello' : 'reply', c);
     }));
     for (const [uid, waiting] of people) await each('chat reminder', () => remind(uid, waiting));
+  }
+  // ── Chats that went quiet: two people who were talking, and nothing for five days ──
+  // Only on a day without another chat reminder, and it never stands in the way of one.
+  async function quietChats() {
+    if (lagosHour(now()) < QUIET_CHATS_FROM) return;
+    const to = now() - CHAT_QUIET_MS;
+    const from = await db.runTransaction(async tx => {
+      const snap = await tx.get(server()), last = Number((snap.exists ? snap.data() || {} : {}).quietToMs) || to - DAY;
+      if (to - last < 12 * HOUR) return 0;
+      tx.set(server(), { quietToMs: to }, { merge: true });
+      return Math.max(last, to - 2 * DAY);
+    });
+    if (!from) return;
+    const people = new Map();
+    for (const doc of (await between('lastUpdated', from, to)).docs) {
+      const m = read(doc);
+      if (m && m.lastSender) for (const u of m.users) people.set(u, [...(people.get(u) || []), { id: doc.id, partner: m.users.find(x => x !== u), atMs: millis(m.lastUpdated) }]);
+    }
+    for (const [uid, chats] of people) await each('quiet chat', () => remind(uid, { reply: [], hello: [], quiet: chats }));
   }
   async function remind(uid, waiting) {
     const user = await userOf(uid), today = lagosDay(now());
@@ -191,13 +206,20 @@ function install(d) {
       return out;
     };
     let kind = '', chosen = [];
-    for (const k of ['reply', 'hello', 'quiet']) if (!chosen.length && waiting[k].length) { kind = k; chosen = await usable(waiting[k], k); }
+    for (const k of ['reply', 'hello', 'quiet']) if (!chosen.length && (waiting[k] || []).length) { kind = k; chosen = await usable(waiting[k], k); }
     if (!chosen.length) {
-      if (waiting.reply.concat(waiting.hello, waiting.quiet).some(c => c.later)) await state(uid).set({ later: [], laterDay: 0 }, { merge: true });
+      if (waiting.reply.concat(waiting.hello).some(c => c.later)) await state(uid).set({ later: [], laterDay: 0 }, { merge: true });
       return;
     }
     const list = await db.runTransaction(async tx => {
       const snap = await tx.get(state(uid)), s = snap.exists ? snap.data() || {} : {};
+      if (kind === 'quiet') {
+        const week = (map) => Object.fromEntries(Object.entries(map || {}).filter(([, at]) => now() - at < SAME_CHAT_MS));
+        const told = { ...week(s.chats), ...week(s.quietChats) }, fresh = chosen.filter(c => !told[c.partner]);
+        if (s.remindDay === today || !fresh.length) return [];
+        tx.set(state(uid), { ...s, remindDay: today, quietChats: { ...week(s.quietChats), ...Object.fromEntries(fresh.map(c => [c.partner, now()])) } });
+        return fresh;
+      }
       if (s.remindDay === today) {
         const kept = s.laterDay === today ? s.later || [] : [];
         const more = chosen.filter(c => !kept.some(k => k.id === c.id)).map(c => ({ id: c.id, partner: c.partner, atMs: c.atMs || 0, kind, later: true }));
@@ -305,7 +327,7 @@ function install(d) {
   }
 
   async function sweep() {
-    const steps = [linkupsSoon, ...(isQuiet(now()) ? [] : [didTheyMeet, dueLikes, waitingChats, gistIsUp])];
+    const steps = [linkupsSoon, ...(isQuiet(now()) ? [] : [didTheyMeet, dueLikes, waitingChats, quietChats, gistIsUp])];
     for (const step of steps) {
       try { await step(); } catch (err) { console.error(`nudges ${step.name} error:`, err.message); }
     }

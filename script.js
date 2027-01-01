@@ -8305,6 +8305,7 @@ let activeRealtimeListener = null;
 // here was sent, partial: from this phone only }. _chatLoading: the chat whose older part is coming.
 var _chatPast = {};
 var _chatLoading = '';
+var _chatLoadFailed = {}; // when a part last failed to load: it isn't tried again by itself for a while
 // Plans to meet from further up than the part of a chat that is loaded.
 var _olderPlans = {};
 function hasOlderMessages(pid) { const p = _chatPast[pid]; return Boolean(p && p.more && p.oldest > chatClearedAt(pid)); }
@@ -8316,6 +8317,7 @@ function loadChatPart(pid, what, arg) {
   const asked = live[what](arg);
   const done = (ok) => {
     if (_chatLoading === pid) _chatLoading = '';
+    _chatLoadFailed[pid] = ok ? 0 : Date.now();
     if (appState.currentChatId === pid) renderChatThread();
     return ok;
   };
@@ -9285,7 +9287,7 @@ function openChat(profileId, { fromHistory = false } = {}) {
   // Otherwise it starts from its newest messages, and older ones load as you scroll up.
   if (!stillLive) {
     const saved = conversations[profileId]?.messages;
-    if (Array.isArray(saved) && saved.length > CHAT_PAGE) conversations[profileId].messages = saved.slice(-CHAT_PAGE);
+    if (Array.isArray(saved) && saved.length > CHAT_PAGE) conversations[profileId].messages = saved.filter((m, i) => i >= saved.length - CHAT_PAGE || m._uploadFailed || m._failed || m._uploading);
     _chatWindow[profileId] = CHAT_PAGE;
     delete _chatPast[profileId];
     delete _olderPlans[profileId];
@@ -10529,9 +10531,11 @@ window.isJumboEmoji = isJumboEmoji;
 // Drawing every message on each send made sending and opening a chat slow (2 s at 1,500 messages).
 const CHAT_PAGE = 60;
 const _chatWindow = {};
-function loadEarlierMessages() {
+function loadEarlierMessages(byItself) {
   const pid = appState.currentChatId;
   if (!pid || _chatLoading === pid) return;
+  const drawn = Math.min(_chatWindow[pid] || CHAT_PAGE, (conversations[pid]?.messages || []).length);
+  if (byItself === true && Date.now() - (_chatLoadFailed[pid] || 0) < 30000 && drawn === (conversations[pid]?.messages || []).length) return;
   _chatWindow[pid] = (_chatWindow[pid] || CHAT_PAGE) + CHAT_PAGE;
   if ((conversations[pid]?.messages || []).length < _chatWindow[pid] && hasOlderMessages(pid)) loadChatPart(pid, 'older');
   renderChatThread();
@@ -10582,7 +10586,7 @@ function renderChatThread() {
     container.addEventListener('scroll', () => {
       if (busy || container.scrollTop > 150 || !container.querySelector('.chat-load-earlier')) return;
       busy = true;
-      requestAnimationFrame(() => { loadEarlierMessages(); busy = false; });
+      requestAnimationFrame(() => { loadEarlierMessages(true); busy = false; });
     }, { passive: true });
   }
 
@@ -10591,6 +10595,13 @@ function renderChatThread() {
   // and count the new ones on the ↓ button instead of yanking you to the bottom.
   const _sameChat = container.dataset.chatFor === String(partnerId);
   const _fromBottom = _sameChat ? container.scrollHeight - container.scrollTop - container.clientHeight : 0;
+  // The row at the top of the screen, and how far down it stands: it is put back there afterwards,
+  // whatever came in above or below it.
+  let _held = null;
+  if (_sameChat && _fromBottom > CHAT_AT_BOTTOM_PX) {
+    const row = Array.from(container.querySelectorAll('.msg-row')).find(r => r.getBoundingClientRect().bottom > container.getBoundingClientRect().top);
+    if (row) _held = { id: row.dataset.msgId, at: row.getBoundingClientRect().top };
+  }
   // Older messages that load above aren't new: only what came after the first one here counts.
   const _firstBefore = _sameChat ? Number(container._firstAt) || 0 : 0;
   const _theirsBefore = _sameChat ? Number(container.dataset.theirs || 0) : -1;
@@ -10610,6 +10621,13 @@ function renderChatThread() {
   const partnerName = partner ? escHtml(partner.name) : (conversations[partnerId]?.partnerName || 'your match');
   const partnerPhoto = partner?.image || partner?.photoUrl || partner?.avatar || conversations[partnerId]?.partnerImage || '';
 
+  // The newest ones were all deleted for me, and there are older ones: those are the chat.
+  if (hist.length === 0 && (hasOlderMessages(partnerId) || _chatLoading === partnerId)) {
+    const failed = Date.now() - (_chatLoadFailed[partnerId] || 0) < 30000 && _chatLoading !== partnerId;
+    patchChatRows(container, [failed ? '<button type="button" class="chat-load-earlier" onclick="loadEarlierMessages()">Earlier messages</button>' : '<div class="chat-load-earlier is-loading" role="status">Loading earlier messages…</div>'], false);
+    if (!failed && !_chatLoading) setTimeout(() => { if (appState.currentChatId === partnerId) loadEarlierMessages(true); }, 0);
+    return;
+  }
   if (hist.length === 0) {
     const pid = escHtml(JSON.stringify(String(partnerId)));
     // First-message ideas from their profile (shared interests, their prompts), then general ones.
@@ -10908,7 +10926,9 @@ function renderChatThread() {
   container.dataset.mine = String(hist.length - _theirsAll);
   container._firstAt = Number(hist[0].timestamp) || 0;
   if (_sameChat && _fromBottom > CHAT_AT_BOTTOM_PX && !_sentNow) {
-    container.scrollTop = container.scrollHeight - container.clientHeight - _fromBottom;
+    const row = _held && Array.from(container.querySelectorAll('.msg-row')).find(r => r.dataset.msgId === _held.id);
+    if (row) container.scrollTop += row.getBoundingClientRect().top - _held.at;
+    else container.scrollTop = container.scrollHeight - container.clientHeight - _fromBottom;
     if (_theirsBefore >= 0 && _theirsNow > _theirsBefore) _chatNewBelow += _theirsNow - _theirsBefore;
   } else {
     container.scrollTop = container.scrollHeight;
@@ -10918,7 +10938,7 @@ function renderChatThread() {
   if (isTypingNow(partnerId) && isChatOnScreen(partnerId)) showTypingIndicator(); // seen in the list before the chat was opened
   askIfMet();
   // So few are left to show (the rest deleted for me, or cleared) that there is nothing to scroll.
-  if (container.clientHeight > 0 && container.scrollHeight <= container.clientHeight && !_chatLoading && hasOlderMessages(partnerId) && isChatOnScreen(partnerId)) setTimeout(() => { if (appState.currentChatId === partnerId) loadEarlierMessages(); }, 0);
+  if (container.clientHeight > 0 && container.scrollHeight <= container.clientHeight && !_chatLoading && hasOlderMessages(partnerId) && isChatOnScreen(partnerId)) setTimeout(() => { if (appState.currentChatId === partnerId) loadEarlierMessages(true); }, 0);
 }
 
 // Two people who were talking, and nothing for four days: three ideas for what to ask next, under

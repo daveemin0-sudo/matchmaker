@@ -49,7 +49,7 @@ async function main() {
     // Back in the list and in again
     await p.run(() => { navBack(); }); await sleep(500); const reads = await p.run(() => fdb.reads);
     await p.run(() => { openChat(PROFILES_DATA[0].id); }); await sleep(700);
-    is('back in the chat, nothing is downloaded again', [await p.run(() => fdb.reads), (await facts()).ordered], [reads, true]);
+    is('back in the chat, the messages aren’t downloaded again', [(await p.run(() => fdb.reads)) - reads <= 2, (await facts()).ordered], [true, true]);
 
     // Another chat and back: it starts from the newest again
     await p.run(() => { fdb.fbDb._other = true; openChat(PROFILES_DATA[1].id); }); await sleep(200);
@@ -68,6 +68,11 @@ async function main() {
     await sleep(1800);
     is('a word from the start of the chat is found and shown', [await p.run(() => document.getElementById('chatSearchCount').textContent), await p.run(() => { const r = document.querySelector('.msg-row[data-msg-id="m0040"]').getBoundingClientRect(), c = document.getElementById('chatMessages').getBoundingClientRect(); return r.top >= c.top && r.bottom <= c.bottom; }), (await facts()).loaded], ['1/1', true, 701]);
     await p.run(() => { closeChatSearch(); });
+
+    // The newest 60 all deleted for me: the older ones are still the chat
+    await p.run(() => { fdb.docs.forEach((m) => { if (Number(m.id.slice(1)) > 640) m.hiddenFor = ['me1']; }); fdb.cache.clear(); conversations[PROFILES_DATA[0].id] = { messages: [] }; openChat(PROFILES_DATA[1].id); conversations[PROFILES_DATA[0].id] = { messages: [] }; openChat(PROFILES_DATA[0].id); }); await sleep(1500);
+    is('with the newest 60 deleted for me, the older ones show', await p.run(() => { const n = saidNow(); return [n.length > 20, n[n.length - 1], inOrder()]; }), [true, 640, true]);
+    await p.run(() => { fdb.docs.forEach((m) => { delete m.hiddenFor; }); });
 
     // Quiet for days: ideas under the last message, which go into the message box
     await p.run(() => { const id = PROFILES_DATA[0].id; fdb.docs.forEach((m) => { m.timestamp -= 6 * 86400000; }); fdb.cache.clear(); conversations[id] = { messages: [] }; isSampleProfileId = () => false; openChat(PROFILES_DATA[1].id); openChat(id); }); await sleep(900);

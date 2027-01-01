@@ -69,7 +69,7 @@ function fakeChatDb({ messages = [], cached = [], online = true, delay = 5 } = {
   db.fbDb = {
     runTransaction: async () => {}, batch: () => ({ update() {}, set() {}, commit: async () => {} }),
     collection: (name) => ({ where: () => db.fbDb.collection('none'), limit: () => db.fbDb.collection('none'), get: async () => ({ docs: [] }), onSnapshot: () => () => {},
-      doc: () => ({ get: async () => nothing(), set: async () => {}, update: async () => {}, onSnapshot: () => () => {}, collection: () => (name === 'matches' ? messagesRef : db.fbDb.collection('none')) }) })
+      doc: () => ({ get: async () => nothing(), set: async () => {}, update: async () => {}, onSnapshot: () => () => {}, collection: (sub) => (name === 'matches' && sub === 'messages' ? messagesRef : db.fbDb.collection('none')) }) })
   };
   return db;
 }

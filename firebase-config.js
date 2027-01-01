@@ -1358,10 +1358,13 @@ function listenToRealtimeMessages(matchId, callback, sinceMs = 0) {
     const have = new Set(docs.map(m => m.id)), first = docs.length ? sentAt(docs[0]) : Infinity;
     const full = Boolean(part.size) && docs.length >= part.size;
     // A new message pushes the oldest one out of the newest 60. It is still part of the chat.
-    const before = list.filter(m => !have.has(m.id) && !m._pending && (partial || (full && sentAt(m) <= first)));
+    // (One that was never accepted has no time yet, and isn't.)
+    const before = list.filter(m => !have.has(m.id) && Number.isFinite(sentAt(m)) && (partial || (full && sentAt(m) <= first)));
     list = before.concat(docs);
     info = { more: full || Boolean(part.from), partial };
     callback(list.slice(), { ...info });
+    // From now on it runs from its first message, not by number, so that none falls out of it.
+    if (before.length && full && !partial && !next && !stopped) load({ from: Math.min(...before.map(sentAt)), same: true });
   }
   function start(part) {
     let messages = all.orderBy('timestamp', 'asc');
@@ -1400,7 +1403,7 @@ function listenToRealtimeMessages(matchId, callback, sinceMs = 0) {
   }
   const soon = (p) => Promise.race([p.catch(() => null), new Promise(r => setTimeout(() => r(null), CHAT_PART_WAIT_MS))]);
   const stop = () => { stopped = true; for (const p of [live, next]) { close(p); settle(p, false); } live = next = null; };
-  stop.older = () => next ? next.promise : info && !info.more ? Promise.resolve(true) : load({ size: Math.max(CHAT_PART, list.length) * 2 });
+  stop.older = () => next && !next.same ? next.promise : info && !info.more ? Promise.resolve(true) : load({ size: Math.max(CHAT_PART, list.length) * 2 });
   stop.whole = () => info && !info.more && !info.partial ? Promise.resolve(true) : load({});
   stop.backTo = async (id) => {
     const byId = async (source) => {
@@ -1609,13 +1612,16 @@ const UNSEND_KEY = 'hmbs_unsend';
 const UNSEND_GIVE_UP_MS = 7 * 24 * 3600 * 1000;
 let _unsendRunning = false, _unsendTimer = null;
 function readUnsends() { try { const l = JSON.parse(localStorage.getItem(UNSEND_KEY) || '[]'); return Array.isArray(l) ? l.filter(u => u && u.matchId && u.messageId && u.uid) : []; } catch (_) { return []; } }
-function saveUnsends(list) { try { if (list.length) localStorage.setItem(UNSEND_KEY, JSON.stringify(list.slice(-300))); else localStorage.removeItem(UNSEND_KEY); } catch (_) {} }
+function saveUnsends(list) { try { if (list.length) localStorage.setItem(UNSEND_KEY, JSON.stringify(list.slice(-300))); else localStorage.removeItem(UNSEND_KEY); return true; } catch (_) { return false; } }
 async function flushUnsends() {
   const uid = fbAuth?.currentUser?.uid;
   if (_unsendRunning || !uid || !readUnsends().some(u => u.uid === uid)) return;
   _unsendRunning = true;
   clearTimeout(_unsendTimer); _unsendTimer = null;
   try {
+    // One deleted while it was still being sent has to reach the server first, or there is nothing
+    // there to wipe and its words would arrive afterwards.
+    await Promise.race([fbDb.waitForPendingWrites(), new Promise((_, no) => setTimeout(() => no(new Error('offline')), 15000))]);
     for (const u of readUnsends().filter(x => x.uid === uid)) {
       const ctrl = typeof AbortController === 'function' ? new AbortController() : null;
       const kill = setTimeout(() => ctrl && ctrl.abort(), 12000);
@@ -1651,7 +1657,9 @@ async function deleteRealtimeMessage(matchId, messageId) {
   if (!fbDb || !matchId || !messageId) return false;
   const marked = fbDb.collection('matches').doc(matchId).collection('messages').doc(messageId).update({ deleted: true });
   const uid = fbAuth?.currentUser?.uid;
-  if (uid) { saveUnsends([...readUnsends().filter(u => !(u.matchId === matchId && u.messageId === messageId)), { uid, matchId, messageId, at: Date.now() }]); flushUnsends(); }
+  // No room on the phone to remember it: wiped from here, without the server's copy.
+  if (uid && saveUnsends([...readUnsends().filter(u => !(u.matchId === matchId && u.messageId === messageId)), { uid, matchId, messageId, at: Date.now() }])) flushUnsends();
+  else wipeOwnMessage(matchId, messageId);
   try { await marked; return true; } catch (err) { console.warn('deleteRealtimeMessage: could not mark it deleted:', err.message); }
   return false;
 }

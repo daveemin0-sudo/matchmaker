@@ -130,8 +130,9 @@ function install(app, d) {
       const said = plainMessage(messageId, { ...m, deleted: false });
       // Asked twice, or wiped by an older version of the app: there is nothing left to keep.
       if (said.text || said.url || m.imageUrl || m.audioUrl || m.videoUrl) {
-        const now = Date.now();
-        await db.collection('removed_messages').doc(`${matchId}_${messageId}`).set({ matchId, users: [...users].sort(), message: said, removedAtMs: now, expiresAtMs: now + KEEP_MS });
+        const now = Date.now(), copy = db.collection('removed_messages').doc(`${matchId}_${messageId}`);
+        // The first copy stands: writing other words into the message afterwards doesn't change it.
+        if (!(await copy.get()).exists) await copy.set({ matchId, users: [...users].sort(), message: said, removedAtMs: now, expiresAtMs: now + KEEP_MS });
       }
       await ref.update({ deleted: true, deletedAt: new Date(), text: '', imageUrl: '', audioUrl: '', videoUrl: '', replyTo: null, reactions: {} });
       return res.json({ success: true });

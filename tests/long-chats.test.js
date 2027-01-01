@@ -60,6 +60,12 @@ test('the oldest of the newest 60 taken away: it goes, and the one before it com
   assert.equal(now().ids.includes('m0041'), false); assert.equal(now().ids[0], 'm0040'); assert.equal(now().ids.length, 60);
 });
 
+test('a message pushed out of the newest 60 still changes: deleted for everyone, it never comes back', async () => {
+  const { db, now } = open({ messages: many(60) }); await wait(25); db.add({ id: 'm0061', sender: 'ben', text: 'x', timestamp: T0 + 61000 }); await wait(30); whole(now(), 1, 61); assert.equal(db.listeners(), 1);
+  Object.assign(db.docs.get('m0001'), { deleted: true, text: '' }); db.changed(); await wait(12); assert.deepEqual([now().list[0].deleted, now().list[0].text], [true, '']);
+  const reads = db.reads; for (let i = 62; i < 70; i++) db.add({ id: 'm00' + i, sender: 'ben', text: 'x', timestamp: T0 + i * 1000 }); await wait(30); whole(now(), 1, 69); assert.equal(db.reads, reads + 8, 'nothing is downloaded twice after that');
+});
+
 test('on a slow network the older part waits for the server, then shows what the phone has, then the rest', async () => {
   const messages = many(300), { db, now, stop, got } = open({ messages, cached: messages.slice(200).map(m => m.id) });
   await wait(25); whole(now(), 241, 300);
@@ -120,10 +126,11 @@ test('the chat on the phone: parts, opening again, counting and the scam note', 
   assert.match(fn('scamShieldHtml'), /\.matchedAt \|\| hist\.find/, 'the start of the chat isn’t the start of what is loaded'); assert.match(cfn('matchEntry'), /matchedAt: matchData\.createdAt\?\.toMillis/);
   const asked = []; const ctx = vm.createContext({ CHAT_PAGE: 60, _chatWindow: {}, _chatLoading: '', _chatPast: { ben: { more: true, oldest: 500 } }, appState: { currentChatId: 'ben' }, conversations: { ben: { messages: Array(100).fill({}) } },
     chatClearedAt: () => ctx.cleared || 0, loadChatPart: (...a) => { asked.push(a); ctx._chatLoading = 'ben'; }, renderChatThread() {} });
-  vm.runInContext(app.match(/\nfunction hasOlderMessages\([^\n]*/)[0] + fn('loadEarlierMessages'), ctx);
+  ctx._chatLoadFailed = {}; vm.runInContext(app.match(/\nfunction hasOlderMessages\([^\n]*/)[0] + fn('loadEarlierMessages'), ctx);
   ctx.loadEarlierMessages(); assert.deepEqual(asked, [['ben', 'older']]); assert.equal(ctx._chatWindow.ben, 120);
   ctx.loadEarlierMessages(); assert.equal(asked.length, 1, 'once at a time'); assert.equal(ctx._chatWindow.ben, 120);
   ctx._chatLoading = ''; ctx.conversations.ben.messages = Array(200).fill({}); ctx.loadEarlierMessages(); assert.equal(asked.length, 1, 'enough is here to draw');
+  ctx.conversations.ben.messages = Array(100).fill({}); ctx._chatLoadFailed.ben = Date.now(); ctx.loadEarlierMessages(true); assert.equal(asked.length, 1, 'it just failed: not again by itself'); ctx.loadEarlierMessages(); assert.equal(asked.length, 2, 'but on a tap');
   ctx.cleared = 500; assert.equal(ctx.hasOlderMessages('ben'), false, 'what is above was cleared');
 });
 
@@ -150,10 +157,10 @@ test('a quiet chat offers ideas: four days, both were talking, and never to some
 
 // ── Delete for everyone, on the phone ──
 test('delete for everyone: marked at once, wiped by the server, and tried again until it has answered', async () => {
-  const ls = new Map(), sent = [], writes = []; let status = 0; const timers = [];
-  const ctx = vm.createContext({ localStorage: { getItem: k => ls.get(k) ?? null, setItem: (k, v) => ls.set(k, v), removeItem: k => ls.delete(k) }, console: { warn() {} }, AbortController, BACKEND_URL: 'https://api', clearTimeout() {}, setTimeout: (f, ms) => { if (ms > 60000) timers.push(f); return 1; },
+  const ls = new Map(), sent = [], writes = []; let status = 0, full = false, uploaded = true; const timers = [];
+  const ctx = vm.createContext({ localStorage: { getItem: k => ls.get(k) ?? null, setItem: (k, v) => { if (full) throw new Error('full'); ls.set(k, v); }, removeItem: k => ls.delete(k) }, console: { warn() {} }, AbortController, BACKEND_URL: 'https://api', clearTimeout() {}, setTimeout: (f, ms) => { if (ms > 60000) timers.push(f); return 1; },
     window: { addEventListener() {} }, fbAuth: { currentUser: { uid: 'ada' } }, getBackendAuthHeaders: async () => ({}), fetch: async (u, o) => { sent.push([u, JSON.parse(o.body)]); if (!status) throw new Error('offline'); return { status }; },
-    firebase: { firestore: { FieldValue: { serverTimestamp: () => 'now' } } }, fbDb: { collection: () => ({ doc: () => ({ collection: () => ({ doc: (id) => ({ update: async (u) => { writes.push([id, u]); } }) }) }) }) } });
+    firebase: { firestore: { FieldValue: { serverTimestamp: () => 'now' } } }, fbDb: { waitForPendingWrites: () => (uploaded ? Promise.resolve() : new Promise(() => {})), collection: () => ({ doc: () => ({ collection: () => ({ doc: (id) => ({ update: async (u) => { writes.push([id, u]); } }) }) }) }) } });
   const from = cfg.indexOf("const UNSEND_KEY ="); vm.runInContext(cfg.slice(from, cfg.indexOf('\n}', cfg.indexOf('async function deleteRealtimeMessage(')) + 2), ctx);
   const kept = () => JSON.parse(ls.get('hmbs_unsend') || '[]').map(u => u.messageId);
   assert.equal(await ctx.deleteRealtimeMessage('ada_ben', 'm1'), true); await wait(5);
@@ -163,6 +170,8 @@ test('delete for everyone: marked at once, wiped by the server, and tried again 
   ctx.fbAuth.currentUser.uid = 'ada'; await ctx.flushUnsends(); assert.deepEqual(kept(), []); assert.deepEqual(sent.at(-1), ['https://api/chats/unsend', { matchId: 'ada_ben', messageId: 'm2' }]); assert.equal(writes.length, 2);
   status = 0; await ctx.deleteRealtimeMessage('ada_ben', 'm3'); await wait(5); ls.set('hmbs_unsend', JSON.stringify([{ uid: 'ada', matchId: 'ada_ben', messageId: 'm3', at: Date.now() - 8 * DAY }]));
   await ctx.flushUnsends(); assert.deepEqual(kept(), []); assert.equal(writes.at(-1)[1].text, '', 'a week without the server: wiped from here');
+  uploaded = false; const calls = sent.length; await ctx.deleteRealtimeMessage('ada_ben', 'm4'); await wait(5); assert.equal(sent.length, calls, 'still being sent itself: the server is asked after it'); assert.deepEqual(kept(), ['m4']);
+  full = true; await ctx.deleteRealtimeMessage('ada_ben', 'm5'); await wait(5); assert.equal(writes.at(-1)[0], 'm5'); assert.equal(writes.at(-1)[1].text, '', 'no room to remember it: wiped from here');
   assert.match(cfn('listenToUserMatches'), /flushMessagePushes\(\); flushUnsends\(\);/, 'and at the next start');
 });
 
@@ -182,6 +191,7 @@ test('unsend: only my own message, kept aside for 30 days, then wiped from the c
   assert.equal(docs('removed_messages').length, 0); assert.equal(store.get('matches/ada_bad/messages/m1').text, 'Send me money or else');
   for (let i = 0; i < 2; i++) assert.equal((await post('/chats/unsend', { matchId: 'ada_bad', messageId: 'm1' }, 'bad')).status, 200);
   const m = store.get('matches/ada_bad/messages/m1'); assert.deepEqual([m.deleted, m.text, m.replyTo, m.reactions, m.sender], [true, '', null, {}, 'bad']);
+  Object.assign(store.get('matches/ada_bad/messages/m1'), { text: 'Just joking', deleted: false }); await post('/chats/unsend', { matchId: 'ada_bad', messageId: 'm1' }, 'bad');
   const [kept] = docs('removed_messages'); assert.equal(kept.message.text, 'Send me money or else', 'asked twice, the copy is still whole'); assert.ok(Math.abs(kept.expiresAtMs - Date.now() - 30 * DAY) < 60000);
   store.set('matches/ada_bad/messages/m2', { sender: 'bad', imageUrl: 'https://res.cloudinary.com/demo/image/upload/v1/p.jpg', timestamp: ts(2000) }); await post('/chats/unsend', { matchId: 'ada_bad', messageId: 'm2' }, 'bad');
   store.set('matches/ada_bad/messages/m3', { sender: 'ada', text: 'No', timestamp: ts(3000) });
@@ -216,15 +226,16 @@ function chat(a, b, who, ago, over = {}) {
   store.set('matches/' + id, { users: [a, b], lastMessage: 'Hi', lastSender: who.at(-1) === 'a' ? a : b, lastUpdated: ts(last), createdAt: ts(last - DAY) });
 }
 const FIVE = 5 * DAY + 20 * 60000;
+const evening = () => { clock = lagos(18); };
 
-test('a chat quiet for five days: a nudge to each, once, with ideas in the chat', async () => {
-  const n = setup(); chat('ada', 'ben', 'abab', FIVE); await n.sweep();
-  assert.deepEqual(sent.map(s => [s[0], s[1]]).sort(), [['ada', 'Your chat with Ben has gone quiet'], ['ben', 'Your chat with Ada has gone quiet']]); assert.deepEqual(sent[0][3].type, 'reminder'); assert.match(sent[0][2], /ideas in the chat/);
-  for (let i = 0; i < 48; i++) { clock += HOUR; await n.sweep(); } assert.equal(sent.length, 2);
+test('a chat quiet for five days: a nudge to each in the evening, once, with ideas in the chat', async () => {
+  const n = setup(); chat('ada', 'ben', 'abab', FIVE); await n.sweep(); assert.equal(sent.length, 0, 'not before the evening'); evening(); await n.sweep();
+  assert.deepEqual(sent.map(s => [s[0], s[1]]).sort(), [['ada', 'Your chat with Ben has gone quiet'], ['ben', 'Your chat with Ada has gone quiet']]); assert.equal(sent[0][3].type, 'reminder'); assert.match(sent[0][2], /ideas in the chat/);
+  for (let i = 0; i < 24 * 12; i++) { clock += HOUR; await n.sweep(); } assert.equal(sent.length, 2);
 });
 
 test('no nudge: never really talked, two messages unanswered, muted, cleared, switched off, night, or someone wrote', async () => {
-  const quiet = async (what, who, set = () => {}, want = 0) => { const n = setup(); chat('ada', 'ben', who, FIVE); set(); await n.sweep(); assert.equal(sent.filter(s => s[0] === 'ada' && /quiet/.test(s[1])).length, want, what); };
+  const quiet = async (what, who, set = () => {}, want = 0) => { const n = setup(); evening(); chat('ada', 'ben', who, FIVE); set(); await n.sweep(); assert.equal(sent.filter(s => s[0] === 'ada' && /quiet/.test(s[1])).length, want, what); };
   await quiet('as usual', 'abab', undefined, 1); await quiet('one answer only', 'aab'); await quiet('two of mine waiting', 'ababaa'); await quiet('one of mine waiting', 'ababa', undefined, 1);
   await quiet('muted', 'abab', () => store.set('users/ada', { mutedChats: { ben: -1 } })); await quiet('cleared', 'abab', () => store.set('users/ada', { clearedChats: { ben: clock } }));
   await quiet('switched off', 'abab', () => store.set('users/ada', { notify: { reminders: false } })); await quiet('the other account closed', 'abab', () => store.set('users/ben', { deletedAt: 1 }));
@@ -232,12 +243,11 @@ test('no nudge: never really talked, two messages unanswered, muted, cleared, sw
   await quiet('night', 'abab', () => { clock = lagos(23); });
 });
 
-test('one chat reminder a day in all: a waiting reply comes first, the quiet chat the next day; the same chat once a week', async () => {
-  const n = setup(); chat('ada', 'ben', 'abab', FIVE); chat('ada', 'cy', 'ab', 20 * HOUR + 20 * 60000); await n.sweep();
-  const ada = () => sent.filter(s => s[0] === 'ada').map(s => s[1]); assert.deepEqual(ada(), ['Reply to Cy?']);
-  store.set('nudges/ben', { chats: { ada: clock - 4 * DAY } });
-  clock += DAY; await n.sweep(); assert.equal(ada().length, 1, 'the quiet one is not stacked on top');
-  const m = setup(); chat('ada', 'ben', 'abab', FIVE); store.set('nudges/ada', { chats: { ben: clock - 4 * DAY } }); await m.sweep(); assert.deepEqual(sent.map(s => s[0]), ['ben'], 'reminded about this chat four days ago');
-  const k = setup(); chat('ada', 'ben', 'abab', FIVE); store.set('nudges/ada', { remindDay: Math.floor((clock + HOUR) / DAY) }); await k.sweep(); assert.deepEqual(sent.map(s => s[0]), ['ben']);
-  clock = lagos(10, 5); await k.sweep(); assert.deepEqual(sent.map(s => s[1]), ['Your chat with Ada has gone quiet', 'Your chat with Ben has gone quiet'], 'held for the next day');
+test('one chat reminder a day in all; a quiet nudge never stands in the way of a reply that is waiting', async () => {
+  const mine = () => sent.filter(s => s[0] === 'ada').map(s => s[1]);
+  let n = setup(); evening(); chat('ada', 'ben', 'abab', FIVE); chat('ada', 'cy', 'ab', 20 * HOUR + 20 * 60000); await n.sweep(); assert.deepEqual(mine(), ['Reply to Cy?']);
+  n = setup(); evening(); chat('ada', 'ben', 'abab', FIVE); store.set('nudges/ada', { chats: { ben: clock - 4 * DAY } }); await n.sweep(); assert.deepEqual(mine(), [], 'reminded about this chat four days ago');
+  // The nudge worked: Ben wrote, and Ada hasn't answered for twenty hours.
+  n = setup(); evening(); chat('ada', 'ben', 'abab', FIVE); await n.sweep(); clock += 2 * DAY; chat('ada', 'ben', 'ababab', 20 * HOUR + 20 * 60000); await n.sweep();
+  assert.deepEqual(mine(), ['Your chat with Ben has gone quiet', 'Reply to Ben?']);
 });
