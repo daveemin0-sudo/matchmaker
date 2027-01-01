@@ -191,6 +191,6 @@ test('messages arriving while you are in the chat list stay unread and are not r
 
 test('no pop-up for a message in the chat you have open', () => {
   const cfg = read('firebase-config.js');
-  assert.match(cfg, /!\(typeof isForOpenChat === 'function' && isForOpenChat\(data\)\)\) \{\n        showToast\(body \|\| title, 'info'\);/);
-  assert.match(cfg, /!\(typeof isForOpenChat === 'function' && isForOpenChat\(data\)\)\) \{\n    \/\/ Not for the chat that's open/);
+  assert.match(cfg, /!\(typeof isForOpenChat === 'function' && isForOpenChat\(data\)\) && !\(typeof isForMutedChat === 'function' && isForMutedChat\(data\)\)\) \{\n        showToast\(body \|\| title, 'info'\);/);
+  assert.match(cfg, /!\(typeof isForOpenChat === 'function' && isForOpenChat\(data\)\) && !\(typeof isForMutedChat === 'function' && isForMutedChat\(data\)\)\) \{\n    \/\/ Not for the chat that's open/);
 });

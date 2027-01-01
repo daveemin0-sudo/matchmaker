@@ -34,7 +34,7 @@ test('a message already announced is not announced again after the app restarts'
 
 test('the matches listener only announces messages it has not announced before', () => {
   const block = slice('if (m.lastMessage && m.lastSender && fbAuth?.currentUser', 'window._initialMatchesLoaded = true;');
-  assert.match(block, /if \(!isViewing && !wasAlreadyNotified\(m\.id, /);
+  assert.match(block, /if \(!isViewing && !mutedChatIds\.has\(m\.id\) && !wasAlreadyNotified\(m\.id, /);
   assert.match(block, /markNotified\(m\.id, /);
 });
 

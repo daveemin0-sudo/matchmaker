@@ -1114,13 +1114,14 @@ async function searchUsersInFirestore(queryText) {
 const _publicProfilesCache = new Map();
 
 // Helper to resolve partner profile fast from memory cache, local matchedUsers, or Firestore in parallel
-async function resolvePartnerProfile(partnerId) {
+// fresh: read it from the database again (their photo, words and answers change).
+async function resolvePartnerProfile(partnerId, { fresh = false } = {}) {
   if (!partnerId) return null;
-  if (_publicProfilesCache.has(partnerId)) {
+  if (!fresh && _publicProfilesCache.has(partnerId)) {
     return _publicProfilesCache.get(partnerId);
   }
   // Check memory
-  if (typeof matchedUsers !== 'undefined' && Array.isArray(matchedUsers)) {
+  if (!fresh && typeof matchedUsers !== 'undefined' && Array.isArray(matchedUsers)) {
     const existing = matchedUsers.find(u => u.id === partnerId);
     if (existing && existing.name && existing.image && !existing.placeholder) {
       _publicProfilesCache.set(partnerId, existing);
@@ -1143,13 +1144,37 @@ async function resolvePartnerProfile(partnerId) {
           return o;
         }, {}),
         ...(Array.isArray(data.prompts) && data.prompts.length ? { prompts: data.prompts } : {}),
-        ...(Array.isArray(data.padi) && data.padi.length ? { padi: data.padi } : {})
+        ...(Array.isArray(data.padi) && data.padi.length ? { padi: data.padi } : {}),
+        profileAt: Date.now()
       };
       _publicProfilesCache.set(partnerId, profile);
       return profile;
     }
   } catch (_) {}
   return null;
+}
+
+// One match as the chat list and the chat use it: their profile, with the chat's latest line.
+function matchEntry(partnerId, data, matchData) {
+  const answers = {};
+  for (const k of ['intent', 'occupation', 'education', 'workout', 'drinking', 'smoking', 'prompts', 'padi', 'profileAt']) {
+    if (data[k]) answers[k] = data[k];
+  }
+  return {
+    id: partnerId,
+    name: data.displayName || data.name || 'Match',
+    age: data.age || null,
+    bio: data.bio || '',
+    image: data.image || data.avatar || noPhotoPlaceholder(),
+    // Interests have two names: "interests" on a profile, "tags" on a match already on this phone.
+    tags: data.interests || data.tags || [],
+    ...answers,
+    distance: '',
+    lastMessage: matchData.lastMessage || '',
+    lastSender: matchData.lastSender || '',
+    lastUpdated: matchData.lastUpdated?.toMillis ? matchData.lastUpdated.toMillis() : (matchData.createdAt?.toMillis ? matchData.createdAt.toMillis() : Date.now()),
+    isRealUser: true
+  };
 }
 
 // Real-time listener for user's matches (Parallelized, cached, non-blocking)
@@ -1182,19 +1207,9 @@ function listenToUserMatches(callback) {
           const presCached = typeof _presenceCache !== 'undefined' ? _presenceCache[partnerId] : null;
 
           return {
-            id: partnerId,
-            name: data.displayName || data.name || 'Match',
-            age: data.age || null,
-            bio: data.bio || '',
-            image: data.image || data.avatar || noPhotoPlaceholder(),
-            tags: data.interests || [],
-            distance: '',
-            lastMessage: matchData.lastMessage || '',
-            lastSender: matchData.lastSender || '',
-            lastUpdated: matchData.lastUpdated?.toMillis ? matchData.lastUpdated.toMillis() : (matchData.createdAt?.toMillis ? matchData.createdAt.toMillis() : Date.now()),
+            ...matchEntry(partnerId, data, matchData),
             isOnline: Boolean(presCached?.isOnline),
-            lastSeen: presCached?.lastSeen || 0,
-            isRealUser: true
+            lastSeen: presCached?.lastSeen || 0
           };
         });
 
@@ -1264,19 +1279,7 @@ async function fetchUserMatchesDirectly() {
       const partnerId = matchData.users?.find(id => id !== currentUserId);
       const data = await resolvePartnerProfile(partnerId);
       if (!data) return null;
-      return {
-        id: partnerId,
-        name: data.displayName || data.name || 'Match',
-        age: data.age || null,
-        bio: data.bio || '',
-        image: data.image || data.avatar || noPhotoPlaceholder(),
-        tags: data.interests || [],
-        distance: '',
-        lastMessage: matchData.lastMessage || '',
-        lastSender: matchData.lastSender || '',
-        lastUpdated: matchData.lastUpdated?.toMillis ? matchData.lastUpdated.toMillis() : (matchData.createdAt?.toMillis ? matchData.createdAt.toMillis() : Date.now()),
-        isRealUser: true
-      };
+      return matchEntry(partnerId, data, matchData);
     });
 
     const results = await Promise.all(profilePromises);
@@ -1293,11 +1296,14 @@ async function fetchUserMatchesDirectly() {
 // REALTIME MESSAGING
 // ----------------------------------------------------------
 
-function listenToRealtimeMessages(matchId, callback) {
+// sinceMs: this person cleared the chat then, so what came before isn't downloaded.
+function listenToRealtimeMessages(matchId, callback, sinceMs = 0) {
   if (!fbDb) return null;
   try {
-    return fbDb.collection('matches').doc(matchId).collection('messages')
-      .orderBy('timestamp', 'asc')
+    let messages = fbDb.collection('matches').doc(matchId).collection('messages')
+      .orderBy('timestamp', 'asc');
+    if (sinceMs > 0) messages = messages.startAfter(firebase.firestore.Timestamp.fromMillis(sinceMs));
+    return messages
       .onSnapshot({ includeMetadataChanges: true }, snapshot => {
         // _pending: still only on this phone (offline or sending), shown with a clock.
         const msgs = snapshot.docs
@@ -1422,6 +1428,7 @@ async function sendRealtimeMessage(matchId, text, isVoice = false, audioUrl = ""
     if (replyTo) msgData.replyTo = replyTo;
     if (localId) msgData.localId = localId;
     if (extra && extra.sticker === true) msgData.sticker = true;
+    if (extra && extra.forwarded === true) msgData.forwarded = true;
 
     // The chat's latest message (the match itself already exists: only the backend creates one).
     const previewText = (extra && extra.sticker) ? 'Sticker' : text || (isVoice ? '🎤 Voice note' : (isVideoMsg ? '📹 Video' : (imageUrl ? '📷 Photo' : 'New message')));
@@ -1463,11 +1470,15 @@ async function endMatchOnServer(partnerId, action) {
 }
 window.endMatchOnServer = endMatchOnServer;
 
-async function clearChatMessagesInFirestore(matchId) {
-  if (!fbAuth?.currentUser || !matchId) return false;
-  const partnerId = matchId.split('_').find(id => id !== fbAuth.currentUser.uid);
-  return endMatchOnServer(partnerId, 'clear');
+// "Clear chat", for me only. Kept on my own account, which only I can write, so the other person
+// can't clear or hide anything in my copy. Saved on the phone first and sent when there is network.
+function saveChatCleared(partnerId, upTo) {
+  const uid = fbAuth?.currentUser?.uid;
+  if (!fbDb || !uid || !partnerId || !(upTo > 0)) return;
+  fbDb.collection('users').doc(uid).set({ clearedChats: { [partnerId]: upTo } }, { merge: true })
+    .catch(err => console.warn('Could not save "clear chat":', err.message));
 }
+window.saveChatCleared = saveChatCleared;
 
 // "Delete for everyone", like WhatsApp: the message stays for both people as
 // "This message was deleted", with its words, media, quote and reactions wiped.
@@ -2849,7 +2860,7 @@ function handleNativeForegroundPush(data) {
       }).catch(err => console.warn('Could not load incoming call:', err.message));
     }
   } else if (data.type === 'new_message' && (data.body || data.title) && typeof showToast === 'function' &&
-             !(typeof isForOpenChat === 'function' && isForOpenChat(data))) {
+             !(typeof isForOpenChat === 'function' && isForOpenChat(data)) && !(typeof isForMutedChat === 'function' && isForMutedChat(data))) {
     // Not for the chat that's open: you see that one arrive in the chat itself.
     showToast(data.body || data.title, 'info');
   }
@@ -2978,7 +2989,7 @@ async function initPushNotifications() {
             }
           }).catch(err => console.warn('Could not load incoming call:', err.message));
         }
-      } else if ((title || body) && !(typeof isForOpenChat === 'function' && isForOpenChat(data))) {
+      } else if ((title || body) && !(typeof isForOpenChat === 'function' && isForOpenChat(data)) && !(typeof isForMutedChat === 'function' && isForMutedChat(data))) {
         showToast(body || title, 'info');
       }
     });
@@ -3083,51 +3094,27 @@ window.unregisterThisDeviceFromPush = unregisterThisDeviceFromPush;
    TYPING INDICATORS
    ========================================================== */
 
-let _typingDebounceTimer = null;
-let _typingListener = null;
-
-// Call when the user starts/stops typing
-function setTypingStatus(matchId, isTyping) {
-  if (!fbDb || !fbAuth?.currentUser) return;
-  const uid = fbAuth.currentUser.uid;
-  fbDb
-    .collection('matches')
-    .doc(matchId)
-    .collection('meta')
-    .doc('typing')
-    .set({ [uid]: isTyping }, { merge: true })
+// "They're typing": one small note per chat holding when each person last typed (server time).
+function sendTyping(matchId) {
+  const uid = fbAuth?.currentUser?.uid;
+  if (!fbDb || !uid || !matchId) return;
+  fbDb.collection('matches').doc(matchId).collection('meta').doc('typing')
+    .set({ [uid]: firebase.firestore.FieldValue.serverTimestamp() }, { merge: true })
     .catch(() => {});
 }
+window.sendTyping = sendTyping;
 
-// Debounced version — call this on every keypress
-function onUserTyping(matchId) {
-  setTypingStatus(matchId, true);
-  clearTimeout(_typingDebounceTimer);
-  _typingDebounceTimer = setTimeout(() => setTypingStatus(matchId, false), 2500);
-}
-
-// Subscribe to partner typing status — callback(isTyping: boolean)
+// callback(ms, saved): when the other person last typed, 0 if never; saved: this phone's own copy,
+// before the server has answered. Returns the way to stop.
 function listenToTyping(matchId, partnerUid, callback) {
-  if (_typingListener) { _typingListener(); _typingListener = null; }
-  if (!fbDb) return;
-
-  _typingListener = fbDb
-    .collection('matches')
-    .doc(matchId)
-    .collection('meta')
-    .doc('typing')
+  if (!fbDb || !matchId || !partnerUid) return null;
+  return fbDb.collection('matches').doc(matchId).collection('meta').doc('typing')
     .onSnapshot((snap) => {
-      if (!snap.exists) { callback(false); return; }
-      const data = snap.data();
-      callback(!!data[partnerUid]);
+      const at = snap.exists ? (snap.data() || {})[partnerUid] : null;
+      callback(at && typeof at.toMillis === 'function' ? at.toMillis() : 0, snap.metadata?.fromCache === true);
     }, () => {});
-
-  return _typingListener;
 }
-
-function stopTypingListener() {
-  if (_typingListener) { _typingListener(); _typingListener = null; }
-}
+window.listenToTyping = listenToTyping;
 
 /* ==========================================================
    READ RECEIPTS

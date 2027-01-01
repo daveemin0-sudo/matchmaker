@@ -86,8 +86,8 @@ test('the sharp photo takes the small one\'s place only where that photo still i
 test('"typing…" leaves even when the person had no status line', () => {
   const status = { textContent: '', dataset: {}, style: {} };
   const box = { appendChild() {}, scrollHeight: 0, scrollTop: 0, clientHeight: 0 };
-  const ctx = vm.createContext({ appState: {}, matchedUsers: [], PROFILES_DATA: [], document: { getElementById: (id) => ({ chatPartnerStatus: status, chatMessages: box }[id] || null), createElement: () => ({}) } });
-  vm.runInContext(fn('showTypingIndicator') + fn('removeTypingIndicator'), ctx);
+  const ctx = vm.createContext({ appState: { currentChatId: 'p' }, getUserOnlineStatus: () => ({ isOnline: false, label: '' }), matchedUsers: [], PROFILES_DATA: [], document: { getElementById: (id) => ({ chatPartnerStatus: status, chatMessages: box }[id] || null), createElement: () => ({}) } });
+  vm.runInContext(fn('paintChatPartnerStatus') + fn('showTypingIndicator') + fn('removeTypingIndicator'), ctx);
   ctx.showTypingIndicator(); assert.equal(status.textContent, 'typing…');
   ctx.removeTypingIndicator(); assert.equal(status.textContent, '');
 });

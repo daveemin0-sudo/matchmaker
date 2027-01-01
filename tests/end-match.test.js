@@ -30,13 +30,14 @@ test.before(() => h.start());
 test.beforeEach(() => h.reset());
 test.after(() => h.stop());
 
-test('clear removes both people\'s messages and keeps the match', async () => {
+test('clear is only for the person who asked: the other keeps the chat, and the match stays', async () => {
   seedConversation();
+  const messages = keys(`matches/${M}/messages/`), last = store.get(`matches/${M}`).lastMessage;
   const r = await end('bob', { partnerId: 'alice', action: 'clear' });
   assert.equal(r.status, 200);
-  assert.deepEqual(keys(`matches/${M}/messages/`), []);
-  assert.ok(store.has(`matches/${M}`));
-  assert.equal(store.get(`matches/${M}`).lastMessage, '');
+  assert.deepEqual(keys(`matches/${M}/messages/`), messages);
+  assert.equal(store.get(`matches/${M}`).lastMessage, last, 'her list is unchanged');
+  assert.ok(Math.abs(store.get('users/bob').clearedChats.alice - Date.now()) < 5000, 'kept on his own account');
   assert.ok(store.has('matches/alice_carol/messages/k'), 'other conversations untouched');
 });
 

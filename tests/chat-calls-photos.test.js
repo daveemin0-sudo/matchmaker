@@ -59,7 +59,7 @@ test('photos: one tap moves one photo on the card; every photo on a profile fill
 });
 
 test('composer: after sending a text the mic comes back in place of the send button', () => {
-  assert.match(pick('sendMessage'), /input\.value = '';\s*input\.style\.height = 'auto';\s*onChatInputChange\(\);/);
+  assert.match(pick('sendMessage'), /input\.value = '';\s*input\.style\.height = 'auto';[\s\S]{0,80}onChatInputChange\(\);/);
 });
 
 test('toasts: glass pill with a coloured icon per kind; tap or swipe up dismisses; errors are announced', () => {

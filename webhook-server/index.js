@@ -2781,10 +2781,9 @@ app.post('/matches/end', requireAuth, async (req, res) => {
     const matchRef = db.collection('matches').doc([uid, partnerId].sort().join('_'));
     const now = admin.firestore.FieldValue.serverTimestamp();
     if (action === 'clear') {
-      await chatEvidence.keepCopy(uid, partnerId, { ended: false });
-      await deleteQueryDocs(matchRef.collection('messages'));
-      const snap = await matchRef.get();
-      if (snap.exists) await matchRef.set({ lastMessage: '', lastSender: '', clearedAt: now, lastUpdated: now }, { merge: true });
+      // For the person who asked only. The app saves this on their account itself; this answers
+      // pages opened before release 211. Nobody can wipe what they said by clearing the chat.
+      await db.collection('users').doc(uid).set({ clearedChats: { [partnerId]: Date.now() } }, { merge: true });
       return res.json({ success: true });
     }
     if (action === 'unmatch') {
