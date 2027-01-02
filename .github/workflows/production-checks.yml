@@ -20,7 +20,7 @@ jobs:
         run: npm ci --ignore-scripts
       - run: npm test
 
-  # Swiping between the tabs, pop-ups swiped away, and email sign-up from start to finish, in the Chrome that GitHub's machines come with.
+  # Swiping between the tabs, pop-ups swiped away, a long chat, and email sign-up from start to finish, in the Chrome that GitHub's machines come with.
   swipe-in-chrome:
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -31,6 +31,7 @@ jobs:
           node-version: 22
       - run: node tests/browser/tab-swipe.js
       - run: node tests/browser/swipe-close.js
+      - run: node tests/browser/long-chat.js
       - run: node tests/browser/sign-up.js
       - run: mkdir -p shots && SHOTS=shots node tests/browser/edit-profile.js
       - uses: actions/upload-artifact@v4

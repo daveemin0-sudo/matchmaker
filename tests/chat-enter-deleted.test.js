@@ -169,25 +169,12 @@ test('deleted messages from the server come in as notes (never with their old wo
   assert.match(pick('mergePrefetchedMessages'), /if \(rm\.deleted && lm && !lm\.deleted\) \{ markMessageDeleted\(lm\); added\+\+; \}/);
 });
 
-test('Firestore: marked deleted first (works with today\'s rules), then wiped; no hard delete', async () => {
-  const writes = [];
-  const fbDb = { collection: () => ({ doc: () => ({ collection: () => ({ doc: (id) => ({
-    update: (u) => { writes.push(u); return Promise.resolve(); },
-    delete: () => { throw new Error('should not hard-delete'); },
-  }) }) }) }) };
-  const firebase = { firestore: { FieldValue: { serverTimestamp: () => 'now' } } };
-  const del = new Function('fbDb', 'firebase', `${pickFrom(fb, 'deleteRealtimeMessage')}\nreturn deleteRealtimeMessage;`)(fbDb, firebase);
-  assert.equal(await del('a_b', 'm1'), true);
-  assert.deepEqual(writes[0], { deleted: true });
-  assert.deepEqual(writes[1], { deleted: true, deletedAt: 'now', text: '', imageUrl: '', audioUrl: '', videoUrl: '', replyTo: null, reactions: {} });
-
-  // Rules not published yet: the wipe is refused but the note still shows for both.
-  const writes2 = [];
-  const fbDb2 = { collection: () => ({ doc: () => ({ collection: () => ({ doc: () => ({
-    update: (u) => { writes2.push(u); return u.text === '' ? Promise.reject(new Error('permission-denied')) : Promise.resolve(); },
-  }) }) }) }) };
-  const del2 = new Function('fbDb', 'firebase', 'console', `${pickFrom(fb, 'deleteRealtimeMessage')}\nreturn deleteRealtimeMessage;`)(fbDb2, firebase, { warn() {} });
-  assert.equal(await del2('a_b', 'm1'), true);
+test('Firestore: marked deleted first (works with today\'s rules), and the server wipes it; no hard delete', () => {
+  // How it behaves, offline and with the server away, is in long-chats.test.js.
+  const del = pickFrom(fb, 'deleteRealtimeMessage');
+  assert.match(del, /\.update\(\{ deleted: true \}\)/);
+  assert.match(del, /flushUnsends\(\)/);
+  assert.doesNotMatch(del, /\.delete\(/);
 });
 
 test('the rules let only the sender blank their own message, and only to nothing', () => {

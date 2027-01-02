@@ -3,13 +3,15 @@
  * What was said in a chat, kept for safety.
  *
  * Ending, clearing or deleting a chat removes it for both people, and that used to remove the
- * proof of a threat or a scam with it. Two things are kept, and only the server can read either
- * (no database rule mentions them, so the rules refuse everyone):
+ * proof of a threat or a scam with it. So did "Delete for everyone". Three things are kept, and
+ * only the server can read them (no database rule mentions them, so the rules refuse everyone):
  *
  *   report_chats/{reportId}  the last messages of the chat, saved with a report and shown to the
  *                            safety team next to it. Each message says "reporter" or "reported",
  *                            never an account id.
  *   ended_chats/{id}         a copy of the last 50 messages of a chat that was ended or cleared.
+ *                            Deleted after 30 days. A report made in that time takes it along.
+ *   removed_messages/{id}    one message its sender deleted for everyone: what it said, and its file.
  *                            Deleted after 30 days. A report made in that time takes it along.
  *
  * Nothing records who ended a chat, so nothing can give it away.
@@ -64,16 +66,19 @@ function install(app, d) {
   // Saves the chat between these two with a report. Returns how many messages were kept.
   async function saveWithReport(reportId, reporterId, reportedId) {
     const matchId = pairId(reporterId, reportedId);
-    const [now, copies] = await Promise.all([
+    const [now, copies, gone] = await Promise.all([
       lastMessages(matchId),
-      db.collection('ended_chats').where('matchId', '==', matchId).limit(50).get()
+      db.collection('ended_chats').where('matchId', '==', matchId).limit(50).get(),
+      db.collection('removed_messages').where('matchId', '==', matchId).limit(500).get()
     ]);
     const all = new Map();
     for (const c of copies.docs) { const v = c.data() || {}; if (live(v)) for (const m of v.messages || []) all.set(m.id, m); }
     for (const m of now) if (m.kind !== 'deleted' || !all.has(m.id)) all.set(m.id, m);
+    // What was deleted for everyone goes back in its place, marked as deleted.
+    for (const c of gone.docs) { const v = c.data() || {}; if (live(v) && v.message) all.set(v.message.id, { ...v.message, removed: true }); }
     const messages = [...all.values()].filter(m => m.from === reporterId || m.from === reportedId)
       .sort((a, b) => a.atMs - b.atMs).slice(-MAX_WITH_REPORT)
-      .map(({ kind, text, url, atMs, from }) => ({ by: from === reporterId ? 'reporter' : 'reported', kind, text, url, atMs }));
+      .map(({ kind, text, url, atMs, from, removed }) => ({ by: from === reporterId ? 'reporter' : 'reported', kind, text, url, atMs, ...(removed ? { removed: true } : {}) }));
     if (!messages.length) return 0;
     await db.collection('report_chats').doc(reportId).set({ reportId, reporterId, reportedUserId: reportedId, messages, savedAtMs: Date.now() });
     return messages.length;
@@ -85,6 +90,8 @@ function install(app, d) {
   async function accountDeleted(uid, nobody) {
     const copies = await db.collection('ended_chats').where('users', 'array-contains', uid).get();
     await Promise.all(copies.docs.map(s => s.ref.delete()));
+    const gone = await db.collection('removed_messages').where('users', 'array-contains', uid).get();
+    await Promise.all(gone.docs.map(s => s.ref.delete()));
     const mine = await db.collection('report_chats').where('reporterId', '==', uid).get();
     await Promise.all(mine.docs.map(s => s.ref.set({ reporterId: nobody, messages: ((s.data() || {}).messages || []).filter(m => m.by !== 'reporter') }, { merge: true })));
     const about = await db.collection('report_chats').where('reportedUserId', '==', uid).get();
@@ -98,14 +105,43 @@ function install(app, d) {
     if (!force && now - sweptAt < SWEEP_EVERY_MS) return 0;
     sweptAt = now;
     let removed = 0;
-    for (;;) {
-      const snap = await db.collection('ended_chats').where('expiresAtMs', '<=', now).limit(300).get();
+    for (const col of ['ended_chats', 'removed_messages']) for (;;) {
+      const snap = await db.collection(col).where('expiresAtMs', '<=', now).limit(300).get();
       await Promise.all(snap.docs.map(s => s.ref.delete()));
       removed += snap.docs.length;
-      if (snap.docs.length < 300) return removed;
+      if (snap.docs.length < 300) break;
     }
+    return removed;
   }
   setInterval(() => { sweep(true).catch(err => console.error('ended chats sweep error:', err.message)); }, 30 * 60 * 1000).unref?.();
+
+  // "Delete for everyone". The sender's phone has already marked the message deleted, which hides it
+  // on both phones. Here what it said is put aside for 30 days and wiped from the chat.
+  app.post('/chats/unsend', requireAuth, async (req, res) => {
+    const uid = req.user.uid, matchId = String(req.body?.matchId || ''), messageId = String(req.body?.messageId || '');
+    const users = matchId.split('_');
+    if (users.length !== 2 || !users.includes(uid) || !/^[\w.-]{1,200}$/.test(matchId) || !/^[\w-]{1,200}$/.test(messageId)) return res.status(400).json({ success: false, error: 'Invalid message.' });
+    if (!rateLimit('unsend:' + uid, 200, 10 * 60 * 1000)) return res.status(429).json({ success: false, error: 'Too many requests. Please try again later.' });
+    try {
+      const ref = db.collection('matches').doc(matchId).collection('messages').doc(messageId);
+      const snap = await ref.get(), m = snap.exists ? snap.data() || {} : null;
+      if (!m) return res.json({ success: true }); // the chat has ended, and its copy has it
+      if (m.sender !== uid) return res.status(403).json({ success: false, error: 'You can only delete your own messages.' });
+      const said = plainMessage(messageId, { ...m, deleted: false });
+      // Asked twice, or wiped by an older version of the app: there is nothing left to keep.
+      if (said.text || said.url || m.imageUrl || m.audioUrl || m.videoUrl) {
+        const now = Date.now(), copy = db.collection('removed_messages').doc(`${matchId}_${messageId}`);
+        // The first copy stands: writing other words into the message afterwards doesn't change it.
+        if (!(await copy.get()).exists) await copy.set({ matchId, users: [...users].sort(), message: said, removedAtMs: now, expiresAtMs: now + KEEP_MS });
+      }
+      await ref.update({ deleted: true, deletedAt: new Date(), text: '', imageUrl: '', audioUrl: '', videoUrl: '', replyTo: null, reactions: {} });
+      return res.json({ success: true });
+    } catch (err) {
+      if (err.code === 5) return res.json({ success: true }); // gone in the meantime
+      console.error('unsend error:', err.message);
+      return res.status(500).json({ success: false, error: 'Could not delete the message.' });
+    }
+  });
 
   // "Recently ended chats": who, their photo and when, for 30 days, so someone who was unmatched
   // can still report. Nothing else, and never who ended it.

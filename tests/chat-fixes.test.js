@@ -120,7 +120,7 @@ test('clear chat: kept on all my devices, never by this phone’s clock, and new
   ctx.noteChatCleared('ben', 2000); assert.deepEqual(ctx.conversations.ben.messages.map(m => m.timestamp), [1500, 2001], 'one still waiting to be sent stays'); assert.equal(ctx.chatClearedAt('ben'), 2000);
   const before = shown; ctx.noteChatCleared('ben', 1500); ctx.noteChatCleared('ben', 0); assert.equal(ctx.chatClearedAt('ben'), 2000); assert.equal(shown, before);
   assert.match(cfn('saveChatCleared'), /collection\('users'\)\.doc\(uid\)\.set\(\{ clearedChats: /);
-  assert.match(app, /\.clearedChats \|\| \{\}\)\.forEach/); assert.match(cfn('listenToRealtimeMessages'), /startAfter\(firebase\.firestore\.Timestamp\.fromMillis\(sinceMs\)\)/);
+  assert.match(app, /\.clearedChats \|\| \{\}\)\.forEach/); assert.match(cfn('listenToRealtimeMessages'), /else if \(sinceMs > 0\) messages = messages\.startAfter\(stampOf\(sinceMs\)\)/);
   assert.match(app, /\|\| \(msgTime <= chatClearedAt\(m\.id\)\);/, 'the chat’s last line doesn’t come back as a new message');
 });
 

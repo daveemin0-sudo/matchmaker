@@ -1194,6 +1194,7 @@ function matchEntry(partnerId, data, matchData) {
     // Interests have two names: "interests" on a profile, "tags" on a match already on this phone.
     tags: data.interests || data.tags || [],
     ...answers,
+    matchedAt: matchData.createdAt?.toMillis ? matchData.createdAt.toMillis() : 0,
     distance: '',
     lastMessage: matchData.lastMessage || '',
     lastSender: matchData.lastSender || '',
@@ -1206,6 +1207,8 @@ function matchEntry(partnerId, data, matchData) {
 function listenToUserMatches(callback) {
   if (!fbDb || !fbAuth?.currentUser) return null;
   const currentUserId = fbAuth.currentUser.uid;
+  // What was still waiting for the server when the app was last closed.
+  setTimeout(() => { flushMessagePushes(); flushUnsends(); }, 3000);
 
   try {
     return fbDb.collection('matches')
@@ -1325,28 +1328,118 @@ async function fetchUserMatchesDirectly() {
 // REALTIME MESSAGING
 // ----------------------------------------------------------
 
+// A chat loads in parts: its newest 60 messages first, older ones when they are asked for, and
+// everything loaded stays live (ticks, reactions, deletions). Each part asks for twice as many as
+// there are, in one query from there to the newest, so parts can't overlap or leave a hole.
+//   callback(messages, { more, partial })   more: older ones exist on the server;
+//                                           partial: from this phone only, the server hasn't answered
+// Returns the function that stops it, with:
+//   older()      the next part                 whole()      everything (for search)
+//   backTo(id)   back to one message           again()      says what it has once more
+// The three that load answer true once their messages have been handed to callback.
 // sinceMs: this person cleared the chat then, so what came before isn't downloaded.
+const CHAT_PART = 60;
+const CHAT_PART_WAIT_MS = 6000;
 function listenToRealtimeMessages(matchId, callback, sinceMs = 0) {
   if (!fbDb) return null;
+  const all = fbDb.collection('matches').doc(matchId).collection('messages');
+  const sentAt = (m) => { const t = m && m.timestamp; return t && typeof t.toMillis === 'function' ? t.toMillis() : typeof t === 'number' ? t : Infinity; };
+  const stampOf = (ms) => firebase.firestore.Timestamp.fromMillis(ms);
+  const offline = () => typeof navigator !== 'undefined' && navigator.onLine === false;
+  let list = [], info = null, live = null, next = null, stopped = false;
+  const close = (part) => { if (!part) return; clearTimeout(part.timer); part.closed = true; if (part.off) { try { part.off(); } catch (_) {} } };
+  const settle = (part, ok) => { if (part && part.done) { const d = part.done; part.done = null; d(ok); } };
+
+  function show(part, snapshot) {
+    const partial = Boolean(snapshot.metadata && snapshot.metadata.fromCache);
+    // _pending: still only on this phone (offline or sending), shown with a clock.
+    // Deleted messages stay in the list: the chat shows "This message was deleted" in their place.
+    const docs = snapshot.docs.map(doc => ({ id: doc.id, ...doc.data(), _pending: Boolean(doc.metadata && doc.metadata.hasPendingWrites) }));
+    const have = new Set(docs.map(m => m.id)), first = docs.length ? sentAt(docs[0]) : Infinity;
+    const full = Boolean(part.size) && docs.length >= part.size;
+    // A new message pushes the oldest one out of the newest 60. It is still part of the chat.
+    // (One that was never accepted has no time yet, and isn't.)
+    const before = list.filter(m => !have.has(m.id) && Number.isFinite(sentAt(m)) && (partial || (full && sentAt(m) <= first)));
+    list = before.concat(docs);
+    info = { more: full || Boolean(part.from), partial };
+    callback(list.slice(), { ...info });
+    // From now on it runs from its first message, not by number, so that none falls out of it.
+    if (before.length && full && !partial && !next && !stopped) load({ from: Math.min(...before.map(sentAt)), same: true });
+  }
+  function start(part) {
+    let messages = all.orderBy('timestamp', 'asc');
+    if (part.from) messages = messages.startAt(stampOf(part.from));
+    else if (sinceMs > 0) messages = messages.startAfter(stampOf(sinceMs));
+    if (part.size) messages = messages.limitToLast(part.size);
+    const take = (snapshot) => {
+      if (part === next) { close(live); live = part; next = null; clearTimeout(part.timer); }
+      show(part, snapshot);
+      settle(part, true);
+    };
+    const off = messages.onSnapshot({ includeMetadataChanges: true }, snapshot => {
+      if (stopped || part.closed) return;
+      part.last = snapshot;
+      // An older part waits for the server, as this phone may hold only some of it. With no
+      // network, or a very slow one, what the phone has is shown and the rest follows by itself.
+      if (part === next && snapshot.metadata && snapshot.metadata.fromCache && !part.tired && !offline()) return;
+      take(snapshot);
+    }, (error) => {
+      if (part.closed) return;
+      console.warn("Firestore messages listener offline/disabled:", error.message);
+      if (part === next) next = null; else stop.dead = true;
+      settle(part, false);
+    });
+    part.off = off;
+    if (part.closed) { try { off(); } catch (_) {} }
+    if (part === next) part.timer = setTimeout(() => { part.tired = true; if (part === next && part.last) take(part.last); }, CHAT_PART_WAIT_MS);
+  }
+  function load(part) {
+    if (stopped || stop.dead) return Promise.resolve(false);
+    if (next) { const old = next; next = null; close(old); settle(old, false); }
+    part.promise = new Promise(r => { part.done = r; });
+    next = part;
+    try { start(part); } catch (err) { console.warn('older messages:', err.message); next = null; settle(part, false); }
+    return part.promise;
+  }
+  const soon = (p) => Promise.race([p.catch(() => null), new Promise(r => setTimeout(() => r(null), CHAT_PART_WAIT_MS))]);
+  const stop = () => { stopped = true; for (const p of [live, next]) { close(p); settle(p, false); } live = next = null; };
+  stop.older = () => next && !next.same ? next.promise : info && !info.more ? Promise.resolve(true) : load({ size: Math.max(CHAT_PART, list.length) * 2 });
+  stop.whole = () => info && !info.more && !info.partial ? Promise.resolve(true) : load({});
+  stop.backTo = async (id) => {
+    const byId = async (source) => {
+      // A reply made before the message got its id from the server remembers the phone's own.
+      if (String(id).startsWith('local_')) { const s = await all.where('localId', '==', id).limit(1).get({ source }); return s.docs[0] || null; }
+      const s = await all.doc(id).get({ source });
+      return s.exists ? s : null;
+    };
+    const doc = await byId('cache').catch(() => null) || await soon(byId('server'));
+    const at = doc ? sentAt(doc.data()) : Infinity;
+    if (stopped || !doc || !Number.isFinite(at) || at <= sinceMs) return false;
+    if (list.some(m => m.id === doc.id)) return true;
+    // A little of what came before it too, so it isn't the very first thing on the screen.
+    const above = await soon(all.orderBy('timestamp', 'desc').startAfter(stampOf(at)).limit(20).get());
+    const from = above && above.docs.length ? sentAt(above.docs[above.docs.length - 1].data()) : at;
+    return load({ from: Math.max(Math.min(from, at), sinceMs + 1) });
+  };
+  stop.again = () => { if (info && !stopped) callback(list.slice(), { ...info }); };
+  stop.dead = false;
   try {
-    let messages = fbDb.collection('matches').doc(matchId).collection('messages')
-      .orderBy('timestamp', 'asc');
-    if (sinceMs > 0) messages = messages.startAfter(firebase.firestore.Timestamp.fromMillis(sinceMs));
-    return messages
-      .onSnapshot({ includeMetadataChanges: true }, snapshot => {
-        // _pending: still only on this phone (offline or sending), shown with a clock.
-        const msgs = snapshot.docs
-          // Deleted messages stay in the list: the chat shows "This message was deleted" in their place.
-          .map(doc => ({ id: doc.id, ...doc.data(), _pending: Boolean(doc.metadata && doc.metadata.hasPendingWrites) }));
-        callback(msgs);
-      }, (error) => {
-        console.warn("Firestore messages listener offline/disabled:", error.message);
-      });
+    live = { size: CHAT_PART };
+    start(live);
+    return stop;
   } catch (err) {
     console.warn("listenToRealtimeMessages failed:", err.message);
     return null;
   }
 }
+
+// An open plan to meet may be further up than the part of the chat that is loaded.
+async function openPlansIn(matchId) {
+  if (!fbDb || !matchId) return [];
+  const snap = await fbDb.collection('matches').doc(matchId).collection('messages').where('linkupOpen', '==', true).limit(5).get();
+  return snap.docs.map(doc => ({ id: doc.id, ...doc.data() }));
+}
+window.openPlansIn = openPlansIn;
 
 // ---------- Message notifications that always get through ----------
 // After a message reaches the server, the other person is notified through the backend. If that
@@ -1512,12 +1605,44 @@ window.saveChatCleared = saveChatCleared;
 // "Delete for everyone", like WhatsApp: the message stays for both people as
 // "This message was deleted", with its words, media, quote and reactions wiped.
 // Step 1 (allowed by every version of the rules) marks it deleted at once, so both phones show
-// the note. Step 2 wipes what it said; it needs the rule that lets the sender blank their own message.
-async function deleteRealtimeMessage(matchId, messageId) {
-  if (!fbDb || !matchId || !messageId) return false;
-  const msgRef = fbDb.collection('matches').doc(matchId).collection('messages').doc(messageId);
-  const marked = msgRef.update({ deleted: true });
-  const wiped = msgRef.update({
+// the note. Step 2 is the server's: it keeps what was said for 30 days in case it is reported, and
+// wipes it from the chat. Until the server has answered, step 2 waits on this phone and is tried
+// again: when the network returns, every couple of minutes, and at the next start.
+const UNSEND_KEY = 'hmbs_unsend';
+const UNSEND_GIVE_UP_MS = 7 * 24 * 3600 * 1000;
+let _unsendRunning = false, _unsendTimer = null;
+function readUnsends() { try { const l = JSON.parse(localStorage.getItem(UNSEND_KEY) || '[]'); return Array.isArray(l) ? l.filter(u => u && u.matchId && u.messageId && u.uid) : []; } catch (_) { return []; } }
+function saveUnsends(list) { try { if (list.length) localStorage.setItem(UNSEND_KEY, JSON.stringify(list.slice(-300))); else localStorage.removeItem(UNSEND_KEY); return true; } catch (_) { return false; } }
+async function flushUnsends() {
+  const uid = fbAuth?.currentUser?.uid;
+  if (_unsendRunning || !uid || !readUnsends().some(u => u.uid === uid)) return;
+  _unsendRunning = true;
+  clearTimeout(_unsendTimer); _unsendTimer = null;
+  try {
+    // One deleted while it was still being sent has to reach the server first, or there is nothing
+    // there to wipe and its words would arrive afterwards.
+    await Promise.race([fbDb.waitForPendingWrites(), new Promise((_, no) => setTimeout(() => no(new Error('offline')), 15000))]);
+    for (const u of readUnsends().filter(x => x.uid === uid)) {
+      const ctrl = typeof AbortController === 'function' ? new AbortController() : null;
+      const kill = setTimeout(() => ctrl && ctrl.abort(), 12000);
+      let status = 0;
+      try { status = (await fetch(BACKEND_URL + '/chats/unsend', { method: 'POST', headers: await getBackendAuthHeaders(), body: JSON.stringify({ matchId: u.matchId, messageId: u.messageId }), signal: ctrl ? ctrl.signal : undefined })).status; }
+      catch (_) {} finally { clearTimeout(kill); }
+      const late = Date.now() - (u.at || 0) > UNSEND_GIVE_UP_MS;
+      if (!((status >= 200 && status < 300) || status === 400 || status === 403 || late)) throw new Error('unsend ' + status);
+      if (late && !(status >= 200 && status < 300)) wipeOwnMessage(u.matchId, u.messageId);
+      saveUnsends(readUnsends().filter(x => !(x.matchId === u.matchId && x.messageId === u.messageId)));
+    }
+  } catch (_) {
+    _unsendTimer = setTimeout(flushUnsends, 2 * 60 * 1000);
+  } finally { _unsendRunning = false; }
+  if (!_unsendTimer && readUnsends().some(u => u.uid === uid)) flushUnsends();
+}
+window.addEventListener('online', () => { flushUnsends(); });
+window.flushUnsends = flushUnsends;
+// The server couldn't be reached for a week: the words still go.
+function wipeOwnMessage(matchId, messageId) {
+  return fbDb.collection('matches').doc(matchId).collection('messages').doc(messageId).update({
     deleted: true,
     deletedAt: firebase.firestore.FieldValue.serverTimestamp(),
     text: '',
@@ -1526,11 +1651,17 @@ async function deleteRealtimeMessage(matchId, messageId) {
     videoUrl: '',
     replyTo: null,
     reactions: {}
-  });
-  let ok = false;
-  try { await marked; ok = true; } catch (err) { console.warn('deleteRealtimeMessage: could not mark it deleted:', err.message); }
-  try { await wiped; ok = true; } catch (err) { console.warn('deleteRealtimeMessage: could not wipe its content:', err.message); }
-  return ok;
+  }).catch(err => console.warn('Could not wipe a deleted message:', err.message));
+}
+async function deleteRealtimeMessage(matchId, messageId) {
+  if (!fbDb || !matchId || !messageId) return false;
+  const marked = fbDb.collection('matches').doc(matchId).collection('messages').doc(messageId).update({ deleted: true });
+  const uid = fbAuth?.currentUser?.uid;
+  // No room on the phone to remember it: wiped from here, without the server's copy.
+  if (uid && saveUnsends([...readUnsends().filter(u => !(u.matchId === matchId && u.messageId === messageId)), { uid, matchId, messageId, at: Date.now() }])) flushUnsends();
+  else wipeOwnMessage(matchId, messageId);
+  try { await marked; return true; } catch (err) { console.warn('deleteRealtimeMessage: could not mark it deleted:', err.message); }
+  return false;
 }
 
 // After the newest message is deleted or edited, point the match summary (what the chat list
@@ -3186,20 +3317,24 @@ async function markMessagesReadInFirestore(matchId) {
   try {
     // `sender != uid` combined with `read == false` needs a composite index that was never
     // defined, so this query always failed (silently). Filter the sender here instead.
-    const snap = await fbDb
-      .collection('matches')
-      .doc(matchId)
-      .collection('messages')
-      .where('read', '==', false)
-      .limit(100)
-      .get();
+    // A hundred at a time: after a long time away, some are further up than the part that is loaded.
+    for (let round = 0; round < 5; round++) {
+      const snap = await fbDb
+        .collection('matches')
+        .doc(matchId)
+        .collection('messages')
+        .where('read', '==', false)
+        .limit(100)
+        .get();
 
-    const theirs = snap.docs.filter(doc => (doc.data() || {}).sender !== uid);
-    if (!theirs.length) return;
-    const batch = fbDb.batch();
-    const readAt = firebase.firestore.FieldValue.serverTimestamp();
-    theirs.forEach(doc => batch.update(doc.ref, { read: true, readAt }));
-    await batch.commit();
+      const theirs = snap.docs.filter(doc => (doc.data() || {}).sender !== uid);
+      if (!theirs.length) return;
+      const batch = fbDb.batch();
+      const readAt = firebase.firestore.FieldValue.serverTimestamp();
+      theirs.forEach(doc => batch.update(doc.ref, { read: true, readAt }));
+      await batch.commit();
+      if (snap.docs.length < 100) return;
+    }
   } catch (e) {
     console.warn('Could not mark messages read:', e.message);
   }

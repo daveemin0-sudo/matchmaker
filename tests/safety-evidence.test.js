@@ -337,7 +337,7 @@ test('evidence: clearing the chat and carrying on doesn’t hide what came befor
 test('evidence: copies over 30 days old are never used, and the sweep deletes only them', async () => {
   member('ada'); member('bad');
   const old = { matchId: 'ada_bad', users: ['ada', 'bad'], kind: 'ended', messages: [{ id: 'm', from: 'bad', kind: 'text', text: 'old', url: '', atMs: 1 }], endedAtMs: Date.now() - 31 * DAY, expiresAtMs: Date.now() - DAY };
-  const sweep = chatFeature.install({ get() {} }, { db, rateLimit: () => true }).sweep;
+  const sweep = chatFeature.install({ get() {}, post() {} }, { db, rateLimit: () => true }).sweep;
   store.set('ended_chats/old', old);
   const r = await post('/reports', { reportedUserId: 'bad', reason: 'scam' }, 'ada');
   assert.equal(reportChat(r.json.reportId), undefined);

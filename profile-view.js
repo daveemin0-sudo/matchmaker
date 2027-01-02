@@ -150,6 +150,7 @@
     var hasWall = false;
     try { hasWall = Boolean(localStorage.getItem('hmbs_chat_bg_' + id)); } catch (_) {}
     var shared = sharedMedia(id);
+    var older = typeof hasOlderMessages === 'function' && hasOlderMessages(id);
 
     var facts = [
       ['briefcase', 'Work', p.occupation || p.job], ['graduation-cap', 'Education', p.education || p.school],
@@ -193,7 +194,8 @@
         var src = m.videoUrl || m.imageUrl;
         return '<button type="button" class="ci-thumb' + (m.videoUrl || m.isVideo ? ' is-video' : '') + '" data-ci-media="' + esc(m.id || '') + '" data-src="' + esc(src) + '" data-video="' + Boolean(m.videoUrl || m.isVideo) + '" aria-label="' + (m.videoUrl ? 'Video' : 'Photo') + '">' +
           (m.videoUrl || m.isVideo ? '<span class="ci-thumb-video">' + ic('play') + '</span>' : '<img src="' + esc(media(src, 'thumb')) + '" alt="" loading="lazy">') + '</button>';
-      }).join('') + '</div>', '<span class="ci-count">' + shared.length + '</span>') : '') +
+      }).join('') + '</div>', '<span class="ci-count">' + shared.length + (older ? '+' : '') + '</span>') : '') +
+      (older ? '<section class="ci-card ci-list">' + row('oldermedia', 'image', 'Find older photos and videos', 'Loads the rest of this chat', ic('chevron-right', 'ci-chev')) + '</section>' : '') +
       (compat.reasons && compat.reasons.length ? card('You have in common', '<ul class="ci-common">' + compat.reasons.map(function (r) { return '<li>' + ic('check') + esc(r) + '</li>'; }).join('') + '</ul>') : '') +
       card('Details', facts.length ? '<div class="ci-facts">' + facts.map(function (f) { return '<div class="ci-fact">' + ic(f[0]) + '<span>' + f[1] + '</span><b>' + esc(f[2]) + '</b></div>'; }).join('') + '</div>' : '') +
       prompts.map(function (pr) { return card('', '<p class="ci-prompt-q">' + esc(pr.question || '') + '</p><p class="ci-prompt-a">' + esc(pr.answer) + '</p>'); }).join('') +
@@ -227,6 +229,16 @@
       if (act === 'photo') return openPhotoViewer(photos, 0, name);
       if (act === 'voice' || act === 'video') { closeContactInfo(); if (act === 'voice' && typeof startVoiceCall === 'function') startVoiceCall(); if (act === 'video' && typeof startVideoCall === 'function') startVideoCall(); return; }
       if (act === 'search') { closeContactInfo(); if (typeof openChatSearch === 'function') openChatSearch(); return; }
+      if (act === 'oldermedia') {
+        if (b.disabled) return;
+        b.disabled = true; b.setAttribute('aria-busy', 'true');
+        loadChatPart(id, 'whole').then(function (ok) {
+          if (!el.isConnected) return;
+          if (!ok || hasOlderMessages(id)) { b.disabled = false; b.removeAttribute('aria-busy'); if (typeof showToast === 'function') showToast('Couldn’t load the older ones. Check your network and try again.', 'info'); return; }
+          openContactInfo(id);
+        });
+        return;
+      }
       if (act === 'mute') {
         if (typeof toggleMuteConversation === 'function') toggleMuteConversation(id);
         var on = typeof mutedChatIds !== 'undefined' && mutedChatIds.has(id);
